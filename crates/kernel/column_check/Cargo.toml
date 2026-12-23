@@ -1,0 +1,11 @@
+[package]
+name = "column_check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+product_kernel = { path = "../product_kernel" }

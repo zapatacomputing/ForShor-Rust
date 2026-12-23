@@ -1,0 +1,162 @@
+//! G1 borrow/src/lib.rs private Counts and Walk, adapted to signed roots and
+//! variable templates. The shared row engine owns splitting, NAF and masks.
+use super::{row::Band, Result};
+use borrow_primitive::{compensation, taps};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub struct Counts {
+    tof: u64,
+    cnot: u64,
+    cp: u64,
+    ccp: u64,
+    lin: u64,
+    nl: u64,
+}
+
+impl Counts {
+    pub fn include(&mut self, other: Self, copies: u32) -> Result<()> {
+        let add = |a: u64, b: u64| {
+            b.checked_mul(u64::from(copies))
+                .and_then(|v| a.checked_add(v))
+                .ok_or("J5 census overflow")
+        };
+        self.tof = add(self.tof, other.tof)?;
+        self.cnot = add(self.cnot, other.cnot)?;
+        self.cp = add(self.cp, other.cp)?;
+        self.ccp = add(self.ccp, other.ccp)?;
+        self.lin = add(self.lin, other.lin)?;
+        self.nl = add(self.nl, other.nl)?;
+        Ok(())
+    }
+
+    fn phase(&mut self, (cp, lin): (u64, u64)) -> Result<()> {
+        self.include(
+            Self {
+                cp,
+                lin,
+                ..Self::default()
+            },
+            1,
+        )
+    }
+
+    // SHIPPED controls every phase tap (including compensation), never
+    // arithmetic. The control contributes one linear term per grid leaf.
+    pub fn control(mut self, controlled: bool) -> Result<Self> {
+        if controlled {
+            self.ccp = self.cp;
+            self.cp = 0;
+            self.lin = self.lin.checked_add(self.nl).ok_or("J5 LIN overflow")?;
+        }
+        Ok(self)
+    }
+
+    pub fn charge(self) -> Result<(u64, u64)> {
+        let base = 4 * (u128::from(self.tof) + 2 * u128::from(self.ccp));
+        let rotations = 3 * u128::from(self.cp) + 5 * u128::from(self.ccp);
+        Ok((
+            base.try_into().map_err(|_| "J5 base overflow")?,
+            rotations.try_into().map_err(|_| "J5 rotations overflow")?,
+        ))
+    }
+}
+
+pub struct Walk {
+    bands: Vec<Band>,
+    products: BTreeMap<(u32, u32), Counts>,
+    transforms: BTreeMap<u32, Counts>,
+}
+
+impl Walk {
+    pub fn new(bands: &[Value]) -> Result<Self> {
+        Ok(Self {
+            bands: bands.iter().map(Band::parse).collect::<Result<_>>()?,
+            products: BTreeMap::new(),
+            transforms: BTreeMap::new(),
+        })
+    }
+
+    fn child(&mut self, x: u32, z: u32, signed: bool) -> Result<Counts> {
+        if x == 0 || z == 0 {
+            return Ok(Counts::default());
+        }
+        let mut out = self.signed(x, z)?;
+        if !signed {
+            if x == z {
+                out.phase(compensation(x, false))?;
+            } else {
+                out.phase(taps(1, z - 1))?;
+                out.phase(taps(1, x - 1))?;
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn signed(&mut self, x: u32, z: u32) -> Result<Counts> {
+        if let Some(&counts) = self.products.get(&(x, z)) {
+            return Ok(counts);
+        }
+        let band = self
+            .bands
+            .iter()
+            .find(|b| b.threshold <= u64::from(x.max(z)));
+        let mut counts = Counts::default();
+        // A non-fitting first match is a leaf, not a later band. Otherwise
+        // both operands strictly shrink: the common low width is positive.
+        if let Some(band) = band.filter(|b| b.k <= x.min(z)) {
+            let rows: Vec<_> = band.rows(x, z).collect();
+            for (left, right) in rows {
+                if left.signed != right.signed {
+                    return Err("nonuniform AF row sign".into());
+                }
+                // Ordered departures: x sees all of z, z sees the x residue.
+                // These charges survive even when the child vanishes.
+                counts.phase(taps(left.blocks(), z))?;
+                counts.phase(taps(right.blocks(), left.child))?;
+                let arithmetic = Counts {
+                    tof: left.tof + right.tof,
+                    cnot: left.cnot + right.cnot,
+                    ..Counts::default()
+                };
+                counts.include(arithmetic, 1)?;
+                counts.include(self.child(left.child, right.child, left.signed)?, 1)?;
+            }
+        } else {
+            counts.phase(taps(x, z))?;
+            counts.nl = 1;
+        }
+        self.products.insert((x, z), counts);
+        Ok(counts)
+    }
+
+    // At rho=1 each strip is a Euclidean quotient of unsigned squares.
+    pub fn strip(&mut self, x: u32, z: u32) -> Result<Counts> {
+        let (mut long, mut short) = (x.max(z), x.min(z));
+        let mut out = Counts::default();
+        while short != 0 {
+            out.include(self.child(short, short, false)?, long / short)?;
+            (long, short) = (short, long % short);
+        }
+        Ok(out)
+    }
+
+    pub fn qft(&mut self, bits: u32) -> Result<Counts> {
+        if bits < 2 {
+            return Ok(Counts::default());
+        }
+        if let Some(&counts) = self.transforms.get(&bits) {
+            return Ok(counts);
+        }
+        let left = bits / 2;
+        let right = bits - left;
+        let mut out = self.signed(left + 1, right + 1)?;
+        out.include(self.qft(left)?, 1)?;
+        out.include(self.qft(right)?, 1)?;
+        self.transforms.insert(bits, out);
+        Ok(out)
+    }
+}

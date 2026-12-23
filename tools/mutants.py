@@ -1,0 +1,317 @@
+"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import time
+
+LEGACY_RULES_MUTANTS = [
+    ("precedence", "if site!=0 {site}", "if site!=0 {global}"),
+    ("wrong-family", "4=>!measured", "4=>measured"),
+    ("unbound-parent", "&& same(requested,registered)", "&& true"),
+    ("kick-window", "bits>=4 && bits<=32", "bits>=4 && bits<=33"),
+    ("unbounded-scale", "scale>60", "scale>61"),
+    ("readout-rounds", "r-rotations[iqft]+(rounds-1)", "r-rotations[iqft]+(rounds-2)"),
+    ("omit-terms", "total+=xs[i]", "total+=0"),
+    ("twiddle-leaf", "if leaf==9 && site<=1 {9} else {resolve(site,leaf,global)}", "resolve(site,0,global)"),
+    ("replace-once", "Some(kept+added as u64)", "Some(kept)"),
+    ("lost-gradient", "Some(high+catalyst)", "Some(high)"),
+    ("reuse-live-borrow", "restored && (!measured || (!has_exponent_choice && !uses_other_exponents && feedback_ready))", "!measured || !has_exponent_choice"),
+    ("override-lost", "Some(resolve(site,shell,global))", "Some(resolve(0,shell,global))"),
+    ("scope-leak", "let shell=if leaf>=5 {leaf}else{0u8};", "let shell=leaf;"),
+    ("lose-parity", "let removed=3*taps", "let removed=2*taps"),
+    ("double-allowance", "17600*(rotations as u128)", "8800*(rotations as u128)"),
+    ("lost-kick-carry", "4*((bits-1) as u64)", "3*((bits-1) as u64)"),
+    ("ignore-usage", "if uses>0 && bits>current", "if bits>current"),
+    ("duplicate-exponent", "if measured {1u64}else{rounds}", "rounds"),
+    ("omit-high-bit", "Some(rounds-1-position)", "Some(position)"),
+    ("drop-control-word", "let shift=n+(gradient as u64)-1", "let shift=gradient as u64-1"),
+    ("accept-whole", "d>1 && d<n && n%d==0", "d>1 && d<=n && n%d==0"),
+    ("skip-minimality", "(!strict || minimal) && proper_divisor(n,d)", "proper_divisor(n,d)"),
+    ("drop-probability", "Some(sum+next)", "Some(sum)"),
+]
+
+U1_RULES_MUTANTS = [
+    ("multi-board-overflow", "if board>5 || triple != (board==1)", "if board>6 || triple != (board==1)"),
+    ("multi-live-coherent-wires", "if !measured && control_wires!=total_rounds", "if !measured && control_wires>total_rounds"),
+    ("multi-power-causal", "if measured && !descending {return None;}", "if false && measured && !descending {return None;}"),
+    ("multi-power-offset", "let offset=prefix+local;", "let offset=local;"),
+    ("multi-feedback-cross-reg", "let fb=if measured {total-(widths.len() as u64)} else {0u64};", "let fb=if measured {total-1u64} else {0u64};"),
+    ("multi-interleave-causal", "if measured && pos != widths[r] - 1 - seen[r]", "if measured && pos >= widths[r]"),
+    ("multi-interleave-dup", "if used[flat] {return false;}", "if false && used[flat] {return false;}"),
+    ("multi-assemble-reclaim", "let saved=total_rounds-control_wires;", "let saved=total_rounds;"),
+    ("v01-controlled-extra-zero",
+     "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 0;\n    }",
+     "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 1;\n    }"),
+]
+
+DISPATCH_MUTANTS = [
+    ("dispatch-select-lt", "if thresholds[i] <= width {", "if thresholds[i] < width {"),
+    ("dispatch-desc-strict", "if thresholds[i - 1] <= thresholds[i] {", "if thresholds[i - 1] < thresholds[i] {"),
+]
+
+PRODUCT_KERNEL_MUTANTS = [
+    ("pk-checkpoints-triple", "if triple { 3 * k as usize - 2 } else { 2 * k as usize - 1 }",
+     "if triple { 3 * k as usize - 1 } else { 2 * k as usize - 1 }"),
+    ("pk-plan-step-swap", "if tree { 0 } else { 2 }", "if tree { 1 } else { 2 }"),
+]
+
+TARIFFS_MUTANTS = [
+    ("tariffs-leaf-pair", "(4*square-2*w,8*w-4,2*w)", "(4*square-w,8*w-4,2*w)"),
+    ("tariffs-negation-even", "else if width % 2 == 0 { (12*w).saturating_sub(28) }",
+     "else if width % 2 == 0 { (12*w).saturating_sub(26) }"),
+]
+
+WIDE_CHECK_MUTANTS = [
+    ("wide-certify-count", "let count = if triple { 3*size-2 } else { 2*size-1 };",
+     "let count = if triple { 3*size-1 } else { 2*size-1 };"),
+]
+
+COLUMN_CHECK_MUTANTS = [
+    ("col-certify-bounds",
+     "if k < 2 || k > 64 || pts.len() != checkpoints(k,triple) || !unique(pts) { return false; }",
+     "if k < 2 || k > 64 || pts.len() != checkpoints(k,triple) { return false; }"),
+]
+
+GUARD_MUTANTS = [
+    ("guard-compatible-shave", "else if shave && (scratch || sliced) { 4 }",
+     "else if shave && (scratch && sliced) { 4 }"),
+    ("guard-seal-nul", "if input[i] == 0 { return None; }", "if false && input[i] == 0 { return None; }"),
+    ("guard-compat-drop-exact", "if !exact { 1 }", "if false && !exact { 1 }"),
+    ("guard-identical-drop-len", "if left.len() != right.len() { return false; }", "if false && left.len() != right.len() { return false; }"),
+]
+
+BORROW_PRIMITIVE_MUTANTS = [
+    ("borrow-residue-carry", "else { (width - 1, false, 1) }", "else { (width, false, 0) }"),
+    ("borrow-triple-grid", "(sq*w + 2*sq, 2*sq)", "(sq*w + sq, 2*sq)"),
+]
+
+NATIVE_GUARDS_MUTANTS = [
+    ("ng-iqft-layer", "Some((m + 1 - d, d + 1))", "Some((m - d, d + 1))"),
+    ("ng-owner-fits", "pad < cap && need < cap - pad", "pad <= cap && need <= cap - pad"),
+]
+
+BUDGET_MUTANTS = [
+    ("budget-pool-zero", "if !nonzero { return false; }", "if false && !nonzero { return false; }"),
+    ("budget-pool-invalid-guard", "if !check_pool(pool_digits) { return None; }", "if false && !check_pool(pool_digits) { return None; }"),
+]
+
+GADGET_DAG_MUTANTS = [
+    ("dag-measure-under-ctrl", "if under_control && (op_code == 9 || op_code == 2) {\n        return false;\n    }", "if false && under_control && (op_code == 9 || op_code == 2) {\n        return false;\n    }"),
+    ("dag-and-dagger-under-ctrl", "if under_control && (op_code == 9 || op_code == 2) {\n        return false;\n    }", "if under_control && op_code == 9 {\n        return false;\n    }"),
+    ("dag-ctx-mx-gp-under-ctrl", "if under_control && (uses_mx || !global_phase_exact) {\n        return false;\n    }", "if under_control && uses_mx {\n        return false;\n    }"),
+    ("dag-ctx-drop-mx", "if under_control && (uses_mx || !global_phase_exact) {\n        return false;\n    }", "if under_control && !global_phase_exact {\n        return false;\n    }"),
+    ("dag-two-ctrl-distinct", "{\n    c0 != c1 && c0 != target && c1 != target\n}", "{\n    c0 != target && c1 != target\n}"),
+    ("dag-wire-disjoint-ct", "if !check_pair_disjoint(controls, targets) {\n        return false;\n    }", "if false && !check_pair_disjoint(controls, targets) {\n        return false;\n    }"),
+    ("dag-ancilla-balance", "{\n    and_allocs == and_uncomputes && clean_alloc_wires == clean_freed_wires\n}", "{\n    and_allocs == and_uncomputes\n}"),
+    ("dag-edge-topo", "{\n    src_pos < dst_pos\n}", "{\n    src_pos <= dst_pos\n}"),
+    ("dag-live-t-arith", "let t_arith: u128 = 4u128 * ((toffoli_count as u128) + (and_count as u128));", "let t_arith: u128 = 2u128 * ((toffoli_count as u128) + (and_count as u128));"),
+    ("dag-cswap-arity", "if op_code == 3 {\n        return num_controls == 1 && num_targets == 2;\n    }", "if op_code == 3 {\n        return num_controls == 1 && num_targets >= 1;\n    }"),
+    ("dag-and-arity", "if op_code == 0 || op_code == 1 || op_code == 2 {\n        return num_controls == 2 && num_targets == 1;\n    }", "if op_code == 0 || op_code == 1 || op_code == 2 {\n        return num_controls >= 1 && num_targets == 1;\n    }"),
+    ("dag-live-q-drop-dirty", "let live_q: u64 = base_q + peak_clean_anc + dirty_q;", "let live_q: u64 = base_q + peak_clean_anc;"),
+]
+
+RNS_ARITH_S5_MUTANTS = [
+    ("rns-compat-drop-mx-coh", "let coh_ok: bool = !req_coherent_ctrl || (prov_coherent_ctrl && prov_global_phase_exact && !prov_uses_mx);", "let coh_ok: bool = !req_coherent_ctrl || (prov_coherent_ctrl && prov_global_phase_exact);"),
+    ("rns-compat-drop-adj", "let adj_ok: bool = !req_adjoint || (prov_adjoint && !prov_uses_mx);", "let adj_ok: bool = !req_adjoint || prov_adjoint;"),
+    ("rns-ceiling-allow-s3-model", "if has_model_retention || has_vphase_shortcut || uses_mx_unverified {\n        2u8", "if has_model_retention || has_vphase_shortcut || uses_mx_unverified {\n        3u8"),
+    ("rns-unary-off1", "let p: u64 = 1u64 << a;\n    Some(p - a - 1u64)\n}\n\n/// 4.", "let p: u64 = 1u64 << a;\n    Some(p - a)\n}\n\n/// 4."),
+    ("rns-rolling-off1", "let p: u64 = 1u64 << a;\n    Some(p - a - 1u64)\n}\n\n/// 5.", "let p: u64 = 1u64 << a;\n    Some(p - a)\n}\n\n/// 5."),
+    ("rns-rolling-scratch-drop-pw", "Some((p - a - 1u64) + payload_w)", "Some(p - a - 1u64)"),
+    ("rns-bilinear-drop-cross", "let s1: u64 = p1 - n1 - 1u64;\n    let s2: u64 = p2 - n2 - 1u64;\n    Some(s1 + s2 + cross_nnz)", "let s1: u64 = p1 - n1 - 1u64;\n    let s2: u64 = p2 - n2 - 1u64;\n    Some(s1 + s2)"),
+    ("rns-split-anf-off1", "Some(p_lo + p_hi - a - 2u64)", "Some(p_lo + p_hi - a - 1u64)"),
+    ("rns-half-dfs-ands-drop-p2", "let p1: u64 = (1u64 << n1) - n1 - 1u64;\n    let p2: u64 = (1u64 << n2) - n2 - 1u64;\n    Some(p1 + p2)", "let p1: u64 = (1u64 << n1) - n1 - 1u64;\n    let p2: u64 = (1u64 << n2) - n2 - 1u64;\n    Some(p1)"),
+    ("rns-half-dfs-anc-drop-stack", "Some(p1 + (n2 - 1u64))", "Some(p1)"),
+    ("rns-ucz-a8-wrong", "} else if a == 8u64 {\n        Some(17u64)", "} else if a == 8u64 {\n        Some(16u64)"),
+    ("rns-sqrt-strict-lt", "if sq <= val {\n            lo = mid;", "if sq < val {\n            lo = mid;"),
+    ("rns-signed-add-off1", "Some(b2 - 1u64)\n}", "Some(b2)\n}"),
+    ("rns-trimmed-drop-cap", "let cap: u64 = 1u64 << diff;\n    w1_count <= cap", "let cap: u64 = 1u64 << diff;\n    w1_count <= cap + 1u64"),
+    ("rns-lazy-drop-ceil", "let w3: u64 = (r_bits + w3b - 1u64) / w3b;", "let w3: u64 = r_bits / w3b;"),
+    ("rns-ctz-div-half", "Some(2u64 * (k_div + 1u64) * step)", "Some((k_div + 1u64) * step)"),
+    ("rns-ctz-allow-zero", "&& ctz_t >= 1u64 && ctz_t < ell;", "&& ctz_t <= ell;"),
+    ("rns-torus-drop-tg", "let sum_t: u128 = tf + tg;", "let sum_t: u128 = tf;"),
+    ("rns-torus-drop-nonwrap", "m_sum < rhs_nw && lhs <= rhs", "lhs <= rhs"),
+    ("rns-pool-drop-full", "let flags_ok: bool = is_full_pool && zero_free_for_bases;", "let flags_ok: bool = zero_free_for_bases;"),
+    ("rns-coerce-oob-allow", "    if from_enc > 9u8 || to_enc > 9u8 {\n        return 3u8;\n    }", "    if from_enc > 10u8 || to_enc > 10u8 {\n        return 3u8;\n    }"),
+    ("rns-coerce-drop-norm", "        4u8 => {\n            if has_normalizer && to_enc == 2u8 { 1u8 } else { 3u8 }\n        }", "        4u8 => {\n            if to_enc == 2u8 { 1u8 } else { 3u8 }\n        }"),
+    ("rns-coerce-torus-disallowed", "            } else if to_enc == 6u8 && allow_torus_host {\n                if fixed_torus_unit { 2u8 } else { 1u8 }\n            } else {\n                3u8\n            }\n        }\n        1u8 =>", "            } else if to_enc == 6u8 {\n                if fixed_torus_unit { 2u8 } else { 1u8 }\n            } else {\n                3u8\n            }\n        }\n        1u8 =>"),
+    ("rns-coerce-fixed-t1", "            } else if to_enc == 6u8 && allow_torus_host {\n                if fixed_torus_unit { 2u8 } else { 1u8 }\n            } else {\n                3u8\n            }\n        }\n        3u8 =>", "            } else if to_enc == 6u8 && allow_torus_host {\n                if fixed_torus_unit { 1u8 } else { 1u8 }\n            } else {\n                3u8\n            }\n        }\n        3u8 =>"),
+    ("rns-coerce-torus-self-disallowed", "    if from_enc == 6u8 && to_enc == 6u8 {\n        if !allow_torus_host {\n            return 3u8;\n        }", "    if from_enc == 6u8 && to_enc == 6u8 {\n        if false && !allow_torus_host {\n            return 3u8;\n        }"),
+    ("rns-coerce-torus-self-fixed", "        if fixed_torus_unit {\n            return 2u8;\n        }\n        return 0u8;", "        if fixed_torus_unit {\n            return 0u8;\n        }\n        return 0u8;"),
+    ("rns-unified-allow-t3", "    if coercion_tier >= 3u8 || agg_basis_rank > 6u8 {\n        return false;\n    }", "    if coercion_tier >= 4u8 || agg_basis_rank > 6u8 {\n        return false;\n    }"),
+    ("rns-unified-model-s3", "    } else if agg_basis_rank == 2u8 || coercion_tier == 2u8 || uses_mx_unverified {\n        2u8\n    } else if used_fallback {\n        4u8\n    } else {\n        5u8\n    };\n    claimed_rank <= cap", "    } else if agg_basis_rank == 2u8 || coercion_tier == 2u8 || uses_mx_unverified {\n        3u8\n    } else if used_fallback {\n        4u8\n    } else {\n        5u8\n    };\n    claimed_rank <= cap"),
+    ("rns-inj-allow-stage4", "    if r_injection_stage == R_INJECT_STAGE4_CRT {\n        return false;\n    }", "    if r_injection_stage == R_INJECT_STAGE4_CRT {\n        return true;\n    }"),
+    ("rns-inj-rand-allow-none", "    if is_random_unit {\n        r_injection_stage == R_INJECT_STAGE1_WINDOW0\n    } else {\n        r_injection_stage == R_INJECT_NONE_R1\n    }", "    if is_random_unit {\n        r_injection_stage <= R_INJECT_STAGE1_WINDOW0\n    } else {\n        r_injection_stage == R_INJECT_NONE_R1\n    }"),
+    ("rns-corr-allow-offset", "    if correlated_windows {\n        lane_mode == LANE_MODE_TRIMMED_UNSIGNED\n    } else {\n        true\n    }", "    if correlated_windows {\n        lane_mode <= LANE_MODE_TRIMMED_UNSIGNED\n    } else {\n        true\n    }"),
+    ("rns-ret-abel-drop-fallback-s4", "        let cap: u8 = if has_vphase_shortcut { 2u8 } else if used_fallback { 4u8 } else { 5u8 };\n        return claimed_rank <= cap;", "        let cap: u8 = if has_vphase_shortcut { 2u8 } else { 5u8 };\n        return claimed_rank <= cap;"),
+    ("rns-ret-promote-eqa5-s3", "    if retention_mode == RETENTION_MODE_EQ_A5_REFUTED_S2 {\n        return claimed_rank <= 2u8;\n    }", "    if retention_mode == RETENTION_MODE_EQ_A5_REFUTED_S2 {\n        return claimed_rank <= 3u8;\n    }"),
+    ("rns-ret-drop-stage1-s5", "        || (is_random_unit && r_injection_stage != R_INJECT_STAGE1_WINDOW0)\n    {\n        2u8", "        || false\n    {\n        2u8"),
+    ("rns-pmin-ge-half", "    if t_mod < 2u64 || t_mod > MAX_ABEL_T {\n        return false;\n    }\n    p_min_lower > t_mod / 2u64", "    if t_mod < 2u64 || t_mod > MAX_ABEL_T {\n        return false;\n    }\n    p_min_lower >= t_mod / 2u64"),
+    ("rns-abel-drop-c-const", "    let bracket_q32: u128 = (log2_inv_u_q32 as u128) + (Q32_C_ABEL_OVER_LN2_HI as u128);", "    let bracket_q32: u128 = log2_inv_u_q32 as u128;"),
+    ("rns-abel-drop-log2", "    let bracket_q32: u128 = (log2_inv_u_q32 as u128) + (Q32_C_ABEL_OVER_LN2_HI as u128);", "    let bracket_q32: u128 = Q32_C_ABEL_OVER_LN2_HI as u128;"),
+    ("rns-abel-floor-div", "    let raw_b_q32: u128 = (prod + (Q48_ONE - 1u128)) / Q48_ONE;", "    let raw_b_q32: u128 = prod / Q48_ONE;"),
+    ("rns-abel-pkeep-w-floor", "    let w_ppb: u128 = (w128 * ppb + (t128 - 1u128)) / t128;", "    let w_ppb: u128 = (w128 * ppb) / t128;"),
+    ("rns-abel-pkeep-drop-r-batch", "    let batch_loss: u128 = r128 * (w_ppb + delta_u);", "    let batch_loss: u128 = w_ppb + delta_u;"),
+    ("rns-abel-pkeep-drop-r-rej", "    let r_delta: u128 = r128 * delta_u;", "    let r_delta: u128 = delta_u;"),
+    ("rns-abel-pkeep-allow-zero", "            claimed_p_keep_ppb >= 1u64 && claimed_p_keep_ppb <= cap", "            claimed_p_keep_ppb <= cap"),
+]
+
+F2_PHASE_MUTANTS = [
+    ("f2-dims-q63", "num_qubits >= 1u64 && num_qubits <= 62u64", "num_qubits >= 1u64 && num_qubits <= 63u64"),
+    ("f2-op-allow-mx-coh", "if require_coherent_control && is_mx_family {\n        return false;\n    }", "if false && require_coherent_control && is_mx_family {\n        return false;\n    }"),
+    ("f2-op-allow-and-dag-coh", "let is_mx_family: bool = if op_code == 4u8 || op_code == 9u8 || op_code == 10u8 || op_code == 11u8 || op_code == 12u8 {", "let is_mx_family: bool = if op_code == 9u8 || op_code == 10u8 || op_code == 11u8 || op_code == 12u8 {"),
+    ("f2-monomial-cls-swap", "} else if mask == 0u128 {\n        0u8", "} else if mask == 0u128 {\n        1u8"),
+    ("f2-verdict-drop-dirty", "if dirty_ancillas != 0u64 || data_dep_terms != 0u64 {", "if data_dep_terms != 0u64 {"),
+    ("f2-verdict-drop-coh-gp", "let need_gp: bool = if require_exact_global_phase || require_coherent_control {", "let need_gp: bool = if require_exact_global_phase {"),
+    ("f2-mul-budget-off1", "prod <= 250_000u64 - used_steps", "prod <= 250_001u64 - used_steps"),
+]
+
+ORDER_FINDING_S5_MUTANTS = [
+    ("of-words-cyclo-conj-sign", "1u8 => (3u8, true),", "1u8 => (3u8, false),"),
+    ("of-words-cyclo-mul-wrap", "if s < 4u8 { (s, false) } else { (s - 4u8, true) }", "if s < 4u8 { (s, false) } else { (s - 4u8, false) }"),
+    ("of-words-phase-sign-flip", "let half_turn: bool = p >= 4u8;", "let half_turn: bool = p < 4u8;"),
+    ("of-words-angle-wrap-drop", "let num_red: u64 = raw_num % period;", "let num_red: u64 = raw_num;"),
+    ("of-words-inward-sqrt", "if sq < n128 {\n            return false;\n        }", "if sq > n128 {\n            return false;\n        }"),
+    ("of-words-bigint-ceil-drop-ge",
+     "if n_is_zero {\n        out_is_zero\n    } else {\n        !out_is_zero && out_sq_ge_n && prev_sq_lt_n\n    }",
+     "if n_is_zero {\n        out_is_zero\n    } else {\n        !out_is_zero && prev_sq_lt_n\n    }"),
+    ("of-ch14-inward-choi-shift", "let ulp_margin: u32 = 1u32 << ulp_shift;", "let ulp_margin: u32 = 0u32;"),
+    ("of-ch14-weight-gt-one", "if num == 0u64 || num > den {", "if num == 0u64 {"),
+    ("of-ch14-cost-drop-sum", "lo_le_hi && hi_le_worst && ancilla == 1u64 && sum_one", "lo_le_hi && hi_le_worst && ancilla == 1u64"),
+    ("of-ch14-t-count-s-gate", "83u8 => Some((CH14_OP_S, 0u8, 0u8)),", "83u8 => Some((CH14_OP_S, 0u8, 1u8)),"),
+    ("of-ccx14-t-mult-off-by-one", "Some(ccx_count * 7u64)", "Some(ccx_count * 6u64)"),
+    ("of-ccx14-program-gate-swap-idx2", "2u8 => (CCX_OP_TDG, 2u8, 0u8),", "2u8 => (CCX_OP_T, 2u8, 0u8),"),
+    ("of-ccx14-cnot-self-wire", "w0 < 3u8 && w1 < 3u8 && w0 != w1", "w0 < 3u8 && w1 < 3u8"),
+    ("of-ccx14-phase-drop-mod8", "(phase_mod8 % 8u8) == expected_phase", "true"),
+    ("of-cost-prefix-drop", "let camp_ands: u128 = match checked_mul_u128_s5(per_run_ands, prefix_m as u128) {", "let camp_ands: u128 = match checked_mul_u128_s5(per_run_ands, 1u128) {"),
+    ("of-cost-live-gt-disjoint", "    if live_q > disjoint_q {\n        return None;\n    }\n    if toffoli_to_t != 4u64 && toffoli_to_t != 7u64 {", "    if false && live_q > disjoint_q {\n        return None;\n    }\n    if toffoli_to_t != 4u64 && toffoli_to_t != 7u64 {"),
+    ("of-cost-peb-fu-weight", "let fu_w: u128 = 2u128 * (fu as u128);", "let fu_w: u128 = 1u128 * (fu as u128);"),
+    ("of-cost-drop-err-budget", "if !err_le_budget {\n        return None;\n    }", "if false && !err_le_budget {\n        return None;\n    }"),
+    ("of-codec-allow-float-dot", "{\n    b == 0x2Du8 || (0x30u8 <= b && b <= 0x39u8)\n}", "{\n    b == 0x2Du8 || b == 0x2Eu8 || (0x30u8 <= b && b <= 0x39u8)\n}"),
+    ("of-codec-depth-off-by-one", "if depth > max_depth {\n        return false;\n    }", "if max_depth < u64::MAX && depth > max_depth + 1u64 {\n        return false;\n    }"),
+]
+
+OP_IR_MUTANTS = [
+    ("opir-kind-allow-zero",
+     "op_kind >= OP_KIND_MIN && op_kind <= OP_KIND_MAX",
+     "op_kind <= OP_KIND_MAX"),
+    ("opir-meas-drop-gidney",
+     "pub fn op_is_measurement_or_ghost(op_kind: u8) -> (is_meas: bool)\n    ensures\n        is_meas <==> op_is_measurement_or_ghost_spec(op_kind),\n{\n    op_kind == OP_GIDNEY_ADD\n        || op_kind == OP_SEMICLASSICAL_QFT\n        || op_kind == OP_SPOOKY_GHOST_MEASURE\n}",
+     "pub fn op_is_measurement_or_ghost(op_kind: u8) -> (is_meas: bool)\n    ensures\n        is_meas <==> op_is_measurement_or_ghost_spec(op_kind),\n{\n    op_kind == OP_SEMICLASSICAL_QFT\n        || op_kind == OP_SPOOKY_GHOST_MEASURE\n}"),
+    ("opir-wf-allow-meas-under-ctrl",
+     "if under_coherent_control && is_meas {\n        return false;\n    }",
+     "if false && under_coherent_control && is_meas {\n        return false;\n    }"),
+    ("opir-wf-drop-two-ctrl-distinct",
+     "if op_kind == OP_ORDERED_TWO_CTRL_MOD_STEP {\n        if ordered_ctrl_sense != CTRL_SENSE_STANDARD_C0_C1\n            && ordered_ctrl_sense != CTRL_SENSE_SWAPPED_C1_C0\n        {\n            return false;\n        }\n        if ctrl0_reg == ctrl1_reg || ctrl0_reg == target_reg || ctrl1_reg == target_reg {\n            return false;\n        }",
+     "if op_kind == OP_ORDERED_TWO_CTRL_MOD_STEP {\n        if ordered_ctrl_sense != CTRL_SENSE_STANDARD_C0_C1\n            && ordered_ctrl_sense != CTRL_SENSE_SWAPPED_C1_C0\n        {\n            return false;\n        }\n        if ctrl0_reg == target_reg || ctrl1_reg == target_reg {\n            return false;\n        }"),
+    ("opir-wf-drop-stage1-zero-oh",
+     "if op_kind == OP_STAGE1_WINDOW0_RNS_MUL {\n        if toffoli_and_each != 0u64 || rotations_each != 0u64 || live_ancilla_peak != 0u64 {\n            return false;\n        }\n    }",
+     "if op_kind == OP_STAGE1_WINDOW0_RNS_MUL {\n        if rotations_each != 0u64 {\n            return false;\n        }\n    }"),
+    ("opir-total-t-2x-instead-4x",
+     "let t_tof: u128 = 4u128 * toffoli_and_total;",
+     "let t_tof: u128 = 2u128 * toffoli_and_total;"),
+    ("opir-two-ctrl-swap-sym",
+     "let eff0_a: u8 = if sense_a == CTRL_SENSE_STANDARD_C0_C1 { c0_a } else { c1_a };\n    let eff1_a: u8 = if sense_a == CTRL_SENSE_STANDARD_C0_C1 { c1_a } else { c0_a };",
+     "let eff0_a: u8 = c0_a;\n    let eff1_a: u8 = c1_a;"),
+    ("opir-step-acc-drop-peak-max",
+     "let next_anc: u64 = if op_anc > acc_peak_anc { op_anc } else { acc_peak_anc };",
+     "let next_anc: u64 = acc_peak_anc;"),
+]
+
+TOOMCOOK_FAST_MUTANTS = [
+    ("tcf-dot-len-mismatch",
+     "if n != inv_t_row.len() {\n        return (false, 0i128);\n    }",
+     "if n != inv_t_row.len() {\n        return (true, 0i128);\n    }"),
+    ("tcf-inv-entry-zero-scale",
+     "if scale_d == 0i128 {\n        return false;\n    }",
+     "if false && scale_d == 0i128 {\n        return false;\n    }"),
+    ("tcf-by-inv-drop-diag",
+     "let expected: i128 = if i == j { scale_d } else { 0i128 };",
+     "let expected: i128 = 0i128;"),
+    ("tcf-width-lo-le",
+     "lo < demand",
+     "lo <= demand"),
+    ("tcf-dom-drop-top",
+     "    ensures\n        ok <==> row_summary_dominates_spec(pos_lo_a, neg_lo_a, top_a, pos_lo_b, neg_lo_b, top_b),\n{\n    pos_lo_a >= pos_lo_b && neg_lo_a >= neg_lo_b && top_a >= top_b\n}",
+     "    ensures\n        ok <==> row_summary_dominates_spec(pos_lo_a, neg_lo_a, top_a, pos_lo_b, neg_lo_b, top_b),\n{\n    pos_lo_a >= pos_lo_b && neg_lo_a >= neg_lo_b\n}"),
+    ("tcf-demand-drop-plus1",
+     "let hi_term: u128 = match hi_sum.checked_add(1u128) {",
+     "let hi_term: u128 = match hi_sum.checked_add(0u128) {"),
+    ("tcf-add-step-drop-neg",
+     "let expected_opt: Option<i128> = if sign_neg {\n            dst_before[j].checked_sub(src[j])\n        } else {\n            dst_before[j].checked_add(src[j])\n        };",
+     "let expected_opt: Option<i128> = dst_before[j].checked_add(src[j]);"),
+    ("tcf-shiftr-drop-eq",
+     "if prod != row_before[j] {\n                    return false;\n                }",
+     "if false && prod != row_before[j] {\n                    return false;\n                }"),
+]
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
+    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
+        extra: list[str] = []
+        for dep in (imports or []):
+            extra += ["--import", f"{dep}={dep}.vir", "--extern", f"{dep}=lib{dep}.rlib"]
+        return [str(verus_dir / "verus"), "--no-cheating", "-V", "spinoff-all", "--num-threads", "4",
+                f"--crate-name={crate}", "--crate-type=lib", *flags, *extra]
+
+    suites = [
+        ("dispatch", "kernel/dispatch/src/lib.rs", cmd("dispatch"), DISPATCH_MUTANTS),
+        ("product_kernel", "kernel/product_kernel/src/lib.rs", cmd("product_kernel"), PRODUCT_KERNEL_MUTANTS),
+        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS),
+        ("wide_check", "kernel/wide_check/src/lib.rs", cmd("wide_check"), WIDE_CHECK_MUTANTS),
+        ("column_check", "kernel/column_check/src/lib.rs", cmd("column_check", ["product_kernel"]), COLUMN_CHECK_MUTANTS),
+        ("guard", "kernel/guard/src/lib.rs",
+         cmd("guard", ["product_kernel", "dispatch", "tariffs", "wide_check"]), GUARD_MUTANTS),
+        ("borrow_primitive", "kernel/borrow_primitive/src/lib.rs", cmd("borrow_primitive"), BORROW_PRIMITIVE_MUTANTS),
+        ("method_rules", "kernel/method_rules/src/lib.rs", cmd("method_rules"), LEGACY_RULES_MUTANTS + U1_RULES_MUTANTS),
+        ("exact_budget", "kernel/exact_budget/src/lib.rs", cmd("exact_budget"), BUDGET_MUTANTS),
+        ("native_guards", "kernel/native_guards/src/lib.rs", cmd("native_guards"), NATIVE_GUARDS_MUTANTS),
+        ("order_finding_s5", "kernel/order_finding_s5/src/lib.rs", cmd("order_finding_s5"), ORDER_FINDING_S5_MUTANTS),
+        ("gadget_dag_core", "kernel/gadget_dag_core/src/lib.rs", cmd("gadget_dag_core"), GADGET_DAG_MUTANTS),
+        ("rns_arith_s5_core", "kernel/rns_arith_s5_core/src/lib.rs", cmd("rns_arith_s5_core"), RNS_ARITH_S5_MUTANTS),
+        ("f2_phase_verus", "kernel/f2_phase_verus/src/lib.rs", cmd("f2_phase_verus"), F2_PHASE_MUTANTS),
+        ("forshor-kernel-op-ir", "kernel/forshor-kernel-op-ir/src/lib.rs",
+         cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
+        ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
+         cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
+    ]
+    jobs: list[tuple[str, str, list[str]]] = []
+    by_crate: dict[str, int] = {}
+    for crate, rel_src, base_cmd, items in suites:
+        src_path = stage / rel_src
+        src_text = src_path.read_text(encoding="utf-8")
+        by_crate[crate] = 0
+        for label, old_s, new_s in items:
+            if src_text.count(old_s) != 1:
+                raise ValueError(f"mutant anchor missing or non-unique: {label} (count={src_text.count(old_s)})")
+            mpath = src_path.parent / f"_mutant_{label}.rs"
+            mpath.write_text(src_text.replace(old_s, new_s), encoding="utf-8")
+            rel_m = str(mpath.relative_to(stage))
+            jobs.append((crate, f"mutant_{label}", [*base_cmd, rel_m]))
+
+    def _run_one(job: tuple[str, str, list[str]]) -> tuple[str, dict]:
+        crate, label, c = job
+        t0 = time.monotonic()
+        proc = subprocess.run(c, cwd=stage, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+        log = stage / f"{label}.log"
+        log.write_bytes(proc.stdout)
+        if proc.returncode != 1 or not re.search(rb"verification results:: \d+ verified, [1-9]", proc.stdout):
+            raise RuntimeError(f"MUTANT NOT REJECTED ({label}): see {log}")
+        return crate, {"label": label, "crate": crate, "code": proc.returncode,
+                       "seconds": round(time.monotonic() - t0, 3), "log": _sha(log)}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pairs = list(pool.map(_run_one, jobs))
+    results: list[dict] = []
+    for crate, rec in pairs:
+        by_crate[crate] += 1
+        results.append(rec)
+    return sorted(results, key=lambda d: d["label"]), dict(sorted(by_crate.items()))

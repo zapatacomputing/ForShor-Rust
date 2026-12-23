@@ -1,0 +1,14 @@
+[package]
+name = "guard"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+product_kernel = { path = "../product_kernel" }
+dispatch = { path = "../dispatch" }
+tariffs = { path = "../tariffs" }
+wide_check = { path = "../wide_check" }

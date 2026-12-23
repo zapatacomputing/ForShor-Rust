@@ -1,0 +1,538 @@
+//! Scratch-comparator transformations (QFT, comparator, and AQFT overlays).
+//! Counts below are per logical run.
+use crate::json::Result;
+use num_bigint::BigUint;
+use num_traits::{One, ToPrimitive, Zero};
+use serde_json::{json, Value};
+// Scale represents exact decimal ceilings, the two rational pi bounds and
+// every dropped turn. Keep synthesis division exact until the final fit.
+struct Scale {
+    unit: BigUint,
+    decimal: BigUint,
+    pi_twice: BigUint,
+}
+
+impl Scale {
+    fn new(max_width: usize) -> Self {
+        let decimal = BigUint::from(7u32) << max_width;
+        let unit = &decimal * BigUint::from(10u32).pow(60);
+        let pi_twice = (&unit / BigUint::from(10u32).pow(29)) * 628318530717958647692528676656u128;
+        Self {
+            unit,
+            decimal,
+            pi_twice,
+        }
+    }
+
+    fn allowance(&self, text: &str) -> Result<BigUint> {
+        let (coefficient, exponent) = text.split_once("e-").ok_or("ceiling")?;
+        let scale = exponent.parse::<u32>().map_err(|_| "scale")?;
+        let digits = coefficient.parse::<BigUint>().map_err(|_| "coefficient")?;
+        Ok(&self.decimal
+            * digits
+            * BigUint::from(10u32).pow(60u32.checked_sub(scale).ok_or("scale")?))
+    }
+
+    fn tail(&self, width: usize, depth: usize, calls: u64) -> BigUint {
+        let dropped = width.saturating_sub(depth);
+        if dropped == 0 {
+            return BigUint::zero();
+        }
+        let numer = (BigUint::from(dropped - 1) << dropped) + 1u32;
+        (&self.pi_twice >> width) * numer * calls
+    }
+}
+
+// Largest binary64 <= numerator / denominator in the normal range. Avoid
+// converting either (potentially thousands of bits) operand to a float.
+pub fn lower(numerator: &BigUint, denominator: &BigUint) -> Result<f64> {
+    if numerator.is_zero() || numerator >= denominator {
+        return Err("invalid_fraction");
+    }
+    let mut exponent = denominator.bits() - numerator.bits();
+    if (numerator << exponent) < *denominator {
+        exponent += 1;
+    }
+    if exponent > 1022 {
+        return Err("subnormal_precision");
+    }
+    let significand = ((numerator << (exponent + 52)) / denominator)
+        .to_u64()
+        .ok_or("significand")?;
+    Ok(f64::from_bits(
+        ((1023 - exponent) << 52) | (significand - (1u64 << 52)),
+    ))
+}
+
+fn cost(width: usize, k: usize) -> (u64, u64) {
+    let pairs = k * (2 * width - k - 1) / 2;
+    let t = if k >= 2 { width - 2 } else { 0 };
+    let r = if k >= 1 { pairs - (width - 1) - t } else { 0 };
+    ((4 * pairs + t) as u64, r as u64)
+}
+
+struct Replacement {
+    kind: &'static str,
+    parameter: usize,
+    base: u64,
+    rotations: u64,
+    bound: BigUint,
+    reserve: BigUint,
+    catalyst: usize,
+    workspace: usize,
+}
+
+fn band(s: &Scale, w: usize, count: u64, q: &Value) -> Result<Replacement> {
+    let reserve = match q["max_error"].as_str() {
+        Some(t) => s.allowance(t)?,
+        None => BigUint::zero(),
+    };
+    let (mut lo, mut hi) = (1, w);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if s.tail(w, mid, count) <= reserve {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    let k = lo - 1;
+    if k == 0 {
+        return Err("empty_band");
+    }
+    let cat = q["backend"] == "catalytic";
+    let (base, rotations) = if cat {
+        (4 * (k * (2 * w - k - 1)) as u64, 0)
+    } else {
+        cost(w, k)
+    };
+    Ok(Replacement {
+        kind: if cat { "merged" } else { "banded" },
+        parameter: k,
+        base,
+        rotations,
+        bound: s.tail(w, lo, count),
+        reserve,
+        catalyst: if cat { lo } else { 0 },
+        workspace: if cat { 2 * k } else { 1 },
+    })
+}
+
+fn driver(s: &Scale, w: usize, count: u64, d: &Value, request: &Value) -> Result<Replacement> {
+    let (kind, parameter) = match d["choice"].as_str() {
+        Some("classic") => ("classic", d["m"].as_u64()),
+        Some("directCT") => ("directCT", d["t"].as_u64()),
+        Some("arithmeticCT") => ("arithmeticCT", d["t"].as_u64()),
+        _ => return Err("non_native_driver"),
+    };
+    let p = parameter.ok_or("driver_parameter")? as usize;
+    let coeff = &s.unit / 7u32 * 44u32;
+    let (base, rotations, tail) = if kind == "classic" {
+        if p > w {
+            return Err("classic_depth_exceeds_width");
+        }
+        let depth = p;
+        let (b, r) = cost(w, depth.saturating_sub(1));
+        let n = w - depth;
+        let residual = if n == 0 {
+            BigUint::zero()
+        } else {
+            ((&coeff >> w) * ((BigUint::from(n - 1) << n) + 1u32)).min(&s.unit * 2u32)
+        };
+        (b, r, residual)
+    } else {
+        // Group equal split nodes; the retained cross pairs are the high
+        // min(t,l) by min(t,r) rectangle in every butterfly.
+        let mut nodes = std::collections::BTreeMap::from([(w, 1u64)]);
+        let (mut b, mut r, mut residual) = (0, 0, BigUint::zero());
+        while let Some((n, copies)) = nodes.pop_last() {
+            if n < 2 {
+                continue;
+            }
+            let (left, right) = (n / 2, n - n / 2);
+            for half in [left, right] {
+                *nodes.entry(half).or_default() += copies;
+            }
+            let (u, v) = (left.min(p), right.min(p));
+            let pairs = (u * v) as u64;
+            let second = u64::from(u >= 2) + u64::from(v >= 2);
+            b += copies * (4 * pairs + second);
+            r += copies * (pairs - 1 - second);
+            let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
+            let omitted = ones(left) * ones(right) - ((ones(u) * ones(v)) << (n - u - v));
+            residual += (&coeff >> n) * omitted * copies;
+        }
+        (b, r, residual.min(&s.unit * 2u32))
+    };
+    let (base, rotations, workspace) = if kind == "arithmeticCT" && request["overflow"] == "shave" {
+        native_borrow::arithmetic_ct(request, w as u64, p as u64)
+            .map_err(|_| "arithmetic_ct_range")?
+    } else if kind == "arithmeticCT" {
+        let (base, rotations, workspace, _, _) =
+            native_census::arithmetic_ct(request, w as u64, p as u64)
+                .map_err(|_| "arithmetic_ct_range")?;
+        (base, rotations, workspace)
+    } else {
+        (base, rotations, 1)
+    };
+    let bound = tail * count;
+    Ok(Replacement {
+        kind,
+        parameter: p,
+        base,
+        rotations,
+        reserve: bound.clone(),
+        bound,
+        catalyst: 0,
+        workspace: workspace as usize,
+    })
+}
+
+// A change to the synthesis method cannot make an unaffordable transform
+// affordable. Test exact driver tails before selecting any pricing backend.
+pub fn check_driver(selection: &Value, plan: &Value) -> Result<()> {
+    // Enforce explicit m <= w on hybrid classic cuts (`HRS-PP-hybrid`,
+    // both `grow` / `native_hrs` and `shave` / `native_j5hybrid`) using exact
+    // 2048-bit odd-board slot widths so `m > w` never silently clamps to `w`.
+    if let Some(cuts) = selection
+        .get("submitted_hybrid_approx_ct")
+        .and_then(Value::as_object)
+    {
+        for (slot, width) in [
+            ("t1", 2347u64),
+            ("t2", 2049u64),
+            ("t5", 2347u64),
+            ("wide", 2050u64),
+            ("carry", 2049u64),
+            ("accum", 2049u64),
+            ("low", 2347u64),
+        ] {
+            let Some(entry) = cuts.get(slot) else {
+                continue;
+            };
+            if entry["cut"] == "classic" {
+                let m = entry
+                    .get("m")
+                    .or_else(|| entry.get("t"))
+                    .and_then(Value::as_u64)
+                    .ok_or("driver_parameter")?;
+                if m > width {
+                    return Err("classic_depth_exceeds_width");
+                }
+            }
+        }
+    }
+    let Some(roles) = selection.get("submitted_aqft_driver") else {
+        return Ok(());
+    };
+    let scale = Scale::new(4398);
+    let digits = plan["remaining_after_declarations"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("0."))
+        .ok_or("driver_pool")?;
+    let mut remainder = digits.parse::<BigUint>().map_err(|_| "driver_pool")? * &scale.decimal;
+    for (role, width, calls) in [
+        ("work", 2347, 8190),
+        ("dataCarry", 2049, 8190),
+        ("scratch", 4398, 16380),
+    ] {
+        let Some(setting) = roles.get(role) else {
+            continue;
+        };
+        // Both CT constructions drop the same high-bit rectangles. Only the
+        // retained middle products and their workspace differ.
+        let mut parameters = setting.clone();
+        if parameters["choice"] == "arithmeticCT" {
+            parameters["choice"] = json!("directCT");
+        }
+        let cost = driver(&scale, width, calls, &parameters, &Value::Null)?;
+        if cost.bound >= remainder {
+            return Err("transform_pool_exhausted");
+        }
+        remainder -= cost.bound;
+    }
+    Ok(())
+}
+
+pub fn price(reference: &Value, binding: &Value, plan: &Value) -> Result<Value> {
+    let selection = &binding["submitted"];
+    let run = &plan["order_finding"];
+    let design = &selection["submitted_full_run"]["design"];
+    if run["comparator"] != "scratch"
+        || selection.get("submitted_phase_leaf").is_some()
+        || selection.get("submitted_primitive").is_some()
+        || design.get("synthesis").is_some()
+    {
+        return Err("other_overlay");
+    }
+    let number = |v: &Value| v.as_u64().ok_or("component_missing");
+    let widths = &reference["widths"];
+    let rounds = number(&widths["xW"])?;
+    let families = [
+        ("data", "dataCarry", number(&widths["yW"])? + 1, rounds * 2),
+        ("work", "work", number(&widths["workW"])?, rounds * 2),
+        (
+            "scratch",
+            "scratch",
+            number(&widths["scratchW"])?,
+            rounds * 4,
+        ),
+        ("exponent", "exponent", rounds, 1),
+    ];
+    let max_width = families.iter().map(|f| f.2).max().ok_or("widths")?;
+    if max_width > 32768 {
+        return Err("transform_width");
+    }
+    let scale = Scale::new(max_width as usize);
+    let mut base = number(&reference["base_T"])?;
+    let mut rotations = number(&reference["rotations"])?;
+    let (mut workspace, mut catalyst) = (0usize, 0usize);
+    let mut reserved = BigUint::zero();
+    let mut changes = json!({});
+    for (name, role, width, count) in families {
+        let q = &design["qft"][name];
+        if q.get("rotation_backend").is_some() {
+            return Err("other_rotation_method");
+        }
+        let d = &selection["submitted_aqft_driver"][role];
+        let replaced = d.is_object() || q["target"] == "approximate" || q["backend"] == "catalytic";
+        if !replaced {
+            continue;
+        }
+        let mut parts = reference["parts"]
+            .as_array()
+            .ok_or("parts")?
+            .iter()
+            .filter(|x| x["site"] == "qft" && x["xw"] == width);
+        let old = parts.next().ok_or("inactive_transform")?;
+        if parts.next().is_some() || old["count"] != count || width < 2 {
+            return Err("ambiguous_transform");
+        }
+        let change = if d.is_object() {
+            driver(&scale, width as usize, count, d, &binding["request"])?
+        } else {
+            band(&scale, width as usize, count, q)?
+        };
+        if change.bound > change.reserve {
+            return Err("transform_ceiling");
+        }
+        reserved += &change.reserve;
+        let replace = |current: u64, field: &str, amount: u64| {
+            method_rules::replace(current, number(&old[field])?, amount, count).ok_or("count_range")
+        };
+        base = replace(base, "base", change.base)?;
+        rotations = replace(rotations, "rotations", change.rotations)?;
+        catalyst = catalyst.max(change.catalyst);
+        workspace = workspace.max(change.workspace);
+        changes[name] = json!({"width":width,"calls":count,"kind":change.kind,"parameter":change.parameter,
+            "replaced":old,"per_call_base":change.base,"per_call_rotations":change.rotations,
+            "bound_units":change.bound.to_string(),"reserved_units":change.reserve.to_string(),"workspace":change.workspace});
+    }
+    if let Some(steps) = design["phase_product"]
+        .as_object()
+        .filter(|x| !x.is_empty())
+    {
+        if !steps.values().all(|v| v["backend"] == "catalytic") {
+            return Err("different_phase_overlay");
+        }
+        for (key, change) in step_changes(binding, reference)?
+            .as_object()
+            .ok_or("step_changes")?
+        {
+            reserved += scale.allowance(steps[key]["max_error"].as_str().ok_or("phase_budget")?)?;
+            base = method_rules::replace(
+                base,
+                number(&change["old_base"])?,
+                number(&change["new_base"])?,
+                1,
+            )
+            .ok_or("step_overflow")?;
+            rotations = rotations
+                .checked_sub(number(&change["rotations_removed"])?)
+                .ok_or("missing_phase_rotations")?;
+            workspace = workspace.max(number(&change["workspace"])? as usize);
+            catalyst = catalyst.max(number(&change["W"])? as usize);
+            changes[key] = change.clone();
+        }
+    }
+    settle(
+        reference, &scale, base, rotations, workspace, catalyst, reserved, changes,
+    )
+}
+
+/// Steps 2/4 share the same constants. Steps 1/5 apply one multiplier per
+/// exponent power. Reuse a single error and cost settlement for both.
+fn dynamic_step(request: &Value, part: &Value, step: u8, selected: &Value) -> Result<Value> {
+    let amount = selected["max_error"].as_str().ok_or("phase_budget")?;
+    let calls = part["count"].as_u64().ok_or("phase_calls")?;
+    let cutoff = selected["max_leaf_bits"].as_u64();
+    let mut change = if matches!(step, 1 | 5) {
+        let (leaves, rounds) = native_rounds::factors(request, part, step).map_err(|e| {
+            if e.contains("time limit") {
+                "component_timeout"
+            } else {
+                "round_factor_scope"
+            }
+        })?;
+        if rounds.len() as u64 != calls {
+            return Err("wrong_round_count");
+        }
+        native_catalytic::controlled(&leaves, &rounds, amount, cutoff)
+    } else {
+        let leaves = native_grow::leaves(request, part, step).map_err(|e| {
+            if e.contains("time limit") {
+                "component_timeout"
+            } else {
+                "grow_leaf_scope"
+            }
+        })?;
+        native_catalytic::choose(&leaves, calls, amount, cutoff)
+    }
+    .map_err(|s| match s.as_str() {
+        "phase_grid_unavailable" => "phase_grid_unavailable",
+        "phase_grid_boundary" => "phase_grid_boundary",
+        "no_catalytic_shape" => "no_catalytic_shape",
+        "phase_round_worker" => "component_worker_error",
+        _ => "phase_grid_limit",
+    })?;
+    let initial = part["base"].as_u64().ok_or("missing_phase_charge")?;
+    let shell = change["shell_delta"].as_i64().ok_or("shell_delta")?;
+    let adds = change["ands"]
+        .as_u64()
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("step_overflow")?;
+    let base = initial
+        .checked_add_signed(shell)
+        .and_then(|n| n.checked_add(adds))
+        .ok_or("step_overflow")?;
+    let leaf = change["leaf_qubits"].as_u64().ok_or("leaf_workspace")?;
+    let peak = part["phase_extra"]
+        .as_u64()
+        .and_then(|n| n.checked_add(leaf))
+        .ok_or("phase_workspace")?;
+    change["old_base"] = json!(initial);
+    change["new_base"] = json!(base);
+    change["workspace"] = json!(peak);
+    change["calculation"] = json!("dynamic_rational_grid");
+    Ok(change)
+}
+
+pub fn step_changes(binding: &Value, reference: &Value) -> Result<Value> {
+    let steps = binding["submitted"]["submitted_full_run"]["design"]["phase_product"]
+        .as_object()
+        .ok_or("steps")?;
+    if binding["request"]["overflow"] != "grow" {
+        return Err("phase_requires_grow");
+    }
+    let mut changes = json!({});
+    for (key, selected) in steps {
+        if selected["backend"] != "catalytic" {
+            continue;
+        }
+        let (index, step) = match key.as_str() {
+            "step1" => (0, 1),
+            "step5" => (1, 5),
+            "step2" => (2, 2),
+            "step4" => (3, 4),
+            _ => return Err("phase_role"),
+        };
+        changes[key] = dynamic_step(
+            &binding["request"],
+            &reference["parts"][index],
+            step,
+            selected,
+        )?;
+    }
+    Ok(changes)
+}
+
+fn settle(
+    reference: &Value,
+    scale: &Scale,
+    base: u64,
+    rotations: u64,
+    workspace: usize,
+    catalyst: usize,
+    reserved: BigUint,
+    changes: Value,
+) -> Result<Value> {
+    let number = |v: &Value| v.as_u64().ok_or("component_missing");
+    if changes == json!({}) {
+        return Err("no_transform");
+    }
+    let pool = &scale.unit / 200u32;
+    if reserved >= pool || rotations == 0 {
+        return Err("transform_pool_exhausted");
+    }
+    let available = &pool - &reserved;
+    let prep = if catalyst > 0 {
+        (&pool / 10u32).min(&available / 2u32)
+    } else {
+        BigUint::zero()
+    };
+    let rest = &available - &prep;
+    let eps = lower(&rest, &(&scale.unit * rotations))?;
+    let rate = |eps: f64| 3.075 * (1.0 / eps).log2() + 0.86;
+    let (prep_t, prep_precision) = if catalyst == 0 {
+        (0.0, Value::Null)
+    } else {
+        if catalyst < 4 {
+            return Err("small_catalyst");
+        }
+        let count = catalyst - 3;
+        let m = count as f64;
+        let model = lower(&prep, &scale.unit)? / m;
+        let tolerance = lower(&prep, &(&scale.unit * count))?;
+        (
+            m * rate(model) + 1.0,
+            json!({"count":count,"model_input":model,"per_use_down":tolerance}),
+        )
+    };
+    let regs = number(&reference["registers"])?;
+    let q = method_rules::peak(
+        number(&reference["Q"])?,
+        regs,
+        workspace as u64,
+        catalyst as u64,
+    )
+    .ok_or("workspace_range")?;
+    Ok(
+        json!({"Q":q,"T":base as f64+rotations as f64*rate(eps)+prep_t,"T_kind":"FIT",
+        "base_T":base,"rotations":rotations,"rate":rate(eps),"eps":eps,"changes":changes,
+        "catalyst":catalyst,"prep_T":prep_t,"prep_precision":prep_precision,"reference_Q":reference["Q"],"registers":regs,
+        "budget":{"denominator":scale.unit.to_string(),"pool":pool.to_string(),"reserved":reserved.to_string(),
+        "preparation":prep.to_string(),"synthesis":rest.to_string()},"scope":"one logical order-finding run; #397 scratch QFT model"}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_approx_ct_classic_refuses_m_gt_w_and_accepts_m_eq_w() {
+        let plan = json!({});
+        for (slot, width) in [("t1", 2347u64), ("t2", 2049u64), ("t5", 2347u64)] {
+            for key in ["m", "t"] {
+                let ok_sel = json!({
+                    "submitted_hybrid_approx_ct": {
+                        "schema": "forshor.hybrid-approx-ct/v2",
+                        slot: {"cut": "classic", key: width}
+                    }
+                });
+                assert!(check_driver(&ok_sel, &plan).is_ok(), "{slot}/{key} m==w must pass");
+                let bad_sel = json!({
+                    "submitted_hybrid_approx_ct": {
+                        "schema": "forshor.hybrid-approx-ct/v2",
+                        slot: {"cut": "classic", key: width + 1}
+                    }
+                });
+                assert_eq!(
+                    check_driver(&bad_sel, &plan),
+                    Err("classic_depth_exceeds_width"),
+                    "{slot}/{key} m==w+1 must refuse"
+                );
+            }
+        }
+    }
+}

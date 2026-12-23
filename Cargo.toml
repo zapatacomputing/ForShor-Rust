@@ -1,0 +1,89 @@
+[workspace]
+members = [
+    # Workspace build-graph fixtures (10)
+    "component",
+    "consumer",
+    "layout/api",
+    "layout/row",
+    "layout/pack",
+    "layout/alpha",
+    "layout/idfirst",
+    "layout/reverse",
+    "layout/alternate",
+    "layout/cli",
+    # Schema & product engines (3)
+    "crates/forshor-schema",
+    "crates/product/borrow_cost",
+    "crates/product/forshor_product",
+    # Layer-1 Verus kernels: product, guards & order finding (11)
+    "crates/kernel/dispatch",
+    "crates/kernel/product_kernel",
+    "crates/kernel/tariffs",
+    "crates/kernel/wide_check",
+    "crates/kernel/column_check",
+    "crates/kernel/guard",
+    "crates/kernel/borrow_primitive",
+    "crates/kernel/method_rules",
+    "crates/kernel/exact_budget",
+    "crates/kernel/native_guards",
+    "crates/kernel/order_finding_s5",
+    # Layer-2 order-finding components (14)
+    "crates/components/native_words",
+    "crates/components/native_channel14",
+    "crates/components/native_ccx14",
+    "crates/components/native_lowering",
+    "crates/components/native_param",
+    "crates/components/native_j5param",
+    "crates/components/native_triple",
+    "crates/components/native_driver12",
+    "crates/components/native_assembly",
+    "crates/components/native_compare12",
+    "crates/components/native_literal",
+    "crates/components/native_catalytic",
+    "crates/components/native_kick12",
+    "crates/components/native_catalyst12",
+    # Legacy parity & shared helpers (13)
+    "crates/legacy/legacy_shared",
+    "crates/legacy/forshor_legacy_compat",
+    "crates/legacy/native_census",
+    "crates/legacy/native_synthesis",
+    "crates/legacy/native_borrow",
+    "crates/legacy/native_grow",
+    "crates/legacy/native_rounds",
+    "crates/legacy/native_taps",
+    "crates/legacy/native_controlled",
+    "crates/legacy/native_kicks",
+    "crates/legacy/native_hrs",
+    "crates/legacy/native_sliced",
+    "crates/legacy/native_j5hybrid",
+    # Layer-1 modular & S5 Verus kernels (5)
+    "crates/kernel/gadget_dag_core",
+    "crates/kernel/rns_arith_s5_core",
+    "crates/kernel/f2_phase_verus",
+    "crates/kernel/forshor-kernel-op-ir",
+    "crates/kernel/forshor-kernel-toomcook-fast",
+    # Layer-2/3 generic consumers & cost evaluators (4)
+    "crates/forshor-components",
+    "crates/components/forshor-consumer-qft-readout",
+    "crates/components/forshor-consumer-ctrl-modmul",
+    "crates/forshor-cost",
+    # Layer-2 phase & trace providers (3)
+    "providers/forshor-provider-phase-baseline",
+    "providers/forshor-provider-phase-ext",
+    "providers/forshor-provider-f2-phase-trace",
+    # Layer-4 receipt & persistent cache (1)
+    "crates/forshor-receipt",
+    # Layer-5 unified CLI binary (1)
+    "crates/forshor-cli",
+]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0"
+license = "Apache-2.0"
+repository = "https://github.com/zapatacomputing/ForShor-Rust"
+homepage = "https://forshor.ai"
+
+[profile.release]
+overflow-checks = true
+strip = "debuginfo"

@@ -1,0 +1,62 @@
+//! Layer 2 Algebraic Component Contracts, Quantum Subroutine Contracts & Unified `BoardProvider` Registry.
+//! Zero sibling-provider coupling.
+#![forbid(unsafe_code)]
+
+pub mod design_spec_traits;
+pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};
+
+pub mod quantum_subroutine;
+pub use quantum_subroutine::*;
+
+pub mod universal_traits;
+pub use universal_traits::{
+    symbolic_report_to_cert, AdderFamily, AdderProvider, AdderRequest, ModExpGroupDomain,
+    ModExpSlotProvider, ModExpSlotRequest, QftReadoutProvider, QftReadoutReport, QftReadoutRequest,
+    QromLookupProvider, QromLookupRequest, QromLookupVariant, TableShape, TraceVerificationCert,
+    TraceVerifierKind, TraceVerifierProvider, TypedSubroutineProvider, UnlookupPhaseFixupProvider,
+    UnlookupRequest, UnlookupVariant, SUBROUTINE_CERT_SCHEMA,
+};
+
+use forshor_schema::BoardMetadata;
+
+/// Unified Layer-2 Board Provider Registration Seam.
+/// Onboarding any new algorithm/gadget family implements this single trait inside an
+/// isolated provider crate and adds ONE registry line — zero generic-consumer edits.
+pub trait BoardProvider {
+    fn board_name(&self) -> &'static str;
+    fn metadata(&self) -> BoardMetadata;
+    fn evaluate_json(&self, data: &serde_json::Value) -> serde_json::Value;
+}
+
+/// Deterministic registry of isolated `BoardProvider` implementations.
+#[derive(Default)]
+pub struct BoardRegistry {
+    providers: Vec<Box<dyn BoardProvider>>,
+}
+
+impl BoardRegistry {
+    pub fn new() -> Self {
+        Self {
+            providers: Vec::new(),
+        }
+    }
+
+    pub fn register(&mut self, provider: Box<dyn BoardProvider>) {
+        self.providers.push(provider);
+    }
+
+    pub fn find(&self, board: &str) -> Option<&dyn BoardProvider> {
+        self.providers
+            .iter()
+            .find(|p| p.board_name() == board)
+            .map(|p| p.as_ref())
+    }
+
+    pub fn dispatch(&self, board: &str, data: &serde_json::Value) -> Option<serde_json::Value> {
+        self.find(board).map(|p| p.evaluate_json(data))
+    }
+
+    pub fn list_metadata(&self) -> Vec<BoardMetadata> {
+        self.providers.iter().map(|p| p.metadata()).collect()
+    }
+}

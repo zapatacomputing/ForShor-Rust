@@ -1,0 +1,350 @@
+use super::*;
+use std::collections::BTreeMap;
+
+pub(super) type Shapes = BTreeMap<u64, u64>;
+
+// The B1.5 DAG may merge delegated subtrees. A width-ordered maximum over the DAG
+// gives the same peak as enumerating all paths without expanding occurrences.
+pub(super) struct Layout {
+    table_peak: u64,
+    offsets: BTreeMap<u64, u64>,
+}
+impl Layout {
+    pub(super) fn peak(&self, hold: impl Fn(u64) -> u64) -> u64 {
+        self.offsets
+            .iter()
+            .map(|(&width, &offset)| offset + hold(width))
+            .fold(self.table_peak, u64::max)
+    }
+    fn read(req: &V, p: &V, triple: bool, shapes: &Shapes) -> Result<Self> {
+        let sides = if triple { 3 } else { 2 };
+        let sliced = req["sliced_add"] == true;
+        let scratch_neg = req["scratch_negation"] == true;
+        let graph = p["graph"].as_array().ok_or("graph")?;
+        let bands = req["bands"].as_array().ok_or("bands")?;
+        let mut order = (0..graph.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(graph[i]["width"].as_u64()));
+        if order.first() != Some(&0) {
+            return Err("root".into());
+        }
+        let mut live = vec![None; graph.len()];
+        live[0] = Some(0u64);
+        let mut offsets = BTreeMap::new();
+        let mut table_peak = 0;
+        for i in order {
+            let node = &graph[i];
+            let width = nat(&node["width"])?;
+            let parent = live[i].ok_or("disconnected graph")?;
+            if node["band"].is_null() {
+                let offset = offsets.entry(width).or_insert(0);
+                *offset = parent.max(*offset);
+                continue;
+            }
+            let band = bands
+                .get(nat(&node["band"])? as usize)
+                .ok_or("band index")?;
+            let child = nat(&node["common"])?;
+            let k = nat(&band["k"])?;
+            if child == 0 || child >= width || k > 64 || k * child < width {
+                return Err("layout width".into());
+            }
+            let extra = parent + sides * (k * child - width);
+            let ops = band["ops"].as_array().ok_or("table operations")?;
+            let add_scratch = if sliced {
+                ops.iter()
+                    .filter(|op| op[0] == 3)
+                    .map(|op| {
+                        let sh = op[4].as_u64().unwrap_or(0);
+                        child.saturating_sub(sh).saturating_sub(1)
+                    })
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                let add = ops.iter().any(|op| op[0] == 3);
+                (child.saturating_sub(1)) * u64::from(add)
+            };
+            let negate = ops.iter().any(|op| op[0] == 2);
+            let neg_scratch = if !negate {
+                0
+            } else if scratch_neg {
+                child + 1
+            } else {
+                1
+            };
+            table_peak = table_peak.max(extra + add_scratch.max(neg_scratch));
+            for edge in node["children"].as_array().ok_or("child list")? {
+                let target = live.get_mut(nat(edge)? as usize).ok_or("edge")?;
+                *target = Some(extra.max(target.unwrap_or(0)));
+            }
+        }
+        if !offsets.keys().eq(shapes.keys()) {
+            return Err("leaf width mismatch".into());
+        }
+        Ok(Self {
+            table_peak,
+            offsets,
+        })
+    }
+}
+
+fn nat_or_str(v: &V) -> Result<u64> {
+    if let Some(n) = v.as_u64() {
+        if n <= 1 << 53 {
+            return Ok(n);
+        }
+        return Err("unsupported single-product count".into());
+    }
+    integer(v)
+}
+
+fn census(p: &V, triple: bool, r: u64) -> Result<Shapes> {
+    let mut shapes = Shapes::new();
+    let mut total = 0u128;
+    for node in p["nodes"].as_array().ok_or("nodes")? {
+        if node[1] != -1 {
+            continue;
+        }
+        let width = nat(&node[0])?;
+        let count = nat_or_str(&node[3])?;
+        if !(1..=2048).contains(&width) || count == 0 || shapes.insert(width, count).is_some() {
+            return Err("leaf shape".into());
+        }
+        let sites = if triple { 3 * width - 2 } else { 2 * width };
+        total += sites as u128 * count as u128;
+    }
+    if total != r as u128 {
+        return Err("leaf count mismatch".into());
+    }
+    Ok(shapes)
+}
+
+fn shave_census(p: &V) -> Result<Shapes> {
+    let mut shapes = Shapes::new();
+    for node in p["nodes"].as_array().ok_or("nodes")? {
+        if node[1] != -1 {
+            continue;
+        }
+        let width = nat(&node[0])?;
+        let count = nat_or_str(&node[3])?;
+        if !(1..=2048).contains(&width) || count == 0 {
+            return Err("leaf shape".into());
+        }
+        *shapes.entry(width).or_insert(0) += count;
+    }
+    if shapes.is_empty() {
+        return Err("empty shave leaf census".into());
+    }
+    Ok(shapes)
+}
+
+pub(super) fn saving(shapes: &Shapes, triple: bool) -> u64 {
+    shapes
+        .iter()
+        .map(|(&w, &count)| count * if triple { 56 * w - 32 } else { 24 * w - 16 })
+        .sum()
+}
+fn integer(v: &V) -> Result<u64> {
+    v.as_str()
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n <= 1 << 53)
+        .ok_or_else(|| "unsupported single-product count".into())
+}
+pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolCfg) -> Result<V> {
+    let resources = &p["resources"];
+    let q = nat(&resources["Q"])?;
+    let internal = req["overflow"] == "shave";
+    let sliced = req["sliced_add"] == true;
+    let scratch_neg = req["scratch_negation"] == true;
+    let (base, r) = if internal {
+        (
+            nat_or_str(&resources["base"])?,
+            nat_or_str(&resources["counts"]["rotation"])?,
+        )
+    } else {
+        (
+            integer(&resources["base_T"])?,
+            integer(&resources["rotations"])?,
+        )
+    };
+    if q > 1 << 53 || r == 0 || r > 1 << 53 || base > 1 << 53 {
+        return Err("product range".into());
+    }
+    let rates = Rates::new_in(cfg, &cfg.pool, r, Precision::Reference)?;
+    let t = base as f64 + r as f64 * rates.fit;
+    if !matches!(m, SIGNED | B2 | "cma") {
+        let rate = rates.rate(m)?;
+        let delta = r as f64 * (rate - rates.fit);
+        return answer_in(
+            cfg,
+            q + u64::from(channel(m)),
+            t + delta,
+            m != RS,
+            json!({"base_T":base,"rotations":r,"method":m,"rate":rate,"delta_T":delta,"measured_ancilla":channel(m)}),
+            &cfg.pool,
+            r,
+        );
+    }
+    // Combined internal-borrow (`shave`) product shells.
+    if internal {
+        if m == B2 {
+            let half = &cfg.pool / 2u32;
+            let bits = cfg.b2_width(r, &half)?;
+            let slots = bits - 3;
+            let phase = r.checked_mul(4 * slots + 1).ok_or("B2 range")?;
+            let prep_allow = prep_t_in(cfg, bits, &half, RS)?;
+            let qubits = q + 2 * slots;
+            if let Some(prep) = data::pinned_b2_prep(&cfg.delta_num, &cfg.delta_den, bits) {
+                if prep as f64 > prep_allow {
+                    return Err("B2 preparation above allowance".into());
+                }
+                let total = base
+                    .checked_add(phase)
+                    .and_then(|v| v.checked_add(prep))
+                    .ok_or("B2 range")?;
+                if total > 1 << 53 {
+                    return Err("B2 total beyond exact integer range".into());
+                }
+                return answer_in(
+                    cfg,
+                    qubits,
+                    total as f64,
+                    false,
+                    json!({
+                        "method": B2, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
+                        "sites": r, "prep_T": prep, "bits": bits, "resident": slots, "carries": slots,
+                        "words_sha256": data::WORDS,
+                        "preparation": "T recounted from pinned words, resolutions 4 through b",
+                        "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str
+                    }),
+                    &N::zero(),
+                    0,
+                );
+            }
+            let base_phase = base.checked_add(phase).ok_or("B2 range")?;
+            let total_f = base_phase as f64 + prep_allow;
+            return answer_in(
+                cfg,
+                qubits,
+                total_f,
+                false,
+                json!({
+                    "method": B2, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
+                    "sites": r, "prep_T": prep_allow, "bits": bits, "resident": slots, "carries": slots,
+                    "preparation": "Ross-Selinger preparation allowance, resolutions 4 through b",
+                    "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str
+                }),
+                &N::zero(),
+                0,
+            );
+        }
+        if m == SIGNED {
+            let shapes = shave_census(p)?;
+            let extra = shapes.keys().map(|&w| 2 * w + 1).max().unwrap_or(0);
+            return answer_in(
+                cfg,
+                q + extra,
+                t,
+                false,
+                json!({
+                    "method": m, "overflow": "shave", "shapes": shapes, "shell_saving_T": 0,
+                    "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit
+                }),
+                &cfg.pool,
+                r,
+            );
+        }
+        return cma::price_shave(req, leaf);
+    }
+
+    let shapes = census(p, triple, r)?;
+    let layout = Layout::read(req, p, triple, &shapes)?;
+    if m == "cma" {
+        return cma::price(base, shapes, layout, leaf);
+    }
+    let saved = saving(&shapes, triple);
+    let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;
+    if m == SIGNED {
+        let extra = layout
+            .peak(|w| 6 * w + 2)
+            .saturating_sub(layout.peak(|w| 4 * w + 1));
+        return answer_in(
+            cfg,
+            q + extra,
+            t - saved as f64,
+            false,
+            json!({
+                "method": m, "shapes": shapes, "shell_saving_T": saved, "base_T": base,
+                "extra_Q": extra, "rotations": r, "rate": rates.fit,
+                "sliced_add": sliced, "scratch_negation": scratch_neg
+            }),
+            &cfg.pool,
+            r,
+        );
+    }
+    let half = &cfg.pool / 2u32;
+    let bits = cfg.b2_width(r, &half)?;
+    let slots = bits - 3;
+    let phase = r.checked_mul(4 * slots + 1).ok_or("B2 range")?;
+    let peak = |s| {
+        layout.peak(|w| {
+            if triple {
+                (9 * w + 1).max(5 * w + s)
+            } else {
+                (4 * w + 1).max(2 * w + s)
+            }
+        })
+    };
+    let qubits = if triple {
+        if !sliced && !scratch_neg && peak(slots) != peak(0) {
+            return Err("R:ptp-q-convention".into());
+        }
+        q + slots + peak(slots).saturating_sub(peak(0))
+    } else {
+        4096 + slots + peak(slots)
+    };
+    let prep_allow = prep_t_in(cfg, bits, &half, RS)?;
+    if let Some(prep) = data::pinned_b2_prep(&cfg.delta_num, &cfg.delta_den, bits) {
+        if prep as f64 > prep_allow {
+            return Err("B2 preparation above allowance".into());
+        }
+        let total = arithmetic
+            .checked_add(phase)
+            .and_then(|v| v.checked_add(prep))
+            .ok_or("B2 range")?;
+        if total > 1 << 53 {
+            return Err("B2 total beyond exact integer range".into());
+        }
+        return answer_in(
+            cfg,
+            qubits,
+            total as f64,
+            false,
+            json!({
+                "method": B2, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
+                "prep_T": prep, "bits": bits, "resident": slots, "words_sha256": data::WORDS,
+                "preparation": "T recounted from pinned words, resolutions 4 through b",
+                "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str,
+                "sliced_add": sliced, "scratch_negation": scratch_neg
+            }),
+            &N::zero(),
+            0,
+        );
+    }
+    let arith_phase = arithmetic.checked_add(phase).ok_or("B2 range")?;
+    let total_f = arith_phase as f64 + prep_allow;
+    answer_in(
+        cfg,
+        qubits,
+        total_f,
+        false,
+        json!({
+            "method": B2, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
+            "prep_T": prep_allow, "bits": bits, "resident": slots,
+            "preparation": "Ross-Selinger preparation allowance, resolutions 4 through b",
+            "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str,
+            "sliced_add": sliced, "scratch_negation": scratch_neg
+        }),
+        &N::zero(),
+        0,
+    )
+}

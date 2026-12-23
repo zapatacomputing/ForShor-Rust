@@ -1,0 +1,15 @@
+[package]
+name = "forshor-components"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+trap-forbidden-paths = []
+
+[dependencies]
+forshor-schema = { path = "../forshor-schema" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"

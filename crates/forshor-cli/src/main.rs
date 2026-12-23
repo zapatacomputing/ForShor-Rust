@@ -1,0 +1,3719 @@
+//! ForShor-Rust offline verified CLI (`https://github.com/zapatacomputing/ForShor-Rust`).
+//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
+//! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
+#![forbid(unsafe_code)]
+mod accounting;
+mod allocation;
+mod certify;
+mod compose;
+mod envelope_v2;
+mod json;
+mod methods;
+mod modular_boards;
+mod reference;
+mod refine;
+mod size;
+mod subroutine_cli;
+mod transforms;
+
+use crate::json::{object, tag, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, Read, Write};
+use std::sync::OnceLock;
+
+static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+
+const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
+const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
+    Some(v) => v,
+    None => "1.0.0",
+};
+const PROFILE: &str = "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2";
+const LIMIT: usize = 17 * 1024 * 1024;
+const MAX_CATALOG_OVERLAY_BYTES: u64 = 64 * 1024 * 1024;
+const CATALOG: &[u8] = include_bytes!("../catalog.json");
+include!("index.rs");
+
+fn digest(b: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(b))
+}
+fn bytes(v: &Value) -> Vec<u8> {
+    serde_json::to_vec(v).expect("JSON value")
+}
+
+fn schedule_order<'a>(msg: &'a json::Object, readout: &str) -> Result<&'a str> {
+    let default = match readout {
+        "coherent" => "ascending",
+        "semiclassical" => "descending",
+        _ => return Err("readout_route"),
+    };
+    let order = tag(msg, "power_order", default)?;
+    if !matches!(order, "ascending" | "descending") {
+        return Err("power_order");
+    }
+    if readout == "semiclassical" && order != "descending" {
+        return Err("noncausal_feedback_order");
+    }
+    Ok(order)
+}
+
+fn schedule(rounds: u32, readout: &str, order: &str) -> Result<Value> {
+    let measured = readout == "semiclassical";
+    let indices = (0..rounds)
+        .map(|i| {
+            method_rules::power_index(rounds, i, order == "descending", measured)
+                .ok_or("noncausal_feedback_order")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let first = indices.first().ok_or("no_rounds")?;
+    let last = indices.last().unwrap();
+    let exp_spec =
+        forshor_schema::ExponentSpec::single(rounds as u64, measured).map_err(|_| "no_rounds")?;
+    let ctrl_wires = exp_spec.control_wires();
+    let (_, fb_rots) =
+        method_rules::feedback_rotations_multi(&[rounds as u64], measured).ok_or("no_rounds")?;
+    Ok(
+        json!({"rounds":rounds,"control_wires":ctrl_wires,
+        "power_order":order,"power_index":format!("{first}..{last}"),
+        "index_sha256":digest(&bytes(&json!(indices))),"power_rule":"a^(2^e) mod N; unchanged exponent-bit labels",
+        "feedback_rotations":fb_rots,
+        "after_last_control_use":if measured {"feedback, H, measure, store, reset"}else{"retain until exponent IQFT"},
+        "equivalence_scope":"readout substitution at matched power order; no finite-work commutation assumed"}),
+    )
+}
+
+struct Session {
+    product: forshor_product::Session,
+    census: accounting::Census,
+    receipt_cache: forshor_receipt::memory_dag::InMemoryDagCache,
+    fs_cache: Option<forshor_receipt::Fs5DagCache>,
+    catalog_overlay: BTreeMap<String, Value>,
+    edition: String,
+}
+
+fn compute_edition() -> String {
+    let src_env = option_env!("D1_SOURCES").unwrap_or("dev-cargo-build");
+    digest(
+        &[
+            PROFILE.as_bytes(),
+            src_env.as_bytes(),
+            &Sha256::digest(CATALOG),
+        ]
+        .concat(),
+    )
+}
+
+fn provenance_json(edition: &str) -> Value {
+    json!({
+        "boards": modular_boards::RETAINED_BOARDS.len(),
+        "edition": edition,
+        "repo": FORSHOR_REPO,
+        "s5_kernels": 6,
+        "version": FORSHOR_VERSION,
+        "verus_crates": 16,
+    })
+}
+
+fn parse_catalog_overlay_bytes(raw: &[u8]) -> std::result::Result<(BTreeMap<String, Value>, String), String> {
+    // Pre-scan --catalog JSON bytes for duplicate keys and `$serde_json::private::*`
+    // tokens before parsing (while allowing display floats inside `prices`).
+    json::precheck_catalog_json(raw).map_err(|e| format!("invalid --catalog JSON: {e}"))?;
+    let v: Value = serde_json::from_slice(raw)
+        .map_err(|e| format!("invalid --catalog JSON: {e}"))?;
+    let mut map = BTreeMap::new();
+    match v {
+        Value::Array(items) => {
+            for item in items {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "catalog array item must be a JSON object".to_string())?;
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "catalog array item missing string `id`".to_string())?
+                    .to_string();
+                if !order_finding_s5::codec_head_id_len_ok(id.len() as u64)
+                    || !id.bytes().all(order_finding_s5::codec_is_lower_hex)
+                {
+                    return Err(format!("invalid 40-hex catalog entry id `{id}`"));
+                }
+                if head(&id).is_some() {
+                    return Err(format!("catalog_shadows_builtin_head: `{id}`"));
+                }
+                if !obj.get("request").is_some_and(Value::is_object) {
+                    return Err(format!("catalog entry `{id}` missing object `request`"));
+                }
+                if map.insert(id.clone(), item).is_some() {
+                    return Err(format!("duplicate catalog entry id `{id}`"));
+                }
+            }
+        }
+        Value::Object(obj) => {
+            for (id, item) in obj {
+                if !order_finding_s5::codec_head_id_len_ok(id.len() as u64)
+                    || !id.bytes().all(order_finding_s5::codec_is_lower_hex)
+                {
+                    return Err(format!("invalid 40-hex catalog entry id `{id}`"));
+                }
+                if head(&id).is_some() {
+                    return Err(format!("catalog_shadows_builtin_head: `{id}`"));
+                }
+                if !item.get("request").is_some_and(Value::is_object) {
+                    return Err(format!("catalog entry `{id}` must be a JSON object with `request`"));
+                }
+                map.insert(id, item);
+            }
+        }
+        _ => return Err("--catalog JSON must be an array of entries or an id->entry object".to_string()),
+    }
+    Ok((map, digest(raw)))
+}
+
+fn load_catalog_overlay(
+    path: &std::path::Path,
+) -> std::result::Result<(BTreeMap<String, Value>, String), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot stat --catalog {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(format!(
+            "--catalog {} must be a regular non-symlink file",
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_CATALOG_OVERLAY_BYTES {
+        return Err(format!(
+            "--catalog {} exceeds {MAX_CATALOG_OVERLAY_BYTES} byte limit",
+            path.display()
+        ));
+    }
+    let mut raw = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(path)
+        .map_err(|e| format!("cannot open --catalog {}: {e}", path.display()))?
+        .take(MAX_CATALOG_OVERLAY_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("cannot read --catalog {}: {e}", path.display()))?;
+    if raw.len() as u64 > MAX_CATALOG_OVERLAY_BYTES {
+        return Err(format!(
+            "--catalog {} exceeds {MAX_CATALOG_OVERLAY_BYTES} byte limit",
+            path.display()
+        ));
+    }
+    parse_catalog_overlay_bytes(&raw)
+}
+
+fn product_options(submitted: &Value) -> Value {
+    let mut product = json!({});
+    for field in ["submitted_phase_leaf", "submitted_primitive"] {
+        if let Some(v) = submitted.get(field) {
+            product[field] = v.clone();
+        }
+    }
+    product
+}
+
+fn normalized_request(mut input: Value) -> Result<Value> {
+    let o = input.as_object_mut().ok_or("request_object")?;
+    o.entry("exact_widths").or_insert(json!(true));
+    o.entry("scratch_negation").or_insert(json!(false));
+    o.entry("overflow").or_insert(json!("grow"));
+    if o.get("sliced_add") == Some(&Value::Bool(false)) {
+        o.remove("sliced_add");
+    }
+    Ok(input)
+}
+
+fn set_identity(row: &Value) -> Result<Value> {
+    let mut product = row["request"].clone();
+    if row["methods"]["adder"] == "sliced" {
+        product["sliced_add"] = json!(true);
+    }
+    normalized_request(product)
+}
+
+fn lookup_by_id(overlay: &BTreeMap<String, Value>, id: &str) -> Result<Value> {
+    if !order_finding_s5::codec_head_id_len_ok(id.len() as u64)
+        || !id.bytes().all(|b| order_finding_s5::codec_is_lower_hex(b))
+    {
+        return Err("invalid_head_id");
+    }
+    // Compiled-in catalog entries always take precedence over runtime overlays.
+    if let Some(builtin) = head(id) {
+        return Ok(builtin);
+    }
+    if let Some(row) = overlay.get(id) {
+        return Ok(row.clone());
+    }
+    if let Some(global) = DYNAMIC_CATALOG.get() {
+        if let Some(row) = global.get(id) {
+            return Ok(row.clone());
+        }
+    }
+    Err("unknown_head")
+}
+
+fn by_id(id: &str) -> Result<Value> {
+    if !order_finding_s5::codec_head_id_len_ok(id.len() as u64)
+        || !id.bytes().all(|b| order_finding_s5::codec_is_lower_hex(b))
+    {
+        return Err("invalid_head_id");
+    }
+    // Compiled-in catalog entries always take precedence over runtime overlays.
+    if let Some(builtin) = head(id) {
+        return Ok(builtin);
+    }
+    if let Some(global) = DYNAMIC_CATALOG.get() {
+        if let Some(row) = global.get(id) {
+            return Ok(row.clone());
+        }
+    }
+    Err("unknown_head")
+}
+
+fn bound_parent(parent: &Value, request: &Value, choices: &Value) -> Result<()> {
+    let pp = set_identity(parent)?;
+    let inherited = product_options(&parent["submitted"]);
+    let selected = product_options(choices);
+    if !method_rules::parent_ok(
+        parent["prices"].get("pp").is_some(),
+        pp["mode"] == "PhaseProduct",
+        &bytes(request),
+        &bytes(&pp),
+        &bytes(&selected),
+        &bytes(&inherited),
+    ) {
+        return Err("pp_input_policy");
+    }
+    Ok(())
+}
+
+const PRODUCT_REQUEST_KEYS: &[&str] = &[
+    "mode",
+    "bands",
+    "tree",
+    "forest",
+    "trees",
+    "exact_widths",
+    "scratch_negation",
+    "sliced_add",
+    "overflow",
+    "slice_policy",
+    "phase_product",
+    "child",
+    "controlled",
+    "control",
+    "masked",
+    "widths",
+    "operand_widths",
+    "tap_merge",
+    "u4_merge",
+    "cnot_taps",
+    "cnot_mode",
+    "external_borrow",
+    "kick_form",
+];
+
+fn parse_opt_grade(v: Option<&Value>) -> Result<Option<forshor_schema::AssuranceGrade>> {
+    match v {
+        None => Ok(None),
+        Some(val) => match val.as_str() {
+            Some("S0") => Ok(Some(forshor_schema::AssuranceGrade::S0)),
+            Some("S1") => Ok(Some(forshor_schema::AssuranceGrade::S1)),
+            Some("S2") => Ok(Some(forshor_schema::AssuranceGrade::S2)),
+            Some("S3") => Ok(Some(forshor_schema::AssuranceGrade::S3)),
+            Some("S4") => Ok(Some(forshor_schema::AssuranceGrade::S4)),
+            Some("S5") => Ok(Some(forshor_schema::AssuranceGrade::S5)),
+            _ => Err("invalid_claimed_assurance"),
+        },
+    }
+}
+
+fn check_grade_ceiling(
+    claimed: Option<forshor_schema::AssuranceGrade>,
+    max_grade: forshor_schema::AssuranceGrade,
+    basis: &str,
+) -> std::result::Result<(forshor_schema::AssuranceGrade, forshor_schema::AssuranceGrade), Value> {
+    let eff_max = if matches!(basis, "MODEL" | "EMPIRICAL")
+        && max_grade.rank() > forshor_schema::AssuranceGrade::S2.rank()
+    {
+        forshor_schema::AssuranceGrade::S2
+    } else {
+        max_grade
+    };
+    match claimed {
+        Some(c) if c.rank() > eff_max.rank() => Err(subroutine_cli::refusal_json(
+            "assurance",
+            "E:assurance-promotion",
+            format!(
+                "claimed assurance {} exceeds honest ceiling {} (cost_basis={})",
+                c.as_str(),
+                eff_max.as_str(),
+                basis
+            ),
+        )),
+        Some(c) => Ok((c, eff_max)),
+        None => Ok((eff_max, eff_max)),
+    }
+}
+
+fn parse_u64_field(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+}
+
+fn qft_band_cost(width: u64, k: u64) -> (u64, u64) {
+    let pairs = k.saturating_mul(2 * width - k - 1) / 2;
+    let t = if k >= 2 { width.saturating_sub(2) } else { 0 };
+    let r = if k >= 1 {
+        pairs.saturating_sub(width.saturating_sub(1)).saturating_sub(t)
+    } else {
+        0
+    };
+    (4u64.saturating_mul(pairs).saturating_add(t), r)
+}
+
+fn qft_ct_cost_and_tail(
+    width: u64,
+    p: u64,
+) -> (u64, u64, num_bigint::BigUint, num_bigint::BigUint, u128) {
+    use num_bigint::BigUint;
+    use num_traits::{One, Zero};
+    let mut nodes = std::collections::BTreeMap::from([(width, 1u64)]);
+    let (mut base, mut rots) = (0u64, 0u64);
+    let mut tail_num = BigUint::zero();
+    let mut trunc_sides = 0u128;
+    let max_w = width as usize;
+    while let Some((n, copies)) = nodes.pop_last() {
+        if n < 2 {
+            continue;
+        }
+        let left = n / 2;
+        let right = n - left;
+        *nodes.entry(left).or_default() += copies;
+        *nodes.entry(right).or_default() += copies;
+        let u = left.min(p);
+        let v = right.min(p);
+        let pairs = u.saturating_mul(v);
+        let second = u64::from(u >= 2) + u64::from(v >= 2);
+        base = base.saturating_add(copies.saturating_mul(4 * pairs + second));
+        rots = rots.saturating_add(
+            copies.saturating_mul(pairs.saturating_sub(1).saturating_sub(second)),
+        );
+        let side_trunc = u128::from(left > p) + u128::from(right > p);
+        if side_trunc > 0 {
+            trunc_sides = trunc_sides.saturating_add((copies as u128).saturating_mul(side_trunc));
+        }
+        if max_w <= 4096 {
+            let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
+            let omitted = ones(left as usize) * ones(right as usize)
+                - ((ones(u as usize) * ones(v as usize)) << ((n - u - v) as usize));
+            tail_num += (omitted << (max_w - n as usize)) * copies;
+        }
+    }
+    let tail_den = if max_w <= 4096 {
+        BigUint::from(7u32) << max_w
+    } else {
+        BigUint::one()
+    };
+    (base, rots, tail_num * 44u32, tail_den, trunc_sides)
+}
+
+/// Add a sound exact rational upper bound on the omitted AQFT band tail
+/// `44 * calls * ((dropped - 1) * 2^dropped + 1) / (7 * 2^w)` for `w > 4096`
+/// without materializing `2^w`.
+/// Since `dropped = w - depth >= 1`, `2 <= 2^dropped`, so
+/// `((dropped - 1) * 2^dropped + 1) / 2^w <= (2 * dropped - 1) / 2^(depth + 1)`.
+fn add_large_width_band_tail_upper(
+    acc_n: &mut num_bigint::BigUint,
+    acc_d: &mut num_bigint::BigUint,
+    calls: u64,
+    dropped: u64,
+    depth: u64,
+) {
+    use num_bigint::BigUint;
+    use num_traits::One;
+    if depth <= 4144 {
+        let coeff = (2u128)
+            .saturating_mul(dropped as u128)
+            .saturating_sub(1);
+        let num = BigUint::from(coeff) * BigUint::from(44u32) * BigUint::from(calls);
+        let den = BigUint::from(7u32) << ((depth + 1) as usize);
+        add_frac_acc(acc_n, acc_d, &num, &den);
+    } else {
+        // calls <= 10^6 < 2^20, 2*dropped - 1 < 2^21, 44 < 2^6 => num < 2^47,
+        // so num / (7 * 2^(depth + 1)) < 2^47 / (7 * 2^4146) < 1 / 2^4096.
+        let num = BigUint::one();
+        let den = BigUint::one() << 4096;
+        add_frac_acc(acc_n, acc_d, &num, &den);
+    }
+}
+
+/// Add a sound exact rational upper bound on the omitted Cooley-Tukey tail for `w > 4096`.
+fn add_large_width_ct_tail_upper(
+    acc_n: &mut num_bigint::BigUint,
+    acc_d: &mut num_bigint::BigUint,
+    calls: u64,
+    trunc_sides: u128,
+    p: u64,
+) {
+    use num_bigint::BigUint;
+    use num_traits::One;
+    if trunc_sides == 0 {
+        return;
+    }
+    if p <= 4144 {
+        let num = BigUint::from(trunc_sides) * BigUint::from(44u32) * BigUint::from(calls);
+        let den = BigUint::from(7u32) << (p as usize);
+        add_frac_acc(acc_n, acc_d, &num, &den);
+    } else {
+        let num = BigUint::one();
+        let den = BigUint::one() << 4096;
+        add_frac_acc(acc_n, acc_d, &num, &den);
+    }
+}
+
+fn gcd_big_cli(mut a: num_bigint::BigUint, mut b: num_bigint::BigUint) -> num_bigint::BigUint {
+    use num_traits::Zero;
+    while !b.is_zero() {
+        let r = &a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn add_frac_acc(
+    acc_n: &mut num_bigint::BigUint,
+    acc_d: &mut num_bigint::BigUint,
+    n: &num_bigint::BigUint,
+    d: &num_bigint::BigUint,
+) {
+    use num_traits::{One, Zero};
+    if n.is_zero() {
+        return;
+    }
+    let num = &*acc_n * d + n * &*acc_d;
+    let den = &*acc_d * d;
+    if num.is_zero() {
+        *acc_n = num_bigint::BigUint::zero();
+        *acc_d = num_bigint::BigUint::one();
+    } else {
+        let g = gcd_big_cli(num.clone(), den.clone());
+        *acc_n = num / &g;
+        *acc_d = den / g;
+    }
+}
+
+/// Standalone QFT / AQFT / Cooley-Tukey / Catalytic Fourier board.
+fn evaluate_qft_board(data: &Value) -> Result<Value> {
+    use forshor_schema::BigRat;
+    use num_bigint::BigUint;
+    use num_traits::{One, Zero};
+    let msg = object(
+        data,
+        &[
+            "board",
+            "width",
+            "widths",
+            "rounds",
+            "driver",
+            "choice",
+            "m",
+            "t",
+            "cutoff",
+            "aqft_cut",
+            "backend",
+            "target",
+            "readout",
+            "control_wires",
+            "synthesis",
+            "delta",
+            "max_error",
+            "calls",
+            "provider",
+            "claimed_assurance",
+        ],
+    )?;
+    if tag(msg, "board", "")? != "qft" {
+        return Err("board");
+    }
+    let has_w = msg.contains_key("width");
+    let has_r = msg.contains_key("rounds");
+    let has_ws = msg.contains_key("widths");
+    if usize::from(has_w) + usize::from(has_r) + usize::from(has_ws) != 1 {
+        return Err("qft_width_required");
+    }
+    let widths: Vec<u64> = if has_ws {
+        let arr = msg["widths"].as_array().ok_or("qft_widths_array")?;
+        if arr.is_empty() || arr.len() > 64 {
+            return Err("qft_widths_range");
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let w = json::strict_u64_value(item)?;
+            if !(2..=1_048_576).contains(&w) {
+                return Err("qft_width_range");
+            }
+            out.push(w);
+        }
+        out
+    } else {
+        let key = if has_w { "width" } else { "rounds" };
+        let w = json::opt_u64(msg, key)?.ok_or("qft_width_required")?;
+        if !(2..=1_048_576).contains(&w) {
+            return Err("qft_width_range");
+        }
+        vec![w]
+    };
+
+    let readout = tag(msg, "readout", "coherent")?;
+    if !matches!(readout, "coherent" | "semiclassical") {
+        return Err("readout_route");
+    }
+    let measured = readout == "semiclassical";
+    let control_wires = json::opt_u64(msg, "control_wires")?.unwrap_or(1);
+    if control_wires == 0 || control_wires > 64 {
+        return Err("control_wires_range");
+    }
+    // Strictly validate optional `target`, `backend`, and `max_error` fail-closed.
+    let target_opt = json::opt_str(msg, "target")?;
+    if let Some(t) = target_opt {
+        if !matches!(t, "exact" | "approximate") {
+            return Err("invalid_qft_target");
+        }
+    }
+    let backend_opt = json::opt_str(msg, "backend")?;
+    if let Some(b) = backend_opt {
+        if !matches!(b, "ross_selinger" | "catalytic") {
+            return Err("invalid_qft_backend");
+        }
+    }
+    let max_error_opt = match msg.get("max_error") {
+        None => None,
+        Some(v) => Some(accounting::DeltaSpec::parse_opt(Some(v)).map_err(|_| "invalid_max_error")?),
+    };
+
+    let explicit_driver = match (msg.get("driver"), msg.get("choice")) {
+        (Some(_), Some(_)) => return Err("conflicting_driver_selector"),
+        (Some(v), None) | (None, Some(v)) => Some(v.as_str().ok_or("string_required")?),
+        (None, None) => None,
+    };
+    let driver = match (explicit_driver, backend_opt) {
+        (Some(d), Some("catalytic")) if d != "catalytic" => return Err("conflicting_driver_selector"),
+        (Some(d), _) => d,
+        (None, Some("catalytic")) => "catalytic",
+        (None, _) => "exact",
+    };
+    if !matches!(
+        driver,
+        "exact" | "classic" | "directCT" | "arithmeticCT" | "catalytic"
+    ) {
+        return Err("driver_choice");
+    }
+    if measured
+        && (driver != "exact"
+            || msg.contains_key("m")
+            || msg.contains_key("t")
+            || msg.contains_key("cutoff")
+            || msg.contains_key("aqft_cut")
+            || max_error_opt.is_some()
+            || target_opt == Some("approximate")
+            || backend_opt == Some("catalytic"))
+    {
+        return Err("semiclassical_disallows_aqft_params");
+    }
+    if !measured {
+        match driver {
+            "exact" => {
+                if msg.contains_key("m") || msg.contains_key("t") {
+                    return Err("driver_parameter");
+                }
+            }
+            "classic" | "catalytic" => {
+                if msg.contains_key("t") {
+                    return Err("driver_parameter");
+                }
+            }
+            "directCT" | "arithmeticCT" => {
+                if msg.contains_key("m")
+                    || msg.contains_key("cutoff")
+                    || msg.contains_key("aqft_cut")
+                {
+                    return Err("driver_parameter");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let synth = tag(msg, "synthesis", "ross_selinger")?;
+    if !matches!(
+        synth,
+        "ross_selinger" | "fallback" | "mixed_fallback" | "direct"
+    ) {
+        return Err("synthesis_method");
+    }
+    let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
+    let calls = json::opt_u64(msg, "calls")?.unwrap_or(1);
+    if calls == 0 || calls > 1_000_000 {
+        return Err("calls_range");
+    }
+    let claimed = parse_opt_grade(msg.get("claimed_assurance"))?;
+    let provider_opt = json::opt_str(msg, "provider")?;
+
+    let mut total_base = BigUint::zero();
+    let mut total_rots = BigUint::zero();
+    let mut max_workspace = 0u64;
+    let mut max_catalyst = 0u64;
+    let mut tail_num_acc = BigUint::zero();
+    let mut tail_den_acc = BigUint::one();
+    let mut tail_upper_num = BigUint::zero();
+    let mut tail_upper_den = BigUint::one();
+    let mut symbolic_tails: Vec<String> = Vec::new();
+    let mut truncated = false;
+
+    for &w in &widths {
+        if measured {
+            let exact_sites = w.saturating_sub(1).min(2);
+            let fb_rots = w.saturating_sub(3);
+            total_base += BigUint::from(exact_sites) * calls;
+            total_rots += BigUint::from(fb_rots) * calls;
+            continue;
+        }
+        match driver {
+            "exact" => {
+                let cut_opt = match (json::opt_u64(msg, "cutoff")?, json::opt_u64(msg, "aqft_cut")?) {
+                    (Some(_), Some(_)) => return Err("conflicting_cutoff"),
+                    (Some(c), None) | (None, Some(c)) => {
+                        if c == 0 || c > w {
+                            return Err("classic_depth_exceeds_width");
+                        }
+                        Some(c)
+                    }
+                    (None, None) => None,
+                };
+                if target_opt == Some("approximate") && cut_opt.is_none() {
+                    return Err("driver_parameter");
+                }
+                let depth = cut_opt.unwrap_or(w);
+                if depth < w {
+                    truncated = true;
+                    let dropped = w - depth;
+                    if w <= 4096 {
+                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
+                            * calls;
+                        let den = BigUint::from(7u32) << (w as usize);
+                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
+                    } else {
+                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{depth})"));
+                        add_large_width_band_tail_upper(
+                            &mut tail_upper_num,
+                            &mut tail_upper_den,
+                            calls,
+                            dropped,
+                            depth,
+                        );
+                    }
+                }
+                let (b, r) = qft_band_cost(w, depth.saturating_sub(1));
+                total_base += BigUint::from(b) * calls;
+                total_rots += BigUint::from(r) * calls;
+                max_workspace = max_workspace.max(1);
+            }
+            "classic" => {
+                let m_depth = match (
+                    json::opt_u64(msg, "m")?,
+                    json::opt_u64(msg, "cutoff")?,
+                    json::opt_u64(msg, "aqft_cut")?,
+                ) {
+                    (Some(a), None, None) | (None, Some(a), None) | (None, None, Some(a)) => a,
+                    (None, None, None) => return Err("driver_parameter"),
+                    _ => return Err("conflicting_cutoff"),
+                };
+                if m_depth == 0 || m_depth > w {
+                    return Err("classic_depth_exceeds_width");
+                }
+                if m_depth < w {
+                    truncated = true;
+                    let dropped = w - m_depth;
+                    if w <= 4096 {
+                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
+                            * calls;
+                        let den = BigUint::from(7u32) << (w as usize);
+                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
+                    } else {
+                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
+                        add_large_width_band_tail_upper(
+                            &mut tail_upper_num,
+                            &mut tail_upper_den,
+                            calls,
+                            dropped,
+                            m_depth,
+                        );
+                    }
+                }
+                let (b, r) = qft_band_cost(w, m_depth.saturating_sub(1));
+                total_base += BigUint::from(b) * calls;
+                total_rots += BigUint::from(r) * calls;
+                max_workspace = max_workspace.max(1);
+            }
+            "directCT" | "arithmeticCT" => {
+                let t_param = json::opt_u64(msg, "t")?.ok_or("driver_parameter")?;
+                if t_param == 0 || t_param > w {
+                    return Err("driver_parameter");
+                }
+                let (b, r, tn, td, trunc_sides) = qft_ct_cost_and_tail(w, t_param);
+                if t_param < w.div_ceil(2) {
+                    truncated = true;
+                    if w <= 4096 {
+                        let scaled_tn = tn * calls;
+                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &scaled_tn, &td);
+                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &scaled_tn, &td);
+                    } else {
+                        symbolic_tails.push(format!("ct_tail(w={w},t={t_param})*{calls}"));
+                        add_large_width_ct_tail_upper(
+                            &mut tail_upper_num,
+                            &mut tail_upper_den,
+                            calls,
+                            trunc_sides,
+                            t_param,
+                        );
+                    }
+                }
+                total_base += BigUint::from(b) * calls;
+                total_rots += BigUint::from(r) * calls;
+                max_workspace = max_workspace.max(if driver == "arithmeticCT" {
+                    t_param.min(w) + 1
+                } else {
+                    1
+                });
+            }
+            "catalytic" => {
+                let m_depth = match (
+                    json::opt_u64(msg, "m")?,
+                    json::opt_u64(msg, "cutoff")?,
+                    json::opt_u64(msg, "aqft_cut")?,
+                ) {
+                    (Some(a), None, None) | (None, Some(a), None) | (None, None, Some(a)) => a,
+                    (None, None, None) => w.min(64),
+                    _ => return Err("conflicting_cutoff"),
+                };
+                if m_depth < 2 || m_depth > w {
+                    return Err("classic_depth_exceeds_width");
+                }
+                let k = m_depth - 1;
+                let b = 4u64.saturating_mul(k.saturating_mul(2 * w - k - 1));
+                if m_depth < w {
+                    truncated = true;
+                    let dropped = w - m_depth;
+                    if w <= 4096 {
+                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
+                            * calls;
+                        let den = BigUint::from(7u32) << (w as usize);
+                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
+                    } else {
+                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
+                        add_large_width_band_tail_upper(
+                            &mut tail_upper_num,
+                            &mut tail_upper_den,
+                            calls,
+                            dropped,
+                            m_depth,
+                        );
+                    }
+                }
+                total_base += BigUint::from(b) * calls;
+                max_catalyst = max_catalyst.max(m_depth);
+                max_workspace = max_workspace.max(2 * k);
+            }
+            _ => return Err("driver_choice"),
+        }
+    }
+
+    if target_opt == Some("exact") && truncated {
+        return Err("qft_target_conflict");
+    }
+    // Always enforce max_error across all widths (including width > 4096).
+    if let Some(ref me) = max_error_opt {
+        if &tail_upper_num * &me.den > &me.num * &tail_upper_den {
+            return Err("transform_ceiling");
+        }
+    }
+    let tail_err_str = if symbolic_tails.is_empty() {
+        if tail_num_acc.is_zero() {
+            "0".to_string()
+        } else {
+            format!("{tail_num_acc}/{tail_den_acc}")
+        }
+    } else if tail_num_acc.is_zero() {
+        format!("<= {}", symbolic_tails.join(" + "))
+    } else {
+        format!("<= {tail_num_acc}/{tail_den_acc} + {}", symbolic_tails.join(" + "))
+    };
+
+    let synth_ancilla = u64::from(matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero());
+    let reg_wires: u64 = if measured {
+        control_wires
+    } else {
+        widths.iter().copied().sum()
+    };
+    let live_q = reg_wires
+        .checked_add(max_workspace)
+        .and_then(|v| v.checked_add(max_catalyst))
+        .and_then(|v| v.checked_add(synth_ancilla))
+        .ok_or("workspace_range")?;
+
+    let (half_n, half_d) = delta.half_delta();
+    let (rate_f, total_t_f, rate_num, rate_den, t_num, t_den, cost_basis, raw_max) =
+        if total_rots.is_zero() {
+            let b_str = total_base.to_string();
+            let b_f = b_str.parse::<f64>().unwrap_or(0.0);
+            let basis = if truncated { "BOUND" } else { "EXACT" };
+            (
+                0.0,
+                b_f,
+                "0".to_string(),
+                "1".to_string(),
+                b_str,
+                "1".to_string(),
+                basis,
+                forshor_schema::AssuranceGrade::S5,
+            )
+        } else if synth == "ross_selinger" {
+            let (per_rot, tot) =
+                accounting::DeltaSpec::rs_price_with_pool(&total_base, &total_rots, &half_n, &half_d)?;
+            let r_f = per_rot.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+            let t_f = tot.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+            (
+                r_f,
+                t_f,
+                per_rot.num.to_string(),
+                per_rot.den.to_string(),
+                tot.num.to_string(),
+                tot.den.to_string(),
+                "FIT",
+                forshor_schema::AssuranceGrade::S5,
+            )
+        } else {
+            let eps_den = &half_d * &total_rots;
+            let eps_down = transforms::lower(&half_n, &eps_den)?;
+            let rate = native_synthesis::preparation_rate(half_n.clone(), eps_den, eps_down, synth)
+                .map_err(|e| {
+                    if e == "R:synthesis-table: finer than direct grid" {
+                        "direct_precision_unavailable"
+                    } else {
+                        "synthesis_method"
+                    }
+                })?;
+            // Emit exact reduced integer rationals (zero decimal points in rate_num / T_num).
+            let rate_rat = accounting::f64_to_exact_bigrat(rate).ok_or("synthesis_method")?;
+            let base_rat = BigRat::from_biguints(total_base.clone(), BigUint::one())
+                .map_err(|_| "synthesis_method")?;
+            let rots_rat = BigRat::from_biguints(total_rots.clone(), BigUint::one())
+                .map_err(|_| "synthesis_method")?;
+            let tot_rat = base_rat.add(&rate_rat.mul(&rots_rat));
+            let tot_f = tot_rat.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+            let (basis, max_g) = if synth == "direct" {
+                ("BOUND", forshor_schema::AssuranceGrade::S4)
+            } else {
+                ("MODEL", forshor_schema::AssuranceGrade::S2)
+            };
+            (
+                rate,
+                tot_f,
+                rate_rat.num.to_string(),
+                rate_rat.den.to_string(),
+                tot_rat.num.to_string(),
+                tot_rat.den.to_string(),
+                basis,
+                max_g,
+            )
+        };
+
+    let (eff_grade, max_grade) = match check_grade_ceiling(claimed, raw_max, cost_basis) {
+        Ok(pair) => pair,
+        Err(refusal) => return Ok(refusal),
+    };
+
+    let readout_report = if let Some(rp) = provider_opt.filter(|s| *s != "default") {
+        let cut_opt = json::opt_u64(msg, "aqft_cut")?.or(json::opt_u64(msg, "cutoff")?);
+        let eps_den = (&half_d * &total_rots.clone().max(BigUint::one())).to_string();
+        match modular_boards::evaluate_host_qft_readout(
+            rp,
+            widths.clone(),
+            measured,
+            cut_opt,
+            half_n.to_string(),
+            eps_den,
+            eff_grade,
+        ) {
+            Ok(v) => v,
+            Err(r) => return Ok(subroutine_cli::refusal_json("qft", &r.code, r.reason)),
+        }
+    } else {
+        Value::Null
+    };
+
+    Ok(json!({
+        "ok": true,
+        "board": "qft",
+        "stage": "qft",
+        "state": "qft_priced",
+        "binding": data,
+        "binding_sha256": digest(&bytes(data)),
+        "widths": widths,
+        "driver": driver,
+        "readout": readout,
+        "synthesis": synth,
+        "calls": calls,
+        "delta": delta.label,
+        "rotation_pool": delta.half_delta_str(),
+        "Q": live_q,
+        "live_q": live_q,
+        "disjoint_q": live_q,
+        "workspace_q": max_workspace,
+        "catalyst_q": max_catalyst,
+        "synthesis_ancilla": synth_ancilla,
+        "base_T": total_base.to_string(),
+        "rotations": total_rots.to_string(),
+        "rate": rate_f,
+        "rate_num": rate_num,
+        "rate_den": rate_den,
+        "T": total_t_f,
+        "T_num": t_num,
+        "T_den": t_den,
+        "truncated": truncated,
+        "tail_error_bound": tail_err_str,
+        "readout_provider_report": readout_report,
+        "cost_basis": cost_basis,
+        "assurance_grade": eff_grade.as_str(),
+        "max_assurance": max_grade.as_str(),
+        "used_fallback": matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero(),
+        "c_post": "UNPRICED",
+        "qualified": false,
+        "hosted_verdict": false,
+    }))
+}
+
+/// Standalone comparator pricing board (`scratch` vs `hrs` / `HRS-PP-hybrid`).
+fn evaluate_comparator_board(
+    data: &Value,
+    validator: &mut forshor_product::Session,
+) -> Result<Value> {
+    use num_bigint::BigUint;
+    use num_traits::Zero;
+    let msg = object(
+        data,
+        &[
+            "board",
+            "kind",
+            "comparator",
+            "n",
+            "width",
+            "work",
+            "rounds",
+            "step3",
+            "cuts",
+            "kernel",
+            "request",
+            "synthesis",
+            "delta",
+            "readout",
+            "claimed_assurance",
+        ],
+    )?;
+    if tag(msg, "board", "")? != "comparator" {
+        return Err("board");
+    }
+    let kind_raw = match (msg.get("kind"), msg.get("comparator")) {
+        (Some(_), Some(_)) => return Err("conflicting_comparator"),
+        (Some(v), None) | (None, Some(v)) => v.as_str().ok_or("string_required")?,
+        (None, None) => "scratch",
+    };
+    let is_hrs = match kind_raw {
+        "scratch" => false,
+        "hrs" | "HRS" | "HRS-PP-hybrid" => true,
+        _ => return Err("unknown_comparator"),
+    };
+    if !is_hrs && (msg.contains_key("step3") || msg.contains_key("cuts")) {
+        return Err("hrs_required");
+    }
+    let n = match (json::opt_u64(msg, "n")?, json::opt_u64(msg, "width")?) {
+        (Some(_), Some(_)) => return Err("conflicting_width"),
+        (Some(v), None) | (None, Some(v)) => v,
+        (None, None) => return Err("comparator_width_required"),
+    };
+    let work = json::opt_u64(msg, "work")?.unwrap_or(n + 1);
+    let rounds = json::opt_u64(msg, "rounds")?.unwrap_or(1);
+    if n < 2 || work <= n || rounds == 0 || rounds > (1 << 20) || n + work + 4 > (1 << 20) {
+        return Err("comparator_width_range");
+    }
+    let readout = tag(msg, "readout", "semiclassical")?;
+    if !matches!(readout, "coherent" | "semiclassical") {
+        return Err("readout_route");
+    }
+    let tail = if readout == "semiclassical" {
+        native_assembly::Tail::Feedback
+    } else {
+        native_assembly::Tail::Split
+    };
+    let synth = tag(msg, "synthesis", "ross_selinger")?;
+    if !matches!(
+        synth,
+        "ross_selinger" | "fallback" | "mixed_fallback" | "direct"
+    ) {
+        return Err("synthesis_method");
+    }
+    let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
+    let claimed = parse_opt_grade(msg.get("claimed_assurance"))?;
+
+    let mut is_shave = false;
+    let kernel_val = if let Some(req_v) = msg.get("request") {
+        if msg.contains_key("kernel") {
+            return Err("conflicting_kernel");
+        }
+        let req = normalized_request(req_v.clone())?;
+        if req["mode"] != "PhaseProduct" {
+            return Err("board_product_mismatch");
+        }
+        is_shave = req["overflow"] == "shave";
+        let checked = validator.check(&bytes(&req));
+        if checked["ok"] != true {
+            return Ok(json!({
+                "ok": false,
+                "board": "comparator",
+                "stage": "product",
+                "state": checked["state"],
+                "reason": checked["reason"],
+            }));
+        }
+        req
+    } else {
+        match tag(msg, "kernel", "leaf")? {
+            "leaf" | "ordinary" => json!("leaf"),
+            "signed" => json!({"terminal": true, "leaf_method": "signed"}),
+            _ => return Err("unknown_kernel"),
+        }
+    };
+
+    let mut roles = json!({
+        "step1": kernel_val,
+        "step5": kernel_val,
+        "step2": kernel_val,
+        "step4": kernel_val,
+        "data": kernel_val,
+        "work": kernel_val,
+        "scratch": kernel_val,
+    });
+    if readout == "coherent" {
+        roles["exponent"] = kernel_val.clone();
+    }
+
+    let ledger = if is_hrs {
+        let mut hrs_choices = json!({"kind": "hrs"});
+        if let Some(s3) = msg.get("step3") {
+            hrs_choices["step3"] = s3.clone();
+        }
+        if let Some(cuts) = msg.get("cuts") {
+            hrs_choices["cuts"] = cuts.clone();
+        }
+        native_compare12::validate(&hrs_choices).map_err(|_| "invalid_hrs_choices")?;
+        native_compare12::assemble(&roles, &hrs_choices, n, work, rounds, tail)
+            .map_err(|_| "hrs_geometry_or_limit")?
+    } else {
+        native_assembly::assemble(&roles, n, work, rounds, tail)
+            .map_err(|_| "assembly_geometry_or_count_limit")?
+    };
+
+    let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
+    let mut comp_base = BigUint::zero();
+    let mut comp_rots = BigUint::zero();
+    let mut total_base = BigUint::zero();
+    let mut total_rots = BigUint::zero();
+    let mut comp_parts = Vec::new();
+    for p in parts {
+        let role = p["role"].as_str().unwrap_or("");
+        let b = p["base_T"]
+            .as_str()
+            .and_then(|s| s.parse::<BigUint>().ok())
+            .or_else(|| p["base_T"].as_u64().map(BigUint::from))
+            .unwrap_or_else(BigUint::zero);
+        let r = p["rotations"]
+            .as_str()
+            .and_then(|s| s.parse::<BigUint>().ok())
+            .or_else(|| p["rotations"].as_u64().map(BigUint::from))
+            .unwrap_or_else(BigUint::zero);
+        total_base += &b;
+        total_rots += &r;
+        if matches!(role, "scratch" | "step4" | "own") {
+            comp_base += &b;
+            comp_rots += &r;
+            comp_parts.push(p.clone());
+        }
+    }
+
+    let (half_n, half_d) = delta.half_delta();
+    // Deduct exact HRS omission ceiling (`error_ppb_ceil / 10^9`) from `delta / 2`,
+    // refusing fail-closed if cuts exhaust the rotation error pool!
+    let omission_ppb = ledger["evidence"]["error_ppb_ceil"].as_u64().unwrap_or(0);
+    let (avail_n, avail_d) = if omission_ppb > 0 {
+        let billion = BigUint::from(1_000_000_000u64);
+        let lhs = &half_n * &billion;
+        let rhs = BigUint::from(omission_ppb) * &half_d;
+        if lhs <= rhs {
+            return Err("transform_pool_exhausted");
+        }
+        let num = lhs - rhs;
+        let den = &half_d * &billion;
+        let g = gcd_big_cli(num.clone(), den.clone());
+        (num / &g, den / g)
+    } else {
+        (half_n, half_d)
+    };
+    let (rate_f, comp_t_f, total_t_f, cost_basis, raw_max) = if total_rots.is_zero() {
+        let cf = comp_base.to_string().parse::<f64>().unwrap_or(0.0);
+        let tf = total_base.to_string().parse::<f64>().unwrap_or(0.0);
+        (
+            0.0,
+            cf,
+            tf,
+            if is_shave { "MODEL" } else { "EXACT" },
+            if is_shave {
+                forshor_schema::AssuranceGrade::S2
+            } else {
+                forshor_schema::AssuranceGrade::S5
+            },
+        )
+    } else if synth == "ross_selinger" {
+        use forshor_schema::BigRat;
+        use num_traits::One;
+        // Price all round rotations at the shared tolerance `avail / total_rots` and
+        // handle `comp_rots == 0` honestly with ZERO fake `.max(1)` rotation charge!
+        let (per_rot, full_tot) =
+            accounting::DeltaSpec::rs_price_with_pool(&total_base, &total_rots, &avail_n, &avail_d)?;
+        let comp_base_rat = BigRat::from_biguints(comp_base.clone(), BigUint::one())
+            .map_err(|_| "invalid_delta")?;
+        let comp_tot = if comp_rots.is_zero() {
+            comp_base_rat
+        } else {
+            let comp_rots_rat = BigRat::from_biguints(comp_rots.clone(), BigUint::one())
+                .map_err(|_| "invalid_delta")?;
+            comp_base_rat.add(&per_rot.mul(&comp_rots_rat))
+        };
+        let rf = per_rot.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+        let cf = comp_tot.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+        let tf = full_tot.to_decimal_string(12).parse::<f64>().unwrap_or(0.0);
+        (
+            rf,
+            cf,
+            tf,
+            if is_shave { "MODEL" } else { "FIT" },
+            if is_shave {
+                forshor_schema::AssuranceGrade::S2
+            } else {
+                forshor_schema::AssuranceGrade::S5
+            },
+        )
+    } else {
+        let eps_den = &avail_d * &total_rots;
+        let eps_down = transforms::lower(&avail_n, &eps_den)?;
+        let rate = native_synthesis::preparation_rate(avail_n, eps_den, eps_down, synth).map_err(
+            |e| {
+                if e == "R:synthesis-table: finer than direct grid" {
+                    "direct_precision_unavailable"
+                } else {
+                    "synthesis_method"
+                }
+            },
+        )?;
+        let cf = comp_base.to_string().parse::<f64>().unwrap_or(0.0)
+            + comp_rots.to_string().parse::<f64>().unwrap_or(0.0) * rate;
+        let tf = total_base.to_string().parse::<f64>().unwrap_or(0.0)
+            + total_rots.to_string().parse::<f64>().unwrap_or(0.0) * rate;
+        let (b, mg) = if synth == "direct" && !is_shave {
+            ("BOUND", forshor_schema::AssuranceGrade::S4)
+        } else {
+            ("MODEL", forshor_schema::AssuranceGrade::S2)
+        };
+        (rate, cf, tf, b, mg)
+    };
+
+    let (eff_grade, max_grade) = match check_grade_ceiling(claimed, raw_max, cost_basis) {
+        Ok(pair) => pair,
+        Err(refusal) => return Ok(refusal),
+    };
+    let synth_anc = u64::from(matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero());
+    let live_q = ledger["Q_live"].as_u64().unwrap_or(0) + synth_anc;
+    let disj_q = ledger["Q_disjoint"].as_u64().unwrap_or(live_q) + synth_anc;
+
+    Ok(json!({
+        "ok": true,
+        "board": "comparator",
+        "stage": "comparator",
+        "state": "comparator_priced",
+        "binding": data,
+        "binding_sha256": digest(&bytes(data)),
+        "comparator": if is_hrs { "hrs" } else { "scratch" },
+        "n": n,
+        "work": work,
+        "rounds": rounds,
+        "readout": readout,
+        "synthesis": synth,
+        "delta": delta.label,
+        "rotation_pool": delta.half_delta_str(),
+        "Q_live": live_q,
+        "Q_disjoint": disj_q,
+        "comparator_base_T": comp_base.to_string(),
+        "comparator_rotations": comp_rots.to_string(),
+        "comparator_T": comp_t_f,
+        "full_round_base_T": total_base.to_string(),
+        "full_round_rotations": total_rots.to_string(),
+        "full_round_T": total_t_f,
+        "rate": rate_f,
+        "omission_ppb": ledger["evidence"]["error_ppb_ceil"],
+        "comparator_parts": comp_parts,
+        "ledger": ledger,
+        "cost_basis": cost_basis,
+        "assurance_grade": eff_grade.as_str(),
+        "max_assurance": max_grade.as_str(),
+        "used_fallback": is_shave || (matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero()),
+        "c_post": "UNPRICED",
+        "qualified": false,
+        "hosted_verdict": false,
+    }))
+}
+
+fn parse_u128_field(v: &Value) -> Option<u128> {
+    v.as_u64()
+        .map(u128::from)
+        .or_else(|| v.as_str().and_then(|s| s.parse::<u128>().ok()))
+}
+
+/// Pure float-free integer `(rate_num, rate_den)` extraction for `CircuitIr` emission.
+/// Uses exact rational `rate_num`/`rate_den` when present; otherwise computes float-free
+/// Ross-Selinger `BigRat` at exact `delta / (2 * rotations)` (default `1 / (200 * rotations)`).
+fn integer_rate_pair_for_circuit_ir(bill: &Value, rotations: u128) -> (u128, u128) {
+    if rotations == 0 {
+        return (0, 1);
+    }
+    if let (Some(rn), Some(rd)) = (
+        bill.get("rate_num").and_then(parse_u128_field),
+        bill.get("rate_den").and_then(parse_u128_field),
+    ) {
+        if rn > 0 && rd > 0 {
+            return (rn, rd);
+        }
+    }
+    let (d_num, d_den) = match (
+        bill.get("delta_num").and_then(parse_u128_field),
+        bill.get("delta_den").and_then(parse_u128_field),
+    ) {
+        (Some(n), Some(d)) if n > 0 && d > 0 => (n, d),
+        _ => (1u128, 100u128),
+    };
+    let eps_den = d_den
+        .saturating_mul(2)
+        .saturating_mul(rotations)
+        .max(1);
+    if let Ok(eps) = forshor_schema::BigRat::parse_str_pair(&d_num.to_string(), &eps_den.to_string()) {
+        if let Ok(rate_rat) = forshor_cost::rotation_pricing::ross_selinger_t_per_rot(&eps) {
+            if let Ok(ceil_t) = rate_rat.ceil_u128() {
+                return (ceil_t.max(1), 1);
+            }
+        }
+    }
+    (64, 1)
+}
+
+/// Emit a Verus-checked `forshor.circuit_ir/v1` payload for `pp`, `ptp`, or `full` bills
+/// via `forshor-cost::circuit_ir` (invoking all 11/11 `forshor-kernel-op-ir` `pub fn`s live!).
+fn build_bill_circuit_ir(
+    board: &str,
+    bill: &Value,
+    request: &Value,
+    semiclassical: bool,
+) -> Option<Value> {
+    if !matches!(board, "pp" | "ptp" | "full") || !bill.is_object() {
+        return None;
+    }
+    let live_q = bill
+        .get("Q")
+        .or_else(|| bill.get("Q_live"))
+        .or_else(|| bill.get("live_q"))
+        .and_then(parse_u64_field)
+        .filter(|&q| q > 0)?;
+    let base_t = bill
+        .get("base_T")
+        .or_else(|| bill.get("base"))
+        .and_then(parse_u128_field)
+        .unwrap_or(0);
+    let rotations = bill
+        .get("rotations")
+        .and_then(parse_u128_field)
+        .unwrap_or(0);
+    let readout_rots = if board == "full" && semiclassical {
+        bill.get("readout_ledger")
+            .and_then(|r| r.get("feedback"))
+            .and_then(parse_u64_field)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let width_bits = request
+        .get("widths")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(parse_u64_field)
+        .or_else(|| {
+            bill.get("widths")
+                .and_then(|w| w.get("xW").or_else(|| w.get("n")))
+                .and_then(parse_u64_field)
+        })
+        .unwrap_or(2048);
+    let (rate_num, rate_den) = integer_rate_pair_for_circuit_ir(bill, rotations);
+    let engine_id = format!("forshor_rust_{board}");
+    let cir = forshor_cost::emit_circuit_ir_from_bill(
+        board,
+        engine_id,
+        width_bits,
+        live_q,
+        base_t,
+        rotations,
+        readout_rots,
+        rate_num,
+        rate_den,
+        board == "full" && semiclassical,
+        false,
+    )
+    .ok()?;
+    serde_json::to_value(cir).ok()
+}
+
+/// Emit a Verus-checked `forshor.circuit_ir/v1` payload for `compose` evaluations.
+fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<Value> {
+    if reply.get("ok") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let inst = reply
+        .get("evaluations")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|e| e.get("instances"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())?;
+    let live_q = inst
+        .get("Q_live")
+        .or_else(|| inst.get("Q"))
+        .and_then(parse_u64_field)
+        .filter(|&q| q > 0)?;
+    let charges = inst.get("charges")?;
+    let base_t = charges
+        .get("base_T")
+        .and_then(parse_u128_field)
+        .unwrap_or(0);
+    let rotations = charges
+        .get("rotations")
+        .and_then(parse_u128_field)
+        .unwrap_or(0);
+    let width_bits = inst
+        .get("n")
+        .and_then(parse_u64_field)
+        .or_else(|| {
+            req.get("sizes")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|s| s.get("n"))
+                .and_then(parse_u64_field)
+        })
+        .unwrap_or(64);
+    let semiclassical = req.get("readout").and_then(Value::as_str) == Some("semiclassical");
+    let readout_rots = if semiclassical {
+        inst.get("rounds")
+            .and_then(parse_u64_field)
+            .map(|r| r.saturating_sub(1))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let (rate_num, rate_den) = integer_rate_pair_for_circuit_ir(inst, rotations);
+    let cir = forshor_cost::emit_circuit_ir_from_bill(
+        "compose",
+        "forshor_rust_compose",
+        width_bits,
+        live_q,
+        base_t,
+        rotations,
+        readout_rots,
+        rate_num,
+        rate_den,
+        semiclassical,
+        false,
+    )
+    .ok()?;
+    serde_json::to_value(cir).ok()
+}
+
+fn is_extended_refine_provider(name: &str) -> bool {
+    matches!(
+        name,
+        "baseline_phase_arith" | "ext_phase_arith" | "interleaved_pairs"
+    )
+}
+
+fn refine_uses_extended_provider(data: &Value) -> bool {
+    // Route `spec` calls with extended providers only; let `reference` stay on native `refine::evaluate`.
+    if data.get("reference").is_some() {
+        return false;
+    }
+    if let Some(calls) = data
+        .get("spec")
+        .and_then(|s| s.get("calls"))
+        .and_then(Value::as_array)
+    {
+        if calls.iter().any(|c| {
+            c.get("provider")
+                .and_then(Value::as_str)
+                .is_some_and(is_extended_refine_provider)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extended `refine` board supporting live Layer-2 providers (`baseline_phase_arith`,
+/// `ext_phase_arith`) and `interleaved_pairs` alongside the legacy `literal`/`reverse_pairs` path.
+fn evaluate_refine_extended(data: &Value) -> Result<Value> {
+    use forshor_components::{
+        ControlMode, SubroutineDirection, SubroutineKind, SubroutineRequest,
+    };
+    use forshor_consumer_ctrl_modmul::build_modmul_step;
+    use std::collections::BTreeSet;
+
+    object(
+        data,
+        &[
+            "board",
+            "version",
+            "spec",
+            "reference",
+            "trace",
+            "implementation_sha256",
+        ],
+    )?;
+    if data["version"] != 1 {
+        return Err("refinement_version");
+    }
+    let spec = data.get("spec").ok_or("choose_refinement_source")?;
+    if data.get("reference").is_some() {
+        return Err("choose_refinement_source");
+    }
+    object(spec, &["x", "z", "x_reserve", "z_reserve", "calls"])?;
+
+    let mut owned = BTreeSet::new();
+    let parse_wires = |v: &Value, active: bool, own: &mut BTreeSet<u32>| -> Result<Vec<u32>> {
+        let items = v.as_array().ok_or("register_list")?;
+        if (active && items.is_empty()) || items.len() > 32 {
+            return Err("register_size");
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let q = item
+                .as_u64()
+                .filter(|&x| x < (1 << 20))
+                .map(|x| x as u32)
+                .ok_or("wire_range")?;
+            if !own.insert(q) {
+                return Err("overlapping_owners");
+            }
+            out.push(q);
+        }
+        Ok(out)
+    };
+    let x_wires = parse_wires(&spec["x"], true, &mut owned)?;
+    let z_wires = parse_wires(&spec["z"], true, &mut owned)?;
+    let _x_res = parse_wires(&spec["x_reserve"], false, &mut owned)?;
+    let _z_res = parse_wires(&spec["z_reserve"], false, &mut owned)?;
+    let calls = spec["calls"]
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= 64)
+        .ok_or("call_count")?;
+
+    let reg = subroutine_cli::build_registry(&[]);
+    let mut binding = data.clone();
+    let msg_mut = binding.as_object_mut().ok_or("refinement_request")?;
+    let supplied_trace = msg_mut.remove("trace");
+    let expected_sha = msg_mut.remove("implementation_sha256");
+    let identity = digest(&bytes(&binding));
+
+    let mut blocks_trace = Vec::with_capacity(calls.len());
+    let mut checks = Vec::with_capacity(calls.len());
+    let mut total_ops = 0u64;
+    let mut total_toffoli = 0u64;
+    let mut total_phase_or_rot = 0u64;
+    let mut total_clifford = 0u64;
+
+    for (idx, call) in calls.iter().enumerate() {
+        object(call, &["provider", "direction", "control", "angle"])?;
+        let prov_name = call["provider"].as_str().ok_or("phase_provider")?;
+        let dir = match call["direction"].as_str() {
+            Some("forward") => SubroutineDirection::Forward,
+            Some("adjoint") => SubroutineDirection::Adjoint,
+            _ => return Err("phase_direction"),
+        };
+        let ctrl_opt = match call.get("control").ok_or("missing_control")? {
+            Value::Null => None,
+            q => {
+                let c = q
+                    .as_u64()
+                    .filter(|&x| x < (1 << 20))
+                    .map(|x| x as u32)
+                    .ok_or("wire_range")?;
+                if owned.contains(&c) {
+                    return Err("control_inside_owner");
+                }
+                Some(c)
+            }
+        };
+        let angle = call["angle"]
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or("angle_pair")?;
+        let a_num = angle[0].as_i64().ok_or("angle_numerator")?;
+        let a_den = angle[1]
+            .as_u64()
+            .filter(|&d| (1..=(1 << 30)).contains(&d))
+            .ok_or("angle_denominator")?;
+
+        if matches!(prov_name, "baseline_phase_arith" | "ext_phase_arith") {
+            let prov = subroutine_cli::resolve_provider(&reg, prov_name)
+                .map_err(|_| "phase_provider")?;
+            let max_wire = owned
+                .iter()
+                .copied()
+                .chain(ctrl_opt)
+                .max()
+                .unwrap_or(0);
+            let anc_wire = max_wire.checked_add(1).ok_or("wire_range")?;
+            let den_exp = if a_den.is_power_of_two() {
+                a_den.trailing_zeros().clamp(1, 16)
+            } else {
+                (64 - a_den.leading_zeros()).clamp(1, 16)
+            };
+            let sreq = SubroutineRequest {
+                kind: SubroutineKind::ControlledModMulStep,
+                direction: dir,
+                control: match ctrl_opt {
+                    Some(c) => ControlMode::CoherentControl { ctrl_wire: c },
+                    None => ControlMode::Uncontrolled,
+                },
+                target_wires: x_wires.clone(),
+                work_wires: z_wires.clone(),
+                ancilla_wires: vec![anc_wire],
+                angle_num: a_num,
+                angle_den_exp: den_exp,
+                modulus: 0,
+                multiplier: 0,
+            };
+            let rep = match build_modmul_step(prov, &format!("refine_call_{idx}"), &sreq) {
+                Ok(r) => r,
+                Err(e) => return Ok(subroutine_cli::subroutine_refusal_json("refine", &e)),
+            };
+            let ops_len = rep.gates.len() as u64;
+            total_ops += ops_len;
+            total_toffoli += rep.toffoli_count;
+            total_phase_or_rot += rep.rotation_count;
+            total_clifford += rep.clifford_count;
+            let ops_json = json!(rep.gates);
+            let ops_sha = digest(&bytes(&ops_json));
+            blocks_trace.push(json!({
+                "provider": prov_name,
+                "operations": ops_json,
+                "spans": [[0, ops_len]],
+            }));
+            checks.push(json!({
+                "call_index": idx,
+                "provider": prov_name,
+                "provider_id": rep.provider_id,
+                "implementation_rev": rep.implementation_rev,
+                "program_sha256": rep.binding.resolved_program_sha256,
+                "binding_sha256": rep.binding.binding_sha256,
+                "operations_sha256": ops_sha,
+                "live_q": rep.live_q,
+                "t_exact": rep.t_exact,
+                "toffoli_count": rep.toffoli_count,
+                "rotation_count": rep.rotation_count,
+                "clifford_count": rep.clifford_count,
+                "full_unitary_verified": rep.full_unitary_verified,
+                "small_witness_verified": rep.small_witness_verified,
+                "ancilla_clean_verified": rep.ancilla_clean_verified,
+                "coherent_phase_probe_ok": rep.coherent_phase_probe_ok,
+            }));
+        } else if prov_name == "interleaved_pairs" {
+            let nx = x_wires.len() as u32;
+            let nz = z_wires.len() as u32;
+            let inverse = dir == SubroutineDirection::Adjoint;
+            let controlled = ctrl_opt.is_some();
+            let step_len = if controlled { 9u32 } else { 5u32 };
+            let mut ops = Vec::with_capacity((nx * nz * step_len) as usize);
+            let mut p_cnt = 0u64;
+            let mut cx_cnt = 0u64;
+            let mut ccx_cnt = 0u64;
+            for ord in 0..(nx * nz) {
+                let eff = if inverse { nx * nz - 1 - ord } else { ord };
+                // Interleaved (column-major) pair traversal (j, i) instead of row-major (i, j)
+                let i = eff % nx;
+                let j = eff / nx;
+                let wx = native_guards::signed_weight(nx, i).ok_or("x_weight")? as i128;
+                let wz = native_guards::signed_weight(nz, j).ok_or("z_weight")? as i128;
+                let num = (a_num as i128) * wx * wz * if inverse { -1 } else { 1 };
+                let den = a_den as i128;
+                let (left, right, div) = match ctrl_opt {
+                    Some(c) => (c, x_wires[i as usize], den * 4),
+                    None => (x_wires[i as usize], z_wires[j as usize], den * 2),
+                };
+                for off in 0..step_len {
+                    let k = native_guards::primitive_at(controlled, inverse, off)
+                        .ok_or("primitive_ordinal")?;
+                    let op = match k {
+                        0 => { p_cnt += 1; json!(["P", left, num.to_string(), div]) }
+                        1 => { p_cnt += 1; json!(["P", right, num.to_string(), div]) }
+                        2 | 4 => { cx_cnt += 1; json!(["CX", left, right]) }
+                        3 => { p_cnt += 1; json!(["P", right, (-num).to_string(), div]) }
+                        5 => { p_cnt += 1; json!(["P", z_wires[j as usize], num.to_string(), den * 2]) }
+                        6 | 8 => { ccx_cnt += 1; json!(["CCX", left, x_wires[i as usize], z_wires[j as usize]]) }
+                        7 => { p_cnt += 1; json!(["P", z_wires[j as usize], (-num).to_string(), den * 2]) }
+                        _ => return Err("primitive_ordinal"),
+                    };
+                    ops.push(op);
+                }
+            }
+            let ops_len = ops.len() as u64;
+            total_ops += ops_len;
+            total_toffoli += ccx_cnt;
+            total_phase_or_rot += p_cnt;
+            total_clifford += cx_cnt;
+            let ops_sha = digest(&bytes(&json!(ops)));
+            blocks_trace.push(json!({
+                "provider": "interleaved_pairs",
+                "operations": ops,
+                "spans": [[0, ops_len]],
+            }));
+            checks.push(json!({
+                "call_index": idx,
+                "provider": "interleaved_pairs",
+                "traversal": "column_major_interleaved",
+                "pairs": nx * nz,
+                "operations_sha256": ops_sha,
+                "counts": {"Phase": p_cnt, "CNOT": cx_cnt, "Toffoli": ccx_cnt, "operations": ops_len},
+            }));
+        } else {
+            return Err("phase_provider");
+        }
+    }
+
+    let expected_trace = json!({"source_sha256": identity, "blocks": blocks_trace});
+    let verified_supplied = if let Some(t) = supplied_trace {
+        // Strictly validate caller-supplied `trace` — never silently drop tampered traces.
+        object(&t, &["source_sha256", "blocks"])?;
+        if t["source_sha256"] != identity {
+            return Err("stale_trace_source");
+        }
+        let s_blocks = t["blocks"]
+            .as_array()
+            .filter(|a| a.len() == blocks_trace.len())
+            .ok_or("trace_block_count")?;
+        for (idx, (sup_b, exp_b)) in s_blocks.iter().zip(&blocks_trace).enumerate() {
+            object(sup_b, &["provider", "operations", "spans"])?;
+            if sup_b != exp_b {
+                return Ok(json!({
+                    "ok": false,
+                    "board": "refine",
+                    "state": "refused",
+                    "stage": "trace",
+                    "block": idx,
+                    "reason": "primitive_mismatch",
+                }));
+            }
+        }
+        true
+    } else {
+        false
+    };
+    let implementation = digest(&bytes(&expected_trace));
+    if expected_sha.is_some_and(|v| v != implementation) {
+        return Err("implementation_mismatch");
+    }
+    Ok(json!({
+        "ok": true,
+        "board": "refine",
+        "state": "checked_phase_trace_extended",
+        "qualified": false,
+        "hosted_verdict": false,
+        "binding": binding,
+        "binding_sha256": identity,
+        "implementation_sha256": implementation,
+        "verified_supplied_trace": verified_supplied,
+        "trace": expected_trace,
+        "checks": checks,
+        "counts": {
+            "Phase": total_phase_or_rot,
+            "CNOT": total_clifford,
+            "Toffoli": total_toffoli,
+            "operations": total_ops,
+        },
+        "cost_basis": "EXACT",
+        "assurance_grade": "S4",
+        "max_assurance": "S4",
+        "c_post": "UNPRICED",
+        "scope": "extended Layer-2 subroutine and interleaved signed-pair refinement trace",
+    }))
+}
+
+impl Session {
+    fn new_with_cache(
+        cache_enabled: bool,
+        fs_cache: Option<forshor_receipt::Fs5DagCache>,
+        catalog_overlay: BTreeMap<String, Value>,
+        overlay_sha: Option<&str>,
+    ) -> Self {
+        let base_edition = compute_edition();
+        let edition = match overlay_sha {
+            Some(sha) => digest(
+                &[base_edition.as_bytes(), b":catalog:", sha.as_bytes()].concat(),
+            ),
+            None => base_edition,
+        };
+        let active_fs = if cache_enabled { fs_cache } else { None };
+        let mut receipt_cache =
+            forshor_receipt::memory_dag::InMemoryDagCache::new(edition.clone(), cache_enabled);
+        receipt_cache.set_cache_dir_enabled(active_fs.is_some());
+        Self {
+            product: Default::default(),
+            census: Default::default(),
+            receipt_cache,
+            fs_cache: active_fs,
+            catalog_overlay,
+            edition,
+        }
+    }
+
+    fn plan(&mut self, data: &Value) -> Result<Value> {
+        if data["board"] == "capabilities_v2" {
+            object(data, &["board"])?;
+            return Ok(modular_boards::capabilities_v2_inventory());
+        }
+        if let Some(reply) = modular_boards::try_evaluate(data) {
+            return Ok(reply);
+        }
+        match data["board"].as_str() {
+            Some("qft") => return evaluate_qft_board(data),
+            Some("comparator") => return evaluate_comparator_board(data, &mut self.product),
+            Some("refine") => {
+                if refine_uses_extended_provider(data) {
+                    return evaluate_refine_extended(data);
+                }
+                return refine::evaluate(data);
+            }
+            Some("word") => return compose::fourier::word(data),
+            Some("reference") => return reference::evaluate(data),
+            Some("iqft") => return compose::fourier::standalone(data),
+            Some("compose") if data.get("contract_version").is_none() => {
+                let mut reply = compose::evaluate(data, &mut self.product)?;
+                if let Some(cir) = build_compose_circuit_ir(&reply, data) {
+                    reply["circuit_ir"] = cir;
+                }
+                return Ok(reply);
+            }
+            Some(board @ ("compose" | "capabilities" | "substitute")) => {
+                let result = match board {
+                    "compose" => compose::evaluate(data, &mut self.product),
+                    "capabilities" => compose::contract::catalogue(data),
+                    _ => compose::substitute::evaluate(data, &mut self.product),
+                };
+                let mut reply = result.unwrap_or_else(compose::contract::decision);
+                if board == "compose" {
+                    if let Some(cir) = build_compose_circuit_ir(&reply, data) {
+                        reply["circuit_ir"] = cir;
+                    }
+                }
+                json::attach_unknown_field_diagnostic(&mut reply);
+                return Ok(reply);
+            }
+            _ => (),
+        }
+        if !matches!(data["board"].as_str(), Some("pp" | "ptp" | "full")) {
+            return Err("board");
+        }
+        let msg = object(
+            data,
+            &[
+                "board",
+                "head",
+                "request",
+                "submitted",
+                "phaseProductEntry",
+                "experiment",
+                "power_order",
+                "delta",
+            ],
+        )?;
+        let board = tag(msg, "board", "")?;
+        let kind = match board {
+            "pp" => 0,
+            "ptp" => 1,
+            "full" => 2,
+            _ => return Err("board"),
+        };
+        let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
+        let historical = msg.contains_key("head");
+        if kind != 2 && msg.contains_key("power_order") {
+            return Err("full_only_fields");
+        }
+        let experiment = match msg.get("experiment") {
+            Some(Value::Bool(true))
+                if kind == 2 && !historical && !msg.contains_key("phaseProductEntry") =>
+            {
+                true
+            }
+            None => false,
+            _ => return Err("experiment_scope"),
+        };
+        if historical && msg.len() != 2 {
+            return Err("archive_override");
+        }
+        let row = if historical {
+            Some(lookup_by_id(&self.catalog_overlay, tag(msg, "head", "")?)?)
+        } else {
+            None
+        };
+        let record = row.as_ref();
+        let parent_id = match record {
+            Some(r) => r["parent"].as_str(),
+            None if msg.contains_key("phaseProductEntry") => {
+                Some(tag(msg, "phaseProductEntry", "")?)
+            }
+            None => None,
+        };
+        if kind != 2 && parent_id.is_some() {
+            return Err("parent_only_on_full");
+        }
+        let parent_row = parent_id
+            .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
+            .transpose()?;
+        let parent = parent_row.as_ref();
+        let request = match (record, msg.get("request"), parent) {
+            (Some(r), _, _) => set_identity(r)?,
+            (_, Some(v), _) => normalized_request(v.clone())?,
+            (_, _, Some(p)) => set_identity(p)?,
+            _ => return Err("missing_product"),
+        };
+        let mut choices = match record {
+            Some(r) if kind == 2 => r["submitted"].clone(),
+            Some(r) => product_options(&r["submitted"]),
+            None => msg.get("submitted").cloned().unwrap_or_else(|| json!({})),
+        };
+        if !choices.is_object() {
+            return Err("submission_fields");
+        }
+        if !historical {
+            // E1 does not require an empty transform declaration to change
+            // synthesis at a disjoint arithmetic step. Bind both spellings
+            // to the same canonical design; do not supply a missing design.
+            if let Some(design) = choices
+                .get_mut("submitted_full_run")
+                .and_then(|v| v.get_mut("design"))
+                .and_then(Value::as_object_mut)
+            {
+                if design.contains_key("phase_product") || design.contains_key("synthesis") {
+                    design.entry("qft").or_insert_with(|| json!({}));
+                }
+            }
+            if let Some(cuts) = choices
+                .get_mut("submitted_hybrid_approx_ct")
+                .and_then(Value::as_object_mut)
+            {
+                for cut in cuts.values_mut() {
+                    if cut["cut"] == "classic" && cut.get("t").is_none() {
+                        if let Some(fields) = cut.as_object_mut() {
+                            if let Some(m) = fields.remove("m") {
+                                fields.insert("t".into(), m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(p) = parent {
+            if !historical
+                && choices.get("submitted_phase_leaf").is_none()
+                && choices.get("submitted_primitive").is_none()
+            {
+                for (key, value) in product_options(&p["submitted"]).as_object().unwrap() {
+                    choices[key] = value.clone();
+                }
+            }
+            bound_parent(p, &request, &choices)?;
+        }
+        let price = record
+            .and_then(|x| x["prices"].get(board))
+            .filter(|v| v.is_object());
+        if historical && price.is_none() {
+            return Err("no_archived_board");
+        }
+        let request_data = bytes(&request);
+        let mut product = self.product.check(&request_data);
+        // B1.5 requires a non-leaf standalone shave at width 2048. A full
+        // order-finding template also contains other widths. Check every
+        // unchanged table with the ordinary validator in this specific case;
+        // never use its product price or call that a shave certificate.
+        let structural_only = kind == 2
+            && experiment
+            && request["overflow"] == "shave"
+            && request.get("tree").is_none()
+            && request["mode"] == "PhaseProduct"
+            && product["reason"] == "uncovered_shave";
+        if structural_only {
+            let mut projection = request.clone();
+            projection["overflow"] = json!("grow");
+            product = self.product.check(&bytes(&projection));
+        }
+        if product["ok"] != true {
+            if product["reason"] == "schema" {
+                json::record_unknown_key_from_object(&request, PRODUCT_REQUEST_KEYS);
+            }
+            let mut reply = json!({
+                "ok": false,
+                "stage": "product",
+                "state": product["state"],
+                "reason": product["reason"],
+            });
+            json::attach_unknown_field_diagnostic(&mut reply);
+            return Ok(reply);
+        }
+        let mut plan = match methods::resolve(&choices, kind, &product, request["overflow"] == "shave")
+        {
+            Ok(p) => p,
+            Err("unknown_method_field") => {
+                json::record_unknown_key_from_object(&choices, &methods::KEYS);
+                return Err("unknown_method_field");
+            }
+            Err(e) => return Err(e),
+        };
+        if kind == 2 {
+            let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
+            let order = schedule_order(msg, readout)?;
+            plan["order_finding"]["schedule"] = schedule(4095, readout, order)?;
+            if readout == "coherent" && order == "descending" {
+                plan["admission_limits"]
+                    .as_array_mut()
+                    .ok_or("limits")?
+                    .push(json!("G1:coherent_descending_experiment"));
+            }
+        }
+        if structural_only {
+            plan["admission_limits"]
+                .as_array_mut()
+                .ok_or("limits")?
+                .push(json!("B1.5:uncovered_shave_at_2048"));
+        }
+        if kind == 2 && !historical {
+            transforms::check_driver(&choices, &plan)?;
+        }
+        let full_selected = kind == 2
+            && (choices["submitted_readout"] == "semiclassical"
+                || msg.get("power_order").is_some_and(|v| v == "descending")
+                || choices["submitted_comparator"] == "HRS-PP-hybrid"
+                || choices.get("submitted_full_run").is_some()
+                || choices.get("submitted_aqft_driver").is_some());
+        if !historical && !experiment && full_selected && parent.is_none() {
+            return Err("missing_phase_product_entry");
+        }
+
+        let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
+        let product_evidence = json!({"design":product["design_sha256"],"plan":product["plan_sha256"],
+            "validation":if structural_only {"tables_only_grow_projection"}else{"bound_request"},
+            "validated_sha256":product["raw_sha256"],"requested_sha256":digest(&request_data),
+            "matrix_proofs":product["matrix_proofs"],"table_evidence":product["table_evidence"],
+            "route_scope":product["route_scope"],"calls":product["calls"],"tree":product["tree"]});
+        // Never substitute the cost of one product for full order finding.
+        let mut limitation = None;
+        let (state, mut bill) = if let Some(archived) = price {
+            ("archived_reference", archived.clone())
+        } else {
+            match accounting::calculate_with_delta(
+                &binding,
+                &product,
+                &plan,
+                &mut self.census,
+                &delta,
+            ) {
+                Ok(native) => native,
+                Err("transform_pool_exhausted") => return Err("transform_pool_exhausted"),
+                Err("error_pool_exhausted") => return Err("error_pool_exhausted"),
+                Err("stacked_driver") => return Err("stacked_driver"),
+                Err("readout_contract") => return Err("readout_contract"),
+                Err("invalid_delta") => return Err("invalid_delta"),
+                Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                Err(reason @ ("component_timeout" | "component_worker_error")) => {
+                    return Err(reason)
+                }
+                Err(reason) => {
+                    limitation = Some(reason);
+                    ("needs_derivation", Value::Null)
+                }
+            }
+        };
+        if matches!(
+            state,
+            "native_shave" | "native_product" | "native_order_finding" | "native_sliced"
+        ) && bill.get("budget").is_none()
+        {
+            let count = bill["rotations"]
+                .as_u64()
+                .or_else(|| bill["rotations"].as_str()?.parse::<u64>().ok());
+            if let Some(count) = count.filter(|n| *n > 0) {
+                if !delta.is_explicit {
+                    let den = num_bigint::BigUint::from(count) * 200u32;
+                    let per_use = transforms::lower(&1u32.into(), &den)?;
+                    bill["precision"] = json!({"share":"1/200","count":count,"per_use_down":per_use,
+                        "model_input":0.005/count as f64});
+                } else {
+                    let (hn, hd) = delta.half_delta();
+                    let den = hd * num_bigint::BigUint::from(count);
+                    let per_use = transforms::lower(&hn, &den)?;
+                    bill["precision"] = json!({
+                        "delta": delta.label,
+                        "share": delta.half_delta_str(),
+                        "count": count,
+                        "per_use_down": per_use,
+                        "model_input": per_use,
+                    });
+                }
+            }
+        }
+        if kind == 2 && state.starts_with("native_") {
+            let settled = if !delta.is_explicit || delta.is_default_one_percent() {
+                allocation::settle(&bill)
+            } else {
+                accounting::settle_for_delta(&bill, &delta)
+            };
+            match settled {
+                Ok(checked) => bill["allocation"] = checked,
+                Err(reason) => {
+                    return Ok(
+                        json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason}),
+                    )
+                }
+            }
+        }
+        // Both schedules visit exactly the same set of labelled powers. The
+        // ledger sums all of them once. Order remains part of the receipt.
+        if let Some(order) = msg.get("power_order") {
+            binding["power_order"] = order.clone();
+        }
+        if let Some(d_val) = msg.get("delta") {
+            binding["delta"] = d_val.clone();
+        }
+        let method_digest = digest(&bytes(&binding));
+        let mut out = json!({"ok":true,"stage":"resolved","state":state,"board":board,
+            "binding_sha256":method_digest,"product":product_evidence,"resolved":plan,"bill":bill,
+            "parent":parent_id,"experiment":experiment,"hosted_verdict":false,"qualified":false});
+        if let Some(r) = record {
+            out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
+                "methods":r["methods"],"qualification":r["qualification"]});
+        }
+        let semiclassical = kind == 2
+            && choices.get("submitted_readout").and_then(Value::as_str) == Some("semiclassical");
+        if let Some(cir) = build_bill_circuit_ir(board, &bill, &request, semiclassical) {
+            out["circuit_ir"] = cir;
+        }
+        out["binding"] = binding;
+        if state.starts_with("native_") {
+            let words = bill["attribution"].get("words_sha256").is_some();
+            out["estimate_basis"] = json!({"scope":"one logical run","T":if words {"integer_with_pinned_preparation"}else{"model_fit"},
+                "aggregation":if bill["T_kind"]=="expected" {"expected"}else{"deterministic"},
+                "certified_rotation_words":false});
+        }
+        out["native_limit"] = json!(limitation);
+        out["composition"] = json!({
+            "structural":"resolved",
+            "lowering":if historical {"archive_only"}else if limitation.is_some(){"unresolved"}else{"logical_ledger"},
+            "pricing":if historical {"historical"}else if limitation.is_some(){"not_priced"}else{"native"},
+            "qualification":"not_a_circuit_certificate",
+            "legacy_admission":"not_inferred_from_price"
+        });
+        Ok(out)
+    }
+
+    fn check(&mut self, raw: &[u8]) -> Value {
+        json::clear_last_unknown_field();
+        let mut out = match json::decode(raw) {
+            Err(reason) => json!({"ok":false,"stage":"methods","state":"refused","reason":reason}),
+            Ok(mut v) => {
+                if let Err(refusal) = json::validate_and_strip_schema_version(&mut v) {
+                    refusal
+                } else if v["board"] == "cache_stats" {
+                    match object(&v, &["board"]) {
+                        Ok(_) => self.receipt_cache.stats_json(),
+                        Err(reason) => {
+                            let mut r = json!({"ok":false,"stage":"methods","state":"refused","reason":reason});
+                            json::attach_unknown_field_diagnostic(&mut r);
+                            r
+                        }
+                    }
+                } else if let Some(cached) = self.receipt_cache.lookup(&v) {
+                    cached
+                } else {
+                    let canon_req = forshor_receipt::memory_dag::canonical_bytes(&v);
+                    let (slot, _) = forshor_receipt::memory_dag::derive_slot_and_deps(&v);
+                    let fs_lookup = if self.receipt_cache.is_enabled() {
+                        self.fs_cache
+                            .as_ref()
+                            .map(|fc| fc.lookup_v1_checked(&self.edition, &slot, &canon_req))
+                    } else {
+                        None
+                    };
+                    match fs_lookup {
+                        Some(Ok(Some(hit))) => {
+                            self.receipt_cache.record_persistent_hit(&v, &hit);
+                            hit
+                        }
+                        Some(Err(r)) => {
+                            self.receipt_cache.record_forged_rejection();
+                            subroutine_cli::cache_refusal_json(&r)
+                        }
+                        _ => {
+                            let mut reply = match self.plan(&v) {
+                                Ok(reply) => reply,
+                                Err("component_timeout") => {
+                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":"component_timeout"})
+                                }
+                                Err("component_worker_error") => {
+                                    json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})
+                                }
+                                Err(reason) => {
+                                    json!({"ok":false,"stage":"methods","state":"refused","reason":reason})
+                                }
+                            };
+                            json::attach_unknown_field_diagnostic(&mut reply);
+                            if reply["state"] != "resource_limit"
+                                && reply["state"] != "execution_error"
+                            {
+                                self.receipt_cache.store(&v, &reply);
+                                if self.receipt_cache.is_enabled()
+                                    && forshor_receipt::memory_dag::InMemoryDagCache::is_approved_response(&reply)
+                                {
+                                    if let Some(fc) = self.fs_cache.as_ref() {
+                                        let fp = forshor_receipt::memory_dag::extract_footprint_q(&reply);
+                                        let _ = fc.store_v1(&self.edition, &slot, fp, &canon_req, &reply);
+                                    }
+                                }
+                            }
+                            reply
+                        }
+                    }
+                }
+            }
+        };
+        out["profile"] = json!(PROFILE);
+        out["edition"] = json!(self.edition);
+        out["input_sha256"] = json!(digest(raw));
+        out
+    }
+}
+
+fn run_legacy_compat_cli() -> io::Result<()> {
+    const LEGACY_LIMIT: usize = 65_536;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = input
+            .by_ref()
+            .take(LEGACY_LIMIT as u64 + 2)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        let ended_with_nl = line.last() == Some(&b'\n');
+        if ended_with_nl {
+            line.pop();
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        let truncated = line.len() > LEGACY_LIMIT || (n == LEGACY_LIMIT + 2 && !ended_with_nl);
+        if truncated && !ended_with_nl {
+            input.skip_until(b'\n')?;
+        }
+        let verdict = forshor_legacy_compat::classify_json_bytes(&line);
+        serde_json::to_writer(&mut output, &verdict)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+fn run_legacy_compat_oneshot() -> io::Result<()> {
+    const LEGACY_LIMIT: usize = 65_536;
+    let mut buf = Vec::new();
+    io::stdin()
+        .lock()
+        .take(LEGACY_LIMIT as u64 + 1)
+        .read_to_end(&mut buf)?;
+    let verdict = forshor_legacy_compat::classify_json_bytes(&buf);
+    let mut output = io::stdout().lock();
+    serde_json::to_writer(&mut output, &verdict)?;
+    output.write_all(b"\n")?;
+    output.flush()?;
+    if !verdict.ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Track JSON string/escape state and top-level `{` / `}` brace balance across raw bytes.
+fn scan_brace_state(
+    bytes: &[u8],
+    mut depth: usize,
+    mut in_string: bool,
+    mut escaped: bool,
+    mut saw_open: bool,
+) -> (usize, bool, bool, bool) {
+    for &b in bytes {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b'{' => {
+                    saw_open = true;
+                    depth = depth.saturating_add(1);
+                }
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+    }
+    (depth, in_string, escaped, saw_open)
+}
+
+/// Read one JSONL line OR one pretty-printed multi-line JSON object (e.g. `Submission/policy.json`)
+/// without altering single-line or batched JSONL framing.
+fn read_next_json_record<R: BufRead>(
+    input: &mut R,
+    limit: usize,
+) -> io::Result<Option<(Vec<u8>, bool)>> {
+    let mut buf = Vec::new();
+    let n = input
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    let ended_with_nl = buf.last() == Some(&b'\n');
+    if ended_with_nl {
+        buf.pop();
+    }
+    let mut truncated = buf.len() > limit || (n == limit + 1 && !ended_with_nl);
+    if truncated {
+        if !ended_with_nl {
+            input.skip_until(b'\n')?;
+        }
+        return Ok(Some((buf, true)));
+    }
+    let first_non_ws = buf
+        .iter()
+        .copied()
+        .find(|&b| !order_finding_s5::codec_rfc_ws(b));
+    if first_non_ws == Some(b'{') {
+        let (mut depth, mut in_string, mut escaped, mut saw_open) =
+            scan_brace_state(&buf, 0, false, false, false);
+        if saw_open && depth > 0 && !in_string {
+            let mut next_line = Vec::new();
+            while depth > 0 && !in_string {
+                next_line.clear();
+                let rem = (limit + 1).saturating_sub(buf.len());
+                if rem == 0 {
+                    truncated = true;
+                    break;
+                }
+                let m = input
+                    .by_ref()
+                    .take(rem as u64)
+                    .read_until(b'\n', &mut next_line)?;
+                if m == 0 {
+                    break;
+                }
+                let line_ended_nl = next_line.last() == Some(&b'\n');
+                if line_ended_nl {
+                    next_line.pop();
+                }
+                if buf.len() + 1 + next_line.len() > limit || (m == rem && !line_ended_nl) {
+                    truncated = true;
+                    if !line_ended_nl {
+                        input.skip_until(b'\n')?;
+                    }
+                    break;
+                }
+                buf.push(b'\n');
+                (depth, in_string, escaped, saw_open) =
+                    scan_brace_state(&next_line, depth, in_string, escaped, saw_open);
+                buf.extend_from_slice(&next_line);
+            }
+        }
+    }
+    Ok(Some((buf, truncated)))
+}
+
+fn main() -> io::Result<()> {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.len() == 1 && matches!(raw_args[0].as_str(), "--version" | "--provenance") {
+        let ed = compute_edition();
+        let prov = provenance_json(&ed);
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &prov)?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
+    if raw_args.iter().any(|a| a == "--legacy-compat") {
+        if raw_args.len() == 1 {
+            return run_legacy_compat_cli();
+        }
+        if raw_args.len() == 2 && raw_args.iter().any(|a| a == "--oneshot") {
+            return run_legacy_compat_oneshot();
+        }
+        eprintln!("--legacy-compat accepts at most --oneshot");
+        std::process::exit(2);
+    }
+    if raw_args.iter().any(|a| a == "--seal") && raw_args.iter().any(|a| a == "--verify") {
+        eprintln!("--seal and --verify cannot be used together");
+        std::process::exit(2);
+    }
+    // Parse `--clean`, `--cache`, `--cache-dir <dir>`, `--catalog <path>`, `--envelope-v2`, `--compat-v1`.
+    // `--clean` always disables cache reads and writes even when `--cache` or `--cache-dir` is also passed.
+    // Reject duplicate `--catalog` and duplicate `--cache-dir` flags (`rc = 2`).
+    let mut cache_enabled = true;
+    let mut clean_forced = false;
+    let mut envelope_v2_mode = false;
+    let mut cache_dir_path: Option<std::path::PathBuf> = None;
+    let mut catalog_path: Option<std::path::PathBuf> = None;
+    let mut remaining_args: Vec<std::ffi::OsString> = Vec::new();
+    let raw_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut arg_i = 0usize;
+    while arg_i < raw_os.len() {
+        let a_os = &raw_os[arg_i];
+        if a_os == "--clean" {
+            clean_forced = true;
+            cache_enabled = false;
+            arg_i += 1;
+        } else if a_os == "--cache" {
+            if !clean_forced {
+                cache_enabled = true;
+            }
+            arg_i += 1;
+        } else if a_os == "--envelope-v2" {
+            envelope_v2_mode = true;
+            arg_i += 1;
+        } else if a_os == "--compat-v1" {
+            envelope_v2_mode = false;
+            arg_i += 1;
+        } else if a_os == "--cache-dir" {
+            if cache_dir_path.is_some() {
+                eprintln!("duplicate --cache-dir flag");
+                std::process::exit(2);
+            }
+            if arg_i + 1 >= raw_os.len() {
+                eprintln!("--cache-dir requires a path");
+                std::process::exit(2);
+            }
+            cache_dir_path = Some(std::path::PathBuf::from(&raw_os[arg_i + 1]));
+            arg_i += 2;
+        } else if a_os == "--catalog" {
+            if catalog_path.is_some() {
+                eprintln!("duplicate --catalog flag");
+                std::process::exit(2);
+            }
+            if arg_i + 1 >= raw_os.len() {
+                eprintln!("--catalog requires a path");
+                std::process::exit(2);
+            }
+            catalog_path = Some(std::path::PathBuf::from(&raw_os[arg_i + 1]));
+            arg_i += 2;
+        } else if a_os == "--version" || a_os == "--provenance" {
+            eprintln!("--version/--provenance must be passed as the sole argument");
+            std::process::exit(2);
+        } else {
+            remaining_args.push(a_os.clone());
+            arg_i += 1;
+        }
+    }
+    if clean_forced {
+        cache_enabled = false;
+    }
+    let (catalog_overlay, overlay_sha) = match catalog_path {
+        Some(ref cp) => match load_catalog_overlay(cp) {
+            Ok((map, sha)) => {
+                let _ = DYNAMIC_CATALOG.set(map.clone());
+                (map, Some(sha))
+            }
+            Err(msg) => {
+                eprintln!("{msg}");
+                std::process::exit(2);
+            }
+        },
+        None => (BTreeMap::new(), None),
+    };
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let unified_cache: Option<forshor_receipt::Fs5DagCache> = if cache_enabled {
+        match cache_dir_path {
+            Some(dir) => match forshor_receipt::Fs5DagCache::open(&dir) {
+                Ok(c) => Some(c),
+                Err(r) => {
+                    let _ = writeln!(
+                        output,
+                        "{}",
+                        serde_json::to_string(&subroutine_cli::cache_refusal_json(&r)).unwrap()
+                    );
+                    let _ = output.flush();
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+    let mut session = Session::new_with_cache(
+        cache_enabled,
+        unified_cache,
+        catalog_overlay.clone(),
+        overlay_sha.as_deref(),
+    );
+    if !remaining_args.is_empty() {
+        let mut raw = Vec::new();
+        input.take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let flag = remaining_args[0].clone();
+        let raw_is_blank = raw.iter().all(|&b| order_finding_s5::codec_rfc_ws(b));
+        if flag == "--seal" && remaining_args.len() == 1 && raw_is_blank {
+            eprintln!("no request read from stdin in --seal mode");
+            std::process::exit(2);
+        }
+        if !order_finding_s5::codec_frame_bounds_ok(raw.len() as u64, LIMIT as u64, 0, 64)
+            && ((flag == "--seal" && remaining_args.len() == 1)
+                || (flag == "--verify" && remaining_args.len() == 2))
+        {
+            let msg = if flag == "--verify" {
+                "request exceeds MAX_FRAME_BYTES"
+            } else {
+                "input exceeds MAX_FRAME_BYTES"
+            };
+            let refusal = forshor_schema::Refusal::new(
+                "E:parse-oversized",
+                forshor_schema::RefusalClass::Limit,
+                msg,
+            );
+            let _ = writeln!(
+                output,
+                "{}",
+                serde_json::to_string(&json!({
+                    "ok": false,
+                    "state": "resource_limit",
+                    "reason": "E:parse-oversized",
+                    "refusal": refusal,
+                }))
+                .unwrap()
+            );
+            let _ = output.flush();
+            std::process::exit(1);
+        }
+        let mut args = remaining_args.into_iter().skip(1);
+        if raw.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // `--verify` forces cold recomputation (`cache_enabled = false`, `fs_cache = None`).
+        let response = if flag == "--verify" {
+            let mut cold_session = Session::new_with_cache(
+                false,
+                None,
+                catalog_overlay,
+                overlay_sha.as_deref(),
+            );
+            cold_session.check(&raw)
+        } else {
+            session.check(&raw)
+        };
+        if response["state"] == "resource_limit" || response["state"] == "execution_error" {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let reply = bytes(&response);
+        if flag == "--seal" && args.next().is_none() {
+            output.write_all(&guard::seal(&raw, &reply).ok_or(io::ErrorKind::InvalidData)?)?;
+        } else if flag == "--verify" {
+            let path = args.next().ok_or(io::ErrorKind::InvalidInput)?;
+            if args.next().is_some() {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta.file_type().is_symlink()
+                || !meta.file_type().is_file()
+                || meta.len() > 134_217_728
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let mut candidate = Vec::new();
+            std::fs::File::open(&path)?
+                .take(134217729)
+                .read_to_end(&mut candidate)?;
+            if !guard::matches(&raw, &reply, &candidate) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            output.write_all(b"MATCH\n")?;
+        } else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        return output.flush();
+    }
+    while let Some((line, truncated)) = read_next_json_record(&mut input, LIMIT)? {
+        let reply = if truncated {
+            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE})
+        } else {
+            session.check(&line)
+        };
+        if envelope_v2_mode {
+            let b = envelope_v2::sniff_board(&line);
+            let in_sha = digest(&line);
+            let wrapped = if truncated {
+                envelope_v2::limit_refusal_v2(&b, &session.edition, &in_sha, "record_bytes")
+            } else {
+                envelope_v2::wrap_value_v2(&reply, &b, &session.edition, &in_sha)
+            };
+            serde_json::to_writer(&mut output, &wrapped)?;
+        } else {
+            serde_json::to_writer(&mut output, &reply)?;
+        }
+        output.write_all(b"\n")?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod review_regressions {
+    use super::*;
+
+    #[test]
+    fn provenance_and_catalog_overlay_and_stripped_boards_refused() {
+        let ed = compute_edition();
+        let prov = provenance_json(&ed);
+        assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
+        assert_eq!(prov["version"], FORSHOR_VERSION);
+        assert_eq!(prov["edition"], ed);
+        assert_eq!(prov["verus_crates"], 16);
+        assert_eq!(prov["s5_kernels"], 6);
+        assert_eq!(prov["boards"], 15);
+
+        // Dynamic catalog overlay resolves new 40-hex phaseProductEntry without recompiling!
+        let fake_id = "0123456789abcdef0123456789abcdef01234567";
+        let overlay_raw = serde_json::to_vec(&json!([{
+            "id": fake_id,
+            "route": "band",
+            "digest": "overlay-test",
+            "methods": {"adder": "plain"},
+            "qualification": "test",
+            "request": {
+                "mode": "PhaseProduct",
+                "bands": [[1, 3, [[1, 1], [1, 2], [2, 1]]]],
+                "exact_widths": true,
+                "overflow": "grow"
+            },
+            "submitted": {},
+            "prices": {"pp": {"Q": 4096, "base_T": 1000, "rotations": 0, "T": 1000}}
+        }]))
+        .unwrap();
+        let (overlay_map, overlay_sha) = parse_catalog_overlay_bytes(&overlay_raw).unwrap();
+        let mut sess = Session::new_with_cache(false, None, overlay_map, Some(&overlay_sha));
+        assert_ne!(sess.edition, ed);
+        let row = lookup_by_id(&sess.catalog_overlay, fake_id).unwrap();
+        assert_eq!(row["id"], fake_id);
+
+        // Unsupported / unknown board names MUST refuse with reason == "board"!
+        for unknown in [
+            "unknown_board",
+            "unsupported_route",
+            "legacy_removed_board",
+            "unregistered_v0",
+            "bogus_board",
+        ] {
+            let resp = sess.check(format!(r#"{{"board":"{unknown}"}}"#).as_bytes());
+            assert_eq!(resp["ok"], false, "unsupported board `{unknown}` was not refused");
+            assert_eq!(resp["reason"], "board", "unsupported board `{unknown}` wrong reason: {resp}");
+        }
+
+        // Compose emits Verus-checked circuit_ir!
+        let comp_resp = sess.check(
+            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":16,"work":17,"rounds":31}]}"#,
+        );
+        assert_eq!(comp_resp["ok"], true, "{comp_resp}");
+        assert_eq!(comp_resp["circuit_ir"]["schema_version"], "forshor.circuit_ir/v1");
+        assert_eq!(comp_resp["circuit_ir"]["engine_id"], "forshor_rust_compose");
+        assert_eq!(comp_resp["circuit_ir"]["ops"][0]["op_kind"], "ordered_two_ctrl_mod_step");
+        assert_eq!(comp_resp["circuit_ir"]["ops"][1]["op_kind"], "semiclassical_qft");
+    }
+
+    #[test]
+    fn refine_rejects_tampered_trace_and_verifies_valid_replay() {
+        let base = json!({
+            "board": "refine", "version": 1,
+            "spec": {
+                "x": [0, 1], "z": [2, 3], "x_reserve": [], "z_reserve": [],
+                "calls": [{"provider": "ext_phase_arith", "direction": "forward", "control": null, "angle": [1, 4]}]
+            }
+        });
+        let emitted = evaluate_refine_extended(&base).unwrap();
+        assert_eq!(emitted["ok"], true);
+        assert_eq!(emitted["verified_supplied_trace"], false);
+
+        // Replay valid emitted trace -> ok=true, verified_supplied_trace=true
+        let mut good_replay = base.clone();
+        good_replay["trace"] = emitted["trace"].clone();
+        let rep = evaluate_refine_extended(&good_replay).unwrap();
+        assert_eq!(rep["ok"], true);
+        assert_eq!(rep["verified_supplied_trace"], true);
+
+        // Tampered bogus trace object -> refused Err("unknown_field")!
+        let mut bad_obj = base.clone();
+        bad_obj["trace"] = json!({"bogus": "TAMPERED_TRACE"});
+        assert_eq!(evaluate_refine_extended(&bad_obj), Err("unknown_field"));
+
+        // Tampered operations in otherwise valid envelope -> refused primitive_mismatch!
+        let mut bad_ops = base.clone();
+        let mut tr = emitted["trace"].clone();
+        tr["blocks"][0]["operations"] = json!([]);
+        bad_ops["trace"] = tr;
+        let rep_bad = evaluate_refine_extended(&bad_ops).unwrap();
+        assert_eq!(rep_bad["ok"], false);
+        assert_eq!(rep_bad["reason"], "primitive_mismatch");
+
+        // reference requests never route to evaluate_refine_extended
+        assert!(!refine_uses_extended_provider(&json!({
+            "board": "refine", "version": 1,
+            "reference": {"modulus": 15, "base": 2, "h": 2, "providers": {"step1": "ext_phase_arith"}}
+        })));
+    }
+
+    #[test]
+    fn qft_and_comparator_strict_parsing_exact_rationals_and_pool_deduction() {
+        // qft: reject bogus target, backend, max_error, and semiclassical cutoff/m
+        assert_eq!(
+            evaluate_qft_board(&json!({"board": "qft", "width": 32, "target": "bogus"})),
+            Err("invalid_qft_target")
+        );
+        assert_eq!(
+            evaluate_qft_board(&json!({"board": "qft", "width": 32, "backend": "bogus"})),
+            Err("invalid_qft_backend")
+        );
+        assert_eq!(
+            evaluate_qft_board(&json!({"board": "qft", "width": 32, "max_error": "bogus"})),
+            Err("invalid_max_error")
+        );
+        assert_eq!(
+            evaluate_qft_board(&json!({"board": "qft", "width": 32, "readout": "semiclassical", "cutoff": 16})),
+            Err("semiclassical_disallows_aqft_params")
+        );
+
+        // qft: fallback emits pure ASCII integer rate_num / T_num (ZERO decimal points!)
+        let fb = evaluate_qft_board(&json!({
+            "board": "qft", "width": 32, "driver": "classic", "m": 16, "synthesis": "fallback"
+        }))
+        .unwrap();
+        assert_eq!(fb["ok"], true);
+        assert!(fb["rate_num"].as_str().unwrap().bytes().all(|b| b.is_ascii_digit()));
+        assert!(fb["T_num"].as_str().unwrap().bytes().all(|b| b.is_ascii_digit()));
+
+        // qft: multi-element widths SUM tail_error_bound instead of overwriting!
+        let one = evaluate_qft_board(&json!({"board": "qft", "widths": [16], "driver": "classic", "m": 8})).unwrap();
+        let two = evaluate_qft_board(&json!({"board": "qft", "widths": [16, 16], "driver": "classic", "m": 8})).unwrap();
+        let parse_r = |s: &str| {
+            let (n, d) = s.split_once('/').unwrap();
+            forshor_schema::BigRat::parse_str_pair(n, d).unwrap()
+        };
+        let r1 = parse_r(one["tail_error_bound"].as_str().unwrap());
+        let r2 = parse_r(two["tail_error_bound"].as_str().unwrap());
+        assert_eq!(r2, r1.add(&r1));
+
+        // comparator: HRS omission_ppb > delta/2 refuses transform_pool_exhausted!
+        let mut prod = forshor_product::Session::default();
+        let exh = evaluate_comparator_board(
+            &json!({
+                "board": "comparator", "kind": "hrs", "n": 2048, "work": 2347, "rounds": 1,
+                "cuts": {"wide": {"cut": "truncated", "t": 32}}, "delta": "1e-7"
+            }),
+            &mut prod,
+        );
+        assert_eq!(exh, Err("transform_pool_exhausted"));
+    }
+
+    #[test]
+    fn catalog_207_entries_and_runtime_catalog_overlay() {
+        // All 7 newly added historical submissions (PRs #403-#417) resolve natively via by_id!
+        for id in [
+            "519c77bc09f4edb32001ca626f83ced8c895c09e",
+            "1f80eac340abf0a93049949223e449157a4923f0",
+            "8bf4ee8f1c4463116a56015c75f657f551664c9f",
+            "67ce04c6c1f78e299902904a8f2642865d9b3c22",
+            "a8d83fa7c5d6443ce18b4aad1aceb89bea8da111",
+            "8e96e12ee88b3f46d440af4b3a6a05bab4fee4c1",
+            "5f7edd5bafc3360b081c3287adff78557bd5a716",
+        ] {
+            let row = by_id(id).unwrap_or_else(|e| panic!("missing catalog id {id}: {e}"));
+            assert_eq!(row["id"], id);
+        }
+
+        // Archived full-board entries with literal phaseProductEntry succeed with exact Q, T.
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        for (id, exp_q, exp_t) in [
+            ("a8d83fa7c5d6443ce18b4aad1aceb89bea8da111", 9346u64, 640177861905.3152f64),
+            ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635708942295.0261f64),
+        ] {
+            let row = by_id(id).unwrap();
+            let req = set_identity(&row).unwrap();
+            let msg = json!({
+                "board": "full",
+                "request": req,
+                "submitted": row["submitted"],
+                "phaseProductEntry": row["parent"],
+            });
+            let out = sess.check(&bytes(&msg));
+            assert_eq!(out["ok"], true, "{id}: {out}");
+            assert_eq!(out["bill"]["Q"], exp_q);
+            let t = out["bill"]["T"].as_f64().unwrap();
+            assert!((t - exp_t).abs() / exp_t <= 1e-12, "{id}: got T={t} != {exp_t}");
+
+            // Explicit "delta": "1e-2" produces 100% bit-identical (Q, T)!
+            let mut msg_exp = msg.clone();
+            msg_exp["delta"] = json!("1e-2");
+            let out_exp = sess.check(&bytes(&msg_exp));
+            assert_eq!(out_exp["ok"], true, "{id} explicit 1e-2: {out_exp}");
+            assert_eq!(out_exp["bill"]["Q"], out["bill"]["Q"]);
+            assert_eq!(out_exp["bill"]["T"].as_f64().unwrap().to_bits(), t.to_bits());
+        }
+
+        // Runtime `--catalog` overlay resolves future PRs without recompiling & rejects malformed overlays!
+        let future_id = "ffffffffffffffffffffffffffffffffffffffff";
+        let sample = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let mut future_row = sample.clone();
+        future_row["id"] = json!(future_id);
+        let (overlay_map, _sha) = parse_catalog_overlay_bytes(&bytes(&json!([future_row]))).unwrap();
+        assert_eq!(lookup_by_id(&BTreeMap::new(), future_id), Err("unknown_head"));
+        let resolved = lookup_by_id(&overlay_map, future_id).unwrap();
+        assert_eq!(resolved["id"], future_id);
+        // Compiled-in entries still resolve alongside overlay!
+        assert!(lookup_by_id(&overlay_map, "67ce04c6c1f78e299902904a8f2642865d9b3c22").is_ok());
+        // Negative controls on overlay parser
+        assert!(parse_catalog_overlay_bytes(b"123").is_err());
+        assert!(parse_catalog_overlay_bytes(b"[{\"id\":\"BAD\",\"request\":{}}]").is_err());
+        assert!(parse_catalog_overlay_bytes(&bytes(&json!([future_row, future_row]))).is_err());
+    }
+
+    #[test]
+    fn live_session_explicit_1e2_and_catalytic_b2_all_4_deltas() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+
+        // Explicit "delta": "1e-2" == omitted across archived submissions.
+        for (id, board) in [
+            ("bcea0edb57ae79a78dbdb5715641fe84a6bf6c07", "full"),
+            ("a6c11c7e3091b1460646f4387327692e5f56453c", "full"),
+            ("9331f8d3f47485fb3bcc0115f69e8a979e8d5586", "pp"),
+            ("9331f8d3f47485fb3bcc0115f69e8a979e8d5586", "full"),
+            ("e90b15ac514107f15e7463a464c61355f1b0f334", "full"),
+            ("a96da107b1fc4375906777b511faa76f997545fc", "pp"),
+            ("a96da107b1fc4375906777b511faa76f997545fc", "full"),
+            ("b889b62a29e56f981aa6e4c879b1bc7c82dfd180", "full"),
+            ("0370117e0109e17b5926fe5476c3f5556f1fd235", "full"),
+        ] {
+            let row = by_id(id).unwrap();
+            let req = set_identity(&row).unwrap();
+            let sub = if board == "full" {
+                row["submitted"].clone()
+            } else {
+                product_options(&row["submitted"])
+            };
+            let mut msg = json!({"board": board, "request": req, "submitted": sub});
+            if board == "full" {
+                if let Some(p) = row["parent"].as_str() {
+                    msg["phaseProductEntry"] = json!(p);
+                } else {
+                    msg["experiment"] = json!(true);
+                }
+            }
+            let r_def = sess.check(&bytes(&msg));
+            assert_eq!(r_def["ok"], true, "{id} {board} default: {r_def}");
+            let mut msg_1e2 = msg.clone();
+            msg_1e2["delta"] = json!("1e-2");
+            let r_exp = sess.check(&bytes(&msg_1e2));
+            assert_eq!(r_exp["ok"], true, "{id} {board} explicit 1e-2: {r_exp}");
+            assert_eq!(r_exp["bill"]["Q"], r_def["bill"]["Q"], "{id} {board} Q mismatch");
+            assert_eq!(
+                r_exp["bill"]["T"].as_f64().unwrap().to_bits(),
+                r_def["bill"]["T"].as_f64().unwrap().to_bits(),
+                "{id} {board} T not bit-identical"
+            );
+        }
+
+        // Archived catalytic-b2 entries (9331f8d3 pp & full, e90b15ac full) match across all 4 deltas.
+        let b2_cases: &[(&str, &str, &[(&str, u64, f64)])] = &[
+            (
+                "9331f8d3f47485fb3bcc0115f69e8a979e8d5586",
+                "pp",
+                &[
+                    ("1e-2", 4833, 26478500.0),
+                    ("3e-4", 4838, 28729080.0),
+                    ("1e-4", 4839, 29179226.0),
+                    ("1e-6", 4846, 32330277.0),
+                ],
+            ),
+            (
+                "9331f8d3f47485fb3bcc0115f69e8a979e8d5586",
+                "full",
+                &[
+                    ("1e-2", 13384, 4130954319741.2246),
+                    ("3e-4", 13394, 4398590685115.559),
+                    ("1e-4", 13396, 4452117958292.23),
+                    ("1e-6", 13410, 4826808870065.332),
+                ],
+            ),
+            (
+                "e90b15ac514107f15e7463a464c61355f1b0f334",
+                "full",
+                &[
+                    ("1e-2", 9292, 4184355812831.851),
+                    ("3e-4", 9302, 4451983947328.91),
+                    ("1e-4", 9304, 4505509581547.724),
+                    ("1e-6", 9318, 4880188964569.703),
+                ],
+            ),
+        ];
+        for &(id, board, panels) in b2_cases {
+            let row = by_id(id).unwrap();
+            let req = set_identity(&row).unwrap();
+            let sub = if board == "full" {
+                row["submitted"].clone()
+            } else {
+                product_options(&row["submitted"])
+            };
+            for &(dk, exp_q, exp_t) in panels {
+                let mut msg = json!({"board": board, "request": req, "submitted": sub, "delta": dk});
+                if board == "full" {
+                    if let Some(p) = row["parent"].as_str() {
+                        msg["phaseProductEntry"] = json!(p);
+                    } else {
+                        msg["experiment"] = json!(true);
+                    }
+                }
+                let out = sess.check(&bytes(&msg));
+                assert_eq!(out["ok"], true, "{id} {board} {dk}: {out}");
+                assert_eq!(out["bill"]["Q"], exp_q, "{id} {board} {dk} Q");
+                let t = out["bill"]["T"].as_f64().unwrap();
+                assert!(
+                    (t - exp_t).abs() / exp_t <= 1e-12,
+                    "{id} {board} {dk}: got T={t} != {exp_t}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn comp_plan_rotation_pricing_bypasses_refused() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let cases: &[(&str, Value)] = &[
+            (
+                "E:rot-pricing-turn-coverage",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {"mode": "per_turn_exact_angle", "turn_denominators": [1, 2, 4]},
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:rot-pricing-zero-t",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [6], "measured": true,
+                    "rotation_pricing": {"mode": "per_turn_exact_angle", "turn_denominators": [1, 2, 4]},
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:mixed-rounding-precision",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {"mode": "mixed_rounding_b1", "precision_bits": 1, "catalyst_bits": 64, "fresh_rng": true},
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:mixed-rounding-eps",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {"mode": "mixed_rounding_b1", "precision_bits": 10, "catalyst_bits": 64, "fresh_rng": true},
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:seed-not-fresh",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {"mode": "mixed_rounding_b1", "precision_bits": 23, "catalyst_bits": 23, "fresh_rng": false},
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S4"
+                }),
+            ),
+            (
+                "E:unpinned-rotation-bundle",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {
+                        "mode": "pp_class_bundle_v1",
+                        "bundle_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "angle_classes": 1,
+                        "mean_t_per_rot_milli": 1000
+                    },
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:pp-bundle-domain",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {
+                        "mode": "pp_class_bundle_v1",
+                        "bundle_sha256": "a136dd57caaf8fc1c2c0b47735df0d34c41571e0f09015a4ef4612b6423322e4",
+                        "angle_classes": 22,
+                        "mean_t_per_rot_milli": 24332
+                    },
+                    "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+                }),
+            ),
+            (
+                "E:assurance-promotion",
+                json!({
+                    "board": "comp_plan", "action": "evaluate_qft_readout",
+                    "widths": [16], "measured": true,
+                    "rotation_pricing": {
+                        "mode": "pp_class_bundle_v1",
+                        "bundle_sha256": "a136dd57caaf8fc1c2c0b47735df0d34c41571e0f09015a4ef4612b6423322e4",
+                        "angle_classes": 22,
+                        "mean_t_per_rot_milli": 24332
+                    },
+                    "eps_num": "1", "eps_den": "1000000000000", "claimed_assurance": "S5"
+                }),
+            ),
+        ];
+        for (exp_code, req) in cases {
+            let out = sess.check(&bytes(req));
+            assert_eq!(out["ok"], false, "expected refusal {exp_code}, got {out}");
+            assert_eq!(out["reason"], *exp_code, "wrong refusal code for {req}: {out}");
+        }
+    }
+
+    #[test]
+    fn rotation_pricing_catalog_qft_and_envelope_assurance_regressions() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+
+        // exact_certified_words exact_t_per_rot=1 at eps=2^-42 -> E:rot-pricing-rate-floor.
+        let h1 = sess.check(&bytes(&json!({
+            "board": "comp_plan", "action": "evaluate_qft_readout",
+            "widths": [16], "measured": true,
+            "rotation_pricing": {"mode": "exact_certified_words", "exact_t_per_rot": 1},
+            "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+        })));
+        assert_eq!(h1["ok"], false, "rate-floor: {h1}");
+        assert_eq!(h1["reason"], "E:rot-pricing-rate-floor", "rate-floor: {h1}");
+
+        // unpinned exact_certified_words with realistic rate claiming S5 -> E:assurance-promotion (capped at S4).
+        let h1_s5 = sess.check(&bytes(&json!({
+            "board": "comp_plan", "action": "evaluate_qft_readout",
+            "widths": [16], "measured": true,
+            "rotation_pricing": {"mode": "exact_certified_words", "exact_t_per_rot": 130},
+            "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S5"
+        })));
+        assert_eq!(h1_s5["ok"], false, "unpinned S5: {h1_s5}");
+        assert_eq!(h1_s5["reason"], "E:assurance-promotion", "unpinned S5: {h1_s5}");
+        let h1_s4 = sess.check(&bytes(&json!({
+            "board": "comp_plan", "action": "evaluate_qft_readout",
+            "widths": [16], "measured": true,
+            "rotation_pricing": {"mode": "exact_certified_words", "exact_t_per_rot": 130},
+            "eps_num": "1", "eps_den": "4398046511104", "claimed_assurance": "S4"
+        })));
+        assert_eq!(h1_s4["ok"], true, "unpinned S4: {h1_s4}");
+        assert_eq!(h1_s4["assurance_grade"], "S4");
+
+        // comp_plan deferred_unpriced with rotations > 0 refuses S5/S4/S3, accepts S2 with cost_basis=MODEL.
+        let h2_qft = sess.check(&bytes(&json!({
+            "board": "comp_plan", "action": "evaluate_qft_readout",
+            "widths": [16], "measured": true,
+            "rotation_pricing": {"mode": "deferred_unpriced"},
+            "eps_num": "1", "eps_den": "1000000", "claimed_assurance": "S5"
+        })));
+        assert_eq!(h2_qft["ok"], false, "deferred qft: {h2_qft}");
+        assert_eq!(h2_qft["reason"], "E:assurance-promotion", "deferred qft: {h2_qft}");
+
+        // Full CompPlanIR with DeferredUnpriced / MixedRoundingB1 and rotations > 0
+        fn strip_nulls(v: &mut Value) {
+            match v {
+                Value::Object(m) => {
+                    m.retain(|_, val| !val.is_null());
+                    for val in m.values_mut() {
+                        strip_nulls(val);
+                    }
+                }
+                Value::Array(a) => {
+                    for val in a.iter_mut() {
+                        strip_nulls(val);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let make_cp = |pricing: forshor_schema::RotationPricingMode,
+                       claimed: forshor_schema::AssuranceGrade,
+                       eps_den: &str| {
+            use forshor_schema::*;
+            let pin = RegisterPin {
+                name: "x".into(),
+                encoding: RegisterEncoding::Unsigned { width: 16 },
+                width: 16,
+                polarity: WirePolarity::InPlace,
+            };
+            let ty = SubroutineTy {
+                domain: RegisterSig { pins: vec![pin.clone()] },
+                codomain: RegisterSig { pins: vec![pin] },
+                context: ContextAlgebra {
+                    supports_coherent_control: true,
+                    global_phase_exact: true,
+                    supports_adjoint: true,
+                    uses_midcircuit_mx: false,
+                    phase_verifier: PhaseVerifierKind::None,
+                },
+                ancilla: AncillaDiscipline {
+                    clean_peak: 0,
+                    clean_disjoint: 0,
+                    dirty_borrowed: 0,
+                    catalytic_resident: 0,
+                    measured_scratch: 0,
+                    restoration_verified: true,
+                },
+                error: ErrorChannel {
+                    rot_count: 100,
+                    ..ErrorChannel::exact_zero()
+                },
+                cost: CostAlgebra {
+                    and_pairs: 10,
+                    toffoli_ccx: 0,
+                    t_single: 0,
+                    rotations: 100,
+                    t_rot_num: "0".into(),
+                    t_rot_den: "1".into(),
+                    clifford_1q: 0,
+                    clifford_2q: 0,
+                    meas_mx: 0,
+                    live_q: 16,
+                    disjoint_q: 16,
+                    forward_extent_q: 16,
+                    c_post: "UNPRICED".into(),
+                    bases: MetricBasisVec::exact_all_cpost_unpriced(),
+                },
+                cert: AssuranceCert {
+                    grade: AssuranceGrade::S5,
+                    ceiling: AssuranceGrade::S5,
+                    used_fallback: false,
+                    kernel_crate: "rns_arith_s5_core".into(),
+                    binding_sha256: "a".repeat(64),
+                },
+            };
+            let ir = CompPlanIR {
+                schema: COMP_PLAN_SCHEMA.into(),
+                plan_id: "comp_plan_regression".into(),
+                algorithm: "shor".into(),
+                allow_torus_encoding: true,
+                toffoli_to_t: 4,
+                rotation_pricing: pricing,
+                rot_eps_num: "1".into(),
+                rot_eps_den: eps_den.into(),
+                env: BTreeMap::new(),
+                claimed_assurance: claimed,
+                root: CompNode::Leaf {
+                    id: "rot_leaf".into(),
+                    provider_id: "test/rot_leaf@1.0".into(),
+                    variant: "default".into(),
+                    params: BTreeMap::new(),
+                    wires: vec![WireBinding {
+                        wire: "x".into(),
+                        encoding: RegisterEncoding::Unsigned { width: 16 },
+                        width: 16,
+                        polarity: WirePolarity::InPlace,
+                    }],
+                    ty,
+                    sym_cost: SymCostSpec {
+                        ands: SymExpr::c(10),
+                        toffoli: SymExpr::c(0),
+                        rotations: SymExpr::c(100),
+                        live_q: SymExpr::c(16),
+                        disjoint_q: SymExpr::c(16),
+                        clifford_1q: None,
+                        clifford_2q: None,
+                        meas_mx: None,
+                    },
+                    has_normalizer: false,
+                    fixed_torus_unit: false,
+                    controlled_t_delta: None,
+                    pre_controlled: false,
+                },
+            };
+            let mut v = serde_json::to_value(&ir).unwrap();
+            strip_nulls(&mut v);
+            v.as_object_mut().unwrap().insert("board".into(), json!("comp_plan"));
+            v
+        };
+        let h2_cp_s5 = sess.check(&bytes(&make_cp(
+            forshor_schema::RotationPricingMode::DeferredUnpriced,
+            forshor_schema::AssuranceGrade::S5,
+            "1000000",
+        )));
+        assert_eq!(h2_cp_s5["ok"], false, "deferred comp_plan S5: {h2_cp_s5}");
+        assert_eq!(h2_cp_s5["reason"], "E:assurance-promotion");
+        let h2_cp_s2 = sess.check(&bytes(&make_cp(
+            forshor_schema::RotationPricingMode::DeferredUnpriced,
+            forshor_schema::AssuranceGrade::S2,
+            "1000000",
+        )));
+        assert_eq!(h2_cp_s2["ok"], true, "deferred comp_plan S2: {h2_cp_s2}");
+        assert_eq!(h2_cp_s2["cost_basis"], "MODEL");
+        assert_eq!(h2_cp_s2["assurance_grade"], "S2");
+        assert_eq!(h2_cp_s2["max_assurance"], "S2");
+
+        // mixed_rounding_b1 catalyst charges catalyst_bits ancilla into live_q, disjoint_q, and catalytic_resident.
+        let h3_mr = sess.check(&bytes(&make_cp(
+            forshor_schema::RotationPricingMode::MixedRoundingB1 {
+                precision_bits: 24,
+                catalyst_bits: 24,
+                fresh_rng: true,
+            },
+            forshor_schema::AssuranceGrade::S4,
+            "1000000000000",
+        )));
+        assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
+        assert_eq!(h3_mr["report"]["compiled_ty"]["ancilla"]["catalytic_resident"], 24);
+        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["live_q"], 40);
+        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["disjoint_q"], 40);
+
+        // --catalog rejects builtin head shadowing, duplicate keys, and $serde_json::private::*.
+        let builtin_id = "67ce04c6c1f78e299902904a8f2642865d9b3c22";
+        let builtin_row = by_id(builtin_id).unwrap();
+        let shadow_err = parse_catalog_overlay_bytes(&bytes(&json!([builtin_row]))).unwrap_err();
+        assert!(shadow_err.contains("catalog_shadows_builtin_head"), "catalog shadow: {shadow_err}");
+        // Even if an overlay map manually contains a builtin id, lookup_by_id MUST return builtin!
+        let mut forged_overlay = BTreeMap::new();
+        forged_overlay.insert(builtin_id.to_string(), json!({"id": builtin_id, "forged": true}));
+        let resolved = lookup_by_id(&forged_overlay, builtin_id).unwrap();
+        assert!(resolved.get("forged").is_none(), "catalog precedence failed");
+        // Duplicate keys and $serde_json::private::* rejected in --catalog!
+        assert!(parse_catalog_overlay_bytes(
+            br#"[{"id":"ffffffffffffffffffffffffffffffffffffffff","id":"ffffffffffffffffffffffffffffffffffffffff","request":{}}]"#
+        ).is_err());
+        assert!(parse_catalog_overlay_bytes(
+            br#"[{"id":"ffffffffffffffffffffffffffffffffffffffff","request":{"$serde_json::private::Number":"1"}}]"#
+        ).is_err());
+
+        // qft board enforces max_error when width > 4096.
+        assert_eq!(
+            evaluate_qft_board(&json!({
+                "board": "qft", "width": 8192, "driver": "classic", "m": 4, "max_error": "1e-12"
+            })),
+            Err("transform_ceiling")
+        );
+        assert_eq!(
+            evaluate_qft_board(&json!({
+                "board": "qft", "width": 8192, "driver": "directCT", "t": 4, "max_error": "1e-12"
+            })),
+            Err("transform_ceiling")
+        );
+        assert!(evaluate_qft_board(&json!({
+            "board": "qft", "width": 8192, "driver": "classic", "m": 64, "max_error": "1e-12"
+        }))
+        .is_ok());
+
+        // envelope_v2 caps fallback/expected and shave bills at S2 / MODEL / used_fallback=true.
+        let pp_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let pp_req = set_identity(&pp_row).unwrap();
+        let fb_raw = sess.check(&bytes(&json!({
+            "board": "pp",
+            "request": pp_req,
+            "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "mixed_fallback"}}
+        })));
+        assert_eq!(fb_raw["ok"], true, "fallback raw: {fb_raw}");
+        let fb_env = envelope_v2::wrap_value_v2(&fb_raw, "pp", &sess.edition, &"0".repeat(64));
+        assert_eq!(fb_env["used_fallback"], true, "fallback env: {fb_env}");
+        assert_eq!(fb_env["assurance_grade"], "S2", "fallback env: {fb_env}");
+        assert_eq!(fb_env["cost_basis"], "MODEL", "fallback env: {fb_env}");
+
+        let mut shave_req = pp_req.clone();
+        shave_req.as_object_mut().unwrap().remove("sliced_add");
+        shave_req["overflow"] = json!("shave");
+        let sh_raw = sess.check(&bytes(&json!({"board": "pp", "request": shave_req, "submitted": {}})));
+        assert_eq!(sh_raw["ok"], true, "shave raw: {sh_raw}");
+        let sh_env = envelope_v2::wrap_value_v2(&sh_raw, "pp", &sess.edition, &"0".repeat(64));
+        assert_eq!(sh_env["used_fallback"], true, "shave env: {sh_env}");
+        assert_eq!(sh_env["assurance_grade"], "S2", "shave env: {sh_env}");
+        assert_eq!(sh_env["cost_basis"], "MODEL", "shave env: {sh_env}");
+
+        // Normal certified pp remains S5 / FIT / used_fallback=false!
+        let ok_raw = sess.check(&bytes(&json!({"board": "pp", "request": pp_req, "submitted": {}})));
+        assert_eq!(ok_raw["ok"], true);
+        let ok_env = envelope_v2::wrap_value_v2(&ok_raw, "pp", &sess.edition, &"0".repeat(64));
+        assert_eq!(ok_env["used_fallback"], false);
+        assert_eq!(ok_env["assurance_grade"], "S5");
+        assert_eq!(ok_env["cost_basis"], "FIT");
+    }
+
+    #[test]
+    fn submission_schema_v1_piped_and_fail_closed() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let pp_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let pp_req = set_identity(&pp_row).unwrap();
+        let ptp_row = by_id("da980ba765b9d0d680e49a10240df426cc31de4e").unwrap();
+        let ptp_req = set_identity(&ptp_row).unwrap();
+
+        // Positive controls: `"schema": "forshor-rust.submission/v1"` on pp, ptp, full
+        // matches omitted-schema bills identically!
+        for (board, base_msg) in [
+            ("pp", json!({"board": "pp", "request": pp_req, "submitted": {}})),
+            ("ptp", json!({"board": "ptp", "request": ptp_req, "submitted": {}})),
+            (
+                "full",
+                json!({"board": "full", "request": pp_req, "submitted": {}, "experiment": true}),
+            ),
+        ] {
+            let plain = sess.check(&bytes(&base_msg));
+            assert_eq!(plain["ok"], true, "{board} plain: {plain}");
+            let mut with_schema = base_msg.clone();
+            with_schema["schema"] = json!("forshor-rust.submission/v1");
+            let wrapped = sess.check(&bytes(&with_schema));
+            assert_eq!(wrapped["ok"], true, "{board} wrapped: {wrapped}");
+            assert_eq!(wrapped["bill"]["Q"], plain["bill"]["Q"], "{board} Q");
+            assert_eq!(
+                wrapped["bill"]["T"].as_f64().unwrap().to_bits(),
+                plain["bill"]["T"].as_f64().unwrap().to_bits(),
+                "{board} T"
+            );
+            assert_eq!(wrapped["binding_sha256"], plain["binding_sha256"], "{board} binding");
+
+            // Pretty-printed multi-line Submission/policy.json parses cleanly as one record!
+            let pretty = format!("{}\n", serde_json::to_string_pretty(&with_schema).unwrap());
+            let mut cursor = io::Cursor::new(pretty.as_bytes());
+            let (rec, trunc) = read_next_json_record(&mut cursor, LIMIT).unwrap().unwrap();
+            assert!(!trunc);
+            assert!(read_next_json_record(&mut cursor, LIMIT).unwrap().is_none());
+            let from_pretty = sess.check(&rec);
+            assert_eq!(from_pretty["ok"], true, "{board} pretty: {from_pretty}");
+            assert_eq!(from_pretty["binding_sha256"], plain["binding_sha256"]);
+        }
+
+        // Batched single-line JSONL still emits one record per line!
+        let batch = b"{\"board\":\"cache_stats\"}\n{\"board\":\"capabilities_v2\"}\n";
+        let mut bcur = io::Cursor::new(batch.as_slice());
+        let r1 = read_next_json_record(&mut bcur, LIMIT).unwrap().unwrap();
+        let r2 = read_next_json_record(&mut bcur, LIMIT).unwrap().unwrap();
+        assert!(!r1.1 && !r2.1);
+        assert!(read_next_json_record(&mut bcur, LIMIT).unwrap().is_none());
+        assert_eq!(sess.check(&r1.0)["board"], "cache_stats");
+        assert_eq!(sess.check(&r2.0)["board"], "capabilities_v2");
+
+        // Negative controls: wrong schema string, empty string, non-string, and wrong boards!
+        for bad_val in [json!("forshor-rust.submission/v2"), json!(""), json!(1), json!(true), json!({}), json!([])] {
+            let resp = sess.check(&bytes(&json!({
+                "schema": bad_val,
+                "board": "pp",
+                "request": pp_req,
+                "submitted": {}
+            })));
+            assert_eq!(resp["ok"], false, "bad schema {bad_val} accepted: {resp}");
+            assert_eq!(resp["reason"], "unsupported_submission_schema");
+            assert_eq!(resp["refusal"]["code"], "E:unsupported-submission-schema");
+        }
+        for wrong_board_msg in [
+            json!({"schema": "forshor-rust.submission/v1", "board": "qft", "width": 16}),
+            json!({"schema": "forshor-rust.submission/v1", "board": "cache_stats"}),
+            json!({"schema": "forshor-rust.submission/v1", "board": "capabilities_v2"}),
+            json!({"schema": "forshor-rust.submission/v1", "board": "comp_plan", "action": "evaluate_qft_readout", "widths": [16], "measured": true}),
+        ] {
+            let resp = sess.check(&bytes(&wrong_board_msg));
+            assert_eq!(resp["ok"], false, "wrong board accepted schema: {wrong_board_msg} -> {resp}");
+        }
+    }
+
+    #[test]
+    fn native_toom_cook_arity_k24_and_k64_without_inv_cert() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let build_dyadic_band = |k: usize, threshold: u64| -> Value {
+            let needed = 2 * k - 1;
+            let mut pts: Vec<(bool, i64)> = Vec::with_capacity(needed);
+            pts.push((false, 0));
+            pts.push((true, 0));
+            pts.push((false, 1));
+            pts.push((false, -1));
+            let mut e = 1u32;
+            while pts.len() < needed {
+                let p = 1i64 << e;
+                for cand in [(false, p), (false, -p), (true, p), (true, -p)] {
+                    if pts.len() < needed {
+                        pts.push(cand);
+                    }
+                }
+                e += 1;
+            }
+            let mut ops: Vec<Vec<u32>> = Vec::new();
+            for &(recip, z) in &pts {
+                let dest = if recip { k - 1 } else { 0 };
+                let mut undo: Vec<Vec<u32>> = Vec::new();
+                if z != 0 {
+                    let sh_step = z.unsigned_abs().trailing_zeros();
+                    let neg_base = z < 0;
+                    for i in 0..k {
+                        let col = if recip { k - 1 - i } else { i };
+                        if col == dest {
+                            continue;
+                        }
+                        let sh = (i as u32) * sh_step;
+                        let is_sub = neg_base && (i % 2 == 1);
+                        ops.push(vec![3, dest as u32, col as u32, u32::from(is_sub), sh]);
+                        undo.push(vec![3, dest as u32, col as u32, u32::from(!is_sub), sh]);
+                    }
+                }
+                ops.push(vec![4, dest as u32]);
+                while let Some(rev) = undo.pop() {
+                    ops.push(rev);
+                }
+            }
+            let pts_json: Vec<Value> = pts.iter().map(|&(r, v)| json!([r, v])).collect();
+            json!({
+                "threshold": threshold,
+                "k": k,
+                "points": pts_json,
+                "ops": ops,
+            })
+        };
+
+        // Native k = 12 (23-point non-dyadic PP, |z| <= 6 so z^11 fits i64 column_check)
+        // WITHOUT inv_cert passes on BOTH pp and full with verified_matrix_and_columns!
+        let pts12: [(bool, i64); 23] = [
+            (false, 0), (true, 0), (false, 1), (false, -1),
+            (false, 2), (false, -2), (true, 2), (true, -2),
+            (false, 3), (false, -3), (true, 3), (true, -3),
+            (false, 4), (false, -4), (true, 4), (true, -4),
+            (false, 5), (false, -5), (true, 5), (true, -5),
+            (false, 6), (false, -6), (true, 6),
+        ];
+        let mut ops12: Vec<Vec<u32>> = Vec::new();
+        for &(recip, z) in &pts12 {
+            let mut row = Vec::with_capacity(12);
+            let mut pow = 1i128;
+            for _ in 0..12 {
+                row.push(pow);
+                pow *= i128::from(z);
+            }
+            if recip {
+                row.reverse();
+            }
+            let dest = if recip { 11 } else { 0 };
+            let mut undo: Vec<Vec<u32>> = Vec::new();
+            for (j, &c) in row.iter().enumerate() {
+                if j == dest || c == 0 {
+                    continue;
+                }
+                let mut mag = c.unsigned_abs();
+                let mut sh = 0u32;
+                while mag > 0 {
+                    if mag & 1 == 1 {
+                        let naf_neg = (mag & 2) != 0;
+                        if naf_neg { mag += 1; } else { mag -= 1; }
+                        let is_sub = naf_neg ^ (c < 0);
+                        ops12.push(vec![3, dest as u32, j as u32, u32::from(is_sub), sh]);
+                        undo.push(vec![3, dest as u32, j as u32, u32::from(!is_sub), sh]);
+                    }
+                    mag >>= 1;
+                    sh += 1;
+                }
+            }
+            ops12.push(vec![4, dest as u32]);
+            while let Some(rev) = undo.pop() {
+                ops12.push(rev);
+            }
+        }
+        let req12 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": [{
+                "threshold": 128,
+                "k": 12,
+                "points": pts12.iter().map(|&(r, v)| json!([r, v])).collect::<Vec<_>>(),
+                "ops": ops12,
+            }],
+        });
+        let r12_pp = sess.check(&bytes(&json!({"board": "pp", "request": req12, "submitted": {}})));
+        assert_eq!(r12_pp["ok"], true, "k=12 pp failed: {r12_pp}");
+        assert_eq!(r12_pp["state"], "native_product");
+        let r12_full = sess.check(&bytes(&json!({
+            "board": "full", "request": req12, "submitted": {}, "experiment": true
+        })));
+        assert_eq!(r12_full["ok"], true, "k=12 full failed: {r12_full}");
+        assert_eq!(r12_full["state"], "native_order_finding");
+
+        // Native k = 24 (47-point PP) WITHOUT inv_cert passes cleanly via exact BigInt replay!
+        let band24 = build_dyadic_band(24, 512);
+        let req24 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": [band24],
+        });
+        let r24_pp = sess.check(&bytes(&json!({"board": "pp", "request": req24, "submitted": {}})));
+        assert_eq!(r24_pp["ok"], true, "k=24 pp failed: {r24_pp}");
+        assert_eq!(r24_pp["state"], "native_product");
+
+        // Native k = 64 (127-point PP) WITHOUT inv_cert passes cleanly with exact BigInt replay!
+        let band64 = build_dyadic_band(64, 2048);
+        let req64 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": [band64],
+        });
+        let r64_pp = sess.check(&bytes(&json!({"board": "pp", "request": req64, "submitted": {}})));
+        assert_eq!(r64_pp["ok"], true, "k=64 pp failed: {r64_pp}");
+        assert_eq!(r64_pp["state"], "native_product");
+
+        // Negative control: k = 65 MUST still fail closed!
+        let req65 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": [{"threshold": 2048, "k": 65, "points": [[false, 0]], "ops": [[4, 0]]}],
+        });
+        let r65 = sess.check(&bytes(&json!({"board": "pp", "request": req65, "submitted": {}})));
+        assert_eq!(r65["ok"], false, "k=65 unexpectedly accepted: {r65}");
+    }
+
+    #[test]
+    fn max_bands_lifted_to_4096_accepts_300_refuses_4097() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        // Valid k = 2 Karatsuba band template replicated across 300 strictly descending thresholds!
+        let k2_pts = json!([[false, 0], [true, 0], [false, 1]]);
+        let k2_ops = json!([[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]]);
+        let bands_300: Vec<Value> = (0..300u64)
+            .rev()
+            .map(|i| {
+                json!({
+                    "threshold": 100 + i * 5,
+                    "k": 2,
+                    "points": k2_pts,
+                    "ops": k2_ops,
+                })
+            })
+            .collect();
+        let req_300 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": bands_300,
+        });
+        let r300_pp = sess.check(&bytes(&json!({"board": "pp", "request": req_300, "submitted": {}})));
+        assert_eq!(r300_pp["ok"], true, "300 bands pp failed: {r300_pp}");
+        assert_eq!(r300_pp["state"], "native_product");
+        let r300_full = sess.check(&bytes(&json!({
+            "board": "full", "request": req_300, "submitted": {}, "experiment": true
+        })));
+        assert_eq!(r300_full["ok"], true, "300 bands full failed: {r300_full}");
+        assert_eq!(r300_full["state"], "native_order_finding");
+
+        // Negative control: 4097 bands MUST fail closed at deserialization!
+        let bands_4097: Vec<Value> = (0..4097u64)
+            .rev()
+            .map(|i| {
+                json!({
+                    "threshold": 10 + i,
+                    "k": 2,
+                    "points": k2_pts,
+                    "ops": k2_ops,
+                })
+            })
+            .collect();
+        let req_4097 = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": bands_4097,
+        });
+        let r4097 = sess.check(&bytes(&json!({"board": "pp", "request": req_4097, "submitted": {}})));
+        assert_eq!(r4097["ok"], false, "4097 bands unexpectedly accepted: {r4097}");
+    }
+
+    #[test]
+    fn k64_tree_full_w_gt_64_cma_and_depth_200_mlowgate() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+
+        // 1. Explicit k=64 tree (arity=127) on `full` with `submitted_phase_leaf: rotations`
+        // exercises `native_synthesis::walk` (`arity <= 127`, iterative `parse`, `sum(ops) <= 262_144`).
+        let k = 64usize;
+        let needed = 2 * k - 1;
+        let mut pts: Vec<(bool, i64)> = Vec::with_capacity(needed);
+        pts.push((false, 0));
+        pts.push((true, 0));
+        pts.push((false, 1));
+        pts.push((false, -1));
+        let mut e = 1u32;
+        while pts.len() < needed {
+            let p = 1i64 << e;
+            for cand in [(false, p), (false, -p), (true, p), (true, -p)] {
+                if pts.len() < needed {
+                    pts.push(cand);
+                }
+            }
+            e += 1;
+        }
+        let mut ops: Vec<Vec<u32>> = Vec::new();
+        for &(recip, z) in &pts {
+            let dest = if recip { k - 1 } else { 0 };
+            let mut undo: Vec<Vec<u32>> = Vec::new();
+            if z != 0 {
+                let sh_step = z.unsigned_abs().trailing_zeros();
+                let neg_base = z < 0;
+                for i in 0..k {
+                    let col = if recip { k - 1 - i } else { i };
+                    if col == dest {
+                        continue;
+                    }
+                    let sh = (i as u32) * sh_step;
+                    let is_sub = neg_base && (i % 2 == 1);
+                    ops.push(vec![3, dest as u32, col as u32, u32::from(is_sub), sh]);
+                    undo.push(vec![3, dest as u32, col as u32, u32::from(!is_sub), sh]);
+                }
+            }
+            ops.push(vec![4, dest as u32]);
+            while let Some(rev) = undo.pop() {
+                ops.push(rev);
+            }
+        }
+        let mut tree64: Vec<u64> = Vec::with_capacity(3 + needed);
+        tree64.extend([2, 0, needed as u64]);
+        tree64.extend(std::iter::repeat_n(0u64, needed));
+        let req64_tree = json!({
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "grow",
+            "scratch_negation": false,
+            "bands": [{
+                "threshold": 2048,
+                "k": 64,
+                "points": pts.iter().map(|&(r, v)| json!([r, v])).collect::<Vec<_>>(),
+                "ops": ops,
+            }],
+            "tree": tree64,
+        });
+        let r64_full = sess.check(&bytes(&json!({
+            "board": "full",
+            "request": req64_tree,
+            "submitted": {
+                "submitted_phase_leaf": {
+                    "schema": "forshor.phase-leaf/v1",
+                    "form": "rotations",
+                    "method": "direct"
+                }
+            },
+            "experiment": true
+        })));
+        assert_eq!(r64_full["ok"], true, "k=64 tree on full failed: {r64_full}");
+
+        // 2. Depth-200 `forshor.mlowgate/v1` circuit through full `Session::check` (`json::decode` + `mlowgate`).
+        let mut nested_node = json!({"op": "X", "q": 1});
+        for _ in 0..195 {
+            nested_node = json!({"op": "adj", "body": nested_node});
+        }
+        let mlg_200 = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "mlowgate": {
+                "schema": "forshor.mlowgate/v1",
+                "bit_order": "lsb_first",
+                "angle_unit": "pi",
+                "record": "rec[i] = outcome (0 or 1) of the i-th measureReset node executed (absolute slot, oldest first, 0-based); each measureReset appends one slot",
+                "ff_angle_rule": "ffPhase(q, j) applies Phase(q, theta) with theta = -(sum_{i=0}^{j-1} rec[i] / 2^(j-i)) in units of pi (a dyadic rational; a missing slot counts as 0)",
+                "num_measurements": 1,
+                "meta": {"control": 0, "rounds": 1},
+                "circuit": {
+                    "op": "seq",
+                    "body": [
+                        nested_node,
+                        {"op": "H", "q": 0},
+                        {"op": "ffPhase", "q": 0, "j": 0},
+                        {"op": "H", "q": 0},
+                        {"op": "measureReset", "q": 0}
+                    ]
+                }
+            }
+        });
+        let r_mlg = sess.check(&bytes(&mlg_200));
+        assert_eq!(r_mlg["ok"], true, "depth-200 mlowgate failed: {r_mlg}");
+        assert_eq!(r_mlg["plan"]["mlowgate_import"]["resources"]["x"], "1");
+
+        // 3. Verify W > 64 catalytic CMA / B2 widths work cleanly with zero u64 shift overflow.
+        // Ultra-tight CMA max_error = "1e-30" forces W > 64 (~115+ bits) in compose!
+        let cma_w_gt_64 = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "cma", "max_error": "1e-30"},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let r_cma = sess.check(&bytes(&cma_w_gt_64));
+        assert_eq!(r_cma["ok"], true, "CMA W > 64 failed: {r_cma}");
+        let cma_w = r_cma["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]
+            ["primitive_leaf"]["W"]
+            .as_u64()
+            .expect("cma W");
+        assert!(cma_w > 64 && cma_w <= 256, "expected 64 < W <= 256, got W={cma_w}");
+    }
+}

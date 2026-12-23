@@ -1,0 +1,12 @@
+[package]
+name = "forshor-provider-phase-baseline"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+trap-forbidden-paths = []
+
+[dependencies]
+forshor-components = { path = "../../crates/forshor-components" }

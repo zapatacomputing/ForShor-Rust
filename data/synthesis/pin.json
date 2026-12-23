@@ -1,0 +1,53 @@
+{
+ "schema": "forshor.synthesis-table-pin/v1",
+ "table": "table-v1.json",
+ "fileSha256": "aa04a2c8ee0604229b38a554d3f49ebb711c1551b2f39a13926391287f4539ed",
+ "tableSha256": "3a5843eb58b28ebb21a96425e682bbaef819f3f5cdc453bf2f4999970fcd0ec6",
+ "storedSha256": "9b2c5dccbc4c2cb451aa8d82ccdbabc296e17d19252d81068b5c3756e91637fe",
+ "builtFileSha256": "e0b7cdff42d90781640c7ebafd3b15d9e24471eca72296cb729c44d548acefab",
+ "transforms": {
+  "methods": [
+   "direct"
+  ],
+  "redactions": {
+   "parts.0.provenance.synthback_root": "$SYNTHBACK",
+   "parts.1.provenance.synthback_root": "$SYNTHBACK"
+  }
+ },
+ "transformRule": "the builder's file with only the `direct` columns kept and each named provenance field replaced by its placeholder, re-serialized as the builder writes (sorted keys, indent 1, trailing newline); `tableSha256` is the builder's own digest of the table as built, `storedSha256` the same digest of this file's body. scripts/synthesis_table_swap.py checks both against the builder's file when it pins one.",
+ "provisional": false,
+ "grid": {
+  "bitsMin": 12.0,
+  "bitsMax": 56.0,
+  "step": 0.25,
+  "points": 177
+ },
+ "population": "turn = r/(2^521-1), r = 1 + SHA-512 stream mod (2^521-2), index-addressed, salt f5-synthesis-table-v1",
+ "builderSha256": "87755a9c4948da2ad0105c5dd840120c9a1851dc30946bc073a72093de021055",
+ "synthback": "e25ce9de9d06336664dae5a1755d16453553824b",
+ "pygridsynth": "2.0.0",
+ "stopping": "rounds of 500 until max(CLT, EB) <= 0.1 T per angle, cap 40000",
+ "checks": {
+  "monotonicityBreaches": 0,
+  "uncertified": 0,
+  "synthesisErrors": 0
+ },
+ "parts": [
+  {
+   "tableSha256": "8e90ee74c165012000fe0b04061757a7a20124a4804a929a7990476b63385786",
+   "bits": [
+    12.0,
+    44.0
+   ],
+   "points": 129
+  },
+  {
+   "tableSha256": "ba7f23eabda3b294a35f3d17ffc5f2017eef365f29bfdd937137d4e9bef9c5c4",
+   "bits": [
+    44.25,
+    56.0
+   ],
+   "points": 48
+  }
+ ]
+}

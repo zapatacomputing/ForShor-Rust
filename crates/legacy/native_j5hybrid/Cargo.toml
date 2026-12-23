@@ -1,0 +1,22 @@
+[package]
+name = "native_j5hybrid"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"
+method_rules = { path = "../../kernel/method_rules" }
+native_borrow = { path = "../native_borrow" }
+native_synthesis = { path = "../native_synthesis" }
+native_taps = { path = "../native_taps" }
+native_kicks = { path = "../native_kicks" }
+native_hrs = { path = "../native_hrs" }
+legacy_shared = { path = "../legacy_shared" }

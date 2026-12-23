@@ -1,0 +1,1035 @@
+//! Resolve named, participant-selected kernels once. Geometry, error spending
+//! and price are separate passes over the same ordered, size-bound ledger.
+mod budget;
+pub mod contract;
+mod extended;
+pub mod fourier;
+pub mod mlowgate;
+mod overlays;
+mod refinement;
+pub mod substitute;
+mod transforms;
+
+use crate::json::{object, tag, Object, Result};
+use crate::size::algebra::{small, width, Charge};
+use crate::size::yield_bound::Scenario;
+use crate::{bytes, digest, normalized_request, schedule_order, size};
+use budget::Budget;
+use native_assembly::Tail;
+use num_bigint::BigUint as Nat;
+use num_traits::{One, ToPrimitive, Zero};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+use contract::BODY;
+
+struct Program<'a> {
+    preparations: crate::certify::preparations::Programs,
+    roles: Value,
+    measured: bool,
+    order: &'a str,
+    direct: Option<fourier::Program>,
+    budget: Budget,
+    transforms: transforms::Selection,
+    plan: Value,
+}
+
+fn checked_roles(
+    msg: &Object,
+    sites: &[&str],
+    validator: &mut forshor_product::Session,
+) -> Result<(Value, Value)> {
+    let modules = msg
+        .get("modules")
+        .and_then(Value::as_object)
+        .filter(|m| !m.is_empty() && m.len() <= sites.len())
+        .ok_or("modules")?;
+    if bytes(&msg["modules"]).len() > 2 * 1024 * 1024 {
+        return Err("module_volume");
+    }
+    let selectors = msg
+        .get("use")
+        .and_then(Value::as_object)
+        .ok_or("site_selectors")?;
+    if selectors
+        .keys()
+        .any(|key| key != "default" && !sites.contains(&key.as_str()))
+    {
+        return Err("inactive_role");
+    }
+    let mut used = BTreeSet::new();
+    let mut owners = json!({});
+    let mut defaults = 0;
+    for &key in sites {
+        let owner = match selectors.get(key) {
+            Some(owner) => owner,
+            None => {
+                defaults += 1;
+                selectors.get("default").ok_or("unbound_role")?
+            }
+        }
+        .as_str()
+        .filter(|s| modules.contains_key(*s))
+        .ok_or("unknown_module")?;
+        used.insert(owner);
+        owners[key] = json!(owner);
+    }
+    if used.len() != modules.len() || (defaults == 0 && selectors.contains_key("default")) {
+        return Err("unused_module_or_default");
+    }
+    let mut checked = json!({});
+    let mut evidence = json!({});
+    for (id, value) in modules {
+        if id.is_empty()
+            || id.len() > 48
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        {
+            return Err("module_id");
+        }
+        if value == "leaf" {
+            checked[id] = json!("leaf");
+            evidence[id] = json!({"kernel":"unbalanced_terminal/v1"});
+        } else if msg.contains_key("contract_version") {
+            let (req, source) = contract::resolve(value)?;
+            extended::validate_module(&req)?;
+            evidence[id] = json!({"kernel":contract::family(&req),"source":source,"program_sha256":digest(&bytes(&req)),
+                "scope":"structural validation; implementation qualification separate"});
+            checked[id] = req;
+        } else {
+            let req = normalized_request(value.clone())?;
+            let plan = size::evaluate(
+                &json!({"board":"symbolic","target":"pp","request":req}),
+                validator,
+            )?;
+            if plan["ok"] != true {
+                return Err("invalid_or_unavailable_pp");
+            }
+            evidence[id] = json!({"kernel":plan["formula"]["kernel"]["id"],"program_sha256":digest(&bytes(&req)),
+                "check":plan["table_check"],"scope":"structural table replay; lowerer equivalence open"});
+            checked[id] = req;
+        }
+    }
+    let mut roles = json!({});
+    for &key in sites {
+        let id = owners[key].as_str().ok_or("role_owner")?;
+        roles[key] = checked[id].clone();
+    }
+    Ok((roles, json!({"owners":owners,"modules":evidence})))
+}
+
+fn bounded_width(v: &Value) -> Result<u32> {
+    let n = small(&width(v)?)?;
+    if n > 1 << 20 {
+        return Err("component_width_limit");
+    }
+    Ok(n as u32)
+}
+
+struct Instance {
+    output: Value,
+    charge: Charge,
+    peak: Nat,
+    loss_ppb: u64,
+}
+
+impl<'a> Program<'a> {
+    fn parse(msg: &'a Object, validator: &mut forshor_product::Session) -> Result<Self> {
+        let readout = tag(msg, "readout", "coherent")?;
+        let order = schedule_order(msg, readout)?;
+        let measured = readout == "semiclassical";
+        let direct = msg.get("iqft").map(fourier::Program::parse).transpose()?;
+        if measured && direct.is_some() {
+            return Err("measured_has_no_iqft");
+        }
+        let mut sites = BODY.to_vec();
+        if !measured && direct.is_none() {
+            sites.push("exponent");
+        }
+        let (roles, mut plan) = checked_roles(msg, &sites, validator)?;
+        let transforms = transforms::Selection::parse(msg, &roles)?;
+        if msg.contains_key("contract_version") {
+            plan["contract_version"] = json!(contract::VERSION);
+            plan["contracts"] = contract::bind(&roles, &plan["owners"], msg)?;
+            plan["transforms"] = transforms.describe();
+            plan["symbolic"] = transforms.symbolic();
+            if let Some(pv) = transforms.provider() {
+                plan["provider"] = pv.describe();
+            }
+            if let Some(mult) = transforms.multiplier() {
+                plan["multiplier"] = mult.describe();
+            }
+            if let Some(mlg) = msg.get("mlowgate") {
+                plan["mlowgate_import"] = mlowgate::parse_and_import_overlay(mlg)?;
+            }
+            if msg.contains_key("fourier") {
+                plan["fourier_construction"]=json!("selected-v1: direct before owner maxima; kick reference uses selected rotation inventory");
+            }
+            sites.extend(transforms.extra_sites());
+        }
+        if measured {
+            sites.push("feedback");
+        }
+        let preparations = crate::certify::preparations::Programs::parse(msg, &mut sites)?;
+        let mut fixed_ppb = transforms.fixed_reservation()?;
+        if msg.contains_key("preparations") {
+            plan["preparations"] = preparations.manifest();
+            let prep_ppb = small(&crate::certify::settle::ppb(&preparations.error()))?;
+            transforms
+                .check_preparation_width(plan["preparations"]["fourier_prep"]["width"].as_u64())?;
+            fixed_ppb = prep_ppb.checked_add(fixed_ppb).ok_or("error_range")?;
+            plan["preparation_ceiling_ppb"] = json!(prep_ppb);
+            plan["binding_status"]=json!("table and known lower limits checked; actual widths, eligibility, remaining errors and price coverage require substitution");
+            plan["transforms"]["budget_rule"]=json!("only unresolved synthesis uses the pool. Verified words, catalytic reservations, driver cuts, kick deviation and IQFT error are additional.");
+        }
+        let budget = Budget::parse(msg, &sites, fixed_ppb)?;
+        transforms.check_methods(&budget, preparations.contains("fourier_prep"))?;
+        plan["budget"] = budget.plan(&sites);
+        plan["domain"] = json!({"n":"2 <= n < work", "widths":"n+work+4 and rounds <= 2^20; positive rounds",
+            "batch":"omit sizes or supply 1..16 entries","substitution":"per-kernel count and placement guards checked at actual widths"});
+        plan["readout"] = json!(readout);
+        plan["power_order"] = json!(order);
+        plan["exponent"] = json!(if measured {
+            "causal_feedback"
+        } else if direct.is_some() {
+            "parity_iqft"
+        } else {
+            "split_iqft"
+        });
+        plan["interfaces"] = json!({
+            "step1":"controlled PP(n+1,w+1)","step5":"controlled PP(n+2,w+1)",
+            "step2":"PP(w+1,n+2)","step4":"PP(w+1,n+w+4) twice",
+            "data":"transform(n+1) and adjoint", "work":"transform(w) and adjoint",
+            "scratch":"two transform(n+w+3) / adjoint pairs", "own":"fixed one-qubit-scratch add/negate shell",
+            "rounds":"repeat body m times; use fresh control only after measurement and reset",
+            "layout":"disjoint static reserves plus sequential arithmetic and synthesis temporary budgets"});
+        if let Some(driver) = msg.get("fourier").and_then(|v| v.get("exponent")) {
+            if driver["choice"] != "exact"
+                && !(driver["target"] == "exact" && driver["backend"] == "ross_selinger")
+            {
+                plan["exponent"] = json!("fourier_driver");
+            }
+        }
+        if transforms.hrs() {
+            plan["interfaces"]["step4"] = json!("four P4ab products (w+1,n+2)");
+            plan["interfaces"]["scratch"] =
+                json!("HRS comparator bundle: P3 and CT transforms, no scratch register");
+            plan["interfaces"]["own"] = json!("two Toffolis and odd gradients per round");
+        } else if let Some(mult) = transforms.multiplier() {
+            if mult.is_quotient_stream() {
+                plan["interfaces"]["step4"] = json!("PP(w+1,n+2) twice (streamed quotient, no scratch)");
+                plan["interfaces"]["scratch"] =
+                    json!("eliminated by quotient_stream (1 streamed quotient bit)");
+                plan["interfaces"]["own"] =
+                    json!("quotient_stream shell: streamed quotient reduction, zero scratch register");
+            } else {
+                plan["interfaces"]["step4"] =
+                    json!("split Step 4: PP(w+1,split_lo+1) + PP(w+1,split_hi+1) twice");
+                plan["interfaces"]["own"] =
+                    json!("split_step_compare shell: 1 split_carry bit across split Step 4 halves");
+            }
+        }
+        Ok(Self {
+            preparations,
+            roles,
+            measured,
+            order,
+            direct,
+            budget,
+            transforms,
+            plan,
+        })
+    }
+
+    fn specialize(&self, args: &Value, h: Option<u32>) -> Result<Instance> {
+        let obj = object(
+            args,
+            &[
+                "n",
+                "work",
+                "rounds",
+                "exponents",
+                "readout_mode",
+                "control_wires",
+                "round_order",
+            ],
+        )?;
+        let multi_mode = obj.contains_key("exponents")
+            || obj.contains_key("readout_mode")
+            || obj.contains_key("control_wires")
+            || obj.contains_key("round_order");
+        if multi_mode {
+            return self.specialize_multi(args, obj, h);
+        }
+        let n = bounded_width(&args["n"])?;
+        let w = bounded_width(&args["work"])?;
+        let m = bounded_width(&args["rounds"])?;
+        if n < 2 || w <= n || n + w + 4 > 1 << 20 {
+            return Err("geometry");
+        }
+        if let Some(h) = h {
+            if native_guards::dyadic_work(n, h) != Some(w) {
+                return Err("precision_refinement");
+            }
+        }
+        let single_spec =
+            forshor_schema::ExponentSpec::single(u64::from(m), self.measured).map_err(|_| "geometry")?;
+        self.transforms.check_multi_register(&single_spec)?;
+        let tail = if self.measured {
+            Tail::Feedback
+        } else if self.direct.is_some() {
+            Tail::External
+        } else {
+            Tail::Split
+        };
+        let mut ledger = self.transforms.assemble(&self.roles, n, w, m, tail)?;
+        let claims = if self.transforms.hrs() || self.transforms.uses_custom_multiplier() {
+            ledger["evidence"]["reserve_claims"].clone()
+        } else {
+            contract::reserve_claims(&ledger)?
+        };
+        let capacity = ledger["reserve_need"].clone();
+        let mut certified = Nat::zero();
+        if let Some(program) = &self.direct {
+            let tail = program.apply(m)?;
+            let parts = ledger["parts"].as_array_mut().ok_or("missing_parts")?;
+            let mut word_part = json!({"role":"exponent","count":1,"base_T":tail.t,"rotations":0,"parity_iqft":tail.evidence});
+            if self.plan.get("contract_version").is_some() {
+                word_part["phase_extra"] = json!(0);
+            }
+            parts.push(word_part);
+            certified = tail.error;
+        }
+        let mut refinement = if self.transforms.hrs() {
+            transforms::validate_hrs(&ledger, n, w, m, tail)?
+        } else if let Some(mult) = self.transforms.multiplier() {
+            transforms::validate_multiplier_topology(&ledger, mult, n, w, &single_spec)?
+        } else {
+            refinement::check(&self.roles, n, w, m, self.order, tail, h, &ledger)?
+        };
+        if let Some(required) = ledger["fourier_effects"]["required_synthesis"].as_object() {
+            for (role, method) in required {
+                // fourier_prep permits global fallback / mixed_fallback / direct synthesis
+                if role == "fourier_prep" {
+                    continue;
+                }
+                if !self.preparations.contains(role) && method != self.budget.method(role) {
+                    return Err("fourier_synthesis_conflict");
+                }
+            }
+        }
+        self.preparations.assign(&mut ledger, true)?;
+        let (mut receipt, transform_ppb) =
+            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+        self.preparations.assign(&mut ledger, false)?;
+        if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
+            receipt["selective_kick"]["inventory_scope"]=json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
+        }
+        if self.preparations.contains("fourier_prep") {
+            for evidence in [
+                &mut ledger["fourier_effects"],
+                &mut receipt["fourier"]["details"],
+            ] {
+                evidence["required_synthesis"]["fourier_prep"] = json!("verified_words");
+            }
+        } else if ledger["fourier_effects"]["required_synthesis"]
+            .get("fourier_prep")
+            .is_some()
+        {
+            let fp_method = self.budget.method("fourier_prep");
+            ledger["fourier_effects"]["required_synthesis"]["fourier_prep"] = json!(fp_method);
+            if receipt["fourier"]["details"]["required_synthesis"].is_object() {
+                receipt["fourier"]["details"]["required_synthesis"]["fourier_prep"] =
+                    json!(fp_method);
+            }
+        }
+        let q = ledger["Q_disjoint"].as_u64().ok_or("disjoint_allocation")?;
+        let live = ledger["Q_live"].as_u64().ok_or("live_allocation")?;
+        let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
+        let settlement = self.budget.settle(parts)?;
+        let peak = q + u64::from(settlement.ancilla);
+        let scale = Nat::one() << 128usize;
+        let tail_ppb = ((&certified * 1_000_000_000u64 + &scale - 1u32) / &scale)
+            .to_u64()
+            .ok_or("error_range")?;
+        let prep_error = self.preparations.error();
+        let prep_ppb = small(&crate::certify::settle::ppb(&prep_error))?;
+        let specific_ppb = tail_ppb
+            .checked_add(transform_ppb)
+            .and_then(|v| v.checked_add(prep_ppb))
+            .ok_or("error_range")?;
+        let loss_ppb = settlement
+            .allowance
+            .checked_add(specific_ppb)
+            .ok_or("error_range")?;
+        let fits = self.budget.limit.map(|limit| {
+            native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
+        });
+        if self.transforms.active() {
+            refinement["scope"]=json!("selected Fourier and comparator terms before phase transformations; effective charges and final intervals are in ledger");
+            refinement["open"] = json!([
+                "changed-site operator, phase, inverse and workspace transfer",
+                "initialization, error transfer and decoder proof for selected implementation"
+            ]);
+        }
+        let mut output = json!({"dimensions":args,"Q":peak,"Q_live":live+u64::from(settlement.ancilla),
+            "synthesis_ancilla":settlement.ancilla,"synthesis_half_open":[q,peak],"charges":settlement.charge.terms(),"price":settlement.evidence,
+            "ledger":ledger,"refinement":refinement,
+            "error":{"checked_iqft_units":certified.to_string(),"unit":"2^-128","iqft_ceiling_ppb":tail_ppb,
+                "conditional_residual_ppb":settlement.allowance,"combined_ceiling_ppb":loss_ppb,
+                "limit_ppb":self.budget.limit,"within_limit":fits,
+                "scope":"additional synthesis and Fourier loss only; assumes residual site contracts and common reference, excludes algorithmic precision loss"}});
+        if self.plan.get("contract_version").is_some() {
+            if self.plan.get("preparations").is_some() {
+                output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
+                output["error"]["preparation_ceiling_ppb"] = json!(prep_ppb);
+                output["error"]["preparation_premise"]=json!("same joint encoding and restoration on every ideal use; per-use faults are separate");
+            }
+            output["workspace"] = refinement::peaks(&ledger, live, settlement.ancilla)?;
+            output["refinement"]["direction_scope"]=json!("required consumer labels; not proofs of emitted forward, controlled or adjoint operations");
+            output["error"]["conditional_transform_ppb"] = json!(transform_ppb);
+            output["error"]["scope"]=json!("conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.");
+            output["contracts"] = json!({"base_capacity":capacity,"reserve_claims":claims,
+                "scope":"selected comparator owner maxima before static floors and additional transform windows",
+                "transform_evidence":receipt,"logical_ledger":"calculated","whole_program_proof":"open",
+                "pricing":settlement.evidence["kind"],"historical_eligibility":"not_inferred"});
+            if let Some(pv) = output["contracts"]["transform_evidence"].get("provider").cloned() {
+                output["contracts"]["provider"] = pv;
+            }
+        }
+        Ok(Instance {
+            output,
+            charge: settlement.charge,
+            peak: peak.into(),
+            loss_ppb,
+        })
+    }
+
+    /// Multi-register specialization over `ExponentSpec` (arbitrary `widths: [m_0..]`,
+    /// coherent `⊗_j IQFT_{m_j}`, sequential 1-wire or participant-interleaved semiclassical readout).
+    fn specialize_multi(
+        &self,
+        args: &Value,
+        obj: &Object,
+        h: Option<u32>,
+    ) -> Result<Instance> {
+        let n = bounded_width(&args["n"])?;
+        let w = bounded_width(&args["work"])?;
+        if n < 2 || w <= n || n + w + 4 > 1 << 20 {
+            return Err("geometry");
+        }
+        if let Some(h) = h {
+            if native_guards::dyadic_work(n, h) != Some(w) {
+                return Err("precision_refinement");
+            }
+        }
+        let spec = forshor_schema::parse_exponent_spec(obj, self.measured).map_err(|e| match e.as_str() {
+            "conflicting_exponents" => "conflicting_exponents",
+            "invalid_control_wires" => "invalid_control_wires",
+            "noncausal_interleaving" => "noncausal_interleaving",
+            "invalid_readout_mode" => "invalid_readout_mode",
+            _ => "invalid_exponents",
+        })?;
+        // Verus kernel guards on multi-register causality & feedback invariants.
+        let widths_u32: Vec<u32> = spec
+            .widths
+            .iter()
+            .map(|&v| u32::try_from(v).map_err(|_| "invalid_exponents"))
+            .collect::<Result<Vec<_>>>()?;
+        let seq = spec.round_sequence(self.order == "descending");
+        let regs_u32: Vec<u32> = seq.iter().map(|&(r, _)| r).collect();
+        let bits_u32: Vec<u32> = seq.iter().map(|&(_, b)| b).collect();
+        if !method_rules::verify_interleaved_schedule(&widths_u32, &regs_u32, &bits_u32, self.measured) {
+            return Err("noncausal_interleaving");
+        }
+        self.transforms.check_multi_register(&spec)?;
+        let tail = if self.measured {
+            Tail::Feedback
+        } else if self.direct.is_some() {
+            Tail::External
+        } else {
+            Tail::Split
+        };
+        let mut ledger = self.transforms.assemble_multi(&self.roles, n, w, &spec, tail)?;
+        let claims = if self.transforms.hrs() || self.transforms.uses_custom_multiplier() {
+            ledger["evidence"]["reserve_claims"].clone()
+        } else {
+            contract::reserve_claims(&ledger)?
+        };
+        let capacity = ledger["reserve_need"].clone();
+        let mut certified = Nat::zero();
+        if let Some(program) = &self.direct {
+            let parts = ledger["parts"].as_array_mut().ok_or("missing_parts")?;
+            for (j, &m_j) in spec.widths.iter().enumerate() {
+                let m32 = u32::try_from(m_j).map_err(|_| "invalid_exponents")?;
+                let res = program.apply(m32)?;
+                let role_key = if spec.num_registers() == 1 {
+                    "exponent".to_string()
+                } else {
+                    format!("exponent_{j}")
+                };
+                let mut word_part = json!({"role": role_key, "count": 1, "base_T": res.t, "rotations": 0, "parity_iqft": res.evidence});
+                if self.plan.get("contract_version").is_some() {
+                    word_part["phase_extra"] = json!(0);
+                }
+                parts.push(word_part);
+                certified += res.error;
+            }
+        }
+        let mut refinement = if self.transforms.hrs() {
+            transforms::validate_hrs_multi(&ledger, n, w, &spec, tail)?
+        } else if let Some(mult) = self.transforms.multiplier() {
+            transforms::validate_multiplier_topology(&ledger, mult, n, w, &spec)?
+        } else {
+            refinement::check_multi(&self.roles, n, w, &spec, self.order, tail, h, &ledger)?
+        };
+        if let Some(required) = ledger["fourier_effects"]["required_synthesis"].as_object() {
+            for (role, method) in required {
+                if role == "fourier_prep" {
+                    continue;
+                }
+                let m_role = if role.starts_with("exponent_") {
+                    self.budget.method("exponent")
+                } else {
+                    self.budget.method(role)
+                };
+                if !self.preparations.contains(role) && method != m_role {
+                    return Err("fourier_synthesis_conflict");
+                }
+            }
+        }
+        self.preparations.assign(&mut ledger, true)?;
+        let (mut receipt, transform_ppb) =
+            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+        self.preparations.assign(&mut ledger, false)?;
+        if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
+            receipt["selective_kick"]["inventory_scope"] = json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
+        }
+        if self.preparations.contains("fourier_prep") {
+            for evidence in [
+                &mut ledger["fourier_effects"],
+                &mut receipt["fourier"]["details"],
+            ] {
+                evidence["required_synthesis"]["fourier_prep"] = json!("verified_words");
+            }
+        } else if ledger["fourier_effects"]["required_synthesis"]
+            .get("fourier_prep")
+            .is_some()
+        {
+            let fp_method = self.budget.method("fourier_prep");
+            ledger["fourier_effects"]["required_synthesis"]["fourier_prep"] = json!(fp_method);
+            if receipt["fourier"]["details"]["required_synthesis"].is_object() {
+                receipt["fourier"]["details"]["required_synthesis"]["fourier_prep"] =
+                    json!(fp_method);
+            }
+        }
+        let q = ledger["Q_disjoint"].as_u64().ok_or("disjoint_allocation")?;
+        let live = ledger["Q_live"].as_u64().ok_or("live_allocation")?;
+        let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
+        let settlement = self.budget.settle(parts)?;
+        let peak = q + u64::from(settlement.ancilla);
+        let scale = Nat::one() << 128usize;
+        let tail_ppb = ((&certified * 1_000_000_000u64 + &scale - 1u32) / &scale)
+            .to_u64()
+            .ok_or("error_range")?;
+        let prep_error = self.preparations.error();
+        let prep_ppb = small(&crate::certify::settle::ppb(&prep_error))?;
+        let specific_ppb = tail_ppb
+            .checked_add(transform_ppb)
+            .and_then(|v| v.checked_add(prep_ppb))
+            .ok_or("error_range")?;
+        let loss_ppb = settlement
+            .allowance
+            .checked_add(specific_ppb)
+            .ok_or("error_range")?;
+        let fits = self.budget.limit.map(|limit| {
+            native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
+        });
+        if self.transforms.active() {
+            refinement["scope"] = json!("selected Fourier and comparator terms before phase transformations; effective charges and final intervals are in ledger");
+            refinement["open"] = json!([
+                "changed-site operator, phase, inverse and workspace transfer",
+                "initialization, error transfer and decoder proof for selected implementation"
+            ]);
+        }
+        let mut output = json!({
+            "dimensions": args,
+            "exponent_spec": spec.to_manifest(),
+            "Q": peak,
+            "Q_live": live + u64::from(settlement.ancilla),
+            "synthesis_ancilla": settlement.ancilla,
+            "synthesis_half_open": [q, peak],
+            "charges": settlement.charge.terms(),
+            "price": settlement.evidence,
+            "ledger": ledger,
+            "refinement": refinement,
+            "error": {
+                "checked_iqft_units": certified.to_string(),
+                "unit": "2^-128",
+                "iqft_ceiling_ppb": tail_ppb,
+                "conditional_residual_ppb": settlement.allowance,
+                "combined_ceiling_ppb": loss_ppb,
+                "limit_ppb": self.budget.limit,
+                "within_limit": fits,
+                "scope": "multi-register additional synthesis and Fourier loss only; algorithmic precision loss separate"
+            }
+        });
+        if self.plan.get("contract_version").is_some() {
+            if self.plan.get("preparations").is_some() {
+                output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
+                output["error"]["preparation_ceiling_ppb"] = json!(prep_ppb);
+                output["error"]["preparation_premise"] = json!("same joint encoding and restoration on every ideal use; per-use faults are separate");
+            }
+            output["workspace"] = refinement::peaks(&ledger, live, settlement.ancilla)?;
+            output["refinement"]["direction_scope"] = json!("required consumer labels; not proofs of emitted forward, controlled or adjoint operations");
+            output["error"]["conditional_transform_ppb"] = json!(transform_ppb);
+            output["error"]["scope"] = json!("conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.");
+            output["contracts"] = json!({
+                "base_capacity": capacity,
+                "reserve_claims": claims,
+                "scope": "selected comparator owner maxima before static floors and additional transform windows",
+                "transform_evidence": receipt,
+                "logical_ledger": "calculated",
+                "whole_program_proof": "open",
+                "pricing": settlement.evidence["kind"],
+                "historical_eligibility": "not_inferred"
+            });
+            if let Some(pv) = output["contracts"]["transform_evidence"].get("provider").cloned() {
+                output["contracts"]["provider"] = pv;
+            }
+        }
+        Ok(Instance {
+            output,
+            charge: settlement.charge,
+            peak: peak.into(),
+            loss_ppb,
+        })
+    }
+
+    fn bind(&self, input: &Value) -> Result<(Value, bool)> {
+        self.transforms.instance(input)?;
+        let scenario = if input.get("bits").is_some() || input.get("modulus").is_some() {
+            object(input, &["bits", "modulus", "h"])?;
+            Some(Scenario::parse(input)?)
+        } else {
+            None
+        };
+        let dimensions = scenario
+            .as_ref()
+            .map_or(std::slice::from_ref(input), |s| s.dimensions.as_slice());
+        let mut instances = Vec::new();
+        let mut costs = Vec::new();
+        let mut ceiling = 0;
+        for args in dimensions {
+            let result = self.specialize(args, input["h"].as_u64().map(|v| v as u32))?;
+            ceiling = ceiling.max(result.loss_ppb);
+            costs.push((result.charge, result.peak));
+            instances.push(result.output);
+        }
+        let fits = self.budget.limit.is_none_or(|limit| ceiling <= limit);
+        let success = if fits && !self.transforms.active() {
+            scenario
+                .map(|s| s.with_event_loss(&costs, ceiling))
+                .transpose()?
+        } else {
+            None
+        };
+        let mut item = json!({"input":input,"instances":instances,"additional_loss_ceiling_ppb":ceiling,
+            "verified_factor_bound":success});
+        if self.transforms.active() {
+            item["success_scope"] =
+                json!("withheld: no implementation-to-success transfer for transformed circuit");
+        }
+        Ok((item, fits))
+    }
+}
+
+pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Result<Value> {
+    let msg = object(
+        data,
+        &[
+            "board",
+            "modules",
+            "use",
+            "readout",
+            "power_order",
+            "iqft",
+            "synthesis",
+            "pool_ppb",
+            "shares_ppb",
+            "limit_ppb",
+            "sizes",
+            "plan_sha256",
+            "contract_version",
+            "comparator",
+            "multiplier",
+            "mlowgate",
+            "transforms",
+            "fourier",
+            "preparations",
+            "primitive",
+            "leaf",
+            "provider",
+            "disabled_providers",
+        ],
+    )?;
+    if let Some(value) = msg.get("contract_version") {
+        contract::version(value)?;
+    } else if msg.contains_key("comparator")
+        || msg.contains_key("multiplier")
+        || msg.contains_key("mlowgate")
+        || msg.contains_key("preparations")
+        || msg.contains_key("transforms")
+        || msg.contains_key("fourier")
+        || msg.contains_key("primitive")
+        || msg.contains_key("leaf")
+        || msg.contains_key("provider")
+        || msg.contains_key("disabled_providers")
+    {
+        return Err("contract_version_required");
+    }
+    let program = Program::parse(msg, validator)?;
+    let mut spec = msg.clone();
+    spec.remove("sizes");
+    spec.remove("plan_sha256");
+    let language = if msg.contains_key("contract_version") {
+        "ForShor-Rust/component-v1"
+    } else {
+        "I1/compose-v1"
+    };
+    let id = digest(&bytes(&json!([language, spec, program.plan])));
+    if let Some(expected) = msg.get("plan_sha256") {
+        if expected != &json!(id) {
+            return Err("plan_mismatch");
+        }
+    }
+    let inputs = match msg.get("sizes") {
+        None => &[][..],
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= 16 => items.as_slice(),
+        _ => return Err("composition_batch"),
+    };
+    let mut results = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
+        match program.bind(input) {
+            Ok((value, true)) => results.push(value),
+            Ok((value, false)) => {
+                if msg.contains_key("contract_version") {
+                    let mut reply = contract::decision("error_limit");
+                    reply["stage"] = json!("budget");
+                    reply["index"] = json!(index);
+                    reply["required_ppb"] = value["additional_loss_ceiling_ppb"].clone();
+                    reply["plan_sha256"] = json!(id);
+                    return Ok(reply);
+                }
+                return Ok(
+                    json!({"ok":false,"state":"refused","stage":"budget","reason":"error_limit",
+                "index":index,"required_ppb":value["additional_loss_ceiling_ppb"],"plan_sha256":id}),
+                );
+            }
+            Err(reason) => {
+                if msg.contains_key("contract_version") {
+                    let mut reply = contract::decision(reason);
+                    reply["index"] = json!(index);
+                    reply["plan_sha256"] = json!(id);
+                    return Ok(reply);
+                }
+                return Ok(
+                    json!({"ok":false,"state":"refused","stage":"composition","reason":reason,"index":index,"plan_sha256":id}),
+                );
+            }
+        }
+    }
+    Ok(
+        json!({"ok":true,"state":if inputs.is_empty(){"composition_plan"}else{"composition_evaluation"},
+        "qualified":false,"hosted_verdict":false,"board":"compose","binding":data,"binding_sha256":digest(&bytes(data)),
+        "plan":program.plan,"plan_sha256":id,"evaluations":results}),
+    )
+}
+
+#[cfg(test)]
+mod slot3_tests {
+    use super::*;
+
+    fn pp_k2_module(overflow: &str) -> Value {
+        json!({
+            "mode": "PhaseProduct",
+            "overflow": overflow,
+            "bands": [{
+                "k": 2,
+                "threshold": 8,
+                "points": [[false, 0], [false, -1], [false, 1]],
+                "ops": [
+                    [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                    [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                    [3, 0, 1, 1, 0]
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn quotient_stream_all_profiles_grow_shave_and_controls() {
+        let mut session = forshor_product::Session::default();
+        let ref_req = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "modules": {"m": pp_k2_module("grow")},
+            "use": {"default": "m"},
+            "readout": "coherent",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let ref_out = evaluate(&ref_req, &mut session).expect("reference compose");
+        assert_eq!(ref_out["ok"], true);
+        let ref_q = ref_out["evaluations"][0]["instances"][0]["Q"].as_u64().unwrap();
+
+        let profiles = [
+            "quotient_stream",
+            "quotient-exact",
+            "quotient-catalytic",
+            "quotient-banded-data-catalytic-work",
+            "quotient-fallback-data-catalytic-work",
+            "quotient-step2-fallback",
+        ];
+        for prof in profiles {
+            for overflow in ["grow", "shave"] {
+                for readout in ["coherent", "semiclassical"] {
+                    let req = json!({
+                        "board": "compose",
+                        "contract_version": 1,
+                        "multiplier": prof,
+                        "modules": {"m": pp_k2_module(overflow)},
+                        "use": {"default": "m"},
+                        "readout": readout,
+                        "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+                    });
+                    let out = evaluate(&req, &mut session)
+                        .unwrap_or_else(|e| panic!("quotient_stream failed for {prof}/{overflow}/{readout}: {e}"));
+                    assert_eq!(out["ok"], true);
+                    let inst = &out["evaluations"][0]["instances"][0];
+                    assert_eq!(inst["ledger"]["scratch"], 0);
+                    assert_eq!(inst["ledger"]["evidence"]["scratch_eliminated"], true);
+                    assert_eq!(inst["refinement"]["topology"], "quotient_stream");
+                    if overflow == "grow" && readout == "coherent" {
+                        let q_qs = inst["Q"].as_u64().unwrap();
+                        assert!(q_qs < ref_q, "quotient_stream ({q_qs}) must save qubits vs reference ({ref_q})");
+                    }
+                }
+            }
+        }
+
+        // Negative control: HRS comparator + quotient_stream refused.
+        let hrs_conflict = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "comparator": {"kind": "hrs", "step3": "borrowed_helper"},
+            "multiplier": "quotient_stream",
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"}
+        });
+        assert_eq!(
+            evaluate(&hrs_conflict, &mut session).unwrap_err(),
+            "comparator_multiplier_conflict"
+        );
+
+        // Negative control: quotient_stream + fourier.scratch refused!
+        let scratch_fourier = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "multiplier": "quotient-exact",
+            "fourier": {"scratch": {"choice": "exact"}},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"}
+        });
+        assert_eq!(
+            evaluate(&scratch_fourier, &mut session).unwrap_err(),
+            "quotient_has_no_scratch"
+        );
+    }
+
+    #[test]
+    fn split_step_compare_all_profiles_grow_shave_and_controls() {
+        let mut session = forshor_product::Session::default();
+        for prof in ["split_step_compare", "split-step4-kicks", "split-step2-fallback-step4-kicks"] {
+            for overflow in ["grow", "shave"] {
+                for readout in ["coherent", "semiclassical"] {
+                    let req = json!({
+                        "board": "compose",
+                        "contract_version": 1,
+                        "multiplier": {"topology": "split_step_compare", "profile": prof},
+                        "modules": {"m": pp_k2_module(overflow)},
+                        "use": {"default": "m"},
+                        "readout": readout,
+                        "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+                    });
+                    let out = evaluate(&req, &mut session)
+                        .unwrap_or_else(|e| panic!("split_step_compare failed for {prof}/{overflow}/{readout}: {e}"));
+                    assert_eq!(out["ok"], true);
+                    let inst = &out["evaluations"][0]["instances"][0];
+                    assert_eq!(inst["refinement"]["topology"], "split_step_compare");
+                    assert_eq!(inst["ledger"]["scratch"], 16 + 24 + 3);
+                }
+            }
+        }
+
+        // Negative control: HRS comparator + split_step_compare refused.
+        let bad = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "comparator": {"kind": "hrs", "step3": "borrowed_helper"},
+            "multiplier": "split-step4-kicks",
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"}
+        });
+        assert_eq!(
+            evaluate(&bad, &mut session).unwrap_err(),
+            "comparator_multiplier_conflict"
+        );
+    }
+
+    #[test]
+    fn hwp_and_load_free_leaf_p_positive_and_negative_controls() {
+        let mut session = forshor_product::Session::default();
+        // Exact weight-reduction check:
+        // m=8 single diag group of 8 => 8 - popcount(8) = 7 Toffolis, floor(log2 8) + 1 = 4 rotations.
+        let (ands, tof, rots, sc) = overlays::hwp_leaf_cost(4, 4, None);
+        assert_eq!(ands, 16);
+        assert!(tof > 0 && rots > 0 && sc >= 4);
+
+        // Positive HWP leaf (coherent uncompute)
+        let hwp_ok = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": false},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_hwp = evaluate(&hwp_ok, &mut session).expect("hwp coherent leaf");
+        assert_eq!(out_hwp["ok"], true);
+        let inst_hwp = &out_hwp["evaluations"][0]["instances"][0];
+        assert_eq!(
+            inst_hwp["contracts"]["transform_evidence"]["primitive_leaf"]["kind"],
+            "hwp_leaf"
+        );
+
+        // Negative control: measured_uncompute on controlled step1/step5 refused.
+        let hwp_bad = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": true},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_hwp_bad = evaluate(&hwp_bad, &mut session).expect("refusal envelope");
+        assert_eq!(out_hwp_bad["ok"], false);
+        assert_eq!(out_hwp_bad["reason"], "measure_under_control");
+
+        // Positive LoadFreeLeafP (mixed_rounding + fresh_rng=true without rng_stream_id -> honest MODEL)
+        let lf_ok = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_lf = evaluate(&lf_ok, &mut session).expect("load_free_leaf_p");
+        assert_eq!(out_lf["ok"], true);
+        let inst_lf = &out_lf["evaluations"][0]["instances"][0];
+        let lf_ev = &inst_lf["contracts"]["transform_evidence"]["primitive_leaf"];
+        assert_eq!(lf_ev["kind"], "load_free_leaf_p");
+        assert_eq!(lf_ev["loaded_ancillas_eliminated"], 63);
+        assert_eq!(lf_ev["preparation_owner"], "load_free_prep");
+        assert_eq!(lf_ev["t_per_site"], 128);
+        assert_eq!(lf_ev["cost_basis"], "MODEL");
+
+        // With explicit non-empty rng_stream_id transcript commitment -> earns honest BOUND.
+        let lf_bound = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true, "rng_stream_id": "sha256:fresh-stream-001"},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_lf_b = evaluate(&lf_bound, &mut session).expect("load_free_leaf_p bound");
+        assert_eq!(out_lf_b["ok"], true);
+        let lf_ev_b = &out_lf_b["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+        assert_eq!(lf_ev_b["cost_basis"], "BOUND");
+        assert_eq!(lf_ev_b["rng_stream_id"], "sha256:fresh-stream-001");
+
+        // Hwp with measured_uncompute=true on HRS comparator (folded scratch with controlled sub-sites) MUST refuse.
+        let hwp_hrs_bad = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "comparator": {"kind": "hrs"},
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": true},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_hwp_hrs_bad = evaluate(&hwp_hrs_bad, &mut session).expect("hrs hwp refusal envelope");
+        assert_eq!(out_hwp_hrs_bad["ok"], false);
+        assert_eq!(out_hwp_hrs_bad["reason"], "measure_under_control");
+
+        // Negative control: mixed_rounding=true && fresh_rng=false refused as seed_not_fresh.
+        let lf_bad = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": false},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"}
+        });
+        assert_eq!(evaluate(&lf_bad, &mut session).unwrap_err(), "seed_not_fresh");
+    }
+
+    #[test]
+    fn mlowgate_overlay_through_compose_evaluate() {
+        let mut session = forshor_product::Session::default();
+        let mlg_doc = json!({
+            "schema": mlowgate::MLOWGATE_SCHEMA,
+            "bit_order": mlowgate::BIT_ORDER,
+            "angle_unit": mlowgate::ANGLE_UNIT,
+            "record": mlowgate::RECORD_TEXT,
+            "ff_angle_rule": mlowgate::FF_ANGLE_RULE_TEXT,
+            "num_measurements": 1,
+            "meta": {"control": 0, "rounds": 1},
+            "circuit": {
+                "op": "seq",
+                "body": [
+                    {"op": "H", "q": 0},
+                    {"op": "Toffoli", "c1": 0, "c2": 1, "target": 2},
+                    {"op": "ffPhase", "q": 0, "j": 0},
+                    {"op": "H", "q": 0},
+                    {"op": "measureReset", "q": 0}
+                ]
+            }
+        });
+        let req = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "mlowgate": mlg_doc,
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"}
+        });
+        let out = evaluate(&req, &mut session).expect("compose with mlowgate");
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["plan"]["mlowgate_import"]["schema"], "forshor.mlowgate/v1");
+        assert_eq!(out["plan"]["mlowgate_import"]["resources"]["t_base"], "4");
+
+        // Negative control: non-causal ffPhase rejected through compose!
+        let mut bad = req.clone();
+        bad["mlowgate"]["circuit"]["body"][2]["j"] = json!(1);
+        assert_eq!(
+            evaluate(&bad, &mut session).unwrap_err(),
+            "mlowgate_noncausal_ffphase"
+        );
+    }
+}

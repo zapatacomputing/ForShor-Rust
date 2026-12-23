@@ -1,0 +1,73 @@
+[package]
+name = "forshor-cli"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[[bin]]
+name = "forshor"
+path = "src/main.rs"
+
+[features]
+default = []
+trap-forbidden-paths = [
+    "forshor-components/trap-forbidden-paths",
+    "forshor-provider-phase-baseline/trap-forbidden-paths",
+    "forshor-provider-phase-ext/trap-forbidden-paths",
+]
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"
+forshor-schema = { path = "../forshor-schema" }
+forshor_product = { path = "../product/forshor_product" }
+guard = { path = "../kernel/guard" }
+borrow_primitive = { path = "../kernel/borrow_primitive" }
+method_rules = { path = "../kernel/method_rules" }
+tariffs = { path = "../kernel/tariffs" }
+exact_budget = { path = "../kernel/exact_budget" }
+native_guards = { path = "../kernel/native_guards" }
+order_finding_s5 = { path = "../kernel/order_finding_s5" }
+gadget_dag_core = { path = "../kernel/gadget_dag_core" }
+rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
+f2_phase_verus = { path = "../kernel/f2_phase_verus" }
+native_words = { path = "../components/native_words" }
+native_channel14 = { path = "../components/native_channel14" }
+native_ccx14 = { path = "../components/native_ccx14" }
+native_lowering = { path = "../components/native_lowering" }
+native_param = { path = "../components/native_param" }
+native_j5param = { path = "../components/native_j5param" }
+native_triple = { path = "../components/native_triple" }
+native_driver12 = { path = "../components/native_driver12" }
+native_assembly = { path = "../components/native_assembly" }
+native_compare12 = { path = "../components/native_compare12" }
+native_literal = { path = "../components/native_literal" }
+native_catalytic = { path = "../components/native_catalytic" }
+native_kick12 = { path = "../components/native_kick12" }
+native_catalyst12 = { path = "../components/native_catalyst12" }
+native_census = { path = "../legacy/native_census" }
+native_synthesis = { path = "../legacy/native_synthesis" }
+native_borrow = { path = "../legacy/native_borrow" }
+native_grow = { path = "../legacy/native_grow" }
+native_rounds = { path = "../legacy/native_rounds" }
+native_taps = { path = "../legacy/native_taps" }
+native_controlled = { path = "../legacy/native_controlled" }
+native_kicks = { path = "../legacy/native_kicks" }
+native_hrs = { path = "../legacy/native_hrs" }
+native_sliced = { path = "../legacy/native_sliced" }
+native_j5hybrid = { path = "../legacy/native_j5hybrid" }
+forshor_legacy_compat = { path = "../legacy/forshor_legacy_compat" }
+forshor-components = { path = "../forshor-components" }
+forshor-consumer-qft-readout = { path = "../components/forshor-consumer-qft-readout" }
+forshor-consumer-ctrl-modmul = { path = "../components/forshor-consumer-ctrl-modmul" }
+forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-phase-baseline" }
+forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
+forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
+forshor-cost = { path = "../forshor-cost" }
+forshor-receipt = { path = "../forshor-receipt" }

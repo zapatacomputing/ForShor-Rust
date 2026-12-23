@@ -1,0 +1,1741 @@
+use crate::bytes;
+use crate::json::{strict_u64_value, Result};
+use forshor_schema::{ross_selinger_t_per_rot, BigRat};
+use num_bigint::BigUint;
+use num_traits::{One, Zero};
+use serde_json::{json, Value};
+
+fn number(v: &Value) -> Result<u64> {
+    v.as_u64().ok_or("missing_integer_component")
+}
+
+fn gcd_big(mut a: BigUint, mut b: BigUint) -> BigUint {
+    while !b.is_zero() {
+        let r = &a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn reduce_pair(num: BigUint, den: BigUint) -> (BigUint, BigUint) {
+    if num.is_zero() {
+        return (BigUint::zero(), BigUint::one());
+    }
+    let g = gcd_big(num.clone(), den.clone());
+    (num / &g, den / g)
+}
+
+fn parse_biguint_value(v: &Value) -> Option<BigUint> {
+    if let Some(n) = v.as_u64() {
+        return Some(BigUint::from(n));
+    }
+    v.as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<BigUint>().ok())
+}
+
+fn parse_fraction_str_bounded(
+    s: &str,
+    max_digits: usize,
+    max_scale: u32,
+) -> Result<(BigUint, BigUint)> {
+    if s == "0" {
+        return Ok((BigUint::zero(), BigUint::one()));
+    }
+    let parse_u = |t: &str| -> Result<BigUint> {
+        if t.is_empty() || t.len() > max_digits || !t.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid_delta");
+        }
+        t.parse::<BigUint>().map_err(|_| "invalid_delta")
+    };
+    if let Some((n_s, d_s)) = s.split_once('/') {
+        let n = parse_u(n_s)?;
+        let d = parse_u(d_s)?;
+        if d.is_zero() {
+            return Err("invalid_delta");
+        }
+        return Ok(reduce_pair(n, d));
+    }
+    if let Some((c_s, e_s)) = s.split_once("e-") {
+        if e_s.is_empty() || !e_s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid_delta");
+        }
+        let scale = e_s.parse::<u32>().map_err(|_| "invalid_delta")?;
+        if scale == 0 || scale > max_scale {
+            return Err("invalid_delta");
+        }
+        let n = parse_u(c_s)?;
+        let d = BigUint::from(10u32).pow(scale);
+        return Ok(reduce_pair(n, d));
+    }
+    if let Some(frac) = s.strip_prefix("0.") {
+        if frac.is_empty()
+            || frac.len() > max_scale as usize
+            || !frac.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err("invalid_delta");
+        }
+        let n = parse_u(frac)?;
+        let d = BigUint::from(10u32).pow(frac.len() as u32);
+        return Ok(reduce_pair(n, d));
+    }
+    Err("invalid_delta")
+}
+
+fn parse_fraction_str(s: &str) -> Result<(BigUint, BigUint)> {
+    parse_fraction_str_bounded(s, 128, 60)
+}
+
+/// Arbitrary-precision float-free parser for internal error-budget rational strings
+/// (e.g., `native_synthesis` `2^4400` driver-tail denominators of ~1,400 digits and
+/// `scale <= 62` scientific strings), bounded safely at 8,192 digits / scale 128.
+fn parse_internal_fraction_str(s: &str) -> Result<(BigUint, BigUint)> {
+    parse_fraction_str_bounded(s, 8192, 128)
+}
+
+/// Exact float-free rational precision target `0 < delta < 1` for fixed boards.
+/// Defaults to `1e-2` (`1/100`, rotation pool `delta / 2 = 1/200`) for backwards compatibility.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeltaSpec {
+    pub num: BigUint,
+    pub den: BigUint,
+    pub label: String,
+    pub is_explicit: bool,
+}
+
+impl DeltaSpec {
+    pub fn default_one_percent() -> Self {
+        Self {
+            num: BigUint::one(),
+            den: BigUint::from(100u32),
+            label: "1e-2".to_string(),
+            is_explicit: false,
+        }
+    }
+
+    pub fn is_default_one_percent(&self) -> bool {
+        self.num == BigUint::one() && self.den == BigUint::from(100u32)
+    }
+
+    /// Strictly parse optional `delta` (`"3e-4"`, `"1e-4"`, `"1e-6"`, `"3/10000"`, `"0.0003"`,
+    /// or `[num, den]`). Refuses `delta <= 0`, `delta >= 1`, malformed tokens, or `scale > 60`.
+    pub fn parse_opt(val: Option<&Value>) -> Result<Self> {
+        let Some(v) = val else {
+            return Ok(Self::default_one_percent());
+        };
+        let (num, den, label) = match v {
+            Value::String(s) => {
+                if s.is_empty() || s.len() > 80 || s.bytes().any(|b| b.is_ascii_whitespace()) {
+                    return Err("invalid_delta");
+                }
+                let (n, d) = parse_fraction_str(s)?;
+                if n.is_zero() || n >= d {
+                    return Err("invalid_delta");
+                }
+                (n, d, s.clone())
+            }
+            Value::Array(arr) => {
+                if arr.len() != 2 {
+                    return Err("invalid_delta");
+                }
+                let n_u = strict_u64_value(&arr[0]).map_err(|_| "invalid_delta")?;
+                let d_u = strict_u64_value(&arr[1]).map_err(|_| "invalid_delta")?;
+                if n_u == 0 || d_u <= n_u {
+                    return Err("invalid_delta");
+                }
+                let (n, d) = reduce_pair(BigUint::from(n_u), BigUint::from(d_u));
+                let lbl = format!("{n}/{d}");
+                (n, d, lbl)
+            }
+            _ => return Err("invalid_delta"),
+        };
+        Ok(Self {
+            num,
+            den,
+            label,
+            is_explicit: true,
+        })
+    }
+
+    /// Exact reduced rotation pool `delta / 2`.
+    pub fn half_delta(&self) -> (BigUint, BigUint) {
+        reduce_pair(self.num.clone(), &self.den * 2u32)
+    }
+
+    pub fn half_delta_str(&self) -> String {
+        let (n, d) = self.half_delta();
+        format!("{n}/{d}")
+    }
+
+    /// Exact float-free Ross-Selinger per-rotation and total T-count (`BigRat`) for
+    /// `rotations` occurrences sharing an exact rational `pool = pool_num / pool_den`.
+    pub fn rs_price_with_pool(
+        base_t: &BigUint,
+        rotations: &BigUint,
+        pool_num: &BigUint,
+        pool_den: &BigUint,
+    ) -> Result<(BigRat, BigRat)> {
+        let base_rat = BigRat::from_biguints(base_t.clone(), BigUint::one())
+            .map_err(|_| "invalid_delta")?;
+        if rotations.is_zero() {
+            return Ok((BigRat::zero(), base_rat));
+        }
+        if pool_num.is_zero() || pool_den.is_zero() {
+            return Err("error_pool_exhausted");
+        }
+        let (eps_n, eps_d) = reduce_pair(pool_num.clone(), pool_den * rotations);
+        let eps = BigRat::from_biguints(eps_n, eps_d).map_err(|_| "invalid_delta")?;
+        let per_rot = ross_selinger_t_per_rot(&eps).map_err(|_| "invalid_delta")?;
+        let rot_rat = BigRat::from_biguints(rotations.clone(), BigUint::one())
+            .map_err(|_| "invalid_delta")?;
+        let total = base_rat.add(&per_rot.mul(&rot_rat));
+        Ok((per_rot, total))
+    }
+}
+
+fn rat_to_f64(r: &BigRat) -> f64 {
+    r.to_decimal_string(12).parse::<f64>().unwrap_or(0.0)
+}
+
+/// Convert a finite non-negative binary64 value into its exact reduced dyadic `BigRat`
+/// so integer rational fields (`rate_num`/`rate_den`, `T_num`/`T_den`) never emit
+/// decimal points and stay bit-for-bit consistent with display `f64` totals.
+pub fn f64_to_exact_bigrat(x: f64) -> Option<BigRat> {
+    if !x.is_finite() || x < 0.0 {
+        return None;
+    }
+    if x == 0.0 {
+        return Some(BigRat::zero());
+    }
+    let bits = x.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (sig, shift) = if exp_bits == 0 {
+        (frac, -1074i32)
+    } else {
+        (frac | (1u64 << 52), exp_bits - 1023 - 52)
+    };
+    if shift >= 0 {
+        let num = BigUint::from(sig) << (shift as usize);
+        BigRat::from_biguints(num, BigUint::one()).ok()
+    } else {
+        let den = BigUint::one() << ((-shift) as usize);
+        BigRat::from_biguints(BigUint::from(sig), den).ok()
+    }
+}
+
+/// Exact float-free non-negative rational subtraction `a - b` returning `None` iff `a < b`.
+/// Returns `Some((0, 1))` when `a == b` (valid when `rotation_count == 0`, e.g., `catalyticB2`).
+fn sub_frac_nonneg(
+    a_n: &BigUint,
+    a_d: &BigUint,
+    b_n: &BigUint,
+    b_d: &BigUint,
+) -> Option<(BigUint, BigUint)> {
+    let lhs = a_n * b_d;
+    let rhs = b_n * a_d;
+    if lhs < rhs {
+        return None;
+    }
+    Some(reduce_pair(lhs - rhs, a_d * b_d))
+}
+
+fn sub_frac(
+    a_n: &BigUint,
+    a_d: &BigUint,
+    b_n: &BigUint,
+    b_d: &BigUint,
+) -> Option<(BigUint, BigUint)> {
+    let (n, d) = sub_frac_nonneg(a_n, a_d, b_n, b_d)?;
+    if n.is_zero() {
+        return None;
+    }
+    Some((n, d))
+}
+
+fn collect_reserved_from_submitted(submitted: &Value) -> Result<(BigUint, BigUint)> {
+    let mut sum_n = BigUint::zero();
+    let mut sum_d = BigUint::one();
+    let mut add_err = |text: &str| -> Result<()> {
+        let (n, d) = parse_internal_fraction_str(text)?;
+        let (rn, rd) = reduce_pair(&sum_n * &d + &n * &sum_d, &sum_d * &d);
+        sum_n = rn;
+        sum_d = rd;
+        Ok(())
+    };
+    if let Some(s) = submitted["submitted_phase_leaf"]["max_error"].as_str() {
+        add_err(s)?;
+    }
+    if let Some(design) = submitted["submitted_full_run"]["design"].as_object() {
+        for group in ["qft", "phase_product"] {
+            if let Some(entries) = design.get(group).and_then(Value::as_object) {
+                for entry in entries.values() {
+                    if let Some(s) = entry.get("max_error").and_then(Value::as_str) {
+                        add_err(s)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok((sum_n, sum_d))
+}
+
+fn extract_method_partition(
+    bill: &Value,
+    binding: &Value,
+    rotations: &BigUint,
+) -> std::collections::BTreeMap<String, BigUint> {
+    use std::collections::BTreeMap;
+    let is_rot_method = |m: &str| {
+        matches!(
+            m,
+            "ross_selinger" | "fallback" | "mixed_fallback" | "direct"
+        )
+    };
+    let mut part: BTreeMap<String, BigUint> = BTreeMap::new();
+
+    // 1. `native_hrs` / `native_j5hybrid` explicit `method_counts`.
+    if let Some(mc) = bill.get("method_counts").and_then(Value::as_object) {
+        let mut sum = BigUint::zero();
+        let mut ok = true;
+        for (m, v) in mc {
+            if let Some(cnt) = parse_biguint_value(v) {
+                if !cnt.is_zero() {
+                    if !is_rot_method(m) {
+                        ok = false;
+                        break;
+                    }
+                    sum += &cnt;
+                    *part.entry(m.clone()).or_insert_with(BigUint::zero) += cnt;
+                }
+            }
+        }
+        if ok && sum == *rotations && !part.is_empty() {
+            return part;
+        }
+        part.clear();
+    }
+
+    // 2. `native_synthesis/src/full.rs` `attribution.sites`: preserves exact per-site
+    // synthesis methods (`submitted_full_run.design.synthesis`) AND never overwrites
+    // coherent `exponent` IQFT rotations with `leaf_method`.
+    if let Some(sites) = bill
+        .get("attribution")
+        .and_then(|a| a.get("sites"))
+        .and_then(Value::as_object)
+    {
+        let mut sum = BigUint::zero();
+        let mut ok = true;
+        for s in sites.values() {
+            let cnt = s
+                .get("rotations")
+                .and_then(parse_biguint_value)
+                .unwrap_or_else(BigUint::zero);
+            if cnt.is_zero() {
+                continue;
+            }
+            if let Some(m) = s
+                .get("method")
+                .and_then(Value::as_str)
+                .filter(|m| is_rot_method(m))
+            {
+                sum += &cnt;
+                *part.entry(m.to_string()).or_insert_with(BigUint::zero) += cnt;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && sum == *rotations && !part.is_empty() {
+            return part;
+        }
+        part.clear();
+    }
+
+    // 3. `native_kicks` `attribution.methods`.
+    if let Some(methods) = bill
+        .get("attribution")
+        .and_then(|a| a.get("methods"))
+        .and_then(Value::as_object)
+    {
+        let mut sum = BigUint::zero();
+        let mut ok = true;
+        for s in methods.values() {
+            let cnt = s
+                .get("rotations")
+                .and_then(parse_biguint_value)
+                .unwrap_or_else(BigUint::zero);
+            if cnt.is_zero() {
+                continue;
+            }
+            if let Some(m) = s
+                .get("method")
+                .and_then(Value::as_str)
+                .filter(|m| is_rot_method(m))
+            {
+                sum += &cnt;
+                *part.entry(m.to_string()).or_insert_with(BigUint::zero) += cnt;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && sum == *rotations && !part.is_empty() {
+            return part;
+        }
+        part.clear();
+    }
+
+    // 4. `native_synthesis/src/single.rs` / `cma.rs` `attribution.method`.
+    if let Some(attr) = bill.get("attribution").and_then(Value::as_object) {
+        if let Some(m) = attr.get("method").and_then(Value::as_str) {
+            if is_rot_method(m) {
+                part.insert(m.to_string(), rotations.clone());
+                return part;
+            }
+            if m == "cma" {
+                let rest_m = attr
+                    .get("rest")
+                    .and_then(Value::as_str)
+                    .filter(|r| is_rot_method(r))
+                    .unwrap_or("ross_selinger");
+                part.insert(rest_m.to_string(), rotations.clone());
+                return part;
+            }
+            if m == "signed_product" {
+                part.insert("ross_selinger".to_string(), rotations.clone());
+                return part;
+            }
+        }
+    }
+
+    // 5. Fallback: honor `submitted_full_run.design.synthesis.global`, or `leaf_method`
+    // ONLY on non-full boards (never apply `leaf_method` blindly to coherent `exponent` IQFT).
+    let fallback_m = binding["submitted"]["submitted_full_run"]["design"]["synthesis"]["global"]
+        .as_str()
+        .filter(|m| is_rot_method(m))
+        .or_else(|| {
+            if binding["board"] != "full"
+                && binding["submitted"]["submitted_phase_leaf"]["form"] == "rotations"
+            {
+                binding["submitted"]["submitted_phase_leaf"]["method"]
+                    .as_str()
+                    .filter(|m| is_rot_method(m))
+            } else {
+                None
+            }
+        })
+        .unwrap_or("ross_selinger");
+    part.insert(fallback_m.to_string(), rotations.clone());
+    part
+}
+
+/// Core delta-rescaling engine. Called by
+/// `rescale_bill_for_delta` whenever `delta.is_explicit && !delta.is_default_one_percent()`.
+fn apply_delta_rescaling(mut bill: Value, binding: &Value, delta: &DeltaSpec) -> Result<Value> {
+    let is_full = binding["board"] == "full";
+    let pool_err = if is_full {
+        "transform_pool_exhausted"
+    } else {
+        "error_pool_exhausted"
+    };
+    let (half_n, half_d) = delta.half_delta();
+    let half_str = format!("{half_n}/{half_d}");
+
+    // Extract exact reserved error share (from bill's error_budget/budget or submitted declarations).
+    let (res_n, res_d) = if let Some(eb) = bill.get("error_budget") {
+        if let Some(s) = eb.get("reserved_before_rotations").and_then(Value::as_str) {
+            parse_internal_fraction_str(s)?
+        } else {
+            collect_reserved_from_submitted(&binding["submitted"])?
+        }
+    } else if let Some(b) = bill.get("budget") {
+        if let Some(den) = b.get("denominator").and_then(parse_biguint_value) {
+            if den.is_zero() {
+                return Err("invalid_delta");
+            }
+            let mut used = BigUint::zero();
+            for key in [
+                "reserved",
+                "preparation",
+                "cut_units",
+                "family_units",
+                "phase_units",
+                "prep_units",
+                "rounding_units",
+                "preparation_units",
+            ] {
+                if let Some(u) = b.get(key).and_then(parse_biguint_value) {
+                    used += u;
+                }
+            }
+            reduce_pair(used, den)
+        } else if b.get("residualEps").is_some() {
+            // `native_kicks` represented-sine ledger: exact float-free sum of `deviation + prepBudget`.
+            let dev = b.get("deviation").and_then(Value::as_f64).unwrap_or(0.0);
+            let prep_b = b.get("prepBudget").and_then(Value::as_f64).unwrap_or(0.0);
+            let dev_r = f64_to_exact_bigrat(dev).ok_or("invalid_delta")?;
+            let prep_r = f64_to_exact_bigrat(prep_b).ok_or("invalid_delta")?;
+            let sum_r = dev_r.add(&prep_r);
+            let sum_num = sum_r.num.to_biguint().ok_or("invalid_delta")?;
+            (sum_num, sum_r.den)
+        } else {
+            collect_reserved_from_submitted(&binding["submitted"])?
+        }
+    } else {
+        collect_reserved_from_submitted(&binding["submitted"])?
+    };
+
+    let rotations = bill
+        .get("rotations")
+        .and_then(parse_biguint_value)
+        .or_else(|| {
+            bill.get("counts")
+                .and_then(|c| c.get("rotation"))
+                .and_then(parse_biguint_value)
+        })
+        .or_else(|| {
+            bill.get("error_budget")
+                .and_then(|eb| eb.get("rotation_count"))
+                .and_then(parse_biguint_value)
+        })
+        .unwrap_or_else(BigUint::zero);
+
+    // Allow `reserved == delta / 2` (zero remaining pool) when `rotations == 0` (`catalyticB2`),
+    // while strictly enforcing `reserved < delta / 2` whenever `rotations > 0`.
+    let Some((avail_n, avail_d)) = sub_frac_nonneg(&half_n, &half_d, &res_n, &res_d) else {
+        return Err(pool_err);
+    };
+    if !rotations.is_zero() && avail_n.is_zero() {
+        return Err(pool_err);
+    }
+
+    let base_opt = bill
+        .get("base_T")
+        .and_then(parse_biguint_value)
+        .or_else(|| bill.get("base").and_then(parse_biguint_value))
+        .or_else(|| {
+            bill.get("attribution")
+                .and_then(|a| a.get("base_T"))
+                .and_then(parse_biguint_value)
+        });
+
+    // Preserve `- attribution.shell_saving_T` (on `signed_product` / `cma` rows) and
+    // `+ attribution.row_T` (on standalone `cma` rows) in exact float-free `BigUint` arithmetic.
+    let shell_saving = bill
+        .get("attribution")
+        .and_then(|a| a.get("shell_saving_T"))
+        .and_then(parse_biguint_value)
+        .unwrap_or_else(BigUint::zero);
+    let row_t = bill
+        .get("attribution")
+        .and_then(|a| a.get("row_T"))
+        .and_then(parse_biguint_value)
+        .unwrap_or_else(BigUint::zero);
+    let net_base_opt = match base_opt {
+        Some(base_t) => {
+            let gross = base_t + &row_t;
+            if gross < shell_saving {
+                return Err("invalid_delta");
+            }
+            Some(gross - &shell_saving)
+        }
+        None => None,
+    };
+
+    // Preserve `prep_T` whether stored at top-level `bill.prep_T`, `attribution.prep_T`,
+    // or `attribution.prepT` (catalyticB2 / full synthesis / selective_kick / hybrid).
+    let prep_t = bill
+        .get("prep_T")
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            bill.get("attribution")
+                .and_then(|a| a.get("prep_T"))
+                .and_then(Value::as_f64)
+        })
+        .or_else(|| {
+            bill.get("attribution")
+                .and_then(|a| a.get("prepT"))
+                .and_then(Value::as_f64)
+        })
+        .unwrap_or(0.0);
+
+    if !rotations.is_zero() {
+        let (eps_n, eps_d) = reduce_pair(avail_n.clone(), &avail_d * &rotations);
+        let eps_down = crate::transforms::lower(&eps_n, &eps_d)?;
+        let method_part = extract_method_partition(&bill, binding, &rotations);
+        let single_rs = method_part.len() == 1 && method_part.contains_key("ross_selinger");
+
+        if single_rs {
+            let (per_rot, total_opt) = if let Some(ref net_base) = net_base_opt {
+                let (pr, tot) =
+                    DeltaSpec::rs_price_with_pool(net_base, &rotations, &avail_n, &avail_d)?;
+                (pr, Some(tot))
+            } else {
+                let eps_rat = BigRat::from_biguints(eps_n.clone(), eps_d.clone())
+                    .map_err(|_| "invalid_delta")?;
+                let pr = ross_selinger_t_per_rot(&eps_rat).map_err(|_| "invalid_delta")?;
+                (pr, None)
+            };
+            let rate_f = rat_to_f64(&per_rot);
+            bill["rate"] = json!(rate_f);
+            bill["rate_num"] = json!(per_rot.num.to_string());
+            bill["rate_den"] = json!(per_rot.den.to_string());
+            if let Some(tot) = total_opt {
+                let full_tot = if prep_t > 0.0 {
+                    let prep_rat = f64_to_exact_bigrat(prep_t).ok_or("invalid_delta")?;
+                    tot.add(&prep_rat)
+                } else {
+                    tot
+                };
+                bill["T"] = json!(rat_to_f64(&full_tot));
+                bill["T_num"] = json!(full_tot.num.to_string());
+                bill["T_den"] = json!(full_tot.den.to_string());
+            } else if let Some(old_t) = bill["T"].as_f64() {
+                let (old_avail_n, old_avail_d) =
+                    sub_frac(&BigUint::one(), &BigUint::from(200u32), &res_n, &res_d)
+                        .unwrap_or((BigUint::one(), BigUint::from(200u32)));
+                let (old_eps_n, old_eps_d) = reduce_pair(old_avail_n, old_avail_d * &rotations);
+                let old_eps_rat =
+                    BigRat::from_biguints(old_eps_n, old_eps_d).map_err(|_| "invalid_delta")?;
+                let old_pr =
+                    ross_selinger_t_per_rot(&old_eps_rat).map_err(|_| "invalid_delta")?;
+                let rot_rat = BigRat::from_biguints(rotations.clone(), BigUint::one())
+                    .map_err(|_| "invalid_delta")?;
+                let diff = per_rot.sub(&old_pr).mul(&rot_rat);
+                bill["T"] = json!(old_t + rat_to_f64(&diff));
+            }
+        } else {
+            let eps_rat = BigRat::from_biguints(eps_n.clone(), eps_d.clone())
+                .map_err(|_| "invalid_delta")?;
+            let rate_for = |m: &str| -> Result<(f64, BigRat)> {
+                if m == "ross_selinger" {
+                    let pr = ross_selinger_t_per_rot(&eps_rat).map_err(|_| "invalid_delta")?;
+                    Ok((rat_to_f64(&pr), pr))
+                } else {
+                    let r = native_synthesis::preparation_rate(
+                        eps_n.clone(),
+                        eps_d.clone(),
+                        eps_down,
+                        m,
+                    )
+                    .map_err(|e| {
+                        if e == "R:synthesis-table: finer than direct grid" {
+                            "direct_precision_unavailable"
+                        } else {
+                            "product_overlay"
+                        }
+                    })?;
+                    let rr = f64_to_exact_bigrat(r).ok_or("product_overlay")?;
+                    Ok((r, rr))
+                }
+            };
+
+            let mut rot_total_rat = BigRat::zero();
+            let mut single_rate_out: Option<(f64, BigRat)> = None;
+            for (m, cnt) in &method_part {
+                let (rf, rr) = rate_for(m)?;
+                if method_part.len() == 1 {
+                    single_rate_out = Some((rf, rr.clone()));
+                }
+                let cnt_rat = BigRat::from_biguints(cnt.clone(), BigUint::one())
+                    .map_err(|_| "invalid_delta")?;
+                rot_total_rat = rot_total_rat.add(&rr.mul(&cnt_rat));
+            }
+            if let Some((rf, rr)) = single_rate_out {
+                bill["rate"] = json!(rf);
+                bill["rate_num"] = json!(rr.num.to_string());
+                bill["rate_den"] = json!(rr.den.to_string());
+            }
+            if let Some(ref net_base) = net_base_opt {
+                let base_rat = BigRat::from_biguints(net_base.clone(), BigUint::one())
+                    .map_err(|_| "invalid_delta")?;
+                let mut full_tot = base_rat.add(&rot_total_rat);
+                if prep_t > 0.0 {
+                    let prep_rat = f64_to_exact_bigrat(prep_t).ok_or("invalid_delta")?;
+                    full_tot = full_tot.add(&prep_rat);
+                }
+                bill["T"] = json!(rat_to_f64(&full_tot));
+                bill["T_num"] = json!(full_tot.num.to_string());
+                bill["T_den"] = json!(full_tot.den.to_string());
+            } else if let Some(old_t) = bill["T"].as_f64() {
+                let (old_avail_n, old_avail_d) =
+                    sub_frac(&BigUint::one(), &BigUint::from(200u32), &res_n, &res_d)
+                        .unwrap_or((BigUint::one(), BigUint::from(200u32)));
+                let (old_eps_n, old_eps_d) = reduce_pair(old_avail_n, old_avail_d * &rotations);
+                let old_eps = crate::transforms::lower(&old_eps_n, &old_eps_d)?;
+                let old_eps_rat = BigRat::from_biguints(old_eps_n.clone(), old_eps_d.clone())
+                    .map_err(|_| "invalid_delta")?;
+                let mut old_rot_rat = BigRat::zero();
+                for (m, cnt) in &method_part {
+                    let old_rr = if m == "ross_selinger" {
+                        ross_selinger_t_per_rot(&old_eps_rat).map_err(|_| "invalid_delta")?
+                    } else {
+                        let r = native_synthesis::preparation_rate(
+                            old_eps_n.clone(),
+                            old_eps_d.clone(),
+                            old_eps,
+                            m,
+                        )
+                        .map_err(|_| "product_overlay")?;
+                        f64_to_exact_bigrat(r).ok_or("product_overlay")?
+                    };
+                    let cnt_rat = BigRat::from_biguints(cnt.clone(), BigUint::one())
+                        .map_err(|_| "invalid_delta")?;
+                    old_rot_rat = old_rot_rat.add(&old_rr.mul(&cnt_rat));
+                }
+                let diff = rot_total_rat.sub(&old_rot_rat);
+                bill["T"] = json!(old_t + rat_to_f64(&diff));
+            }
+        }
+        if bill.get("eps").is_some() {
+            bill["eps"] = json!(eps_down);
+        }
+        if let Some(eb) = bill.get_mut("error_budget").and_then(Value::as_object_mut) {
+            let avail_s = format!("{avail_n}/{avail_d}");
+            eb.insert("pool".into(), json!(half_str));
+            eb.insert("for_rotations".into(), json!(avail_s));
+            eb.insert("per_use_down".into(), json!(eps_down));
+            eb.insert("unallocated".into(), json!("0"));
+            bill["remaining_error_budget"] = json!(format!("{avail_n}/{avail_d}"));
+        }
+        if let Some(b) = bill.get_mut("budget").and_then(Value::as_object_mut) {
+            if let Some(den) = b.get("denominator").and_then(parse_biguint_value) {
+                // Scale denominator cleanly by `half_d` so `pool = half_n * den` is exact.
+                let new_den = &den * &half_d;
+                let new_pool = &den * &half_n;
+                let mut fixed_used = BigUint::zero();
+                let mut scaled_keys = Vec::new();
+                for key in [
+                    "reserved",
+                    "preparation",
+                    "cut_units",
+                    "family_units",
+                    "phase_units",
+                    "prep_units",
+                    "rounding_units",
+                    "preparation_units",
+                ] {
+                    if let Some(u) = b.get(key).and_then(parse_biguint_value) {
+                        let su = &u * &half_d;
+                        fixed_used += &su;
+                        scaled_keys.push((key, su));
+                    }
+                }
+                if fixed_used >= new_pool {
+                    return Err(pool_err);
+                }
+                let rem = &new_pool - &fixed_used;
+                b.insert("denominator".into(), json!(new_den.to_string()));
+                b.insert("pool".into(), json!(new_pool.to_string()));
+                for (k, v) in scaled_keys {
+                    b.insert(k.into(), json!(v.to_string()));
+                }
+                if b.contains_key("synthesis") {
+                    b.insert("synthesis".into(), json!(rem.to_string()));
+                } else if b.contains_key("synthesis_units") {
+                    b.insert("synthesis_units".into(), json!(rem.to_string()));
+                } else if b.contains_key("residual_units") {
+                    b.insert("residual_units".into(), json!(rem.to_string()));
+                    if b.contains_key("unused_units") {
+                        b.insert("unused_units".into(), json!("0"));
+                    }
+                }
+            } else if b.contains_key("residualEps") {
+                let pool_f = crate::transforms::lower(&half_n, &half_d).unwrap_or(0.0);
+                let rot_f = rotations.to_string().parse::<f64>().unwrap_or(0.0);
+                let synth_f = rot_f * eps_down;
+                let dev_f = b.get("deviation").and_then(Value::as_f64).unwrap_or(0.0);
+                let prep_f = b.get("prepBudget").and_then(Value::as_f64).unwrap_or(0.0);
+                b.insert("pool".into(), json!(pool_f));
+                b.insert("residualEps".into(), json!(eps_down));
+                b.insert("synthesis".into(), json!(synth_f));
+                b.insert("spent".into(), json!(dev_f + prep_f + synth_f));
+            }
+        }
+    } else {
+        let avail_s = if avail_n.is_zero() {
+            "0".to_string()
+        } else {
+            format!("{avail_n}/{avail_d}")
+        };
+        if let Some(eb) = bill.get_mut("error_budget").and_then(Value::as_object_mut) {
+            eb.insert("pool".into(), json!(half_str));
+            eb.insert("for_rotations".into(), json!("0"));
+            eb.insert("unallocated".into(), json!(avail_s));
+            bill["remaining_error_budget"] = json!(avail_s);
+        }
+    }
+
+    bill["delta"] = json!(delta.label);
+    bill["delta_num"] = json!(delta.num.to_string());
+    bill["delta_den"] = json!(delta.den.to_string());
+    bill["rotation_pool"] = json!(half_str);
+    Ok(bill)
+}
+
+/// Rescale a priced fixed-board bill (`pp`, `ptp`, or `full`) to an explicit non-`1e-2`
+/// `delta` target using exact float-free rationals, refusing whenever reservations exhaust
+/// `delta / 2`. Short-circuits when `delta` is omitted OR equal to default `1e-2` so
+/// explicit `"delta": "1e-2"` is 100% byte-identical to omitting `delta`.
+fn rescale_bill_for_delta(bill: Value, binding: &Value, delta: &DeltaSpec) -> Result<Value> {
+    if !delta.is_explicit || delta.is_default_one_percent() {
+        return Ok(bill);
+    }
+    apply_delta_rescaling(bill, binding, delta)
+}
+
+/// Delta-parameterized counterpart to `allocation::settle` when explicit `delta != 1e-2`
+/// is supplied on `board: "full"`. Preserves exact workspace peak (`method_rules::peak`)
+/// and live Verus S5 `order_finding_s5::plan_cost_order_finding_settle` enforcement.
+pub fn settle_for_delta(b: &Value, delta: &DeltaSpec) -> Result<Value> {
+    let (half_n, half_d) = delta.half_delta();
+    let (model, budget_ok, budget_err) = if let Some(s) = b.get("error_budget") {
+        let (mut total_n, mut total_d) = (BigUint::zero(), BigUint::one());
+        for name in ["reserved_before_rotations", "for_rotations", "unallocated"] {
+            let txt = s[name].as_str().ok_or("ledger_fraction")?;
+            let (n, d) = parse_internal_fraction_str(txt).map_err(|_| "ledger_fraction")?;
+            total_n = total_n * &d + n * &total_d;
+            total_d *= d;
+        }
+        let ok = &total_n * &half_d == &half_n * &total_d;
+        ("synthesis_partition", ok, "synthesis_mismatch")
+    } else if let Some(v) = b.get("budget") {
+        if let Some(den) = v.get("denominator").and_then(parse_biguint_value) {
+            let names: &[&str] = if v.get("residual_units").is_some() {
+                &[
+                    "rounding_units",
+                    "preparation_units",
+                    "unused_units",
+                    "residual_units",
+                ]
+            } else if v.get("cut_units").is_some() {
+                if v.get("phase_units").is_some() {
+                    &[
+                        "cut_units",
+                        "family_units",
+                        "phase_units",
+                        "prep_units",
+                        "synthesis_units",
+                    ]
+                } else {
+                    &["cut_units", "family_units", "prep_units", "synthesis_units"]
+                }
+            } else {
+                &["reserved", "preparation", "synthesis"]
+            };
+            let mut used = BigUint::zero();
+            for name in names {
+                used += parse_biguint_value(&v[*name]).ok_or("ledger_units")?;
+            }
+            let ok = !den.is_zero() && (&used * &half_d == &den * &half_n);
+            ("delta_scaled_partition", ok, "allocation_mismatch")
+        } else {
+            ("reference_pool", b.get("Q").is_some(), "allocation_mismatch")
+        }
+    } else {
+        ("reference_pool", b.get("Q").is_some(), "allocation_mismatch")
+    };
+
+    let attr = &b["attribution"];
+    let registers = number(b.get("registers").unwrap_or(&attr["registers"]))?;
+    let resident = b["catalyst"]
+        .as_u64()
+        .or_else(|| attr["resident"].as_u64())
+        .unwrap_or(0);
+    let (peak, channel) = if attr.get("chargedPeak").is_some() {
+        let extra = if b["borrow"] == "internal" {
+            0
+        } else {
+            number(&b["channel_ancilla"])?
+        };
+        (number(&attr["chargedPeak"])?, extra)
+    } else if attr.get("peak_including_channel").is_some() {
+        (number(&attr["peak_including_channel"])?, 0)
+    } else if b.get("reference_Q").is_some() {
+        let mut high = number(&b["reference_Q"])?
+            .checked_sub(registers)
+            .ok_or("workspace_floor")?;
+        for site in b["changes"]
+            .as_object()
+            .ok_or("workspace_changes")?
+            .values()
+        {
+            high = high.max(number(&site["workspace"])?);
+        }
+        (high, 0)
+    } else {
+        let extra = if b["borrow"] == "internal" {
+            0
+        } else {
+            b["measured_ancilla"].as_u64().unwrap_or(0)
+        };
+        (number(&b["peak_extra"])?, extra)
+    };
+    let combined = resident.checked_add(channel).ok_or("workspace_range")?;
+    let q = method_rules::peak(registers, registers, peak, combined).ok_or("workspace_range")?;
+    let (_, _, settled_q) =
+        match order_finding_s5::plan_cost_order_finding_settle(0, 0, 0, q, 0, budget_ok) {
+            Some(v) => v,
+            None if !budget_ok => return Err(budget_err),
+            None => return Err("workspace_range"),
+        };
+    if settled_q != number(&b["Q"])? {
+        return Err("workspace_mismatch");
+    }
+    Ok(json!({
+        "registers": registers,
+        "max_window": peak,
+        "resident_gradient": resident,
+        "separately_charged_channel": channel,
+        "Q": settled_q,
+        "delta": delta.label,
+        "rotation_pool": delta.half_delta_str(),
+        "accounting": model,
+        "scope": "logical allocation check at explicit delta; component completeness and achieved synthesis accuracy remain assumptions"
+    }))
+}
+
+// Reuse one validated policy's *unadjusted* census across selector edits.
+// Never cache an overlay or a decision about a parent or its method choices.
+#[derive(Default)]
+pub struct Census {
+    policy: Vec<u8>,
+    components: Value,
+}
+
+impl Census {
+    fn ledger(&mut self, request: &Value, product: &Value) -> Result<&Value> {
+        let key = bytes(request);
+        if !method_rules::same(&key, &self.policy) {
+            let row = if request["overflow"] == "shave" {
+                native_borrow::ledger(request, product).map_err(|_| "shave_scope")?
+            } else {
+                native_census::derive(request).map_err(|_| "no_component_ledger")?
+            };
+            self.components = row;
+            self.policy = key;
+        }
+        Ok(&self.components)
+    }
+}
+
+fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
+    let parts = row["parts"].as_array().ok_or("missing_components")?;
+    let index = number(&row["iqft"])? as usize;
+    let rounds = number(&row["widths"]["xW"])?;
+    if !parts
+        .get(index)
+        .is_some_and(|part| part["site"] == "qft" && part["xw"] == rounds && part["count"] == 1)
+    {
+        return Err("iqft_identity");
+    }
+    let bases = parts
+        .iter()
+        .map(|p| number(&p["base"]))
+        .collect::<Result<Vec<_>>>()?;
+    let rotations = parts
+        .iter()
+        .map(|p| number(&p["rotations"]))
+        .collect::<Result<Vec<_>>>()?;
+    let registers = number(&row["base_registers"])?;
+    let measured = choices["submitted_readout"] == "semiclassical";
+    let body = registers.checked_sub(rounds).ok_or("exponent_registers")?;
+    let (live, extra) = method_rules::live_width(
+        body,
+        rounds,
+        number(&row["measured_extra"])?,
+        number(&row["iqft_extra"])?,
+        measured,
+    )
+    .ok_or("workspace_range")?;
+    if !measured && row["coherent_extra"] != extra {
+        return Err("inconsistent_workspace");
+    }
+    let (base, r, q) = method_rules::assemble(
+        &bases, &rotations, index, rounds, registers, extra, measured,
+    )
+    .ok_or("unsupported_component_range")?;
+    if q != live + extra {
+        return Err("inconsistent_workspace");
+    }
+    let mut terms = parts.clone();
+    if measured {
+        terms[index] =
+            json!({"site":"feedback","xw":1,"zw":0,"count":rounds-1,"base":0,"rotations":rounds-1});
+    }
+    if !delta.is_explicit {
+        let rate = if r == 0 {
+            0.0
+        } else {
+            (3.075 * (r as f64 / 0.005).log2() + 0.86).max(1.0)
+        };
+        return Ok(
+            json!({"Q":q,"T":base as f64+r as f64*rate,"base_T":base,"rotations":r,
+            "rate":rate,"delta":"1e-2","widths":row["widths"],"parts":terms,"registers":live,"peak_extra":extra,
+            "readout":if measured {"semiclassical"}else{"coherent"},
+            "readout_ledger":{"body_registers":body,"exponent_wires":live-body,"feedback":if measured {rounds-1}else{0},
+                "body_extra":row["measured_extra"],"active_iqft_extra":if measured {0}else{number(&row["iqft_extra"])?}},
+            "readout_rounds":if measured {rounds}else{1},"T_kind":"FIT",
+            "scope":"one reference order-finding run; single-run logical circuit cost only"}),
+        );
+    }
+    let (half_n, half_d) = delta.half_delta();
+    let (per_rot, total_t) = DeltaSpec::rs_price_with_pool(
+        &BigUint::from(base),
+        &BigUint::from(r),
+        &half_n,
+        &half_d,
+    )?;
+    // At explicit `"delta": "1e-2"`, keep `(Q, T, rate)` 100% bit-identical to omitted
+    // `delta` while still attaching exact rational `T_num`/`T_den`/`rate_num`/`rate_den`.
+    let (rate_f, total_f) = if delta.is_default_one_percent() {
+        let rate = if r == 0 {
+            0.0
+        } else {
+            (3.075 * (r as f64 / 0.005).log2() + 0.86).max(1.0)
+        };
+        (rate, base as f64 + r as f64 * rate)
+    } else {
+        (rat_to_f64(&per_rot), rat_to_f64(&total_t))
+    };
+    Ok(json!({
+        "Q": q,
+        "T": total_f,
+        "T_num": total_t.num.to_string(),
+        "T_den": total_t.den.to_string(),
+        "base_T": base,
+        "rotations": r,
+        "rate": rate_f,
+        "rate_num": per_rot.num.to_string(),
+        "rate_den": per_rot.den.to_string(),
+        "delta": delta.label,
+        "delta_num": delta.num.to_string(),
+        "delta_den": delta.den.to_string(),
+        "rotation_pool": delta.half_delta_str(),
+        "widths": row["widths"],
+        "parts": terms,
+        "registers": live,
+        "peak_extra": extra,
+        "readout": if measured { "semiclassical" } else { "coherent" },
+        "readout_ledger": {
+            "body_registers": body,
+            "exponent_wires": live - body,
+            "feedback": if measured { rounds - 1 } else { 0 },
+            "body_extra": row["measured_extra"],
+            "active_iqft_extra": if measured { 0 } else { number(&row["iqft_extra"])? }
+        },
+        "readout_rounds": if measured { rounds } else { 1 },
+        "T_kind": "FIT",
+        "scope": "one reference order-finding run; single-run logical circuit cost only"
+    }))
+}
+
+#[allow(dead_code)]
+pub fn calculate(
+    binding: &Value,
+    product: &Value,
+    plan: &Value,
+    census: &mut Census,
+) -> Result<(&'static str, Value)> {
+    calculate_with_delta(binding, product, plan, census, &DeltaSpec::default_one_percent())
+}
+
+fn is_uniform_or_primitive(choices: &Value) -> bool {
+    choices.get("submitted_primitive").is_some()
+        || choices
+            .get("submitted_phase_leaf")
+            .and_then(|v| v.get("form"))
+            .and_then(Value::as_str)
+            == Some("uniform")
+}
+
+pub fn calculate_with_delta(
+    binding: &Value,
+    product: &Value,
+    plan: &Value,
+    census: &mut Census,
+    delta: &DeltaSpec,
+) -> Result<(&'static str, Value)> {
+    let choices = &binding["submitted"];
+    let non_default_delta = delta.is_explicit && !delta.is_default_one_percent();
+    if binding["board"] != "full" {
+        if choices.get("submitted_primitive").is_none()
+            && choices.get("submitted_phase_leaf").is_none()
+        {
+            let bill = if non_default_delta {
+                rescale_bill_for_delta(product["resources"].clone(), binding, delta)?
+            } else {
+                product["resources"].clone()
+            };
+            return Ok(("native_product", bill));
+        }
+        let is_primitive = is_uniform_or_primitive(choices);
+        let mut bill = if is_primitive && non_default_delta {
+            native_synthesis::derive_with_delta(
+                binding,
+                product,
+                None,
+                &delta.num,
+                &delta.den,
+                &delta.label,
+            )
+        } else {
+            native_synthesis::derive(binding, product, None)
+        }
+        .map_err(|e| {
+            if e == "error_pool_exhausted" || e == "B2 rounding exceeds share" {
+                "error_pool_exhausted"
+            } else if e == "no_catalytic_shape" {
+                "no_catalytic_shape"
+            } else {
+                "product_overlay"
+            }
+        })?;
+        if non_default_delta {
+            if is_primitive {
+                bill["delta"] = json!(delta.label);
+                bill["delta_num"] = json!(delta.num.to_string());
+                bill["delta_den"] = json!(delta.den.to_string());
+                bill["rotation_pool"] = json!(delta.half_delta_str());
+                if let Some(t_f) = bill["T"].as_f64() {
+                    if let Some(t_rat) = f64_to_exact_bigrat(t_f) {
+                        bill["T_num"] = json!(t_rat.num.to_string());
+                        bill["T_den"] = json!(t_rat.den.to_string());
+                    }
+                }
+            } else {
+                bill = rescale_bill_for_delta(bill, binding, delta)?;
+            }
+        }
+        return Ok(("native_synthesis", bill));
+    }
+    if binding["request"]["sliced_add"] == true {
+        let mut original = binding["request"].clone();
+        original
+            .as_object_mut()
+            .ok_or("product_object")?
+            .remove("sliced_add");
+        let unsliced = census.ledger(&original, product)?;
+        // native_sliced::derive checks reference["delta"] == "1e-2". Derive the
+        // structural sliced ledger at the default 1e-2 snapshot, then rescale cleanly
+        // to the requested delta below.
+        let plain = reference(unsliced, choices, &DeltaSpec::default_one_percent())?;
+        let mut bill = if let Ok(bill) = native_sliced::derive(binding, &plain) {
+            bill
+        } else {
+            let mut base = binding.clone();
+            let mut validator = forshor_product::Session::default();
+            let checked = validator.check(&bytes(&original));
+            if checked["ok"] != true {
+                return Err("unsliced_policy");
+            }
+            base["request"] = original;
+            let (_, cost) = compose(
+                &base,
+                &checked,
+                plan,
+                unsliced,
+                plain.clone(),
+                &DeltaSpec::default_one_percent(),
+            )?;
+            native_sliced::compose(binding, &plain, &cost).map_err(|_| "sliced_overlay")?
+        };
+        if non_default_delta {
+            bill = rescale_bill_for_delta(bill, binding, delta)?;
+        }
+        bill["component_source"] = json!("computed");
+        return Ok(("native_sliced", bill));
+    }
+    let row = census.ledger(&binding["request"], product)?;
+    let reference = reference(row, choices, delta)?;
+    let measured = choices["submitted_readout"] == "semiclassical";
+    let explicit_iqft = choices["submitted_full_run"]["design"]["qft"]
+        .get("exponent")
+        .is_some();
+    // Fixed templates borrow within the arithmetic operands only. Table
+    // evidence covers row restoration, not physical or circuit fidelity.
+    // Compute expected feedback dynamically from `widths.xW` (`m - 1`, preserving `4094` at `n = 2048`).
+    let expected_feedback = row["widths"]["xW"]
+        .as_u64()
+        .and_then(|m| m.checked_sub(1));
+    let feedback_ready = !measured
+        || expected_feedback.is_some_and(|exp| {
+            exp > 0 && reference["readout_ledger"]["feedback"].as_u64() == Some(exp)
+        });
+    let table_restored = matches!(
+        product["table_evidence"].as_str(),
+        Some("verified_matrix_and_columns" | "verified_matrix")
+    );
+    if !method_rules::readout_ok(
+        measured,
+        explicit_iqft,
+        table_restored,
+        false,
+        feedback_ready,
+    ) {
+        return Err("readout_contract");
+    }
+    if row["borrow"] == "internal" && choices["submitted_comparator"] == "HRS-PP-hybrid" {
+        let mut bill =
+            native_j5hybrid::derive(binding, row).map_err(|reason| match reason.as_str() {
+                "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
+                _ => "j5_hybrid_overlay",
+            })?;
+        if non_default_delta {
+            bill = rescale_bill_for_delta(bill, binding, delta)?;
+        }
+        bill["component_source"] = json!("computed");
+        return Ok(("native_j5_hybrid", bill));
+    }
+    let (state, mut bill) = compose(binding, product, plan, row, reference.clone(), delta)?;
+    if non_default_delta && state != "native_order_finding" {
+        if state == "native_synthesis" && is_uniform_or_primitive(choices) {
+            bill["delta"] = json!(delta.label);
+            bill["delta_num"] = json!(delta.num.to_string());
+            bill["delta_den"] = json!(delta.den.to_string());
+            bill["rotation_pool"] = json!(delta.half_delta_str());
+            if let Some(t_f) = bill["T"].as_f64() {
+                if let Some(t_rat) = f64_to_exact_bigrat(t_f) {
+                    bill["T_num"] = json!(t_rat.num.to_string());
+                    bill["T_den"] = json!(t_rat.den.to_string());
+                }
+            }
+        } else {
+            bill = rescale_bill_for_delta(bill, binding, delta)?;
+        }
+    }
+    if row["borrow"] == "internal" {
+        bill["circuit"] = json!("j5");
+        bill["borrow"] = json!("internal");
+        bill["pre_overlay_phase_peaks"] = row["phasePeaks"].clone();
+        bill["currency"] = row["currency"].clone();
+        bill["pre_overlay_readout_ledger"] = reference["readout_ledger"].clone();
+        bill["readout"] = reference["readout"].clone();
+        if state != "native_order_finding" {
+            let mut active = reference["readout_ledger"].clone();
+            let iqft = if measured {
+                0
+            } else if let Some(site) = bill["changes"].get("exponent") {
+                number(&site["workspace"])?
+            } else if let Some(site) = bill["attribution"]["sites"].get("exponent") {
+                number(&site["workspace"])? + u64::from(site["channel_here"] == true)
+            } else {
+                number(&row["iqft_extra"])?
+            };
+            active["active_iqft_extra"] = json!(iqft);
+            let mut body = 3u64;
+            for name in [
+                "data", "work", "scratch", "step1", "step2", "step4", "step5", "feedback",
+            ] {
+                if let Some(site) = bill["changes"].get(name) {
+                    body = body.max(number(&site["workspace"])?);
+                }
+                if let Some(site) = bill["attribution"]["sites"].get(name) {
+                    body = body
+                        .max(number(&site["workspace"])? + u64::from(site["channel_here"] == true));
+                }
+            }
+            active["body_extra"] = json!(body);
+            let resident = bill["catalyst"]
+                .as_u64()
+                .or_else(|| bill["attribution"]["resident"].as_u64())
+                .unwrap_or(0);
+            active["resident"] = json!(resident);
+            if number(&bill["Q"])? != number(&reference["registers"])? + body.max(iqft) + resident {
+                return Err("j5_peak_mismatch");
+            }
+            bill["readout_ledger"] = active;
+        }
+        let counts = if measured {
+            &row["body_counts"]
+        } else {
+            &row["coherent_counts"]
+        };
+        bill["pre_overlay_counts"] = counts.clone();
+        if state == "native_order_finding" {
+            bill["phasePeaks"] = row["phasePeaks"].clone();
+            bill["shaveCensus"] = counts.clone();
+            let rot_c = number(&bill["rotations"])?;
+            let rot_eps = if !non_default_delta {
+                0.005 / rot_c as f64
+            } else {
+                let (hn, hd) = delta.half_delta();
+                crate::transforms::lower(&hn, &(hd * BigUint::from(rot_c.max(1))))?
+            };
+            bill["rotation_eps"] = json!(rot_eps);
+            return Ok(("native_shave", bill));
+        }
+    }
+    Ok((state, bill))
+}
+
+// Only arithmetic CT retains product twiddles. Bind the selected policy and
+// width here, then let the ordinary site owner allocate synthesis and error.
+fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -> Result<Value> {
+    let drivers = &binding["submitted"]["submitted_aqft_driver"];
+    let mut components = std::borrow::Cow::Borrowed(row);
+    if binding["submitted"]["submitted_full_run"]["design"]["phase_product"]
+        .as_object()
+        .is_some_and(|steps| steps.values().any(|v| v["backend"] == "catalytic"))
+    {
+        components.to_mut()["phase_changes"] = crate::transforms::step_changes(binding, row)?;
+    }
+    for (role, name, width) in [
+        ("work", "work", 2347),
+        ("dataCarry", "data", 2049),
+        ("scratch", "scratch", 4398),
+    ] {
+        if drivers[role]["choice"] != "arithmeticCT" {
+            continue;
+        }
+        let t = number(&drivers[role]["t"])?;
+        let request = &binding["request"];
+        let (base, rotations, workspace) = if request["overflow"] == "shave" {
+            native_borrow::arithmetic_ct(request, width, t).map_err(|_| "shave_ct_range")?
+        } else {
+            let (b, r, w, _, _) =
+                native_census::arithmetic_ct(request, width, t).map_err(|_| "ct_range")?;
+            (b, r, w)
+        };
+        components.to_mut()["arithmetic_ct"][name] =
+            json!({"t":t,"width":width,"base":base,"rotations":rotations,"workspace":workspace});
+    }
+    let is_primitive = is_uniform_or_primitive(&binding["submitted"]);
+    let res = if is_primitive && delta.is_explicit && !delta.is_default_one_percent() {
+        native_synthesis::derive_with_delta(
+            binding,
+            product,
+            Some(&components),
+            &delta.num,
+            &delta.den,
+            &delta.label,
+        )
+    } else {
+        native_synthesis::derive(binding, product, Some(&components))
+    };
+    res.map_err(|e| match e.as_str() {
+        "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
+        "R:leaf-no-site" => "no_active_leaf",
+        "different product shell required for J5" => "j5_shell_not_derived",
+        "R:synthesis-table: finer than direct grid" => "direct_precision_unavailable",
+        "unsupported full CMA angle census" => "full_cma_census",
+        _ => "full_overlay",
+    })
+}
+
+fn compose(
+    binding: &Value,
+    product: &Value,
+    plan: &Value,
+    row: &Value,
+    reference: Value,
+    delta: &DeltaSpec,
+) -> Result<(&'static str, Value)> {
+    let choices = &binding["submitted"];
+    let plain = choices.as_object().is_some_and(|m| {
+        m.keys()
+            .all(|k| k == "submitted_readout" || k == "submitted_comparator" && m[k] == "scratch")
+    });
+    let (state, mut bill) = if plain {
+        ("native_order_finding", reference)
+    } else if choices["submitted_full_run"]["design"]["phase_product"]
+        .as_object()
+        .is_some_and(|steps| steps.values().any(|s| s["backend"] == "selective_kick"))
+    {
+        (
+            "native_kick",
+            native_kicks::derive(binding, &reference, &plan["order_finding"]).map_err(|error| {
+                match error {
+                    "internal tap expansion"
+                    | "controlled_census_scope"
+                    | "controlled_internal_scope"
+                    | "component_timeout"
+                    | "grow leaf expansion"
+                    | "grow enumeration bound"
+                    | "kick companion construction"
+                    | "synthesis calibration" => error,
+                    _ => "kick_accounting",
+                }
+            })?,
+        )
+    } else if choices["submitted_comparator"] == "HRS-PP-hybrid" {
+        (
+            "native_hybrid",
+            native_hrs::derive(binding, row, &plan["order_finding"]).map_err(
+                |reason| match reason.as_str() {
+                    "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
+                    "stacked approximate family" => "stacked_driver",
+                    "phase_grid_unavailable" => "phase_grid_unavailable",
+                    "phase_grid_boundary" => "phase_grid_boundary",
+                    "no_catalytic_shape" => "no_catalytic_shape",
+                    "phase_grid_limit" => "phase_grid_limit",
+                    "component_timeout" => "component_timeout",
+                    "component_worker_error" => "component_worker_error",
+                    "hybrid_phase_placement" => "hybrid_phase_placement",
+                    _ => "hybrid_overlay",
+                },
+            )?,
+        )
+    } else {
+        match crate::transforms::price(&reference, binding, plan) {
+            Ok(bill) => ("native_transform", bill),
+            Err("transform_pool_exhausted") => return Err("transform_pool_exhausted"),
+            Err(
+                reason @ ("phase_grid_unavailable"
+                | "phase_grid_boundary"
+                | "no_catalytic_shape"
+                | "component_timeout"
+                | "component_worker_error"
+                | "phase_grid_limit"
+                | "grow_leaf_scope"
+                | "round_factor_scope"),
+            ) => return Err(reason),
+            Err(_) => ("native_synthesis", synthesis(binding, product, row, delta)?),
+        }
+    };
+    bill["component_source"] = if [&bill["attribution"]["phase_changes"], &bill["changes"]]
+        .iter()
+        .any(|value| {
+            value
+                .as_object()
+                .is_some_and(|changes| changes.values().any(|v| v.get("grid_root").is_some()))
+        }) {
+        json!("computed_with_calibrated_phase_grid")
+    } else {
+        json!("computed")
+    };
+    Ok((state, bill))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delta_spec_parsing_monotonic_pricing_and_refusals() {
+        let d_def = DeltaSpec::parse_opt(None).unwrap();
+        assert!(!d_def.is_explicit);
+        assert_eq!(d_def.half_delta_str(), "1/200");
+
+        let d_3e4 = DeltaSpec::parse_opt(Some(&json!("3e-4"))).unwrap();
+        assert_eq!(d_3e4.half_delta_str(), "3/20000");
+
+        let d_1e4 = DeltaSpec::parse_opt(Some(&json!("1e-4"))).unwrap();
+        assert_eq!(d_1e4.half_delta_str(), "1/20000");
+
+        let d_1e6 = DeltaSpec::parse_opt(Some(&json!("1e-6"))).unwrap();
+        assert_eq!(d_1e6.half_delta_str(), "1/2000000");
+
+        let d_arr = DeltaSpec::parse_opt(Some(&json!([3, 10000]))).unwrap();
+        assert_eq!(d_arr.half_delta(), d_3e4.half_delta());
+
+        let base = BigUint::from(1000u64);
+        let rots = BigUint::from(4096u64);
+        let (h0, d0) = d_def.half_delta();
+        let (h1, d1) = d_3e4.half_delta();
+        let (h2, d2) = d_1e6.half_delta();
+        let (r0, t0) = DeltaSpec::rs_price_with_pool(&base, &rots, &h0, &d0).unwrap();
+        let (r1, t1) = DeltaSpec::rs_price_with_pool(&base, &rots, &h1, &d1).unwrap();
+        let (r2, t2) = DeltaSpec::rs_price_with_pool(&base, &rots, &h2, &d2).unwrap();
+        assert!(rat_to_f64(&r0) < rat_to_f64(&r1) && rat_to_f64(&r1) < rat_to_f64(&r2));
+        assert!(rat_to_f64(&t0) < rat_to_f64(&t1) && rat_to_f64(&t1) < rat_to_f64(&t2));
+
+        for bad in [
+            json!("0"),
+            json!("0e-2"),
+            json!("-1e-2"),
+            json!("1"),
+            json!("1e-0"),
+            json!("1/1"),
+            json!("1/0"),
+            json!("1e-61"),
+            json!("abc"),
+            json!([0, 100]),
+            json!([1, 1]),
+            json!(true),
+        ] {
+            assert_eq!(DeltaSpec::parse_opt(Some(&bad)), Err("invalid_delta"), "bad={bad}");
+        }
+    }
+
+    #[test]
+    fn prep_t_included_in_exact_t_num_t_den() {
+        let binding = json!({"board": "full", "submitted": {}});
+        let delta = DeltaSpec::parse_opt(Some(&json!("9e-3"))).unwrap();
+        let bill = json!({
+            "Q": 9000,
+            "base_T": 100000,
+            "rotations": 1000,
+            "prep_T": 1928.25,
+            "T": 150000.0,
+        });
+        let scaled = rescale_bill_for_delta(bill, &binding, &delta).unwrap();
+        let tn = scaled["T_num"].as_str().unwrap();
+        let td = scaled["T_den"].as_str().unwrap();
+        assert!(tn.bytes().all(|b| b.is_ascii_digit()));
+        assert!(td.bytes().all(|b| b.is_ascii_digit()));
+        let t_rat = BigRat::parse_str_pair(tn, td).unwrap();
+        let t_from_rat: f64 = t_rat.to_decimal_string(12).parse().unwrap();
+        let t_disp = scaled["T"].as_f64().unwrap();
+        assert!((t_from_rat - t_disp).abs() < 1e-6, "T_num/T_den={t_from_rat} != T={t_disp}");
+    }
+
+    #[test]
+    fn explicit_1e2_short_circuits_and_delta_rescale_invariants() {
+        // Explicit "delta": "1e-2" MUST short-circuit rescale_bill_for_delta byte-identically!
+        let d_1e2 = DeltaSpec::parse_opt(Some(&json!("1e-2"))).unwrap();
+        assert!(d_1e2.is_explicit && d_1e2.is_default_one_percent());
+        let orig = json!({"Q": 5003, "T": 540736466332.2338, "base_T": 1000, "rotations": 5000});
+        let binding_hyb = json!({
+            "board": "full",
+            "submitted": {
+                "submitted_full_run": {
+                    "design": {
+                        "synthesis": {"global": "mixed_fallback"}
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            rescale_bill_for_delta(orig.clone(), &binding_hyb, &d_1e2).unwrap(),
+            orig
+        );
+
+        let d_9e3 = DeltaSpec::parse_opt(Some(&json!("9e-3"))).unwrap();
+
+        // Defect 1: Honor `submitted_full_run.design.synthesis` (`mixed_fallback`) & `method_counts`,
+        // NEVER overwrite with Ross-Selinger!
+        let bill_mf = json!({
+            "Q": 5003,
+            "base_T": 100000,
+            "rotations": 1000000,
+            "prep_T": 464.75,
+            "method_counts": {"mixed_fallback": 1000000},
+            "T": 25000000.0
+        });
+        let scaled_mf = apply_delta_rescaling(bill_mf, &binding_hyb, &d_9e3).unwrap();
+        let bill_rs = json!({
+            "Q": 5003,
+            "base_T": 100000,
+            "rotations": 1000000,
+            "prep_T": 464.75,
+            "method_counts": {"ross_selinger": 1000000},
+            "T": 100000000.0
+        });
+        let scaled_rs = apply_delta_rescaling(bill_rs, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
+        // mixed_fallback T is much smaller (~3x lower rate) than Ross-Selinger!
+        assert!(
+            scaled_mf["T"].as_f64().unwrap() < scaled_rs["T"].as_f64().unwrap() * 0.5,
+            "Defect 1: mixed_fallback must not be overwritten with RS: mf={} rs={}",
+            scaled_mf["T"], scaled_rs["T"]
+        );
+
+        // Defect 2: Preserve `- attribution.shell_saving_T` on `signed_product` rows!
+        let bill_signed = json!({
+            "Q": 4207,
+            "T": 23661215.0,
+            "attribution": {
+                "method": "signed_product",
+                "base_T": 20000000,
+                "shell_saving_T": 1260000,
+                "rotations": 100000
+            },
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "1/200",
+                "rotation_count": 100000,
+                "unallocated": "0",
+                "reserved_before_rotations": "0"
+            }
+        });
+        let bill_nosave = json!({
+            "Q": 4207,
+            "T": 24921215.0,
+            "attribution": {
+                "method": "signed_product",
+                "base_T": 20000000,
+                "shell_saving_T": 0,
+                "rotations": 100000
+            },
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "1/200",
+                "rotation_count": 100000,
+                "unallocated": "0",
+                "reserved_before_rotations": "0"
+            }
+        });
+        let b_pp = json!({"board": "pp", "submitted": {"submitted_phase_leaf": {"form": "signed_product"}}});
+        let s_saved = apply_delta_rescaling(bill_signed, &b_pp, &d_9e3).unwrap();
+        let s_nosave = apply_delta_rescaling(bill_nosave, &b_pp, &d_9e3).unwrap();
+        let diff_save = s_nosave["T"].as_f64().unwrap() - s_saved["T"].as_f64().unwrap();
+        assert!((diff_save - 1_260_000.0).abs() < 1e-6, "Defect 2 shell_saving_T diff={diff_save}");
+
+        // Defect 3: Never apply `leaf_method` to coherent `exponent` IQFT rotations!
+        let bill_coh_leaf = json!({
+            "Q": 13483,
+            "T": 1000000.0,
+            "attribution": {
+                "base_T": 500000,
+                "rotations": 10000,
+                "shell_saving_T": 0,
+                "sites": {
+                    "step1": {"rotations": 9000, "method": "mixed_fallback"},
+                    "exponent": {"rotations": 1000, "method": "ross_selinger"}
+                }
+            },
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "1/200",
+                "rotation_count": 10000,
+                "unallocated": "0",
+                "reserved_before_rotations": "0"
+            }
+        });
+        let bill_all_mf = json!({
+            "Q": 13483,
+            "T": 1000000.0,
+            "attribution": {
+                "base_T": 500000,
+                "rotations": 10000,
+                "shell_saving_T": 0,
+                "sites": {
+                    "step1": {"rotations": 9000, "method": "mixed_fallback"},
+                    "exponent": {"rotations": 1000, "method": "mixed_fallback"}
+                }
+            },
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "1/200",
+                "rotation_count": 10000,
+                "unallocated": "0",
+                "reserved_before_rotations": "0"
+            }
+        });
+        let b_leaf_full = json!({
+            "board": "full",
+            "submitted": {
+                "submitted_phase_leaf": {"form": "rotations", "method": "mixed_fallback"}
+            }
+        });
+        let s_coh = apply_delta_rescaling(bill_coh_leaf, &b_leaf_full, &d_9e3).unwrap();
+        let s_all = apply_delta_rescaling(bill_all_mf, &b_leaf_full, &d_9e3).unwrap();
+        // Coherent exponent staying RS costs strictly MORE than applying mixed_fallback to exponent!
+        assert!(
+            s_coh["T"].as_f64().unwrap() > s_all["T"].as_f64().unwrap() + 10000.0,
+            "Defect 3: exponent IQFT must stay RS: coh={} all_mf={}",
+            s_coh["T"], s_all["T"]
+        );
+
+        // Defect 4a: Preserve `attribution.prep_T` when top-level `prep_T` is absent!
+        let bill_attr_prep = json!({
+            "Q": 9292,
+            "T": 1000000.0,
+            "attribution": {
+                "base_T": 500000,
+                "rotations": 4094,
+                "prep_T": 2149.77,
+                "shell_saving_T": 0
+            },
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "9/4000",
+                "rotation_count": 4094,
+                "unallocated": "0",
+                "reserved_before_rotations": "11/4000"
+            }
+        });
+        let mut bill_no_prep = bill_attr_prep.clone();
+        bill_no_prep["attribution"]["prep_T"] = json!(0.0);
+        let s_wp = apply_delta_rescaling(bill_attr_prep, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
+        let s_np = apply_delta_rescaling(bill_no_prep, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
+        assert!(
+            ((s_wp["T"].as_f64().unwrap() - s_np["T"].as_f64().unwrap()) - 2149.77).abs() < 1e-6,
+            "Defect 4a: attribution.prep_T dropped"
+        );
+
+        // Defect 4b: Preserve `native_kicks` represented-sine ledger (`deviation + prepBudget`)!
+        let bill_kick = json!({
+            "Q": 9289,
+            "T": 1000000.0,
+            "base_T": 500000,
+            "rotations": 8000,
+            "prep_T": 1500.0,
+            "budget": {
+                "pool": 0.005,
+                "eps0": 5e-7,
+                "residualEps": 5e-7,
+                "deviation": 0.0005,
+                "prepBudget": 0.0005,
+                "synthesis": 0.004,
+                "spent": 0.005
+            },
+            "attribution": {
+                "methods": {"step1": {"rotations": 8000, "method": "ross_selinger"}}
+            }
+        });
+        // With deviation+prepBudget = 0.001, at delta = 1e-3 (pool = 0.0005 < 0.001) MUST refuse!
+        let d_1e3 = DeltaSpec::parse_opt(Some(&json!("1e-3"))).unwrap();
+        assert_eq!(
+            apply_delta_rescaling(bill_kick.clone(), &json!({"board":"full","submitted":{}}), &d_1e3),
+            Err("transform_pool_exhausted")
+        );
+        // At delta = 9e-3 (pool = 0.0045 > 0.001), succeeds and uses avail = 0.0035 (NOT 0.0045)!
+        let s_kick = apply_delta_rescaling(bill_kick, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
+        assert_eq!(s_kick["rotation_pool"], "9/2000");
+
+        // Defect 5: Parse >128-digit (~1,400-digit `2^2347`) internal fraction cleanly!
+        let big_den = (BigUint::from(7u32) << 4400usize) * BigUint::from(10u32).pow(62);
+        let big_num = &big_den / BigUint::from(1000u32);
+        assert!(big_den.to_string().len() > 1300);
+        let big_frac = format!("{big_num}/{big_den}");
+        let bill_big = json!({
+            "Q": 9209,
+            "T": 1000000.0,
+            "attribution": {"base_T": 500000, "rotations": 10000, "shell_saving_T": 0},
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "1/250",
+                "rotation_count": 10000,
+                "unallocated": "0",
+                "reserved_before_rotations": big_frac
+            }
+        });
+        let s_big = apply_delta_rescaling(bill_big, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
+        assert!(s_big["T"].as_f64().unwrap() > 500000.0);
+        assert!(settle_for_delta(
+            &json!({
+                "Q": 9209, "registers": 8796, "peak_extra": 413, "borrow": "grow",
+                "attribution": {"registers": 8796, "peak_including_channel": 413},
+                "error_budget": s_big["error_budget"]
+            }),
+            &d_9e3
+        )
+        .is_ok());
+
+        // Defect 6: Allow `lhs == rhs` (zero remaining pool) when `rotation_count == 0`!
+        let bill_zero_rot = json!({
+            "Q": 4833,
+            "T": 26478500.0,
+            "error_budget": {
+                "pool": "1/200",
+                "for_rotations": "0",
+                "rotation_count": 0,
+                "unallocated": "0",
+                "reserved_before_rotations": "5e-3"
+            }
+        });
+        let s_z = apply_delta_rescaling(bill_zero_rot.clone(), &json!({"board":"pp","submitted":{}}), &d_1e2).unwrap();
+        assert_eq!(s_z["error_budget"]["unallocated"], "0");
+        assert_eq!(s_z["error_budget"]["for_rotations"], "0");
+        // Strictly refuse `lhs == rhs` when `rotation_count > 0`!
+        let mut bill_nonzero_rot = bill_zero_rot;
+        bill_nonzero_rot["error_budget"]["rotation_count"] = json!(1);
+        assert_eq!(
+            apply_delta_rescaling(bill_nonzero_rot, &json!({"board":"pp","submitted":{}}), &d_1e2),
+            Err("error_pool_exhausted")
+        );
+    }
+}

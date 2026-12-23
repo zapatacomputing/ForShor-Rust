@@ -1,0 +1,346 @@
+//! Layer-2 Universal Algebraic Trait Contracts (zero sibling-provider coupling).
+//!
+//! Defines the six orthogonal Layer-2 trait seams:
+//!   1. `TypedSubroutineProvider` (universal leaf contract returning `SubroutineCert`)
+//!   2. `ModExpSlotProvider` (modular exponentiation engine seam)
+//!   3. `QromLookupProvider` & `UnlookupPhaseFixupProvider`
+//!   4. `AdderProvider` (typed-encoding adder family seam)
+//!   5. `QftReadoutProvider` (QFT/readout seam with float-free `RotationPricingMode`)
+//!   6. `TraceVerifierProvider` (F2-Phase and Gadget-DAG verifiers)
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use forshor_schema::{
+    AncillaDiscipline, AssuranceCert, AssuranceGrade, CompPlanIR, ContextAlgebra, CostAlgebra,
+    CostBasis, ErrorChannel, ErrorScope, ExactRat, ExponentSpec, MetricBasis, MetricBasisVec,
+    Refusal, RegisterEncoding, RegisterPin, RegisterSig, RotationPriceResult, RotationPricingMode,
+    SubroutineCert, SubroutineTy, SymbolicResourceReport, WirePolarity,
+};
+
+pub const SUBROUTINE_CERT_SCHEMA: &str = "forshor.subroutine_cert/v1";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    let mut s = String::with_capacity(64);
+    for b in d {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+/// Lossless canonical lift from any `SymbolicResourceReport` into a validated 7-tuple `SubroutineCert`.
+pub fn symbolic_report_to_cert(
+    rep: &SymbolicResourceReport,
+    implementation_rev: &str,
+    kernel_crate: &str,
+) -> Result<SubroutineCert, Refusal> {
+    let domain = RegisterSig {
+        pins: vec![RegisterPin {
+            name: "in".to_string(),
+            encoding: rep.input_encoding,
+            width: rep.input_encoding.width(),
+            polarity: WirePolarity::Input,
+        }],
+    };
+    let codomain = RegisterSig {
+        pins: vec![RegisterPin {
+            name: "out".to_string(),
+            encoding: rep.output_encoding,
+            width: rep.output_encoding.width(),
+            polarity: WirePolarity::Output,
+        }],
+    };
+    let bases = MetricBasisVec {
+        t_arith: MetricBasis::Basis(rep.term_bases.and_basis),
+        t_rot: if rep.rotation_count == 0 {
+            MetricBasis::Unpriced
+        } else {
+            MetricBasis::Basis(rep.cost_basis)
+        },
+        live_q: MetricBasis::Basis(rep.cost_basis),
+        disjoint_q: MetricBasis::Basis(rep.cost_basis),
+        clifford_2q: MetricBasis::Basis(rep.term_bases.clifford_2q_basis),
+        err: MetricBasis::Basis(rep.cost_basis),
+        p_keep: MetricBasis::Basis(rep.cost_basis),
+        c_post: MetricBasis::Unpriced,
+    };
+    // SymbolicResourceReport stores AND units in `and_count` (with `toffoli_count` as
+    // legacy alias and `t_exact_from_nonclifford = 4*and_count`). Map strictly to `and_pairs = rep.and_count`,
+    // `toffoli_ccx = 0`, `t_single = 0` so `compile_comp_plan` charges exact `4 * and_count`.
+    let cost = CostAlgebra {
+        and_pairs: rep.and_count,
+        toffoli_ccx: 0,
+        t_single: 0,
+        rotations: rep.rotation_count,
+        t_rot_num: "0".to_string(),
+        t_rot_den: "1".to_string(),
+        clifford_1q: rep.cliffords.clifford_1q,
+        clifford_2q: rep.cliffords.clifford_2q,
+        meas_mx: if rep.context.uses_midcircuit_mx {
+            rep.cliffords.meas_count
+        } else {
+            0
+        },
+        live_q: rep.live_q,
+        disjoint_q: rep.disjoint_q,
+        forward_extent_q: rep.live_q,
+        c_post: rep.c_post.clone(),
+        bases,
+    };
+    let ancilla = AncillaDiscipline {
+        clean_peak: rep.ancilla_clean_q,
+        clean_disjoint: rep.ancilla_clean_q,
+        dirty_borrowed: rep.ancilla_borrowed_q,
+        catalytic_resident: 0,
+        measured_scratch: if rep.context.uses_midcircuit_mx {
+            rep.ancilla_clean_q
+        } else {
+            0
+        },
+        restoration_verified: true,
+    };
+    let mut error = ErrorChannel::exact_zero();
+    error.rot_count = rep.rotation_count;
+    if rep.cost_basis == CostBasis::Model {
+        error.scope = ErrorScope::GoodBranchUniformInput;
+    }
+    let ty = SubroutineTy {
+        domain,
+        codomain,
+        context: rep.context,
+        ancilla,
+        error,
+        cost,
+        cert: AssuranceCert {
+            grade: rep.assurance_grade,
+            ceiling: rep.max_assurance,
+            used_fallback: rep.used_fallback,
+            kernel_crate: kernel_crate.to_string(),
+            binding_sha256: rep.formula_sha256.clone(),
+        },
+    };
+    ty.validate()?;
+    let bytes = serde_json::to_vec(&ty).expect("SubroutineTy serialization is infallible");
+    Ok(SubroutineCert {
+        schema: SUBROUTINE_CERT_SCHEMA.to_string(),
+        provider_id: rep.provider_id.clone(),
+        implementation_rev: implementation_rev.to_string(),
+        variant: rep.variant.clone(),
+        ty,
+        plan_sha256: sha256_hex(&bytes),
+        notes: rep.notes.clone(),
+    })
+}
+
+// ============================================================================
+// 1. TypedSubroutineProvider (Universal Leaf Contract)
+// ============================================================================
+
+pub trait TypedSubroutineProvider: Send + Sync {
+    type Request;
+    fn provider_id(&self) -> &'static str;
+    fn implementation_rev(&self) -> &'static str;
+    fn context_algebra(&self, req: &Self::Request) -> ContextAlgebra;
+    fn evaluate_typed(&self, req: &Self::Request) -> Result<SubroutineCert, Refusal>;
+    fn lower_circuit(&self, _req: &Self::Request) -> Result<Option<CompPlanIR>, Refusal> {
+        Ok(None)
+    }
+}
+
+// ============================================================================
+// 2. ModExpSlotProvider (Modular Exponentiation Engine Seam)
+// ============================================================================
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "group_kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ModExpGroupDomain {
+    ZModN {
+        n_bits: u64,
+        modulus_class: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModExpSlotRequest {
+    pub group: ModExpGroupDomain,
+    pub exponent: ExponentSpec,
+    pub base_count: u64,
+    pub require_coherent_control: bool,
+    pub require_adjoint: bool,
+    pub target_output_enc: RegisterEncoding,
+    pub claimed_assurance: AssuranceGrade,
+}
+
+pub trait ModExpSlotProvider: Send + Sync {
+    fn slot_id(&self) -> &'static str;
+    fn evaluate_modexp_slot(
+        &self,
+        req: &ModExpSlotRequest,
+    ) -> Result<SubroutineCert, Refusal>;
+}
+
+// ============================================================================
+// 3. QromLookupProvider & UnlookupPhaseFixupProvider
+// ============================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QromLookupVariant {
+    UnaryShared,
+    SelectiveSkip,
+    RollingAnf,
+    BilinearAnf,
+    PackedZeroTail,
+    SelectSwap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableShape {
+    pub addr_bits: u64,
+    pub n1: Option<u64>,
+    pub num_lanes: u64,
+    pub lane_width: u64,
+    pub skip_prefix_bits: u64,
+    pub swap_c: Option<u64>,
+    pub cross_nnz: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QromLookupRequest {
+    pub variant: QromLookupVariant,
+    pub shape: TableShape,
+    pub require_coherent_control: bool,
+    pub require_adjoint: bool,
+    pub claimed_assurance: AssuranceGrade,
+}
+
+pub trait QromLookupProvider: Send + Sync {
+    fn lookup_provider_id(&self) -> &'static str;
+    fn evaluate_qrom_lookup(&self, req: &QromLookupRequest) -> Result<SubroutineCert, Refusal>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlookupVariant {
+    CoherentUnaryAdjoint,
+    MeasuredGeneralSplit,
+    SplitAnf,
+    HalfDfs,
+    UniversalCz,
+    BenchSqrtPhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnlookupRequest {
+    pub variant: UnlookupVariant,
+    pub addr_bits: u64,
+    pub n1: Option<u64>,
+    pub require_coherent_control: bool,
+    pub handles_const_term_under_ctrl: bool,
+    pub claimed_assurance: AssuranceGrade,
+}
+
+pub trait UnlookupPhaseFixupProvider: Send + Sync {
+    fn unlookup_provider_id(&self) -> &'static str;
+    fn evaluate_unlookup(&self, req: &UnlookupRequest) -> Result<SubroutineCert, Refusal>;
+}
+
+// ============================================================================
+// 4. AdderProvider (Unifies All 7 Adder Families with Typed Encodings)
+// ============================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "family", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AdderFamily {
+    Cuccaro,
+    Ttk,
+    Gidney,
+    HybridPool { pool_q: u64 },
+    NoSignExtSignedLane,
+    CosetPiecewise { pieces: u64, c_pad: u64, guard_sep: u64 },
+    FourierPhaseAdder,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdderRequest {
+    pub family: AdderFamily,
+    pub lhs_encoding: RegisterEncoding,
+    pub rhs_encoding: RegisterEncoding,
+    pub require_coherent_control: bool,
+    pub claimed_assurance: AssuranceGrade,
+}
+
+pub trait AdderProvider: Send + Sync {
+    fn adder_provider_id(&self) -> &'static str;
+    fn evaluate_adder(&self, req: &AdderRequest) -> Result<SubroutineCert, Refusal>;
+}
+
+// ============================================================================
+// 5. QftReadoutProvider (Unifies All 4 QFT / Readout Paths)
+// ============================================================================
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QftReadoutRequest {
+    pub exponent: ExponentSpec,
+    pub aqft_cutoff: Option<u64>,
+    pub rotation_pricing: RotationPricingMode,
+    pub eps_num: String,
+    pub eps_den: String,
+    pub claimed_assurance: AssuranceGrade,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QftReadoutReport {
+    pub provider_id: String,
+    pub readout_mode: String,
+    pub exponent_wires: u64,
+    pub feedback_rotations: u64,
+    pub coherent_cphase_rotations: u64,
+    pub exact_clifford_t_gates: u64,
+    pub aqft_truncation_err: ExactRat,
+    pub rotation_price: RotationPriceResult,
+    pub cost_basis: CostBasis,
+}
+
+pub trait QftReadoutProvider: Send + Sync {
+    fn qft_provider_id(&self) -> &'static str;
+    fn evaluate_qft_readout(&self, req: &QftReadoutRequest) -> Result<QftReadoutReport, Refusal>;
+}
+
+// ============================================================================
+// 6. TraceVerifierProvider (F2-Phase & Gadget-DAG Verifiers)
+// ============================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceVerifierKind {
+    F2PhaseTrace,
+    GadgetDag,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraceVerificationCert {
+    pub kind: TraceVerifierKind,
+    pub provider_id: String,
+    pub verified: bool,
+    pub ops_sha256: String,
+    pub coherent_control_compatible: bool,
+    pub global_phase_exact: bool,
+    pub assurance_grade: AssuranceGrade,
+}
+
+pub trait TraceVerifierProvider: Send + Sync {
+    fn trace_kind(&self) -> TraceVerifierKind;
+    fn verify_trace_cert(
+        &self,
+        data: &serde_json::Value,
+    ) -> Result<TraceVerificationCert, Refusal>;
+}

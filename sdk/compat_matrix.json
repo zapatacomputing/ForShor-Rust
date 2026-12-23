@@ -1,0 +1,776 @@
+{
+  "adverse_rows": [
+    {
+      "agree": true,
+      "id": "ING-internal-token-raw",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-private-token",
+      "rust_accepted": false,
+      "rust_error": "reserved_json_key"
+    },
+    {
+      "agree": true,
+      "id": "ING-internal-token-unicode",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-private-token",
+      "rust_accepted": false,
+      "rust_error": "reserved_json_key"
+    },
+    {
+      "agree": true,
+      "id": "ING-duplicate-key",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-duplicate-key",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-duplicate-key-unicode",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-duplicate-key",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-float-1p0",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-float-forbidden",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-float-1e2",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-float-forbidden",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-neg-zero",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-float-forbidden",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-oversized-frame",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-oversized",
+      "rust_accepted": false,
+      "rust_error": "record_bytes"
+    },
+    {
+      "agree": true,
+      "id": "ING-oversized-comp-plan",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-oversized",
+      "rust_accepted": false,
+      "rust_error": "frame_oversized"
+    },
+    {
+      "agree": true,
+      "id": "ING-depth-overflow-comp-plan",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-oversized",
+      "rust_accepted": false,
+      "rust_error": "depth_exceeded"
+    },
+    {
+      "agree": true,
+      "id": "ING-depth-overflow-frame",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-oversized",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "ING-invalid-utf8",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "VER-future-schema-str",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-schema-version",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-schema-version"
+    },
+    {
+      "agree": true,
+      "id": "VER-future-schema-int",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-schema-version",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-schema-version"
+    },
+    {
+      "agree": true,
+      "id": "ING-5000-digit-int",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-integer-too-large",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-pp-empty",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "missing_product"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-ptp-empty",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "missing_product"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-full-empty",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "missing_product"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-cache-stats-unknown",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-capabilities-v2-unknown",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-qft-unknown-field",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-comparator-unknown-field",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-comp-plan-unknown-action",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "E:parse-unknown-field"
+    },
+    {
+      "agree": true,
+      "id": "SCHEMA-qft-null-width",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "invalid_or_duplicate_json"
+    },
+    {
+      "agree": true,
+      "id": "UNK-unknown-board",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-unsupported-route",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-unregistered-v0",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-legacy-removed",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-empty-board",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-numeric-board",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "UNK-missing-board",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "board"
+    },
+    {
+      "agree": true,
+      "id": "ROT-per-turn-short-list",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:rot-pricing-turn-coverage",
+      "rust_accepted": false,
+      "rust_error": "E:rot-pricing-turn-coverage"
+    },
+    {
+      "agree": true,
+      "id": "ROT-per-turn-zero-t",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:rot-pricing-zero-t",
+      "rust_accepted": false,
+      "rust_error": "E:rot-pricing-zero-t"
+    },
+    {
+      "agree": true,
+      "id": "ROT-per-turn-s5-promo",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:assurance-promotion",
+      "rust_accepted": false,
+      "rust_error": "E:assurance-promotion"
+    },
+    {
+      "agree": true,
+      "id": "ROT-mixed-rounding-p1-b64",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:mixed-rounding-precision",
+      "rust_accepted": false,
+      "rust_error": "E:mixed-rounding-precision"
+    },
+    {
+      "agree": true,
+      "id": "ROT-mixed-rounding-p10-b64",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:mixed-rounding-eps",
+      "rust_accepted": false,
+      "rust_error": "E:mixed-rounding-eps"
+    },
+    {
+      "agree": true,
+      "id": "ROT-mixed-rounding-s5-promo",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:assurance-promotion",
+      "rust_accepted": false,
+      "rust_error": "E:assurance-promotion"
+    },
+    {
+      "agree": true,
+      "id": "ROT-mixed-rounding-stale-rng",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:seed-not-fresh",
+      "rust_accepted": false,
+      "rust_error": "E:seed-not-fresh"
+    },
+    {
+      "agree": true,
+      "id": "ROT-mixed-rounding-missing-rng",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-type-error",
+      "rust_accepted": false,
+      "rust_error": "E:parse-type-error"
+    },
+    {
+      "agree": true,
+      "id": "ROT-pp-bundle-unpinned-zero",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unpinned-rotation-bundle",
+      "rust_accepted": false,
+      "rust_error": "E:unpinned-rotation-bundle"
+    },
+    {
+      "agree": true,
+      "id": "ROT-pp-bundle-domain",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:pp-bundle-domain",
+      "rust_accepted": false,
+      "rust_error": "E:pp-bundle-domain"
+    },
+    {
+      "agree": true,
+      "id": "ROT-pp-bundle-s5-promo",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:assurance-promotion",
+      "rust_accepted": false,
+      "rust_error": "E:assurance-promotion"
+    },
+    {
+      "agree": true,
+      "id": "ROT-exact-words-rate-floor",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:rot-pricing-rate-floor",
+      "rust_accepted": false,
+      "rust_error": "E:rot-pricing-rate-floor"
+    },
+    {
+      "agree": true,
+      "id": "ROT-exact-words-s5-promo",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:assurance-promotion",
+      "rust_accepted": false,
+      "rust_error": "E:assurance-promotion"
+    },
+    {
+      "agree": true,
+      "id": "ROT-deferred-unpriced-s5",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:assurance-promotion",
+      "rust_accepted": false,
+      "rust_error": "E:assurance-promotion"
+    },
+    {
+      "agree": true,
+      "id": "UNK-rotation-pricing-mode",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-type-error",
+      "rust_accepted": false,
+      "rust_error": "E:parse-type-error"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-wrong-str-pp",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-empty-str-ptp",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-non-str-int-full",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-non-str-bool-pp",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-non-str-obj-pp",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-non-str-arr-ptp",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:unsupported-submission-schema",
+      "rust_accepted": false,
+      "rust_error": "E:unsupported-submission-schema"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-wrong-board-qft",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-wrong-board-cache",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-wrong-board-caps",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "unknown_field"
+    },
+    {
+      "agree": true,
+      "id": "SUBM-wrong-board-comp-plan",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:parse-unknown-field",
+      "rust_accepted": false,
+      "rust_error": "E:parse-unknown-field"
+    }
+  ],
+  "binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
+  "cache_rows": [
+    {
+      "agree": true,
+      "id": "CACHE-symlink-dir",
+      "kind": "cache_adverse",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:cache-symlink",
+      "rust_accepted": false,
+      "rust_error": "E:cache-symlink"
+    },
+    {
+      "agree": true,
+      "id": "CACHE-forged-key-seed",
+      "kind": "cache_adverse",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:cache-forged",
+      "rust_accepted": false,
+      "rust_error": "E:cache-forged"
+    },
+    {
+      "agree": true,
+      "id": "CACHE-tampered-1byte",
+      "kind": "cache_adverse",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:cache-tampered",
+      "rust_accepted": false,
+      "rust_error": "E:cache-tampered"
+    }
+  ],
+  "parity_summary": {
+    "adverse_cases": 59,
+    "agreement_pct": 100.0,
+    "disagreements": 0,
+    "positive_cases": 20,
+    "total_cases": 79
+  },
+  "positive_rows": [
+    {
+      "agree": true,
+      "board": "full",
+      "family": "v1",
+      "id": "POS-full",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "0c97b0129bebddd39dabab16d4431967bd51c1e3aa1c5e15cef3f1e571b95c91",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "pp",
+      "family": "v1",
+      "id": "POS-pp",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "fc25063b0a44358bd6fc413b833657c5324803c93ce9d65ae8b8a4dddd8b6e94",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "ptp",
+      "family": "v1",
+      "id": "POS-ptp",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "b381d9d1212a2639a341ea6c78958bedb84fe2cefc343322f1c02b98afc7b376",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "compose",
+      "family": "v1",
+      "id": "POS-compose",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "133988208b687f10339c31079afcfb7c4aff7a24a165ede570a5ee34dd3e83e4",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "comp_plan",
+      "family": "v1",
+      "id": "POS-comp_plan_qft",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "e68b1d839cb1db3417c000d5c0107f0ac414adc213df176ae17c68c3d7e8a08d",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "comp_plan",
+      "family": "v1",
+      "id": "POS-comp_plan_f2",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "17fa952c62ffb17c74a8549373588e7ef5468b29d8f34d5c54f43e622cc107e2",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "substitute",
+      "family": "v1",
+      "id": "POS-substitute",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "1573170c4e1fdf16b61785be71c3bb2585ec32e464d85431123abea4a6ac84a3",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "capabilities",
+      "family": "v1",
+      "id": "POS-capabilities",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "9124f1a78158185c8b66727934a9e71e86baff76875ee2fb096f8b354bb0082e",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "capabilities_v2",
+      "family": "v1",
+      "id": "POS-capabilities_v2",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "fd1c41977fd92704ec13ace156a50b18b89210e65435749356bb1de83f63c7c1",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "qft",
+      "family": "v1",
+      "id": "POS-qft",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "fed589903ae86d2950cfcc8579f4297d69d775fb0b67ea13bd201cf88542b736",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "iqft",
+      "family": "v1",
+      "id": "POS-iqft",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "ad4b2c6b2ef96db0229a0ae57db2bb7650f5fc4077a32b75d9bac581a8701e80",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "comparator",
+      "family": "v1",
+      "id": "POS-comparator",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "a60c2f8bb884d545a7e650a8f3df984d7401c25a96018799b3eb00e32e7c7ddd",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "comparator",
+      "family": "v1",
+      "id": "POS-comparator_hrs",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "85afa32c87eb355e97707b43bb53c04c12682fcd44d93fbc61d53eb7c1f85442",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "reference",
+      "family": "v1",
+      "id": "POS-reference",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "0a8e0c5a3e15c273e7f14e4d5f01b5a4b24dfd8d9f8d36851e8ff22bf68ae297",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "refine",
+      "family": "v1",
+      "id": "POS-refine",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "4c79cddafd03dc3f0e3dcdf213713ab8265538095fadbbb4b92347e5186e771c",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "word",
+      "family": "v1",
+      "id": "POS-word",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "9e5032e339d3bb20da07288501e8e87270f8edde8ba8bce0d06421b7778de65c",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "cache_stats",
+      "family": "v1",
+      "id": "POS-cache_stats",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "dbe9f62f06877fe3dbb9e02988a99ad43cccc90f79a295014f88390d4d76ee8a",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "pp",
+      "family": "v1",
+      "id": "POS-subschema-pp",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "38b732f462df052e1f06104c50c9e9fc1646d29b9734a6416dd253cb2803a0d7",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "ptp",
+      "family": "v1",
+      "id": "POS-subschema-ptp",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "2cee4d4b062cdccc6ed2bc90fc2d93f6afbc78d9ecfc298ac89de7543b08262b",
+      "rust_accepted": true
+    },
+    {
+      "agree": true,
+      "board": "full",
+      "family": "v1",
+      "id": "POS-subschema-full",
+      "kind": "positive",
+      "ref_parser_accepted": true,
+      "request_sha256": "32d546dcf78c57ebf2389b13602fd2361a8ed5b3a8cd30fd07b06fc553eb1d5f",
+      "rust_accepted": true
+    }
+  ],
+  "schema": "forshor-rust.sdk-parity-matrix/v1",
+  "sdk_fixtures": {
+    "c_compiler_warnings": 0,
+    "c_eq_rust_eq_python_byte_identical": true,
+    "canonical_requests_sha256": "90af39249d916aff2f4bff178183dcb86abf473d6a84ae4e48aaf6e399baf37a",
+    "count": 17,
+    "invoke_outputs_byte_identical": true,
+    "invoke_outputs_sha256": "0ed9a940b6d47d555c7976ffd04a5135d49a0a1674dd7a247e017efde20d4247",
+    "names": [
+      "full",
+      "pp",
+      "ptp",
+      "compose",
+      "comp_plan_qft",
+      "comp_plan_f2",
+      "substitute",
+      "capabilities",
+      "capabilities_v2",
+      "qft",
+      "iqft",
+      "comparator",
+      "comparator_hrs",
+      "reference",
+      "refine",
+      "word",
+      "cache_stats"
+    ],
+    "rust_compiler_warnings": 0
+  }
+}

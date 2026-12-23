@@ -1,0 +1,289 @@
+{
+  "schema": "forshor-rust.provenance/v1",
+  "repo": "https://github.com/zapatacomputing/ForShor-Rust",
+  "homepage": "https://forshor.ai",
+  "license": "Apache-2.0",
+  "version": "1.0.0",
+  "legacy_epoch_link": {
+    "upstream_repo": "https://github.com/VerifiedQC/ForShor",
+    "epoch_id": "ab1f8887b1b50e56",
+    "submissions_archive": "https://github.com/zapatacomputing/forshor-submissions"
+  },
+  "workspace": {
+    "total_crates": 65,
+    "product_kernel_legacy_crates": 55,
+    "build_graph_fixture_crates": 10,
+    "internal_edges": 175,
+    "acyclic_violations": 0,
+    "sibling_provider_edges": 0,
+    "source_escapes": 0,
+    "cargo_lock_fixtures_sha256": "0163a660cae0e9c141705fb07fbbe8555de810e2506686c8fd784bd5b310c05c",
+    "cargo_lock_transport_sha256": "51bf47732fcfecf81facd7a7980797a9740df73b375c28c9a8981d5d25363b56"
+  },
+  "boards": {
+    "count": 15,
+    "challenges": [
+      "full",
+      "pp",
+      "ptp"
+    ],
+    "modular_sub_boards": [
+      "compose",
+      "comp_plan",
+      "substitute",
+      "capabilities",
+      "capabilities_v2",
+      "qft",
+      "iqft",
+      "comparator",
+      "reference",
+      "refine",
+      "word",
+      "cache_stats"
+    ]
+  },
+  "verified_release_binary": {
+    "platform": "aarch64-apple-darwin",
+    "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+    "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
+    "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
+    "catalog_entries": 207,
+    "catalog_sha256": "01840ec2976e03fe8649b870a3fab7122998e3b8717ea6e8bb1acda7ee04f24d",
+    "release_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
+    "cold_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
+    "release_tarball_sha256": "b923cd5f8f196d405abd893e824192deead2da5043fc5ab45e75a5b45714ee9e",
+    "release_eq_cold_bit_identical": true,
+    "compiler_warnings": 0,
+    "forbid_unsafe_code": true,
+    "release_binary_bytes": 12942336,
+    "release_tarball_bytes": 4492994
+  },
+  "verified_release_binaries": {
+    "aarch64-apple-darwin": {
+      "status": "verified",
+      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+      "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
+      "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
+      "release_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
+      "cold_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
+      "release_tarball_sha256": "b923cd5f8f196d405abd893e824192deead2da5043fc5ab45e75a5b45714ee9e",
+      "release_eq_cold_bit_identical": true,
+      "compiler_warnings": 0,
+      "release_binary_bytes": 12942336,
+      "release_tarball_bytes": 4492994
+    },
+    "x86_64-unknown-linux-gnu": {
+      "status": "verified",
+      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+      "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
+      "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
+      "release_binary_sha256": "3f8039dd996ca259ae4a7f8a6385e0360c08d1ba8511619d69a2ffde45494108",
+      "cold_binary_sha256": "3f8039dd996ca259ae4a7f8a6385e0360c08d1ba8511619d69a2ffde45494108",
+      "release_tarball_sha256": "772a458b5f6c7da79e5245bbb0648c3e41a14070e7e4f50a2757c283cfb282d8",
+      "release_eq_cold_bit_identical": true,
+      "compiler_warnings": 0,
+      "release_binary_bytes": 15306248,
+      "release_tarball_bytes": 5067392
+    }
+  },
+  "verus_verification": {
+    "flags": [
+      "--no-cheating",
+      "--compile"
+    ],
+    "crates_verified": 16,
+    "total_checks": 634,
+    "total_errors": 0,
+    "mutants_rejected": 147,
+    "mutants_total": 147,
+    "mutant_kill_rate_pct": 100.0,
+    "crates": {
+      "borrow_primitive": {
+        "path": "crates/kernel/borrow_primitive/src/lib.rs",
+        "sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+        "verus_checks": 12,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "column_check": {
+        "path": "crates/kernel/column_check/src/lib.rs",
+        "sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e",
+        "verus_checks": 18,
+        "mutants_killed": 1,
+        "s5_aeneas_extracted": false
+      },
+      "dispatch": {
+        "path": "crates/kernel/dispatch/src/lib.rs",
+        "sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38",
+        "verus_checks": 12,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "exact_budget": {
+        "path": "crates/kernel/exact_budget/src/lib.rs",
+        "sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8",
+        "verus_checks": 22,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "f2_phase_verus": {
+        "path": "crates/kernel/f2_phase_verus/src/lib.rs",
+        "sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
+        "verus_checks": 26,
+        "mutants_killed": 7,
+        "s5_aeneas_extracted": true
+      },
+      "forshor-kernel-op-ir": {
+        "path": "crates/kernel/forshor-kernel-op-ir/src/lib.rs",
+        "sha256": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1",
+        "verus_checks": 35,
+        "mutants_killed": 8,
+        "s5_aeneas_extracted": true
+      },
+      "forshor-kernel-toomcook-fast": {
+        "path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
+        "sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
+        "verus_checks": 39,
+        "mutants_killed": 8,
+        "s5_aeneas_extracted": true
+      },
+      "gadget_dag_core": {
+        "path": "crates/kernel/gadget_dag_core/src/lib.rs",
+        "sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c",
+        "verus_checks": 26,
+        "mutants_killed": 12,
+        "s5_aeneas_extracted": true
+      },
+      "guard": {
+        "path": "crates/kernel/guard/src/lib.rs",
+        "sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "verus_checks": 69,
+        "mutants_killed": 4,
+        "s5_aeneas_extracted": false
+      },
+      "method_rules": {
+        "path": "crates/kernel/method_rules/src/lib.rs",
+        "sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "verus_checks": 55,
+        "mutants_killed": 32,
+        "s5_aeneas_extracted": false
+      },
+      "native_guards": {
+        "path": "crates/kernel/native_guards/src/lib.rs",
+        "sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea",
+        "verus_checks": 32,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "order_finding_s5": {
+        "path": "crates/kernel/order_finding_s5/src/lib.rs",
+        "sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027",
+        "verus_checks": 68,
+        "mutants_killed": 20,
+        "s5_aeneas_extracted": true
+      },
+      "product_kernel": {
+        "path": "crates/kernel/product_kernel/src/lib.rs",
+        "sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
+        "verus_checks": 10,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "rns_arith_s5_core": {
+        "path": "crates/kernel/rns_arith_s5_core/src/lib.rs",
+        "sha256": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4",
+        "verus_checks": 141,
+        "mutants_killed": 42,
+        "s5_aeneas_extracted": true
+      },
+      "tariffs": {
+        "path": "crates/kernel/tariffs/src/lib.rs",
+        "sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
+        "verus_checks": 7,
+        "mutants_killed": 2,
+        "s5_aeneas_extracted": false
+      },
+      "wide_check": {
+        "path": "crates/kernel/wide_check/src/lib.rs",
+        "sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "verus_checks": 62,
+        "mutants_killed": 1,
+        "s5_aeneas_extracted": false
+      }
+    }
+  },
+  "s5_aeneas_lean_kernels": {
+    "count": 6,
+    "lean_toolchain": "leanprover/lean4:v4.36.0",
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "zero_sorry": true,
+    "zero_custom_axioms": true,
+    "kernels": {
+      "order_finding_s5": {
+        "source_path": "crates/kernel/order_finding_s5/src/lib.rs",
+        "source_sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027",
+        "lean_bridge": "OrderFindingS5.lean + OrderFindingS5Bridge.lean",
+        "public_theorems": 49,
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "gadget_dag_core": {
+        "source_path": "crates/kernel/gadget_dag_core/src/lib.rs",
+        "source_sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c",
+        "lean_bridge": "GadgetDagCore.lean + GadgetDagBridge.lean",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "f2_phase_verus": {
+        "source_path": "crates/kernel/f2_phase_verus/src/lib.rs",
+        "source_sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
+        "lean_bridge": "F2PhaseVerusBridge.lean + F2PhaseComposition.lean",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "rns_arith_s5_core": {
+        "source_path": "crates/kernel/rns_arith_s5_core/src/lib.rs",
+        "source_sha256": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4",
+        "lean_bridge": "RnsArithS5V2Core.lean + RnsArithS5V2Bridge.lean",
+        "sfcheck_module": "SFCheck_8999040c",
+        "sfcheck_lean_sha256": "8999040cf8e57902fe72c3203c7a432185c98769d3cb81e162386b8e9bbcc263",
+        "sfcheck_log_sha256": "a8966c3bc7dded5c265dbead33110451f29fc80b1e0de543f582411e63cd7129",
+        "public_theorems": 93,
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "forshor-kernel-op-ir": {
+        "source_path": "crates/kernel/forshor-kernel-op-ir/src/lib.rs",
+        "source_sha256": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1",
+        "lean_bridge": "OpIrCore.lean + OpIrSemanticsBridge.lean + OpIrNonVacuity.lean",
+        "sfcheck_module": "SFCheck_1cfce483",
+        "sfcheck_lean_sha256": "07bf78894c054b6e826c30407e5ece9a7d5f3c15445962e362780c82c3bd126d",
+        "sfcheck_log_sha256": "abc304adcf5ce7aa42a97e261a6a0ef32c8d0ea6876a3dba49acd2746954bad8",
+        "public_theorems": 40,
+        "live_pub_fns_called": "11/11 (forshor-cost::circuit_ir)",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "forshor-kernel-toomcook-fast": {
+        "source_path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
+        "source_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
+        "lean_bridge": "ToomCookFastCore.lean + ToomCookFastBridge.lean + ToomCookFastNonVacuity.lean",
+        "sfcheck_module": "SFCheck_7af78413",
+        "sfcheck_lean_sha256": "e0683b0beda803be1e7a2bb643816a82540332b44f64297b21e9368979a2dabd",
+        "sfcheck_log_sha256": "5a27830e87a39757d0efa878e5091bbf4d0f7a17314743e9a3ce3417dbf08cf9",
+        "public_theorems": 29,
+        "status": "SEALED_BYTE_PINNED"
+      }
+    }
+  },
+  "verification_battery": {
+    "acyclic_dag_check": "PASS (65 crates, 175 edges, 0 source escapes, 0 violations, 0 sibling edges)",
+    "rust_unit_tests_macos_arm64": "PASS (161 passed, 0 failed across 49 non-Verus workspace crates; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
+    "boards_dual_run": "PASS (15/15 boards byte-identical, 6/6 S5 kernel pins verified, 100.0% SDK agreement)",
+    "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under Darwin sandbox-exec zero-Lean profile; active probes all denied)",
+    "sdk_4way_parity": "PASS (100.0%, 79/79 cases [20 positive + 59 adverse], 0 disagreements, C == Rust == Python == ref_parser.py)",
+    "qualtran_ir_compiler": "PASS (pp, ptp, full, compose: delta_q=0, delta_toffoli_and=0, delta_rot=0, delta_t=0; 3/3 SFCheck logs SHA-verified; ordered two-control swap sensitive; MAX_OP_WIDTH_BITS=1_048_576)",
+    "forshor_site_v2_contracts": "PASS (56/56 live forshor.publish/v2 requests across sto-site-v3 and forshor-rust-v1 models, 218 PolicyPanels, BundleV2 6/6 JSON Schemas, 8/8 negative controls)",
+    "historical_archive_207_parity": "PASS (207/207 accepted, 338/338 omitted == explicit 1e-2 identical, 935/935 4-delta panels delta_Q=0 & max |delta_T|/T = 3.565e-16, 0 rank swaps)",
+    "cargo_trace_rebuild": "PASS (55 cold crates, 0 noop, Trace A=2, Trace B=7, warm == cold byte-identical)"
+  }
+}

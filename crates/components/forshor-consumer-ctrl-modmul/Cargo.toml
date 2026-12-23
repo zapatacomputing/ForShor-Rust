@@ -1,0 +1,9 @@
+[package]
+name = "forshor-consumer-ctrl-modmul"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+forshor-components = { path = "../../forshor-components" }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }

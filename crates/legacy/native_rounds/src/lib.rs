@@ -1,0 +1,123 @@
+//! Controlled catalytic phase-product factors for the #397 2048-bit board.
+#![forbid(unsafe_code)]
+
+use num_bigint::{BigInt, BigUint};
+use num_traits::{One, Zero};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+const ROUNDS: u64 = 4095;
+const SIDE: u64 = 2348;
+
+// evaluation/export_v2/data/board_instance.json, instance.a, 2ed81b01.
+const BASE: &str = concat!(
+    "448cafb4216627dd0f8d0faefa43d318a85e1a2fd5cde418b2052b0e0f640387",
+    "0ca485430b71dfdf6d661b2c1e4ae7ae1c22139122ef21610462725b06858fe0",
+    "3450b6b7a8f84bb7a635a281be99bc18ce175155466575453d546bb4b854a038",
+    "a082e11930103f444de39aa635af8fb82eed13834c291a64502e603c6ad64ac9",
+    "6f35e7f2ef8cc738bcba4e131b17ccaa083de33288625bb3e08b21476dea2002",
+    "6dcdda79134194545a522203d4b13ee097c8d50f95af5769ac3067d8fecb8b43",
+    "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80",
+    "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
+);
+
+// E1 has already evaluated the reserve guard. Either shape has one
+// sub-product at the original angle, with the work register on the right.
+fn expansion(part: &Value, step: u8) -> Result<(u64, u64), String> {
+    let x = match step {
+        1 => 2049u64,
+        5 => 2050u64,
+        _ => return Err("controlled factors require step 1 or 5".into()),
+    };
+    if part["site"] != "balanced_cphase_product"
+        || part["xw"] != x
+        || part["zw"] != SIDE
+        || part["count"] != ROUNDS
+    {
+        return Err("controlled step/part mismatch".into());
+    }
+    let expansion = part["expansion"].as_array().ok_or("missing E1 expansion")?;
+    let [sub] = expansion.as_slice() else {
+        return Err("expected one controlled sub-product".into());
+    };
+    let width = sub["xw"].as_u64().ok_or("missing controlled width")?;
+    if sub["site"] != "cphase_product"
+        || (width != x && width != SIDE)
+        || sub["zw"] != SIDE
+        || sub["count"] != 1
+    {
+        return Err("invalid controlled square or rectangle expansion".into());
+    }
+    let rotations = part["rotations"].as_u64().ok_or("missing E1 rotations")?;
+    if rotations == 0 || rotations % ROUNDS != 0 {
+        return Err("invalid E1 rotation count".into());
+    }
+    Ok((width, rotations / ROUNDS))
+}
+
+// #397 leaf_census.round_r. For step 5, inversion commutes with squaring
+// in the unit group: compute one inverse, then square that residue instead.
+fn multipliers(
+    a: &BigUint,
+    n: &BigUint,
+    step: u8,
+    rounds: usize,
+) -> Result<Vec<(BigInt, BigUint)>, String> {
+    let mut c = match step {
+        1 => a % n,
+        5 => a.modinv(n).ok_or("noninvertible step 5 base")?,
+        _ => return Err("unexpected controlled step".into()),
+    };
+    let mut out = Vec::with_capacity(rounds);
+    for e in 0..rounds {
+        if e != 0 {
+            c = (&c * &c) % n;
+        }
+        let r = if step == 1 {
+            // The pinned base is a unit, so every power is nonzero.
+            &c - 1u32
+        } else if c.is_one() {
+            BigUint::zero()
+        } else {
+            n + 1u32 - &c
+        };
+        out.push((r.into(), n.clone()));
+    }
+    Ok(out)
+}
+
+/// Return #397 `_Rounds.terms()` as (signed base paths, per-call multipliers).
+/// `part` is E1 `reference.parts[0]` for step 1 or `[1]` for step 5. Each
+/// `(num, den, lx, lz, mult)` yields `mult` turns `frac(num*r / (den*N))`
+/// at round `(r, N)`. Multipliers stay in exponent-bit order, including zeros.
+pub fn factors(
+    request: &Value,
+    part: &Value,
+    step: u8,
+) -> Result<(Vec<(BigInt, BigUint, u64, u64, u64)>, Vec<(BigInt, BigUint)>), String> {
+    let start = Instant::now();
+    let (width, sites) = expansion(part, step)?;
+    let paths = native_grow::signed_paths(request, width, sites)?;
+    let base = BigUint::parse_bytes(BASE.as_bytes(), 16).ok_or("invalid board base")?;
+    let rounds = multipliers(&base, &native_grow::modulus(), step, ROUNDS as usize)?;
+    if start.elapsed() >= Duration::from_secs(15) {
+        return Err("controlled census time limit".into());
+    }
+    Ok((paths, rounds))
+}
+
+#[test]
+fn small_rounds() {
+    // From #397 leaf_census.round_r(step, Instance(N=n, a=2, ...), 8).
+    for (n, step, expected) in [
+        (15u32, 1, [1, 3, 0, 0, 0, 0, 0, 0]),
+        (15, 5, [8, 12, 0, 0, 0, 0, 0, 0]),
+        (21, 1, [1, 3, 15, 3, 15, 3, 15, 3]),
+        (21, 5, [11, 6, 18, 6, 18, 6, 18, 6]),
+    ] {
+        let got = multipliers(&2u32.into(), &n.into(), step, expected.len()).unwrap();
+        let want = expected.map(|r| (BigInt::from(r), BigUint::from(n)));
+        assert_eq!(got, want);
+    }
+    assert!(multipliers(&3u32.into(), &15u32.into(), 5, 8).is_err());
+}

@@ -1,0 +1,14 @@
+[package]
+name = "forshor-provider-f2-phase-trace"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+forshor-schema = { path = "../../crates/forshor-schema" }
+forshor-components = { path = "../../crates/forshor-components" }
+f2_phase_verus = { path = "../../crates/kernel/f2_phase_verus" }
+rns_arith_s5_core = { path = "../../crates/kernel/rns_arith_s5_core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"

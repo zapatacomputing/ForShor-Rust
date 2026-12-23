@@ -1,0 +1,13 @@
+[package]
+name = "field-layout"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+layout-api = { path = "../api" }
+layout-pack = { path = "../pack" }
+layout-provider-alpha = { path = "../alpha" }
+layout-provider-alternate = { path = "../alternate" }
+layout-provider-idfirst = { path = "../idfirst" }
+layout-provider-reverse = { path = "../reverse" }
+layout-row = { path = "../row" }
