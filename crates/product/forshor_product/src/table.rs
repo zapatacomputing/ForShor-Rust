@@ -1,6 +1,6 @@
 //! One exact symbolic execution per distinct table. Width queries revisit
 //! coefficient extrema rather than replaying the historical operation stream.
-use crate::wire::Band;
+use crate::wire::{Band, InvCert};
 use crate::{Error, Outcome};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, ToPrimitive, Zero};
@@ -392,6 +392,25 @@ fn apply(rows: &mut [Vec<BigInt>], op: &[u32], budget: &mut Budget) -> Outcome<(
     Ok(())
 }
 
+/// Check a witnessed inverse certificate `M * inv_t^T = scale_d * I` for the
+/// band's evaluation points with the S5 kernel `forshor-kernel-toomcook-fast`.
+/// Every consumer (standalone boards and compose modules) uses this one check.
+pub fn check_inv_cert(cert: &InvCert, raw_points: &[(bool, BigInt)]) -> Outcome<()> {
+    let dim = raw_points.len();
+    let scale_d = cert.scale_d.as_i128().ok_or(Error::Refused("inv_cert"))?;
+    let inv_t_flat = cert
+        .inv_t_flat
+        .iter()
+        .map(|d| d.as_i128().ok_or(Error::Refused("inv_cert")))
+        .collect::<Outcome<Vec<i128>>>()?;
+    let m_flat = crate::fast_check::build_vandermonde_flat(raw_points, dim)
+        .ok_or(Error::Refused("inv_cert"))?;
+    if !crate::fast_check::certify_points_by_inv(&m_flat, &inv_t_flat, dim, scale_d) {
+        return Err(Error::Refused("inv_cert"));
+    }
+    Ok(())
+}
+
 pub fn validate(
     band: &Band,
     triple: bool,
@@ -435,18 +454,7 @@ pub fn validate(
         targets.push(row);
     }
     let inv_cert_verified = if let Some(cert) = &band.inv_cert {
-        let dim = targets.len();
-        let scale_d = cert.scale_d.as_i128().ok_or(Error::Refused("inv_cert"))?;
-        let inv_t_flat = cert
-            .inv_t_flat
-            .iter()
-            .map(|d| d.as_i128().ok_or(Error::Refused("inv_cert")))
-            .collect::<Outcome<Vec<i128>>>()?;
-        let m_flat = crate::fast_check::build_vandermonde_flat(&raw_points, dim)
-            .ok_or(Error::Refused("inv_cert"))?;
-        if !crate::fast_check::certify_points_by_inv(&m_flat, &inv_t_flat, dim, scale_d) {
-            return Err(Error::Refused("inv_cert"));
-        }
+        check_inv_cert(cert, &raw_points)?;
         true
     } else {
         false

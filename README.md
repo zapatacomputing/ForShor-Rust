@@ -13,7 +13,7 @@ License: `Apache-2.0` · Version: `1.0.0`
 ### The 3 ForShor.ai Challenges
 1. **`full`** — Full Shor Order-Finding with PhaseProduct (`4`-$\delta$ exact `DeltaSpec`, coherent & semiclassical readouts, catalytic B2/CMA/kicks, HRS `7×3` cuts, `(56, 72]` `DIRECT` synthesis, `pp_class_bundle_v1` / `mixed_rounding_b1` / `per_turn_exact_angle`, `mlowgate/v1`, `quotient*`/`splitStep*`, `hwp`/`load_free_leaf_p`, `adaptiveB3`, Verus-checked `forshor.circuit_ir/v1` emission).
 2. **`pp`** — PhaseProduct Circuit (`forshor_product`, STO & KMY tables `k ≤ 64`, exact & scanned widths, additive PP modmul score, `ToomCookFastCheck` witnessed integer matrix-inverse C2 `goodPointsByInv`, `CircuitIr` emission).
-3. **`ptp`** — PhaseTripleProduct Circuit (`3k-2` trees, forests, mixed `grow`+`shave`, AF node opts, unequal/controlled PTP, scratch negation, symmetric PTP squarer `A²Z`, ordered two-control `CircuitIr` emission).
+3. **`ptp`** — PhaseTripleProduct Circuit (`3k-2` trees, forests, mixed `grow`+`shave`, AF node opts, unequal/controlled PTP, scratch negation, ordered two-control `CircuitIr` emission).
 
 ### 12 Modular Composition & Standalone Sub-Boards
 `compose`, `comp_plan`, `substitute`, `capabilities`, `capabilities_v2`, `qft`, `iqft`, `comparator`, `reference`, `refine`, `word`, `cache_stats`.

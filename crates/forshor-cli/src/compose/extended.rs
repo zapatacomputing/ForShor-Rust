@@ -91,6 +91,34 @@ fn validate_cma_fields(obj: &serde_json::Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+/// Check and remove every band `inv_cert` of one compose module. The check is
+/// the standalone boards' own predicate (`forshor_product::check_band_inv_certs`),
+/// so a wrong certificate is refused with `inv_cert` here as well. Returns the
+/// module without certificates and, when any band had one, the per-band flags.
+pub fn take_inv_certs(module: &Value) -> Result<(Value, Option<Value>)> {
+    let has_cert = module
+        .get("bands")
+        .and_then(Value::as_array)
+        .is_some_and(|bands| bands.iter().any(|b| b.get("inv_cert").is_some()));
+    if !has_cert {
+        return Ok((module.clone(), None));
+    }
+    let proofs = forshor_product::check_band_inv_certs(&module["bands"]).map_err(|reason| {
+        if reason == "inv_cert" {
+            "inv_cert"
+        } else {
+            "invalid_or_unsupported_kernel"
+        }
+    })?;
+    let mut clean = module.clone();
+    for band in clean["bands"].as_array_mut().ok_or("invalid_or_unsupported_kernel")? {
+        if let Some(obj) = band.as_object_mut() {
+            obj.remove("inv_cert");
+        }
+    }
+    Ok((clean, Some(json!(proofs))))
+}
+
 /// Validate any `compose` module kernel, including `PhaseTripleProduct`,
 /// `leaf_method: "uniform"` / `"cma"`, and all standard `native_assembly` kernels.
 pub fn validate_module(req: &Value) -> Result<()> {

@@ -79,7 +79,11 @@ fn checked_roles(
     }
     let mut checked = json!({});
     let mut evidence = json!({});
-    for (id, value) in modules {
+    for (id, raw_value) in modules {
+        // A band's `inv_cert` is checked exactly as on the standalone boards and
+        // then removed: it certifies the points and never changes the price.
+        let (stripped, inv_cert_proofs) = extended::take_inv_certs(raw_value)?;
+        let value = &stripped;
         if id.is_empty()
             || id.len() > 48
             || !id
@@ -96,6 +100,9 @@ fn checked_roles(
             extended::validate_module(&req)?;
             evidence[id] = json!({"kernel":contract::family(&req),"source":source,"program_sha256":digest(&bytes(&req)),
                 "scope":"structural validation; implementation qualification separate"});
+            if let Some(proofs) = &inv_cert_proofs {
+                evidence[id]["inv_cert_proofs"] = proofs.clone();
+            }
             checked[id] = req;
         } else {
             let req = normalized_request(value.clone())?;
@@ -108,6 +115,9 @@ fn checked_roles(
             }
             evidence[id] = json!({"kernel":plan["formula"]["kernel"]["id"],"program_sha256":digest(&bytes(&req)),
                 "check":plan["table_check"],"scope":"structural table replay; lowerer equivalence open"});
+            if let Some(proofs) = &inv_cert_proofs {
+                evidence[id]["inv_cert_proofs"] = proofs.clone();
+            }
             checked[id] = req;
         }
     }

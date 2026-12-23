@@ -385,7 +385,8 @@ pub struct Request {
     /// Additive single-product modular-multiplication `Q x T` score (`T_pp = T1 + T2 + 2*T4 + T5`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pp_modmul_score: bool,
-    /// Additive symmetric `A^2 * Z` PhaseTripleProduct squarer mode (2-operand nodes + symmetric square leaf).
+    /// Parsed only so that `true` is refused with a stable code: an `A^2 * Z`
+    /// squarer is not a PhaseTripleProduct and is never priced.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ptp_squarer_a2z: bool,
 }
