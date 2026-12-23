@@ -1803,6 +1803,9 @@ impl Session {
     }
 
     fn plan(&mut self, data: &Value) -> Result<Value> {
+        if requests_a2z_squarer(data) {
+            return Err(forshor_product::A2Z_REFUSAL);
+        }
         if data["board"] == "capabilities_v2" {
             object(data, &["board"])?;
             return Ok(modular_boards::capabilities_v2_inventory());
@@ -2041,7 +2044,7 @@ impl Session {
             "matrix_proofs":product["matrix_proofs"],"table_evidence":product["table_evidence"],
             "route_scope":product["route_scope"],"calls":product["calls"],"tree":product["tree"]});
         // Never substitute the cost of one product for full order finding.
-        let mut limitation = None;
+        let limitation: Option<&str> = None;
         let (state, mut bill) = if let Some(archived) = price {
             ("archived_reference", archived.clone())
         } else {
@@ -2062,10 +2065,13 @@ impl Session {
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }
-                Err(reason) => {
-                    limitation = Some(reason);
-                    ("needs_derivation", Value::Null)
+                // A result without a complete bill is never accepted.
+                Err(_) if choices.get("submitted_phase_leaf").is_some()
+                    || choices.get("submitted_primitive").is_some() =>
+                {
+                    return Err(UNPRICED_LEAF)
                 }
+                Err(_) => return Err(UNPRICED_RESULT),
             }
         };
         if matches!(
@@ -2200,6 +2206,7 @@ impl Session {
                                     json!({"ok":false,"stage":"methods","state":"refused","reason":reason})
                                 }
                             };
+                            enforce_complete_bill(&v, &mut reply);
                             json::attach_unknown_field_diagnostic(&mut reply);
                             if reply["state"] != "resource_limit"
                                 && reply["state"] != "execution_error"
@@ -2220,10 +2227,126 @@ impl Session {
                 }
             }
         };
+        attach_refusal_detail(&mut out);
         out["profile"] = json!(PROFILE);
         out["edition"] = json!(self.edition);
         out["input_sha256"] = json!(digest(raw));
         out
+    }
+}
+
+/// Refusal code: the selected phase leaf or primitive has no price on this board.
+const UNPRICED_LEAF: &str = "unpriced_leaf";
+/// Refusal code: the design produced no complete bill (Q, T and a circuit record).
+const UNPRICED_RESULT: &str = "unpriced_result";
+
+/// Participant-facing sentences for refusal codes, shown after "Rejected: ".
+const REFUSAL_DETAILS: &[(&str, &str)] = &[
+    (
+        forshor_product::A2Z_REFUSAL,
+        "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct; remove \"ptp_squarer_a2z\".",
+    ),
+    (
+        UNPRICED_LEAF,
+        "The selected phase leaf cannot be priced on this board, so there is no complete qubit and T count for this design; choose a leaf this board prices.",
+    ),
+    (
+        UNPRICED_RESULT,
+        "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
+    ),
+];
+
+fn attach_refusal_detail(reply: &mut Value) {
+    if reply["ok"] != false || reply.get("detail").is_some() {
+        return;
+    }
+    let Some(reason) = reply["reason"].as_str() else {
+        return;
+    };
+    if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
+        reply["detail"] = json!(text);
+    }
+}
+
+/// True when any object anywhere in the request sets `ptp_squarer_a2z: true`
+/// (standalone requests, full designs, compose modules, substitutions, ...).
+fn requests_a2z_squarer(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, val)| (k == "ptp_squarer_a2z" && *val == Value::Bool(true)) || requests_a2z_squarer(val)),
+        Value::Array(items) => items.iter().any(requests_a2z_squarer),
+        _ => false,
+    }
+}
+
+fn positive_integer(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n > 0)
+        || v.as_str().is_some_and(|s| {
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.bytes().any(|b| b != b'0')
+        })
+}
+
+/// A positive JSON number, decided on its decimal text (no floating point).
+fn positive_number(v: &Value) -> bool {
+    let Value::Number(n) = v else {
+        return positive_integer(v);
+    };
+    let text = n.to_string();
+    let mantissa = text.split(['e', 'E']).next().unwrap_or("");
+    !text.starts_with('-') && mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
+}
+
+/// Q and T of one standalone or full-board bill.
+fn bill_is_complete(bill: &Value) -> bool {
+    let t = positive_number(&bill["T"])
+        || (positive_integer(&bill["T_num"]) && positive_integer(&bill["T_den"]))
+        || positive_integer(&bill["T_ceil"]);
+    bill.is_object() && positive_integer(&bill["Q"]) && t
+}
+
+/// Q and T of every instance of a compose evaluation.
+fn compose_is_complete(reply: &Value) -> bool {
+    let Some(evals) = reply["evaluations"].as_array().filter(|e| !e.is_empty()) else {
+        return false;
+    };
+    evals.iter().all(|e| {
+        e["instances"].as_array().filter(|i| !i.is_empty()).is_some_and(|insts| {
+            insts.iter().all(|inst| {
+                let q = if inst.get("Q_live").is_some() { &inst["Q_live"] } else { &inst["Q"] };
+                positive_integer(q) && positive_number(&inst["price"]["T_model"])
+            })
+        })
+    })
+}
+
+/// Single point where every scored result is finalized: an accepted result on a
+/// challenge board must carry a complete bill (Q and T) and, unless it replays an
+/// archived price, the circuit record the Qualtran cross-check consumes.
+/// Anything else becomes a rejection, in every output mode.
+fn enforce_complete_bill(request: &Value, reply: &mut Value) {
+    if reply["ok"] != true {
+        return;
+    }
+    let board = request["board"].as_str().unwrap_or("");
+    let complete = match board {
+        "pp" | "ptp" | "full" => {
+            bill_is_complete(&reply["bill"])
+                && (reply["state"] == "archived_reference" || reply["circuit_ir"].is_object())
+        }
+        "compose" => {
+            // A plan-only request (no `sizes`) asks for the plan digest and claims no price.
+            if reply["state"] == "composition_plan"
+                && reply["evaluations"].as_array().is_some_and(Vec::is_empty)
+            {
+                return;
+            }
+            compose_is_complete(reply) && reply["circuit_ir"].is_object()
+        }
+        _ => return,
+    };
+    if !complete {
+        *reply = json!({"ok":false,"stage":"pricing","state":"refused","reason":UNPRICED_RESULT});
     }
 }
 
@@ -3715,5 +3838,271 @@ mod review_regressions {
             .as_u64()
             .expect("cma W");
         assert!(cma_w > 64 && cma_w <= 256, "expected 64 < W <= 256, got W={cma_w}");
+    }
+}
+
+#[cfg(test)]
+mod scoring_rules {
+    use super::*;
+
+    fn session() -> Session {
+        Session::new_with_cache(false, None, BTreeMap::new(), None)
+    }
+
+    fn run(req: &Value) -> Value {
+        session().check(&serde_json::to_vec(req).unwrap())
+    }
+
+    fn envelope(req: &Value) -> Value {
+        let raw = serde_json::to_vec(req).unwrap();
+        let mut s = session();
+        let reply = s.check(&raw);
+        envelope_v2::wrap_value_v2(&reply, &envelope_v2::sniff_board(&raw), &s.edition, &digest(&raw))
+    }
+
+    fn pp_band(cert: bool) -> Value {
+        let mut b = json!({
+            "threshold": 14, "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0],
+                    [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]]
+        });
+        if cert {
+            b["inv_cert"] = json!({"inv_t_flat": [2, 0, -2, 0, -1, 1, 0, 1, 1], "scale_d": 2});
+        }
+        b
+    }
+
+    fn ptp_band(cert: bool) -> Value {
+        let mut b = json!({
+            "threshold": 14, "k": 2,
+            "points": [[false, 0], [true, 0], [false, 1], [false, -1]],
+            "ops": [[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0],
+                    [3, 0, 1, 1, 0], [4, 0], [3, 0, 1, 0, 0]]
+        });
+        if cert {
+            b["inv_cert"] = json!({"inv_t_flat": [2, 0, -2, 0, 0, -2, 0, 2, 0, 1, 1, 0, 0, -1, 1, 0],
+                                   "scale_d": 2});
+        }
+        b
+    }
+
+    fn ptp_request(extra: Value) -> Value {
+        let mut r = json!({"mode": "PhaseTripleProduct", "bands": [ptp_band(false)],
+                           "exact_widths": true, "overflow": "grow", "scratch_negation": false});
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        r
+    }
+
+    fn compose(module: Value, contract: bool) -> Value {
+        let mut c = json!({"board": "compose", "modules": {"m": module}, "use": {"default": "m"},
+                           "readout": "coherent", "sizes": [{"n": 16, "work": 24, "rounds": 8}]});
+        if contract {
+            c["contract_version"] = json!(1);
+        }
+        c
+    }
+
+    fn pp_module(cert: bool) -> Value {
+        json!({"mode": "PhaseProduct", "overflow": "grow", "bands": [pp_band(cert)]})
+    }
+
+    fn assert_rejected(reply: &Value, code: &str) {
+        assert_eq!(reply["ok"], false, "{reply}");
+        assert_eq!(reply["state"], "refused", "{reply}");
+        assert_eq!(reply["reason"], code, "{reply}");
+    }
+
+    fn assert_complete(reply: &Value) {
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(bill_is_complete(&reply["bill"]), "{reply}");
+        assert!(reply["circuit_ir"].is_object(), "{reply}");
+    }
+
+    #[test]
+    fn a2z_refused_on_every_board_with_stable_code_and_reason() {
+        let a2z = json!({"ptp_squarer_a2z": true});
+        let cases = [
+            json!({"board": "ptp", "request": ptp_request(a2z.clone()), "submitted": {}}),
+            json!({"board": "ptp", "request": ptp_request(json!({"ptp_squarer_a2z": true, "sliced_add": true})),
+                   "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}}),
+            json!({"board": "ptp", "request": ptp_request(json!({"ptp_squarer_a2z": true, "overflow": "shave",
+                   "widths": [128, 128, 128]})), "submitted": {}}),
+            json!({"board": "pp", "request": {"mode": "PhaseProduct", "bands": [pp_band(false)],
+                   "ptp_squarer_a2z": true}, "submitted": {}}),
+            json!({"board": "full", "experiment": true, "submitted": {},
+                   "request": {"mode": "PhaseProduct", "bands": [pp_band(false)], "ptp_squarer_a2z": true}}),
+            compose(ptp_request(a2z.clone()), true),
+            compose(json!({"mode": "PhaseProduct", "overflow": "grow", "bands": [pp_band(false)],
+                           "ptp_squarer_a2z": true}), false),
+            json!({"board": "substitute", "contract_version": 1, "before": compose(pp_module(false), true),
+                   "site": "step1", "name": "m2", "replacement": ptp_request(a2z.clone())}),
+        ];
+        for case in cases {
+            let reply = run(&case);
+            assert_rejected(&reply, forshor_product::A2Z_REFUSAL);
+            assert!(reply["detail"].as_str().is_some_and(|d| d.contains("A^2 Z")), "{reply}");
+            let env = envelope(&case);
+            assert_eq!(env["status"], "refused");
+            assert_eq!(env["refusal"]["class"], "REJECTION");
+            assert_eq!(env["refusal"]["code"], "E:a2z_not_phase_triple_product");
+        }
+        // Positive controls: the PhaseTripleProduct itself (flag absent or false) is priced.
+        for flag in [json!({}), json!({"ptp_squarer_a2z": false})] {
+            let reply = run(&json!({"board": "ptp", "request": ptp_request(flag), "submitted": {}}));
+            assert_complete(&reply);
+            assert_ne!(reply["bill"]["basis"], "ptp_squarer_a2z");
+        }
+    }
+
+    #[test]
+    fn inv_cert_accepted_and_checked_inside_compose_modules() {
+        for contract in [true, false] {
+            let plain = run(&compose(pp_module(false), contract));
+            let certified = run(&compose(pp_module(true), contract));
+            assert_eq!(plain["ok"], true, "{plain}");
+            assert_eq!(certified["ok"], true, "{certified}");
+            let (a, b) = (&plain["evaluations"][0]["instances"][0], &certified["evaluations"][0]["instances"][0]);
+            assert_eq!(a["Q"], b["Q"]);
+            assert_eq!(a["Q_live"], b["Q_live"]);
+            assert_eq!(a["price"], b["price"]);
+            assert_eq!(a["charges"], b["charges"]);
+            assert_eq!(certified["plan"]["modules"]["m"]["inv_cert_proofs"], json!([true]),
+                       "{}", certified["plan"]);
+
+            let mut bad = pp_module(true);
+            bad["bands"][0]["inv_cert"]["inv_t_flat"][0] = json!(3);
+            let req = compose(bad, contract);
+            assert_rejected(&run(&req), "inv_cert");
+            assert_eq!(envelope(&req)["refusal"]["code"], "E:inv_cert");
+
+            let mut bad_scale = pp_module(true);
+            bad_scale["bands"][0]["inv_cert"]["scale_d"] = json!(0);
+            assert_rejected(&run(&compose(bad_scale, contract)), "inv_cert");
+        }
+        // PhaseTripleProduct module with a certificate.
+        let mut ptp = ptp_request(json!({}));
+        ptp["bands"] = json!([ptp_band(true)]);
+        assert_eq!(run(&compose(ptp.clone(), true))["ok"], true);
+        ptp["bands"][0]["inv_cert"]["inv_t_flat"][5] = json!(-1);
+        assert_rejected(&run(&compose(ptp, true)), "inv_cert");
+        // The standalone boards keep the identical semantics.
+        let mut req = ptp_request(json!({}));
+        req["bands"] = json!([ptp_band(true)]);
+        assert_complete(&run(&json!({"board": "ptp", "request": req.clone(), "submitted": {}})));
+        req["bands"][0]["inv_cert"]["inv_t_flat"][5] = json!(-1);
+        assert_rejected(&run(&json!({"board": "ptp", "request": req, "submitted": {}})), "inv_cert");
+    }
+
+    #[test]
+    fn unpriced_leaf_is_rejected_never_accepted() {
+        // Leaves the PhaseTripleProduct menu does not offer are refused before pricing.
+        for form in ["adaptive_b3", "signed", "cma", "no_such_leaf"] {
+            let req = json!({"board": "ptp", "request": ptp_request(json!({})),
+                             "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": form}}});
+            let reply = run(&req);
+            assert_eq!(reply["ok"], false, "{reply}");
+            assert_eq!(reply["state"], "refused", "{reply}");
+        }
+        // An offered leaf with no price is refused, never accepted with an empty bill.
+        for board in ["ptp", "pp"] {
+            let request = if board == "ptp" {
+                ptp_request(json!({}))
+            } else {
+                json!({"mode": "PhaseProduct", "bands": [pp_band(false)]})
+            };
+            let req = json!({"board": board, "request": request,
+                             "submitted": {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
+                                                                   "scope": board, "backend": "adaptive-b3"}}});
+            let reply = run(&req);
+            assert_eq!(reply["ok"], false, "{reply}");
+            if reply["reason"] != UNPRICED_LEAF {
+                // Refused earlier by the method menu on this board.
+                assert_eq!(reply["state"], "refused", "{reply}");
+                continue;
+            }
+            assert_rejected(&reply, UNPRICED_LEAF);
+            assert!(reply["detail"].as_str().is_some_and(|d| !d.is_empty()));
+            let env = envelope(&req);
+            assert_eq!(env["status"], "refused");
+            assert_eq!(env["refusal"]["code"], "E:unpriced_leaf");
+            assert_eq!(env["refusal"]["class"], "REJECTION");
+        }
+        assert_rejected(
+            &run(&json!({"board": "ptp", "request": ptp_request(json!({})),
+                         "submitted": {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
+                                                               "scope": "ptp", "backend": "adaptive-b3"}}})),
+            UNPRICED_LEAF,
+        );
+        // Positive control: the priced `uniform` leaf on PhaseTripleProduct.
+        let ok = run(&json!({"board": "ptp", "request": ptp_request(json!({})),
+                             "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}}));
+        assert_complete(&ok);
+    }
+
+    #[test]
+    fn positive_number_is_decided_without_floats() {
+        for good in [json!(1), json!(81740729.17383651), json!(0.5), json!(2.5e3), json!("12")] {
+            assert!(positive_number(&good), "{good}");
+        }
+        for bad in [json!(0), json!(0.0), json!(-3), json!(-0.5), json!(null), json!("x"), json!("0"), json!(true)] {
+            assert!(!positive_number(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn verified_implies_complete_bill_at_finalization() {
+        let complete = json!({"ok": true, "state": "native_product",
+                              "bill": {"Q": 10, "T_num": "7", "T_den": "2"}, "circuit_ir": {}});
+        for board in ["pp", "ptp", "full"] {
+            let req = json!({"board": board});
+            let mut r = complete.clone();
+            enforce_complete_bill(&req, &mut r);
+            assert_eq!(r["ok"], true, "{board}");
+            for broken in [
+                json!({"ok": true, "state": "needs_derivation", "bill": null}),
+                json!({"ok": true, "state": "native_product", "bill": {"T": 5.0}, "circuit_ir": {}}),
+                json!({"ok": true, "state": "native_product", "bill": {"Q": 10}, "circuit_ir": {}}),
+                json!({"ok": true, "state": "native_product", "bill": {"Q": 0, "T": 5}, "circuit_ir": {}}),
+                json!({"ok": true, "state": "native_product", "bill": {"Q": 10, "T": 5}}),
+            ] {
+                let mut r = broken.clone();
+                enforce_complete_bill(&req, &mut r);
+                assert_rejected(&r, UNPRICED_RESULT);
+            }
+            // An archived price needs no new circuit record, but still a complete bill.
+            let mut r = json!({"ok": true, "state": "archived_reference", "bill": {"Q": 4, "T": 9}});
+            enforce_complete_bill(&req, &mut r);
+            assert_eq!(r["ok"], true);
+            let mut r = json!({"ok": true, "state": "archived_reference", "bill": {"Q": 4}});
+            enforce_complete_bill(&req, &mut r);
+            assert_rejected(&r, UNPRICED_RESULT);
+        }
+        let req = json!({"board": "compose"});
+        let inst = json!({"Q": 12, "Q_live": 8, "price": {"T_model": 3.5}});
+        let mut r = json!({"ok": true, "state": "composition_evaluation",
+                           "evaluations": [{"instances": [inst]}], "circuit_ir": {}});
+        enforce_complete_bill(&req, &mut r);
+        assert_eq!(r["ok"], true);
+        for broken in [
+            json!({"ok": true, "state": "composition_evaluation", "evaluations": [], "circuit_ir": {}}),
+            json!({"ok": true, "state": "composition_evaluation",
+                   "evaluations": [{"instances": [{"Q_live": 8, "price": {}}]}], "circuit_ir": {}}),
+            json!({"ok": true, "state": "composition_evaluation",
+                   "evaluations": [{"instances": [{"Q_live": 8, "price": {"T_model": 1.0}}]}]}),
+        ] {
+            let mut r = broken.clone();
+            enforce_complete_bill(&req, &mut r);
+            assert_rejected(&r, UNPRICED_RESULT);
+        }
+        let mut plan_only = json!({"ok": true, "state": "composition_plan", "evaluations": []});
+        enforce_complete_bill(&req, &mut plan_only);
+        assert_eq!(plan_only["ok"], true);
+        // Sub-boards that are not ranked keep their own replies.
+        let mut q = json!({"ok": true, "state": "qft"});
+        enforce_complete_bill(&json!({"board": "qft"}), &mut q);
+        assert_eq!(q["ok"], true);
     }
 }

@@ -7,7 +7,7 @@ mod plan;
 mod table;
 mod wire;
 
-pub use extended::{build_product_tree, leaf_tariff_squarer_a2z, tree_valid_for_mode, ProductTree};
+pub use extended::{build_product_tree, tree_valid_for_mode, ProductTree};
 pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
     summary_exact_width, verify_flat_add_step, verify_flat_identity, verify_flat_shift_r_step,
@@ -22,6 +22,11 @@ use table::{Budget, Table};
 use wire::Request;
 
 pub const MAX_RECORD: usize = 16 * 1024 * 1024;
+
+/// Refusal code for an `A^2 * Z` squarer request (`ptp_squarer_a2z: true`).
+/// Such a circuit squares one register instead of multiplying three, so it is
+/// not a PhaseTripleProduct and is refused on every board.
+pub const A2Z_REFUSAL: &str = "a2z_not_phase_triple_product";
 const PROFILE: &str = "forshor.product/B1.5@2ed81b01:183ae1ce:2048";
 type Outcome<T> = Result<T, Error>;
 
@@ -100,6 +105,32 @@ fn thresholds(req: &Request) -> Outcome<Vec<u64>> {
     Ok(keys)
 }
 
+/// Check every `inv_cert` on a list of bands with the same predicate the
+/// standalone `pp` / `ptp` boards use. Returns one flag per band (`true` when the
+/// band carried a certificate that passed). A wrong certificate is refused with
+/// `inv_cert`; a band that does not parse is refused with `schema`.
+pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
+    let items = bands.as_array().ok_or("schema")?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let band: wire::Band = serde_json::from_value(item.clone()).map_err(|_| "schema")?;
+        let Some(cert) = &band.inv_cert else {
+            out.push(false);
+            continue;
+        };
+        let mut raw_points = Vec::with_capacity(band.points.len());
+        for (reciprocal, raw) in &band.points {
+            raw_points.push((*reciprocal, raw.point().ok_or("point_size")?));
+        }
+        match table::check_inv_cert(cert, &raw_points) {
+            Ok(()) => out.push(true),
+            Err(Error::Refused(reason)) => return Err(reason),
+            Err(_) => return Err("inv_cert"),
+        }
+    }
+    Ok(out)
+}
+
 impl Session {
     pub fn check(&mut self, input: &[u8]) -> Value {
         if input.len() > MAX_RECORD {
@@ -126,6 +157,9 @@ impl Session {
             return Err(Error::Refused("json_object"));
         }
         let req: Request = serde_json::from_slice(input).map_err(|_| Error::Refused("schema"))?;
+        if req.ptp_squarer_a2z {
+            return Err(Error::Refused(A2Z_REFUSAL));
+        }
         let standard = req.is_standard_b15();
         if standard {
             match guard::compatible(
@@ -789,68 +823,33 @@ mod tests {
     }
 
     #[test]
-    fn ptp_squarer_a2z_grow_shave_leaf_parity_and_controls() {
-        // Exact leaf tariff check at (80, 80): Square(80) + CAdd(80) + Product(159,80) + CAdd(159) + adj = 256,616 T, 238 rot.
-        let (sq_tof, sq_and, sq_rot) = leaf_tariff_squarer_a2z(80, 80);
-        assert_eq!(4 * (sq_tof + sq_and), 256_616);
-        assert_eq!(sq_rot, 238);
-
+    fn a2z_squarer_refused_on_every_mode_and_overflow() {
         let mut s = Session::default();
-        // Grow A^2*Z balanced [2048, 2048, 2048]
-        let sq_grow = s.check(&serde_json::to_vec(&json!({
-            "mode": "PhaseTripleProduct",
-            "bands": [ptp_k2_band()],
-            "ptp_squarer_a2z": true
-        })).unwrap());
-        assert_eq!(sq_grow["ok"], true, "ptp_squarer_a2z grow failed: {sq_grow}");
-        assert_eq!(sq_grow["route_scope"], "ptp_squarer_a2z");
-        let meta = &sq_grow["resources"]["squarer_a2z"];
-        assert_eq!(meta["schema"], "forshor.ptp-squarer-a2z/v1");
-        assert_eq!(meta["operands"], 2);
-        let saved_t: u128 = meta["saved_base_T"].as_str().unwrap().parse().unwrap();
-        let saved_q = meta["saved_Q"].as_u64().unwrap();
-        assert!(saved_t > 0, "squarer must strictly save base T");
-        assert!(saved_q > 0, "2-operand squarer must strictly save qubits");
-
-        // Grow A^2*Z rectangular high-digit [80, 80, 66] (wx == wy != wz)
-        let sq_rect = s.check(&serde_json::to_vec(&json!({
-            "mode": "PhaseTripleProduct",
-            "bands": [ptp_k2_band()],
-            "widths": [80, 80, 66],
-            "ptp_squarer_a2z": true
-        })).unwrap());
-        assert_eq!(sq_rect["ok"], true, "ptp_squarer_a2z rect failed: {sq_rect}");
-        assert_eq!(sq_rect["resources"]["squarer_operands"], json!([80, 66]));
-
-        // Shave A^2*Z [128, 128, 128]
-        let sq_shave = s.check(&serde_json::to_vec(&json!({
-            "mode": "PhaseTripleProduct",
-            "bands": [ptp_k2_band()],
-            "overflow": "shave",
-            "widths": [128, 128, 128],
-            "ptp_squarer_a2z": true
-        })).unwrap());
-        assert_eq!(sq_shave["ok"], true, "ptp_squarer_a2z shave failed: {sq_shave}");
-        assert_eq!(sq_shave["resources"]["Q"], 256);
-        assert_eq!(sq_shave["resources"]["squarer_a2z"]["saved_Q"], 128);
-
-        // Negative controls: refused on PP, refused when wx != wy, refused on mixed overflow!
-        let bad_pp = s.check(&serde_json::to_vec(&json!({
-            "mode": "PhaseProduct",
-            "bands": [pp_k2_band()],
-            "ptp_squarer_a2z": true
-        })).unwrap());
-        assert_eq!(bad_pp["ok"], false);
-        assert_eq!(bad_pp["reason"], "ptp_squarer_requires_ptp");
-
-        let bad_ab = s.check(&serde_json::to_vec(&json!({
-            "mode": "PhaseTripleProduct",
-            "bands": [ptp_k2_band()],
-            "widths": [128, 64, 128],
-            "ptp_squarer_a2z": true
-        })).unwrap());
-        assert_eq!(bad_ab["ok"], false);
-        assert_eq!(bad_ab["reason"], "ptp_squarer_unequal_ab");
+        let cases = [
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "ptp_squarer_a2z": true}),
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "widths": [80, 80, 66], "ptp_squarer_a2z": true}),
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "overflow": "shave",
+                   "widths": [128, 128, 128], "ptp_squarer_a2z": true}),
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "widths": [128, 64, 128], "ptp_squarer_a2z": true}),
+            json!({"mode": "PhaseProduct", "bands": [pp_k2_band()], "ptp_squarer_a2z": true}),
+        ];
+        for case in cases {
+            let r = s.check(&serde_json::to_vec(&case).unwrap());
+            assert_eq!(r["ok"], false, "A^2 Z must be refused: {case}");
+            assert_eq!(r["state"], "refused");
+            assert_eq!(r["reason"], A2Z_REFUSAL);
+        }
+        // Positive control: the same PTP request without the squarer is still priced,
+        // and an explicit `false` is the default.
+        for case in [
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()]}),
+            json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "ptp_squarer_a2z": false}),
+        ] {
+            let r = s.check(&serde_json::to_vec(&case).unwrap());
+            assert_eq!(r["ok"], true, "{r}");
+            assert!(r["resources"]["Q"].as_u64().is_some_and(|q| q > 0));
+            assert!(r["resources"].get("squarer_a2z").is_none());
+        }
     }
 
     /// Exact float-free rational Gauss-Jordan inverse returning `(inv_t_flat, scale_d)`
