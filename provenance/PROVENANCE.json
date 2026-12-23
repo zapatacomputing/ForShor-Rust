@@ -3,7 +3,7 @@
   "repo": "https://github.com/zapatacomputing/ForShor-Rust",
   "homepage": "https://forshor.ai",
   "license": "Apache-2.0",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "legacy_epoch_link": {
     "upstream_repo": "https://github.com/VerifiedQC/ForShor",
     "epoch_id": "ab1f8887b1b50e56",
@@ -45,45 +45,45 @@
   "verified_release_binary": {
     "platform": "aarch64-apple-darwin",
     "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-    "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
-    "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
+    "edition": "e32af4eb4d66c5dc9081cac87b869becfed6818fb9fca5022f75a55a95dcca8c",
+    "d1_sources_sha256": "b1a77c3350ad28f547402bcc86b2430d9a23d72ec538bd1371a376b16d631080",
     "catalog_entries": 207,
     "catalog_sha256": "01840ec2976e03fe8649b870a3fab7122998e3b8717ea6e8bb1acda7ee04f24d",
-    "release_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
-    "cold_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
-    "release_tarball_sha256": "b923cd5f8f196d405abd893e824192deead2da5043fc5ab45e75a5b45714ee9e",
+    "release_binary_sha256": "68a0ec93a7d41581693dfc100dbcf9a3220b91dcd65d2c4610d5ee8706955a01",
+    "cold_binary_sha256": "68a0ec93a7d41581693dfc100dbcf9a3220b91dcd65d2c4610d5ee8706955a01",
+    "release_tarball_sha256": "c7951622eb06735b542a1405165ced4eeb0f57b05e667b56f431b47beb262a19",
     "release_eq_cold_bit_identical": true,
     "compiler_warnings": 0,
     "forbid_unsafe_code": true,
-    "release_binary_bytes": 12942336,
-    "release_tarball_bytes": 4492994
+    "release_binary_bytes": 12919680,
+    "release_tarball_bytes": 4478346
   },
   "verified_release_binaries": {
     "aarch64-apple-darwin": {
       "status": "verified",
       "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-      "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
-      "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
-      "release_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
-      "cold_binary_sha256": "796bf071c3ad8ccdc0bccc1d9e4da50be87a796ab6d920b683a84a8f4d3fdd85",
-      "release_tarball_sha256": "b923cd5f8f196d405abd893e824192deead2da5043fc5ab45e75a5b45714ee9e",
+      "edition": "e32af4eb4d66c5dc9081cac87b869becfed6818fb9fca5022f75a55a95dcca8c",
+      "d1_sources_sha256": "b1a77c3350ad28f547402bcc86b2430d9a23d72ec538bd1371a376b16d631080",
+      "release_binary_sha256": "68a0ec93a7d41581693dfc100dbcf9a3220b91dcd65d2c4610d5ee8706955a01",
+      "cold_binary_sha256": "68a0ec93a7d41581693dfc100dbcf9a3220b91dcd65d2c4610d5ee8706955a01",
+      "release_tarball_sha256": "c7951622eb06735b542a1405165ced4eeb0f57b05e667b56f431b47beb262a19",
       "release_eq_cold_bit_identical": true,
       "compiler_warnings": 0,
-      "release_binary_bytes": 12942336,
-      "release_tarball_bytes": 4492994
+      "release_binary_bytes": 12919680,
+      "release_tarball_bytes": 4478346
     },
     "x86_64-unknown-linux-gnu": {
       "status": "verified",
       "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-      "edition": "11ed7905f79bafd99eac815ad2032bd4d0bdba77fadc68e9fe0c31aa09f40d7f",
-      "d1_sources_sha256": "684f1cca8396ce8721fd644c2bb4e289ce28ef4b563b59a169d5859768e58352",
-      "release_binary_sha256": "3f8039dd996ca259ae4a7f8a6385e0360c08d1ba8511619d69a2ffde45494108",
-      "cold_binary_sha256": "3f8039dd996ca259ae4a7f8a6385e0360c08d1ba8511619d69a2ffde45494108",
-      "release_tarball_sha256": "772a458b5f6c7da79e5245bbb0648c3e41a14070e7e4f50a2757c283cfb282d8",
+      "edition": "e32af4eb4d66c5dc9081cac87b869becfed6818fb9fca5022f75a55a95dcca8c",
+      "d1_sources_sha256": "b1a77c3350ad28f547402bcc86b2430d9a23d72ec538bd1371a376b16d631080",
+      "release_binary_sha256": "803f318a03a8d175281583a4bf3335907d91ad9d41ff614f9b1b35688529966b",
+      "cold_binary_sha256": "803f318a03a8d175281583a4bf3335907d91ad9d41ff614f9b1b35688529966b",
+      "release_tarball_sha256": "b251454a61f95e141f05b8b08c34fae47e0c53cc897ad807b629c9148bda17f9",
       "release_eq_cold_bit_identical": true,
       "compiler_warnings": 0,
-      "release_binary_bytes": 15306248,
-      "release_tarball_bytes": 5067392
+      "release_binary_bytes": 15236128,
+      "release_tarball_bytes": 5042679
     }
   },
   "verus_verification": {
@@ -277,7 +277,7 @@
   },
   "verification_battery": {
     "acyclic_dag_check": "PASS (65 crates, 175 edges, 0 source escapes, 0 violations, 0 sibling edges)",
-    "rust_unit_tests_macos_arm64": "PASS (161 passed, 0 failed across 49 non-Verus workspace crates; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
+    "rust_unit_tests_macos_arm64": "PASS (149 passed, 0 failed across 29 non-Verus workspace crates with tests; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
     "boards_dual_run": "PASS (15/15 boards byte-identical, 6/6 S5 kernel pins verified, 100.0% SDK agreement)",
     "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under Darwin sandbox-exec zero-Lean profile; active probes all denied)",
     "sdk_4way_parity": "PASS (100.0%, 79/79 cases [20 positive + 59 adverse], 0 disagreements, C == Rust == Python == ref_parser.py)",
