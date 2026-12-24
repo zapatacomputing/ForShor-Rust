@@ -7,6 +7,7 @@ pub mod fourier;
 pub mod mlowgate;
 mod overlays;
 mod refinement;
+pub mod standalone_leaf;
 pub mod substitute;
 mod transforms;
 

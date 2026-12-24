@@ -2145,6 +2145,11 @@ impl Session {
                 "aggregation":if bill["T_kind"]=="expected" {"expected"}else{"deterministic"},
                 "certified_rotation_words":false});
         }
+        // A standalone compose-overlay leaf that is only a model (load-free mixed rounding
+        // without a committed RNG stream) says so in the envelope.
+        if state == "native_synthesis" && bill["attribution"]["leaf"]["cost_basis"] == "MODEL" {
+            out["cost_basis"] = json!("MODEL");
+        }
         out["native_limit"] = json!(limitation);
         out["composition"] = json!({
             "structural":"resolved",
@@ -4104,5 +4109,95 @@ mod scoring_rules {
         let mut q = json!({"ok": true, "state": "qft"});
         enforce_complete_bill(&json!({"board": "qft"}), &mut q);
         assert_eq!(q["ok"], true);
+    }
+
+    #[test]
+    fn compose_overlay_leaves_priced_on_the_fixed_product_boards() {
+        let leaf = |extra: Value| {
+            let mut l = json!({"schema": "forshor.phase-leaf/v1"});
+            for (k, v) in extra.as_object().unwrap() {
+                l[k] = v.clone();
+            }
+            json!({"submitted_phase_leaf": l})
+        };
+        let pp = json!({"mode": "PhaseProduct", "bands": [pp_band(false)], "exact_widths": true,
+                        "overflow": "grow", "scratch_negation": false});
+        let req = |board: &str, request: &Value, submitted: Value, delta: &str| {
+            json!({"board": board, "request": request, "submitted": submitted, "delta": delta})
+        };
+        let plain = run(&req("pp", &pp, json!({}), "1e-2"));
+        assert_complete(&plain);
+        let (q0, rot0) = (
+            plain["bill"]["Q"].as_u64().unwrap(),
+            plain["bill"]["rotations"].as_str().unwrap().parse::<u128>().unwrap(),
+        );
+        let n = |v: &Value| v.as_str().unwrap().parse::<u128>().unwrap();
+
+        // hwp: the product's own bill through the compose overlay, no reserved loss.
+        for delta in ["1e-2", "3e-4", "1e-4", "1e-6"] {
+            let coherent = run(&req("pp", &pp, leaf(json!({"form": "hwp", "r_cap": 8})), delta));
+            assert_complete(&coherent);
+            assert_eq!(coherent["state"], "native_synthesis");
+            assert_eq!(coherent["resolved"]["phase_leaf"], "hwp");
+            let b = &coherent["bill"];
+            let ev = &b["attribution"]["leaf"];
+            assert_eq!(ev["kind"], "hwp_leaf");
+            assert_eq!(b["attribution"]["product"]["Q"], json!(q0));
+            assert_eq!(b["Q"].as_u64().unwrap(), q0 + ev["peak_scratch"].as_u64().unwrap());
+            assert_eq!(n(&b["rotations"]), rot0 - n(&ev["replaced_rotations"]) + n(&ev["hwp_rotations"]));
+            assert_eq!(n(&ev["replaced_rotations"]), rot0);
+            assert_eq!(b["error_budget"]["reserved_before_rotations"], "0");
+            assert!(b["T_num"].is_string() && b["T_den"].is_string());
+            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per HW Toffoli.
+            let measured = run(&req("pp", &pp,
+                leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), delta));
+            assert_complete(&measured);
+            let saved = n(&b["base_T"]) - n(&measured["bill"]["base_T"]);
+            assert_eq!(saved, 4 * n(&ev["hw_toffolis"]));
+            assert_eq!(measured["bill"]["Q"], b["Q"]);
+        }
+
+        // load_free_leaf_p: every leaf rotation becomes a kickback, the rounding loss is
+        // reserved from delta / 2, and the b-bit catalyst is held once.
+        let b = 32u64;
+        let lf = run(&req("pp", &pp, leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": b,
+                                                   "mixed_rounding": false, "fresh_rng": true})), "1e-2"));
+        assert_complete(&lf);
+        let bill = &lf["bill"];
+        let ev = &bill["attribution"]["leaf"];
+        assert_eq!(ev["kind"], "load_free_leaf_p");
+        assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
+        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
+        assert_eq!(n(&ev["sites"]), rot0);
+        assert_eq!(bill["error_budget"]["reserved_before_rotations"],
+                   json!(format!("{}/1000000000", ev["rounding_ppb_ceil"].as_u64().unwrap())));
+        assert_eq!(envelope(&req("pp", &pp, leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": b,
+                   "mixed_rounding": false, "fresh_rng": true})), "1e-2"))["cost_basis"], "FIT");
+        // Mixed rounding without a committed stream is a model, and says so.
+        let mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 16, "mixed_rounding": true,
+                                 "fresh_rng": true}));
+        assert_complete(&run(&req("pp", &pp, mixed.clone(), "1e-2")));
+        assert_eq!(envelope(&req("pp", &pp, mixed, "1e-2"))["cost_basis"], "MODEL");
+        // A rounding loss larger than the share is the share running out.
+        assert_rejected(&run(&req("pp", &pp, leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 4,
+                        "mixed_rounding": false, "fresh_rng": true})), "1e-2")), "error_pool_exhausted");
+        assert_rejected(&run(&req("pp", &pp, leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 32,
+                        "mixed_rounding": true, "fresh_rng": false})), "1e-2")), "seed_not_fresh");
+
+        // PhaseTripleProduct takes both leaves.
+        let ptp = ptp_request(json!({}));
+        for l in [json!({"form": "hwp"}),
+                  json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": false, "fresh_rng": true})] {
+            let reply = run(&req("ptp", &ptp, leaf(l), "1e-2"));
+            assert_complete(&reply);
+            assert_eq!(reply["state"], "native_synthesis");
+        }
+        // Malformed selectors are refused by the compose parser; the full board still offers
+        // these leaves only inside compose designs.
+        assert_rejected(&run(&req("pp", &pp, leaf(json!({"form": "hwp", "r_cap": 0})), "1e-2")), "leaf_selector");
+        let full = run(&json!({"board": "full", "experiment": true, "request": pp,
+                               "submitted": leaf(json!({"form": "hwp"}))}));
+        assert_eq!(full["ok"], false, "{full}");
+        assert_eq!(full["reason"], "leaf_not_offered", "{full}");
     }
 }

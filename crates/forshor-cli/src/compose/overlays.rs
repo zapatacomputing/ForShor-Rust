@@ -2108,7 +2108,7 @@ fn collect_rect_shapes(
 /// (5 rot/tap -> `(3, 2, true)`) and folded HRS `scratch` sub-sites from `ledger["evidence"]["sites"]`,
 /// preserving per-sub-site `controlled: bool` so `Hwp` cannot bypass `measure_under_control` or skip
 /// controlled `4 * hwp_rot_call` charges on folded HRS sub-sites!
-fn collect_part_leaf_shapes(
+pub(super) fn collect_part_leaf_shapes(
     req: &Value,
     part: &Value,
     hrs_sites: Option<&[Value]>,

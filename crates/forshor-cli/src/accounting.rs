@@ -2,7 +2,7 @@ use crate::bytes;
 use crate::json::{strict_u64_value, Result};
 use forshor_schema::{ross_selinger_t_per_rot, BigRat};
 use num_bigint::BigUint;
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use serde_json::{json, Value};
 
 fn number(v: &Value) -> Result<u64> {
@@ -1042,6 +1042,56 @@ pub fn calculate(
     calculate_with_delta(binding, product, plan, census, &DeltaSpec::default_one_percent())
 }
 
+/// Standalone `pp` / `ptp` bill for a compose-overlay leaf (`hwp`, `load_free_leaf_p`).
+/// The product's plain bill goes through the compose overlay (`compose::standalone_leaf`);
+/// this board then reserves the leaf's own rounding loss from the rotation share
+/// `delta / 2` and prices the remaining rotations with Ross-Selinger on what is left, as
+/// every other fixed-board leaf is priced (`apply_delta_rescaling`, exact rationals).
+fn overlay_leaf_bill(
+    binding: &Value,
+    product: &Value,
+    leaf_v: &Value,
+    delta: &DeltaSpec,
+) -> Result<Value> {
+    use crate::compose::standalone_leaf;
+    let leaf = standalone_leaf::parse(leaf_v)?;
+    let plain = &product["resources"];
+    let width = binding["request"]["widths"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(Value::as_u64)
+        .unwrap_or(2048);
+    let (half_n, half_d) = delta.half_delta();
+    let pool_ppb = (&half_n * BigUint::from(1_000_000_000u32) / &half_d)
+        .to_u64()
+        .ok_or("invalid_delta")?;
+    // The overlay refuses a rounding loss larger than the share as `error_limit`; on a fixed
+    // board that is the share running out, as for every other leaf.
+    let priced = standalone_leaf::price(&binding["request"], plain, width, &leaf, pool_ppb)
+        .map_err(|e| if e == "error_limit" { "error_pool_exhausted" } else { e })?;
+    let reserved = if priced.reserved_ppb == 0 {
+        "0".to_string()
+    } else {
+        format!("{}/1000000000", priced.reserved_ppb)
+    };
+    let form = leaf_v["form"].as_str().unwrap_or("");
+    let bill = json!({
+        "Q": priced.q_live,
+        "Q_disjoint": priced.q_disjoint,
+        "base_T": priced.base_t.to_string(),
+        "rotations": priced.rotations.to_string(),
+        "T_kind": "deterministic",
+        "attribution": {
+            "method": form,
+            "rotation_method": "ross_selinger",
+            "leaf": priced.evidence,
+            "product": {"Q": plain["Q"], "base_T": plain["base_T"], "rotations": plain["rotations"]},
+        },
+        "error_budget": {"reserved_before_rotations": reserved, "reserved_for": "leaf rounding"},
+    });
+    apply_delta_rescaling(bill, binding, delta)
+}
+
 fn is_uniform_or_primitive(choices: &Value) -> bool {
     choices.get("submitted_primitive").is_some()
         || choices
@@ -1070,6 +1120,12 @@ pub fn calculate_with_delta(
                 product["resources"].clone()
             };
             return Ok(("native_product", bill));
+        }
+        if let Some(lv) = choices
+            .get("submitted_phase_leaf")
+            .filter(|v| crate::compose::standalone_leaf::is_overlay_leaf(v))
+        {
+            return Ok(("native_synthesis", overlay_leaf_bill(binding, product, lv, delta)?));
         }
         let is_primitive = is_uniform_or_primitive(choices);
         let mut bill = if is_primitive && non_default_delta {

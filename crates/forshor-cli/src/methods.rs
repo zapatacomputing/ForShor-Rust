@@ -77,7 +77,7 @@ impl Budget {
     }
 }
 
-fn leaf(obj: &Object, triple: bool, budget: &mut Budget) -> Result<u8> {
+fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<u8> {
     if obj.contains_key("submitted_phase_leaf") && obj.contains_key("submitted_primitive") {
         return Err("exclusive_primitive_leaf");
     }
@@ -125,6 +125,12 @@ fn leaf(obj: &Object, triple: bool, budget: &mut Budget) -> Result<u8> {
             option_method(p, "rest")?;
             budget.reserve("leaf", p)?;
             Ok(8)
+        }
+        // Compose-overlay leaves, priced on the standalone product by
+        // `compose::standalone_leaf` (fixed product boards only).
+        "hwp" | "load_free_leaf_p" if fixed => {
+            crate::compose::standalone_leaf::parse(v)?;
+            Ok(if tag(p, "form", "")? == "hwp" { 11 } else { 12 })
         }
         _ => Err("leaf_not_offered"),
     }
@@ -249,11 +255,14 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
     }
     let measured = readout(obj, board)?;
     let mut budget = Budget::default();
-    let leaf = leaf(obj, triple, &mut budget)?;
-    let leaf_method = if leaf == 0 {
-        "ross_selinger"
-    } else {
-        backend(leaf)
+    let leaf = leaf(obj, triple, board != 2, &mut budget)?;
+    // `hwp` / `load_free_leaf_p` replace the product's leaf rotations only; every method rule
+    // below sees the default leaf. The full board offers them in compose designs only.
+    let (leaf, leaf_method) = match leaf {
+        11 => (0, "hwp"),
+        12 => (0, "load_free_leaf_p"),
+        0 => (0, "ross_selinger"),
+        code => (code, backend(code)),
     };
     let hybrid = match tag(obj, "submitted_comparator", "scratch")? {
         "scratch" => false,
