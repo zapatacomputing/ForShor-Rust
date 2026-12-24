@@ -127,7 +127,7 @@ version = "0.1.0"
 
 [[package]]
 name = "forshor-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "borrow_primitive",
  "exact_budget",
