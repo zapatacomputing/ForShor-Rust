@@ -2800,14 +2800,15 @@ pub fn assemble_quotient_stream_ext(
     let (data_qft, mut data_res) = compile_qft("data", "data", &roles["data"], n + 1, 2 * m)?;
     let (work_qft, mut work_res) = compile_qft("work", "work", &roles["work"], work, 2 * m)?;
 
-    // Quotient-stream products: step1(n+1, w+1), step5(n+2, w+1), step2(w+1, n+2), step4(w+1, n+2) x2 (no scratch!)
+    // Quotient-stream products: step1(n+1, w+1), step5(n+2, w+1), step2(w+1, n+2). Step 4 has no product pair: the
+    // scratch-free wiring compares D * 2^w with N * W digit by digit (lane Q "W1", priced in `own` below).
+    let census = super::quotient_census::round(n, work).ok_or("geometry")?;
     let mut parts = Vec::with_capacity(10 + d);
     let mut demands = json!({"data": {"data": data_res}, "work": {"work": work_res}});
     for (role, x, z, ctrl, copies, owners) in [
         ("step1", n + 1, work + 1, true, m, ["data", "work"]),
         ("step5", n + 2, work + 1, true, m, ["data", "work"]),
         ("step2", work + 1, n + 2, false, m, ["work", "data"]),
-        ("step4", work + 1, n + 2, false, 2 * m, ["work", "data"]),
     ] {
         let mut kernel = ExtKernel::compile(&roles[role])?;
         let (mut unit, rpair) = eval_product_unit_for_topo(&mut kernel, &roles[role], x, z, ctrl)?;
@@ -2840,14 +2841,21 @@ pub fn assemble_quotient_stream_ext(
         "per_call": {"base_T": "0", "rotations": "0"},
         "reference": {"kernel": "quotient_stream_eliminated", "scratch_width": 0}
     }));
+    // Steps 3 + 4 of every round: ForShor's verified scratch-free lowering (`Shor.AF.Quotient`), priced by its Lean census
+    // bounds at 4 T per Toffoli, with clean peak `valid + greater + indexWidth(w)` index bits.
     let own = ExtUnit {
-        base: Nat::from(4 * (n + work + 2)),
+        base: Nat::from(census.t),
         rotations: Nat::zero(),
-        peak: 2,
+        peak: census.clean_peak,
         reference: json!({
-            "kernel": "quotient_stream_shell",
+            "kernel": "quotient_stream_w1",
             "profile": mult.profile,
-            "streamed_quotient_bits": work + 1,
+            "lowering": "Shor.AF.Quotient (Census.step3UB, Census.step4UB)",
+            "step3_toffoli": census.step3_toffoli.to_string(),
+            "step4_toffoli": census.step4_toffoli.to_string(),
+            "t_per_toffoli": 4,
+            "index_width": census.index_width,
+            "streamed_quotient_bits": work,
             "scratch_width": 0
         }),
         ..ExtUnit::default()

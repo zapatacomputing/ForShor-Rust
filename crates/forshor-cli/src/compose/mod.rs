@@ -6,6 +6,7 @@ mod extended;
 pub mod fourier;
 pub mod mlowgate;
 mod overlays;
+mod quotient_census;
 mod refinement;
 pub mod standalone_leaf;
 pub mod substitute;
@@ -826,6 +827,29 @@ mod slot3_tests {
                         assert!(q_qs < ref_q, "quotient_stream ({q_qs}) must save qubits vs reference ({ref_q})");
                     }
                 }
+            }
+        }
+
+        // Steps 3 + 4 are the verified W1 lowering: no Step-4 product pair, `own` = 4 (step3UB + step4UB) T per round
+        // with clean peak 2 + indexWidth(w), at a small size and at the board's n = 2048, w = 2347.
+        for (n, w, rounds) in [(16u64, 24u64, 8u64), (2048, 2347, 4095)] {
+            let req = json!({
+                "board": "compose", "contract_version": 1, "multiplier": "quotient_stream",
+                "modules": {"m": pp_k2_module("grow")}, "use": {"default": "m"}, "readout": "semiclassical",
+                "sizes": [{"n": n, "work": w, "rounds": rounds}]
+            });
+            let out = evaluate(&req, &mut session).expect("quotient_stream W1");
+            let parts = out["evaluations"][0]["instances"][0]["ledger"]["parts"].as_array().unwrap().clone();
+            assert!(parts.iter().all(|p| p["role"] != "step4"), "a quotient stream has no Step-4 product pair");
+            let own = parts.iter().find(|p| p["role"] == "own").unwrap();
+            let c = quotient_census::round(n, w).unwrap();
+            assert_eq!(own["per_call"]["base_T"], json!(c.t.to_string()));
+            assert_eq!(own["phase_extra"], json!(c.clean_peak));
+            assert_eq!(own["reference"]["kernel"], "quotient_stream_w1");
+            if n == 2048 {
+                assert_eq!(own["per_call"]["base_T"], "3347675716");
+                assert_eq!(own["phase_extra"], 14);
+                assert_eq!(own["count"], json!(rounds));
             }
         }
 
