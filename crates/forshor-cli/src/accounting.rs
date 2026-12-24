@@ -1075,12 +1075,14 @@ fn overlay_leaf_bill(
         format!("{}/1000000000", priced.reserved_ppb)
     };
     let form = leaf_v["form"].as_str().unwrap_or("");
+    // Mixed rounding draws each kickback's rounding at random: its loss is an expectation.
+    let t_kind = if leaf_v["mixed_rounding"] == true { "expected" } else { "deterministic" };
     let bill = json!({
         "Q": priced.q_live,
         "Q_disjoint": priced.q_disjoint,
         "base_T": priced.base_t.to_string(),
         "rotations": priced.rotations.to_string(),
-        "T_kind": "deterministic",
+        "T_kind": t_kind,
         "attribution": {
             "method": form,
             "rotation_method": "ross_selinger",

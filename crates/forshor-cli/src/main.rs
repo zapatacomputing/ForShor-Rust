@@ -4176,7 +4176,10 @@ mod scoring_rules {
         // Mixed rounding without a committed stream is a model, and says so.
         let mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 16, "mixed_rounding": true,
                                  "fresh_rng": true}));
-        assert_complete(&run(&req("pp", &pp, mixed.clone(), "1e-2")));
+        let mixed_reply = run(&req("pp", &pp, mixed.clone(), "1e-2"));
+        assert_complete(&mixed_reply);
+        assert_eq!(mixed_reply["bill"]["T_kind"], "expected");
+        assert_eq!(lf["bill"]["T_kind"], "deterministic");
         assert_eq!(envelope(&req("pp", &pp, mixed, "1e-2"))["cost_basis"], "MODEL");
         // A rounding loss larger than the share is the share running out.
         assert_rejected(&run(&req("pp", &pp, leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 4,
