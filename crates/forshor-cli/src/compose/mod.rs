@@ -899,11 +899,13 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                     reply["index"] = json!(index);
                     reply["required_ppb"] = value["additional_loss_ceiling_ppb"].clone();
                     reply["plan_sha256"] = json!(id);
+                    reply["detail"] = json!(budget_detail(&value["additional_loss_ceiling_ppb"]));
                     return Ok(reply);
                 }
                 return Ok(
                     json!({"ok":false,"state":"refused","stage":"budget","reason":"error_limit",
-                "index":index,"required_ppb":value["additional_loss_ceiling_ppb"],"plan_sha256":id}),
+                "index":index,"required_ppb":value["additional_loss_ceiling_ppb"],"plan_sha256":id,
+                "detail":budget_detail(&value["additional_loss_ceiling_ppb"])}),
                 );
             }
             Err(reason) => {
@@ -924,6 +926,15 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
         "qualified":false,"hosted_verdict":false,"board":"compose","binding":data,"binding_sha256":digest(&bytes(data)),
         "plan":program.plan,"plan_sha256":id,"evaluations":results,
         "derived_pool_ppb":derived}),
+    )
+}
+
+/// The participant-facing refusal sentence; `required_ppb=<n>` is machine-readable.
+fn budget_detail(ceiling: &Value) -> String {
+    format!(
+        "The design's additional-loss ledger (rotation pool, Fourier and catalytic reservations, \
+         preparations and IQFT) totals {ceiling} ppb, not strictly below delta/2; lower pool_ppb or a \
+         max_error so the ledger fits (required_ppb={ceiling})."
     )
 }
 
