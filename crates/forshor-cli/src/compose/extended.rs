@@ -2217,10 +2217,26 @@ pub fn assemble_hrs_ext(
         if per_call_unit.serial > 0 {
             reference["serial_workspace"] = json!(per_call_unit.serial);
         }
+        if req["leaf_method"] == "signed" || signed_terminal(req) {
+            reference["leaf_method"] = json!("signed");
+        }
         if let Some(site) = sites.iter().find(|s| s.role == role && role != "scratch") {
             reference["xw"] = json!(site.x);
             reference["zw"] = json!(site.z);
             reference["controlled"] = json!(site.controlled);
+            // The engine priced a balanced square (or squares), not the
+            // rectangle; a leaf census must walk what was priced.
+            if site.placement["split_taken"] == true {
+                let side = site.placement["side"].clone();
+                let copies = site.placement["copies"].clone();
+                reference["expansion"] =
+                    json!([{"xw": side.clone(), "zw": side, "count": copies}]);
+            }
+            // A replaced Fourier transform (catalytic, driver) has no product
+            // leaves: leaf overlays must not treat it as native twiddles.
+            if let Some(tag) = &site.fourier_tag {
+                reference["overlay"] = json!({"fourier": tag});
+            }
         }
         parts.push(json!({
             "role": role,

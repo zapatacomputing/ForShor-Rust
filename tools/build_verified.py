@@ -110,7 +110,7 @@ def _copy_sources(stage: Path) -> None:
 
 
 def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None,
-          rustc_wrapper: Path | None = None, keep_rlibs: bool = True) -> dict:
+          rustc_wrapper: Path | None = None, keep_rlibs: bool = True, unit_tests: bool = False) -> dict:
     out = out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     pub_bin = (public_binary.resolve() if public_binary is not None else out / "forshor")
@@ -206,8 +206,15 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             rust += ["-L", f"dependency={sd}"]
         libs: dict[str, Path] = {**ext_deps, **verus_libs}
 
+        test_targets: list[tuple[str, list[str]]] = []
+        unit_results: dict[str, str] = {}
+
         def compile_lib(pkg: str, ws_rel: str, stage_src: str) -> None:
             rname = pkg.replace("-", "_")
+            if unit_tests:
+                t_args, _ = bp.declared_externs(bp.WS / ws_rel / "Cargo.toml", libs, stage)
+                test_targets.append((rname, [*rust, *t_args, "--test", f"--crate-name={rname}",
+                                             "-o", f"test_{rname}", stage_src]))
             dest = stage / f"lib{rname}.rlib"
             dep_f = stage / f"lib{rname}.d"
             ext_args, ext_meta = bp.declared_externs(bp.WS / ws_rel / "Cargo.toml", libs, stage)
@@ -245,6 +252,24 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
                    f"--emit=dep-info={cli_dep.name},link={staged_bin.name}", "cli/main.rs"]
         run("link_cli", cli_cmd, wrap=True)
         bin_sha = bp.sha(staged_bin)
+        if unit_tests:
+            # Unit tests of every product crate and of the CLI. They never
+            # touch the published artifact; any failure aborts publication.
+            test_targets.append(("forshor", [*rust, *cli_ext_args, "--test", "--crate-name=forshor",
+                                             "-o", "test_forshor", "cli/main.rs"]))
+            for rname, cmd in test_targets:
+                comp = subprocess.run(cmd, cwd=stage, env=env, capture_output=True, text=True)
+                if comp.returncode != 0:
+                    sys.stderr.write(comp.stderr[-20000:])
+                    raise RuntimeError(f"unit test compile failed: {rname}")
+                res = subprocess.run([str(stage / f"test_{rname}"), "-q", "--test-threads", "4"], cwd=stage,
+                                     env=env, capture_output=True, text=True)
+                tail = (res.stdout.strip().splitlines() or [""])[-1]
+                unit_results[rname] = tail
+                if res.returncode != 0:
+                    sys.stderr.write(res.stdout[-20000:] + res.stderr[-5000:])
+                    raise RuntimeError(f"unit tests failed: {rname}")
+
         artifacts["forshor-cli"] = {
             "compiler": "rustc", "argv": cli_cmd,
             "name": "forshor", "kind": ["bin"], "crate_types": ["bin"], "edition": "2021",
@@ -276,6 +301,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             "artifacts": artifacts,
             "binary": str(pub_bin),
             "binary_sha256": bin_sha,
+            "unit_tests": unit_results,
             "steps": steps,
         }
         # 5. Extern-digest & workspace DAG verification BEFORE atomic publication.
@@ -342,8 +368,9 @@ def main() -> int:
     p.add_argument("out", type=Path, help="Output build directory")
     p.add_argument("--adverse", action="store_true", help="Run Verus proof-mutation suite across all 16 Verus crates")
     p.add_argument("--public-binary", type=Path, help="Optional explicit public binary path")
+    p.add_argument("--unit-tests", action="store_true", help="Also compile and run every crate's unit tests")
     args = p.parse_args()
-    m = build(args.out, adverse=args.adverse, public_binary=args.public_binary)
+    m = build(args.out, adverse=args.adverse, public_binary=args.public_binary, unit_tests=args.unit_tests)
     print(json.dumps({
         "verus_crates": len(m["verus_checks"]),
         "verus_total_checks": m["verus_total_checks"],
