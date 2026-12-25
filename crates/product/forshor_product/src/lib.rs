@@ -12,7 +12,7 @@ pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
     summary_exact_width, verify_flat_add_step, verify_flat_identity, verify_flat_shift_r_step,
 };
-pub use wire::{AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
+pub use wire::{AdderChoice, AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

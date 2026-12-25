@@ -232,7 +232,16 @@ pub fn leaf_tariff_rect(widths: &[u32], triple: bool) -> (u64, u64, u64) {
     }
 }
 
-fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool) -> (u64, u64, u64) {
+/// Ancillas the leaf's own circuit holds beyond its operands (`tariffs::leaf_need`).
+pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
+    if triple {
+        tariffs::triple_leaf_need(widths[0], widths[1], widths[2])
+    } else {
+        tariffs::leaf_need(widths[0], widths[1], false)
+    }
+}
+
+fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidney: bool) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
     let mut extra = 0u64;
@@ -243,8 +252,9 @@ fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool) -> (
                 extra = extra.max(if scratch_neg { u64::from(w) + 1 } else { 1 });
             }
             3 => {
-                ands += tariffs::adder(w, op[4], sliced);
-                extra = extra.max(1);
+                let (units, anc) = tariffs::add_circuit(w, op[4], sliced, gidney);
+                ands += units;
+                extra = extra.max(anc);
             }
             _ => (),
         }
@@ -452,7 +462,7 @@ fn build_grow_extended(
             let mut a_sum = 0u64;
             let mut s_max = 0u64;
             for &cw in &graph[i].common {
-                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add);
+                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
                 t_sum += t;
                 a_sum += a;
                 s_max = s_max.max(ex);
@@ -497,12 +507,15 @@ fn build_grow_extended(
                 .map(|&j| peak[j])
                 .max()
                 .unwrap_or(0);
-            let own = if triple { 0 } else { node_scratch[i] };
+            let own = node_scratch[i];
             max_scratch = max_scratch.max(node_scratch[i]);
             peak[i] = growth + kids.max(own);
+        } else {
+            peak[i] = leaf_need_rect(&graph[i].widths, triple);
         }
     }
-    let tail = if triple { 2 + max_scratch } else { 0 };
+    let _ = max_scratch;
+    let tail = 0u64;
     let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
 
     // Control / masking charges.
@@ -2192,7 +2205,7 @@ fn eval_mixed_overflow(
                 agg.toffoli = BigUint::from(t);
                 agg.ands = BigUint::from(a);
                 agg.rotations = BigUint::from(r);
-                agg.peak_extra = ext_q + if triple { 2 } else { 0 };
+                agg.peak_extra = ext_q + leaf_need_rect(ws, triple);
             } else if triple {
                 let (x, y, z) = (u64::from(ws[0]), u64::from(ws[1]), u64::from(ws[2]));
                 let cp = x * y * z + x * z + y * z;
@@ -2269,7 +2282,7 @@ fn eval_mixed_overflow(
             }
             let mut own_scratch = 0u64;
             for &cw in &commons {
-                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add);
+                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
                 agg.toffoli += t;
                 agg.ands += a;
                 own_scratch = own_scratch.max(ex);

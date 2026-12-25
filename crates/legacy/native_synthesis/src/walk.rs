@@ -52,6 +52,7 @@ struct Table {
     rows: Vec<Row>,
     checks: Vec<usize>,
     scratch: u64,
+    adds: bool,
 }
 impl Table {
     fn read(b: &V) -> Result<Self> {
@@ -69,6 +70,7 @@ impl Table {
         let mut rows = state.iter().map(|r| Row::new(r)).collect::<Vec<_>>();
         let mut latest = (0..k).collect::<Vec<_>>();
         let mut scratch = 0;
+        let mut adds = false;
         let mut checks = Vec::new();
         for op in b["ops"].as_array().ok_or("table ops")? {
             let tag = nat(&op[0])?;
@@ -98,6 +100,7 @@ impl Table {
                 }
                 3 => {
                     scratch = 1;
+                    adds = true;
                     let j = nat(&op[2])? as usize;
                     let n = nat(&op[4])?;
                     if n > 4096 || j >= k {
@@ -133,6 +136,7 @@ impl Table {
             rows,
             checks,
             scratch,
+            adds,
         })
     }
     fn widths(&self, x: u64, z: u64) -> (u64, Vec<u64>) {
@@ -165,6 +169,14 @@ pub(super) struct Profile {
     pub saving: u64,
     pub leaves: BTreeMap<(u64, u64), LeafEntry>,
 }
+fn product_need(x: u64, z: u64) -> u64 {
+    x + z + 2 * x.max(z)
+}
+
+fn signed_need(x: u64, z: u64) -> u64 {
+    (x + 3 * z).min(z + 3 * x) + 1
+}
+
 impl Profile {
     fn leaf(x: u64, z: u64) -> Self {
         let n = x + z;
@@ -179,7 +191,10 @@ impl Profile {
         Self {
             rotations: n,
             saving: 16 * n - 8 * x.max(z) - 16,
-            charge: (2 * n + 2 * z + 1).saturating_sub(4 * x.max(z)),
+            // The leaf circuit's own ancillas (`tariffs::leaf_need`); `charge`
+            // is the signed shell's excess over them.
+            peak: product_need(x, z),
+            charge: signed_need(x, z).saturating_sub(product_need(x, z)),
             leaves,
             ..Self::default()
         }
@@ -293,6 +308,7 @@ struct Walk {
     widths: BTreeMap<(usize, u64, u64), (u64, Vec<u64>)>,
     profiles: BTreeMap<(usize, u64, u64), Profile>,
     qfts: BTreeMap<u64, Profile>,
+    gidney: bool,
 }
 impl Walk {
     fn new(req: &V) -> Result<Self> {
@@ -326,6 +342,7 @@ impl Walk {
             widths: BTreeMap::new(),
             profiles: BTreeMap::new(),
             qfts: BTreeMap::new(),
+            gidney: req["adder"] == "gidney",
         })
     }
     fn product(&mut self, id: usize, x: u64, z: u64, depth: usize) -> Result<Profile> {
@@ -347,7 +364,7 @@ impl Walk {
             Node::Split(i, children) => (*i, Some(children.clone())),
         };
         let t = self.tables.get(index).ok_or("tree band")?;
-        let (k, scratch) = (t.k, t.scratch);
+        let (k, mut scratch, adds) = (t.k, t.scratch, t.adds);
         let (child, narrow) = self
             .widths
             .entry((index, x, z))
@@ -355,6 +372,9 @@ impl Walk {
         let w = *child;
         if w >= width {
             return Ok(Profile::leaf(x, z));
+        }
+        if adds && self.gidney && w >= 2 {
+            scratch = scratch.max(w - 1);
         }
         let mut p = Profile::default();
         if let Some(children) = explicit {

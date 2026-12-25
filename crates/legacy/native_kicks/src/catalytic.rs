@@ -533,6 +533,8 @@ struct GrowReq {
     overflow: String,
     #[serde(default)]
     sliced_add: bool,
+    #[serde(default)]
+    adder: Option<String>,
 }
 
 fn exact_default() -> bool {
@@ -549,6 +551,7 @@ fn parse_grow_policy(request: &Value) -> std::result::Result<(Vec<table::Table>,
         || !req.exact_widths
         || req.scratch_negation
         || req.sliced_add
+        || !matches!(req.adder.as_deref(), None | Some("cuccaro") | Some("gidney"))
         || req.overflow != "grow"
     {
         return Err("grow leaf expansion");
@@ -579,7 +582,7 @@ pub fn arithmetic_ct_grow(
         return Err("kick_accounting");
     }
     let (tables, root) = parse_grow_policy(request)?;
-    let mut engine = Engine::default();
+    let mut engine = Engine::for_request(request).map_err(|_| "kick_accounting")?;
     let mut nodes = BTreeMap::from([(width, 1u64)]);
     let mut total = CensusCost::default();
     let mut workspace = 0;
@@ -662,7 +665,7 @@ pub fn arithmetic_ct_shave(
 /// `(fits_square, nominal_extra, selected_extra)` for grow hybrid kicks.
 pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'static str> {
     let (tables, root) = parse_grow_policy(request)?;
-    let mut engine = Engine::default();
+    let mut engine = Engine::for_request(request).map_err(|_| "kick_accounting")?;
     let data = engine
         .qft(&tables, &root, DATA + 1)
         .map_err(|_| "kick_accounting")?;

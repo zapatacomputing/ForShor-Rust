@@ -29,7 +29,7 @@ fn square_reserve(request: &Value) -> Result<(u64, u64)> {
     } else {
         product::Route::Bands
     };
-    let square = product::Engine::default().product(&tables, &root, SIDE, SIDE)?;
+    let square = product::Engine::for_request(request).map_err(String::from)?.product(&tables, &root, SIDE, SIDE)?;
     Ok((square.rx, square.rz))
 }
 

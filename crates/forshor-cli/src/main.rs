@@ -272,7 +272,16 @@ fn by_id(id: &str) -> Result<Value> {
 }
 
 fn bound_parent(parent: &Value, request: &Value, choices: &Value) -> Result<()> {
-    let pp = set_identity(parent)?;
+    let mut pp = set_identity(parent)?;
+    // The adder circuit is a pricing choice of this evaluation (like delta),
+    // not part of the parent's policy: bind the policy without it.
+    let mut request = request.clone();
+    for r in [&mut pp, &mut request] {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("adder");
+        }
+    }
+    let request = &request;
     let inherited = product_options(&parent["submitted"]);
     let selected = product_options(choices);
     if !method_rules::parent_ok(
@@ -297,6 +306,7 @@ const PRODUCT_REQUEST_KEYS: &[&str] = &[
     "exact_widths",
     "scratch_negation",
     "sliced_add",
+    "adder",
     "overflow",
     "slice_policy",
     "phase_product",
@@ -371,6 +381,42 @@ fn qft_band_cost(width: u64, k: u64) -> (u64, u64) {
         0
     };
     (4u64.saturating_mul(pairs).saturating_add(t), r)
+}
+
+/// arithmeticCT as one circuit: the Cooley-Tukey recursion whose twiddle at
+/// each split n -> (l, r) is a phase product of the high min(t, .) bits plus
+/// sign of each half (#397 hybrid_census._twiddles), every twiddle the
+/// default product leaf. Returns (base_T, rotations, workspace), workspace =
+/// the two split bits plus the widest twiddle leaf's own ancillas.
+fn arithmetic_ct_cost(width: u64, t: u64) -> Result<(u64, u64, u64)> {
+    use native_param::product::{product_need, Summary};
+    let mut nodes = BTreeMap::from([(width, 1u64)]);
+    let (mut base, mut rot, mut ws) = (0u64, 0u64, 0u64);
+    while let Some((n, copies)) = nodes.pop_last() {
+        if n < 2 {
+            continue;
+        }
+        let (l, r) = (n / 2, n - n / 2);
+        for size in [l, r] {
+            *nodes.entry(size).or_default() += copies;
+        }
+        let (x, z) = (t.min(l) + 1, t.min(r) + 1);
+        let leaf = Summary::leaf(x, z);
+        base = leaf
+            .cost
+            .base
+            .checked_mul(copies)
+            .and_then(|v| v.checked_add(base))
+            .ok_or("ct_range")?;
+        rot = leaf
+            .cost
+            .rotations
+            .checked_mul(copies)
+            .and_then(|v| v.checked_add(rot))
+            .ok_or("ct_range")?;
+        ws = ws.max(2 + product_need(x, z));
+    }
+    Ok((base, rot, ws))
 }
 
 fn qft_ct_cost_and_tail(
@@ -783,13 +829,14 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                         );
                     }
                 }
+                let (b, r, ws) = if driver == "arithmeticCT" {
+                    arithmetic_ct_cost(w, t_param)?
+                } else {
+                    (b, r, 1)
+                };
                 total_base += BigUint::from(b) * calls;
                 total_rots += BigUint::from(r) * calls;
-                max_workspace = max_workspace.max(if driver == "arithmeticCT" {
-                    t_param.min(w) + 1
-                } else {
-                    1
-                });
+                max_workspace = max_workspace.max(ws);
             }
             "catalytic" => {
                 let m_depth = match (
@@ -2152,6 +2199,13 @@ impl Session {
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }
+                Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
+                    eprintln!("forshor: pricing refused: {cause}");
+                    false
+                } =>
+                {
+                    unreachable!()
+                }
                 // A result without a complete bill is never accepted.
                 Err(_) if choices.get("submitted_phase_leaf").is_some()
                     || choices.get("submitted_primitive").is_some() =>
@@ -3018,7 +3072,10 @@ mod review_regressions {
             ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635708942295.0261f64),
         ] {
             let row = by_id(id).unwrap();
-            let req = set_identity(&row).unwrap();
+            let mut req = set_identity(&row).unwrap();
+            // v1.0.2 prices; T is the Gidney-adder T, Q may only grow (v1.1.0
+            // charges each leaf and adder its circuit's qubits).
+            req["adder"] = json!("gidney");
             let msg = json!({
                 "board": "full",
                 "request": req,
@@ -3027,7 +3084,7 @@ mod review_regressions {
             });
             let out = sess.check(&bytes(&msg));
             assert_eq!(out["ok"], true, "{id}: {out}");
-            assert_eq!(out["bill"]["Q"], exp_q);
+            assert!(out["bill"]["Q"].as_u64().unwrap() >= exp_q);
             let t = out["bill"]["T"].as_f64().unwrap();
             assert!((t - exp_t).abs() / exp_t <= 1e-12, "{id}: got T={t} != {exp_t}");
 
@@ -3135,9 +3192,14 @@ mod review_regressions {
                 ],
             ),
         ];
+        // v1.1.0: these are the v1.0.2 prices. Under the Gidney adder (the
+        // adder v1.0.2 priced T with) T must be unchanged to 1e-12; Q may only
+        // grow, because v1.1.0 charges each leaf and adder the qubits its own
+        // circuit holds.
         for &(id, board, panels) in b2_cases {
             let row = by_id(id).unwrap();
-            let req = set_identity(&row).unwrap();
+            let mut req = set_identity(&row).unwrap();
+            req["adder"] = json!("gidney");
             let sub = if board == "full" {
                 row["submitted"].clone()
             } else {
@@ -3154,7 +3216,7 @@ mod review_regressions {
                 }
                 let out = sess.check(&bytes(&msg));
                 assert_eq!(out["ok"], true, "{id} {board} {dk}: {out}");
-                assert_eq!(out["bill"]["Q"], exp_q, "{id} {board} {dk} Q");
+                assert!(out["bill"]["Q"].as_u64().unwrap() >= exp_q, "{id} {board} {dk} Q");
                 let t = out["bill"]["T"].as_f64().unwrap();
                 assert!(
                     (t - exp_t).abs() / exp_t <= 1e-12,

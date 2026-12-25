@@ -28,25 +28,31 @@ pub open spec fn tariff(w: int, scratch: bool) -> int {
     tariffs::clipped(if scratch { 2*w-3 } else if w%2==0 { 12*w-28 } else { 10*w-18 })
 }
 
-pub open spec fn work(ops: Seq<Vec<u32>>, w: int, scratch: bool, sliced: bool, n: nat) -> (int,int,int)
+pub open spec fn neg_q(w: int, scratch: bool) -> int { if scratch {w+1} else {1} }
+
+// (negation Toffoli, adder Toffoli-class units, scratch qubits) of one node's
+// own operations: each add is one circuit (`tariffs::add_circuit`), and the
+// node's scratch is the largest any single operation holds.
+pub open spec fn work(ops: Seq<Vec<u32>>, w: int, scratch: bool, sliced: bool, gidney: bool, n: nat) -> (int,int,int)
     recommends n <= ops.len(),
     decreases n,
 {
     if n == 0 { (0,0,0) } else {
         let op = ops[n-1]@;
-        let (t,a,q) = work(ops,w,scratch,sliced,(n-1) as nat);
+        let (t,a,q) = work(ops,w,scratch,sliced,gidney,(n-1) as nat);
         if op.len() > 0 && op[0] == 2 {
-            (t + tariff(w,scratch),a,if scratch {w+1} else {1})
+            (t + tariff(w,scratch),a,tariffs::max2(q, neg_q(w,scratch)))
         } else if op.len() == 5 && op[0] == 3 {
-            (t,a+tariffs::clipped(w-(if sliced {op[4] as int} else {0int})-1),if q == 0 {1} else {q})
+            let e = tariffs::effective(w, op[4] as int, sliced);
+            (t,a+tariffs::add_units(e,gidney),tariffs::max2(q, tariffs::add_ancilla(e,gidney)))
         } else { (t,a,q) }
     }
 }
 
-pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sliced: bool)
+pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sliced: bool, gidney: bool)
     -> (terms: Option<(u64,u64,u64)>)
     ensures terms.is_some() ==> ({
-        let (t,a,q) = work(ops@,width as int,scratch,sliced,ops@.len());
+        let (t,a,q) = work(ops@,width as int,scratch,sliced,gidney,ops@.len());
         let sides = if triple {3int} else {2int};
         &&& terms.unwrap().0 == sides*t
         &&& terms.unwrap().1 == sides*a
@@ -61,19 +67,21 @@ pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sl
     while i < ops.len()
         invariant
             i <= ops.len() <= 65536, 1 <= width <= 2048,
-            t <= 24576*i, a <= 2048*i,
-            (t as int,a as int,q as int) == work(ops@,width as int,scratch,sliced,i as nat),
+            t <= 24576*i, a <= 4096*i, q <= 2049,
+            (t as int,a as int,q as int) == work(ops@,width as int,scratch,sliced,gidney,i as nat),
         decreases ops.len()-i,
     {
         let op = &ops[i];
         if op.len()==0 {return None;}
         if op[0]==2 {
             t += tariffs::negation(width,scratch);
-            q = if scratch {width as u64+1} else {1};
+            let nq = if scratch {width as u64+1} else {1};
+            if nq > q { q = nq; }
         } else if op[0]==3 {
             if op.len()!=5 {return None;}
-            a += tariffs::adder(width,op[4],sliced);
-            if q == 0 { q = 1; }
+            let (units, anc) = tariffs::add_circuit(width,op[4],sliced,gidney);
+            a += units;
+            if anc > q { q = anc; }
         }
         i += 1;
     }

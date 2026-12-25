@@ -64,12 +64,14 @@ fn parse(input: &mut &[usize], tables: &[Table], depth: usize) -> Result<Route> 
 // Full-path Qualtran Add / Subtract. One-bit replacement is CNOT, zero
 // surviving bits remove the gate (sliced_add_overlay._leaf). The columns
 // are rotation-free T, Clifford, and the separate CNOTCount metric.
-fn tariff(width: u64, negative: bool) -> [u64; 3] {
+// The T column is the selected adder circuit (Cuccaro 2w-3 Toffoli by
+// default, Gidney w-1 ANDs), the same law as `tariffs::add_circuit`.
+fn tariff(width: u64, negative: bool, gidney: bool) -> [u64; 3] {
     match width {
         0 => [0, 0, 0],
         1 => [0, 1, 1],
         w => [
-            4 * (w - 1),
+            4 * if gidney { w - 1 } else { 2 * w - 3 },
             (if negative { 10 } else { 7 }) * w - 10,
             12 * w - 15,
         ],
@@ -82,9 +84,17 @@ struct Counts {
     levels: BTreeMap<(usize, u64, u64, bool), [u64; 3]>,
     saved: [u64; 3],
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
+    gidney: bool,
 }
 
 impl Counts {
+    fn for_request(request: &Value) -> Self {
+        Self {
+            gidney: request["adder"] == "gidney",
+            ..Self::default()
+        }
+    }
+
     fn visit(
         &mut self,
         tables: &[Table],
@@ -118,8 +128,8 @@ impl Counts {
         }
         for (&(shift, negative), &ops) in &table.shifts {
             let count = nodes.checked_mul(2 * ops).ok_or(OVERFLOW)?;
-            let old = tariff(width, negative);
-            let new = tariff(width.saturating_sub(shift), negative);
+            let old = tariff(width, negative, self.gidney);
+            let new = tariff(width.saturating_sub(shift), negative, self.gidney);
             let row = self
                 .levels
                 .entry((depth, width, shift, negative))
@@ -210,6 +220,7 @@ fn policy(binding: &Value) -> Result<(Vec<Table>, Route, bool, bool)> {
         "overflow",
         "scratch_negation",
         "sliced_add",
+        "adder",
     ];
     if request
         .as_object()
@@ -309,7 +320,7 @@ fn sliced_reference(
     {
         return Err("requires plain 2048 reference with matching readout".into());
     }
-    let mut counts = Counts::default();
+    let mut counts = Counts::for_request(&binding["request"]);
     let mut base = 0;
     let mut rotations = 0;
     let mut per_part = Vec::new();
@@ -529,7 +540,7 @@ fn arithmetic_ct(
         let (base, rotations, workspace, _, _) = native_census::arithmetic_ct(request, width, t)?;
         row["arithmetic_ct"][name] =
             json!({"t":t,"width":width,"base":base,"rotations":rotations,"workspace":workspace});
-        let mut counts = Counts::default();
+        let mut counts = Counts::for_request(&request);
         counts.qft(tables, root, width, 1, t)?;
         savings.insert(name, counts.saved[0]);
     }
@@ -805,7 +816,7 @@ fn compose_hybrid(
         .get_mut("attribution")
         .and_then(Value::as_array_mut)
         .ok_or("missing hybrid attribution array")?;
-    let mut counts = Counts::default();
+    let mut counts = Counts::for_request(&request);
     let mut by_slot = json!({});
     let mut total_saving = 0u64;
     for entry in attr.iter_mut() {

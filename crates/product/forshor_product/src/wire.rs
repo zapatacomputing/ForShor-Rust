@@ -123,6 +123,34 @@ pub enum NamedForest {
     Map(BTreeMap<String, Vec<u32>>),
 }
 
+/// Which in-place adder circuit prices every Toom addition, negation-free.
+/// `cuccaro` (default, the Lean ResourceModel adder): 2W-3 Toffoli, 1 clean
+/// ancilla. `gidney`: W-1 temporary ANDs, W-1 clean ancillas live during the add.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AdderChoice {
+    #[default]
+    Cuccaro,
+    Gidney,
+}
+
+impl AdderChoice {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Cuccaro
+    }
+    pub fn gidney(self) -> bool {
+        self == Self::Gidney
+    }
+    pub fn parse(v: Option<&serde_json::Value>) -> Result<Self, &'static str> {
+        match v.map(|v| v.as_str()) {
+            None => Ok(Self::Cuccaro),
+            Some(Some("cuccaro")) => Ok(Self::Cuccaro),
+            Some(Some("gidney")) => Ok(Self::Gidney),
+            _ => Err("adder"),
+        }
+    }
+}
+
 /// Custom slice policy for ancilla-free `PhaseTripleProduct`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -349,6 +377,9 @@ pub struct Request {
     pub scratch_negation: bool,
     #[serde(default)]
     pub sliced_add: bool,
+    /// The circuit every Toom addition is priced as (T and Q of that circuit).
+    #[serde(default, skip_serializing_if = "AdderChoice::is_default")]
+    pub adder: AdderChoice,
     #[serde(default)]
     pub overflow: OverflowSpec,
     #[serde(

@@ -1374,6 +1374,13 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         native_synthesis::derive(binding, product, Some(&components))
     };
     res.map_err(|e| match e.as_str() {
+        _ if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
+            eprintln!("forshor: full overlay refused: {e}");
+            false
+        } =>
+        {
+            unreachable!()
+        }
         "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
         "R:leaf-no-site" => "no_active_leaf",
         "different product shell required for J5" => "j5_shell_not_derived",

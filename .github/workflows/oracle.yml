@@ -1,0 +1,112 @@
+name: oracle
+
+# Independent circuit oracle for the pricing binary.
+#
+# Two jobs on purpose:
+#   * `circuits` needs nothing but python + numpy + pytest.  It builds every priced
+#     component as a gate list, checks its function exhaustively and counts it.  It must
+#     stay green on every push, with or without a binary.
+#   * `against-binary` builds `forshor` and re-runs the whole suite with FORSHOR_BIN set,
+#     so every binary price is compared with the circuit that is supposed to back it.
+#
+# Building `forshor` needs Verus.  The release is pinned to the same version the
+# repository's own build plan expects:
+#     Verus 0.2026.12.13.c2ee748, rust toolchain 1.100.1 (tools/build_plan.py)
+# On a linux x86 runner the expected layout is
+#     $FORSHOR_VERUS_DIR/{verus,rust_verify,z3,libvstd.rlib,vstd.vir,...}
+# which is the content of the `verus-x86-linux` directory of that release's archive.
+# `VERUS_URL` (repository variable or workflow input) must point at that archive; the
+# job fails with an explicit message rather than silently skipping if it is unset or
+# the downloaded tree does not contain `verus`.
+
+on:
+  push:
+    paths:
+      - "oracle/**"
+      - "crates/**"
+      - "tools/**"
+      - ".github/workflows/oracle.yml"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      verus_url:
+        description: "URL of the pinned Verus archive (verus 0.2026.12.13.c2ee748, x86 linux)"
+        required: false
+        type: string
+
+env:
+  VERUS_VERSION: "0.2026.12.13.c2ee748"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  circuits:
+    name: circuit oracle (no binary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install test deps
+        run: python3 -m pip install --quiet pytest numpy
+      - name: build and check every component circuit
+        run: python3 -m pytest oracle/tests -q -m "not component"
+
+  against-binary:
+    name: binary prices vs circuits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install test deps
+        run: python3 -m pip install --quiet pytest numpy
+
+      - name: pin the rust toolchain
+        run: |
+          rustup toolchain install "${RUST_TOOLCHAIN}" --profile minimal
+          rustup default "${RUST_TOOLCHAIN}"
+
+      - name: fetch the pinned Verus release
+        env:
+          VERUS_URL: ${{ inputs.verus_url || vars.VERUS_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VERUS_URL:-}" ]; then
+            echo "::error::VERUS_URL is not set.  The verified build needs Verus" \
+                 "${VERUS_VERSION} for x86_64 linux (rust ${RUST_TOOLCHAIN}); set the" \
+                 "repository variable VERUS_URL to the archive that unpacks to a" \
+                 "directory containing verus, rust_verify, z3, libvstd.rlib and vstd.vir."
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/verus_dl" "${RUNNER_TEMP}/verus"
+          curl -fsSL "${VERUS_URL}" -o "${RUNNER_TEMP}/verus_dl/verus.zip"
+          unzip -q "${RUNNER_TEMP}/verus_dl/verus.zip" -d "${RUNNER_TEMP}/verus_dl/x"
+          dir="$(dirname "$(find "${RUNNER_TEMP}/verus_dl/x" -type f -name verus | head -1)")"
+          if [ -z "${dir}" ]; then
+            echo "::error::the archive at VERUS_URL does not contain a 'verus' binary"
+            exit 1
+          fi
+          cp -R "${dir}/." "${RUNNER_TEMP}/verus/"
+          chmod +x "${RUNNER_TEMP}/verus/verus" "${RUNNER_TEMP}/verus/rust_verify" || true
+          "${RUNNER_TEMP}/verus/verus" --version || true
+          echo "FORSHOR_VERUS_DIR=${RUNNER_TEMP}/verus" >> "$GITHUB_ENV"
+
+      - name: verified build
+        run: |
+          set -euo pipefail
+          python3 -B tools/build_verified.py "${RUNNER_TEMP}/out"
+          test -x "${RUNNER_TEMP}/out/forshor"
+          echo "FORSHOR_BIN=${RUNNER_TEMP}/out/forshor" >> "$GITHUB_ENV"
+
+      - name: oracle suite against the binary
+        run: python3 -m pytest oracle/tests -q
+
+      - name: keep the build record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forshor-build
+          path: ${{ runner.temp }}/out/build.json
+          if-no-files-found: ignore

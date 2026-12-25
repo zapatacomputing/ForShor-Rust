@@ -29,6 +29,31 @@ fn accumulate(total: u64, unit: u64, count: u64) -> Result<u64> {
         .ok_or_else(|| "census arithmetic overflow".into())
 }
 
+/// One in-place Toom addition of effective width `e` as one circuit, the same
+/// law as Verus `tariffs::add_circuit`: Cuccaro 2004 (2e-3 Toffoli, 1 clean
+/// ancilla, the default) or Gidney 2018 (e-1 ANDs, e-1 clean ancillas).
+/// Returns (Toffoli-class units, ancillas).
+pub fn add_circuit(e: u64, gidney: bool) -> (u64, u64) {
+    if e < 2 {
+        (0, 0)
+    } else if gidney {
+        (e - 1, e - 1)
+    } else {
+        (2 * e - 3, 1)
+    }
+}
+
+/// Ancillas of the priced product leaf beyond its operands, the same law as
+/// Verus `tariffs::leaf_need`: product register x+z, row max(x,z), carries max(x,z).
+pub fn product_need(x: u64, z: u64) -> u64 {
+    x + z + 2 * x.max(z)
+}
+
+/// Ancillas of the signed shell (`tariffs::leaf_need(.., signed)`).
+pub fn signed_need(x: u64, z: u64) -> u64 {
+    (x + 3 * z).min(z + 3 * x) + 1
+}
+
 pub fn negate(w: u64) -> u64 {
     if w % 2 == 0 {
         (12 * w).saturating_sub(28)
@@ -46,6 +71,8 @@ pub struct Summary {
     pub signed_saving: u64,
     pub signed_workspace: u64,
     pub peak: u64,
+    /// The same recurrence with every leaf the signed shell.
+    pub signed_peak: u64,
     pub rx: u64,
     pub rz: u64,
 }
@@ -64,9 +91,17 @@ impl Summary {
         Self {
             cost,
             signed_saving: 16 * (x + z) - 8 * x.max(z) - 16,
-            signed_workspace: (2 * (x + z) + 2 * z + 1).saturating_sub(4 * x.max(z)),
+            // Each leaf holds what its own circuit holds; signed_workspace is
+            // the signed tree's excess over the product tree (set in `finish`).
+            peak: product_need(x, z),
+            signed_peak: signed_need(x, z),
+            signed_workspace: signed_need(x, z).saturating_sub(product_need(x, z)),
             ..Self::default()
         }
+    }
+
+    fn finish(&mut self) {
+        self.signed_workspace = self.signed_peak.saturating_sub(self.peak);
     }
 
     fn include(&mut self, child: Self, count: u64) -> Result<()> {
@@ -74,6 +109,7 @@ impl Summary {
         self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
         self.signed_workspace = self.signed_workspace.max(child.signed_workspace);
         self.peak = self.peak.max(child.peak);
+        self.signed_peak = self.signed_peak.max(child.signed_peak);
         self.rx = self.rx.max(child.rx);
         self.rz = self.rz.max(child.rz);
         Ok(())
@@ -124,12 +160,30 @@ impl Route {
 
 #[derive(Default)]
 pub struct Engine {
+    /// Price Toom additions as Gidney adders (else Cuccaro, the default).
+    pub gidney: bool,
     bands: HashMap<(u64, u64), Summary>,
     qfts: HashMap<u64, Summary>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
 }
 
 impl Engine {
+    /// The engine for a product request: its `adder` field picks the circuit.
+    pub fn for_request(request: &serde_json::Value) -> std::result::Result<Self, &'static str> {
+        match request.get("adder").map(|v| v.as_str()) {
+            None | Some(Some("cuccaro")) => Ok(Self::with_adder(false)),
+            Some(Some("gidney")) => Ok(Self::with_adder(true)),
+            _ => Err("adder"),
+        }
+    }
+
+    pub fn with_adder(gidney: bool) -> Self {
+        Self {
+            gidney,
+            ..Self::default()
+        }
+    }
+
     pub fn product(&mut self, tables: &[Table], root: &Route, x: u64, z: u64) -> Result<Summary> {
         self.visit(tables, root, x, z, 0, &mut |_| Ok(None))
     }
@@ -185,8 +239,12 @@ impl Engine {
         }
 
         let mut out = Summary::default();
-        out.cost.base = 8 * (table.adds * (w - 1) + table.negates * negate(w));
-        out.peak = u64::from(table.adds + table.negates > 0);
+        let (add_units, add_anc) = add_circuit(w, self.gidney);
+        out.cost.base = 8 * (table.adds * add_units + table.negates * negate(w));
+        // Own operations run one at a time under the growth bits.
+        let own = (if table.adds > 0 { add_anc } else { 0 }).max(u64::from(table.negates > 0));
+        out.peak = own;
+        out.signed_peak = own;
         let mut reached = program(index)?.map(|row| {
             Sha256::new()
                 .chain_update(b"grow/node/v1")
@@ -230,6 +288,8 @@ impl Engine {
         out.rx = accumulate(dx, out.rx, table.k)?;
         out.rz = accumulate(dz, out.rz, table.k)?;
         out.peak += dx + dz;
+        out.signed_peak += dx + dz;
+        out.finish();
         if children.is_none() {
             self.bands.insert((x, z), out);
         }
@@ -250,8 +310,10 @@ impl Engine {
         out.rx = accumulate(1, out.rx, 1)?;
         out.rz = accumulate(1, out.rz, 1)?;
         out.peak += 2;
+        out.signed_peak += 2;
         out.include(self.qft(tables, root, left)?, 1)?;
         out.include(self.qft(tables, root, right)?, 1)?;
+        out.finish();
         self.qfts.insert(n, out);
         Ok(out)
     }

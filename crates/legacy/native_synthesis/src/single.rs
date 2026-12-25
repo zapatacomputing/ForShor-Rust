@@ -50,19 +50,19 @@ impl Layout {
             }
             let extra = parent + sides * (k * child - width);
             let ops = band["ops"].as_array().ok_or("table operations")?;
-            let add_scratch = if sliced {
-                ops.iter()
-                    .filter(|op| op[0] == 3)
-                    .map(|op| {
-                        let sh = op[4].as_u64().unwrap_or(0);
-                        child.saturating_sub(sh).saturating_sub(1)
-                    })
-                    .max()
-                    .unwrap_or(0)
-            } else {
-                let add = ops.iter().any(|op| op[0] == 3);
-                (child.saturating_sub(1)) * u64::from(add)
-            };
+            // Each add is one adder circuit (`tariffs::add_circuit`): Cuccaro
+            // holds 1 clean ancilla, Gidney e-1 at effective width e.
+            let gidney = req["adder"] == "gidney";
+            let add_anc = |e: u64| if e < 2 { 0 } else if gidney { e - 1 } else { 1 };
+            let add_scratch = ops
+                .iter()
+                .filter(|op| op[0] == 3)
+                .map(|op| {
+                    let sh = if sliced { op[4].as_u64().unwrap_or(0) } else { 0 };
+                    add_anc(child.saturating_sub(sh))
+                })
+                .max()
+                .unwrap_or(0);
             let negate = ops.iter().any(|op| op[0] == 2);
             let neg_scratch = if !negate {
                 0
@@ -85,6 +85,19 @@ impl Layout {
             offsets,
         })
     }
+}
+
+fn product_need(x: u64, z: u64) -> u64 {
+    x + z + 2 * x.max(z)
+}
+
+fn signed_need(x: u64, z: u64) -> u64 {
+    (x + 3 * z).min(z + 3 * x) + 1
+}
+
+// PTP leaf on equal widths w: p1 = x*y (2w) held while p2 = p1*z is formed.
+fn triple_need(w: u64) -> u64 {
+    2 * w + product_need(2 * w, w)
 }
 
 fn nat_or_str(v: &V) -> Result<u64> {
@@ -264,9 +277,11 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
     let saved = saving(&shapes, triple);
     let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;
     if m == SIGNED {
+        // Q already holds the product leaf (`tariffs::leaf_need`); the shell
+        // holds its own need instead, so charge only where it is larger.
         let extra = layout
-            .peak(|w| 6 * w + 2)
-            .saturating_sub(layout.peak(|w| 4 * w + 1));
+            .peak(|w| if triple { triple_need(w) } else { signed_need(w, w) })
+            .saturating_sub(layout.peak(|w| if triple { triple_need(w) } else { product_need(w, w) }));
         return answer_in(
             cfg,
             q + extra,
@@ -287,17 +302,18 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
     let phase = r.checked_mul(4 * slots + 1).ok_or("B2 range")?;
     let peak = |s| {
         layout.peak(|w| {
+            // The product leaf circuit, then its product register (p1 and p2
+            // for PTP) while the s-bit gradient add runs.
             if triple {
-                (9 * w + 1).max(5 * w + s)
+                triple_need(w).max(5 * w + s)
             } else {
-                (4 * w + 1).max(2 * w + s)
+                product_need(w, w).max(2 * w + s)
             }
         })
     };
     let qubits = if triple {
-        if !sliced && !scratch_neg && peak(slots) != peak(0) {
-            return Err("R:ptp-q-convention".into());
-        }
+        // Q already holds the PTP leaf; charge the gradient slots and any
+        // excess of the gradient add over the leaf.
         q + slots + peak(slots).saturating_sub(peak(0))
     } else {
         4096 + slots + peak(slots)

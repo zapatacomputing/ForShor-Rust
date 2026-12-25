@@ -61,20 +61,32 @@ impl Census {
         Ok(Self {
             tables,
             root,
-            engine: Engine::default(),
+            engine: Engine::for_request(&request).map_err(|e| e.to_string())?,
             choices,
         })
     }
 
     fn pp(&mut self, x: u64, z: u64) -> Result<Summary> {
         let mut p = self.engine.product(&self.tables, &self.root, x, z)?;
-        if self.choices.scratch {
+        Self::signed_view(&mut p, self.choices.signed);
+        if self.choices.scratch || self.choices.sliced {
+            // Same recurrence, with each node's own scratch from the
+            // operations actually executed (scratch negation / sliced adds).
             p.peak = self
                 .choices
                 .product(&self.tables, &self.root, x, z, 0)?
                 .peak;
         }
         Ok(p)
+    }
+
+    /// A signed tree runs the signed shell at every leaf: its peak is the
+    /// signed recurrence, not the product one plus a flat excess.
+    fn signed_view(p: &mut Summary, signed: bool) {
+        if signed {
+            p.peak = p.signed_peak;
+            p.signed_workspace = 0;
+        }
     }
 }
 
@@ -320,7 +332,8 @@ fn twiddles(width: u64, mut visit: impl FnMut(u64, u64, u64) -> Result<()>) -> R
 fn signed_leaf(x: u64, z: u64) -> Result<(Nat, u64)> {
     let (x, z) = (u128::from(x), u128::from(z));
     let saving = 16 * (x + z) - 8 * x.max(z) - 16;
-    let extra = (2 * (x + z) + 2 * z + 1).saturating_sub(4 * x.max(z));
+    let extra = u128::from(fold::signed_need(x as u64, z as u64))
+        .saturating_sub(u128::from(fold::product_need(x as u64, z as u64)));
     Ok((
         saving.into(),
         u64::try_from(extra).map_err(|_| "signed workspace overflow")?,
@@ -333,28 +346,34 @@ fn transform(kernel: &mut Kernel, width: u64) -> Result<(Unit, u64)> {
     let reserve = match kernel {
         Kernel::Terminal { signed } => {
             unit.reference = json!({"kernel":"unbalanced_terminal"});
-            unit.peak = split;
             let mut saving = Nat::default();
-            let mut workspace = 0;
+            let mut need = 0u64;
             twiddles(width, |x, z, copies| {
                 let (t, r) = terminal(x, z, false);
                 unit.base += t * copies;
                 unit.rotations += r * copies;
+                // Each twiddle product holds what its own leaf circuit holds.
+                need = need.max(if *signed {
+                    fold::signed_need(x, z)
+                } else {
+                    fold::product_need(x, z)
+                });
                 if *signed {
-                    let (delta, extra) = signed_leaf(x, z)?;
+                    let (delta, _) = signed_leaf(x, z)?;
                     saving += delta * copies;
-                    workspace = workspace.max(extra);
                 }
                 Ok(())
             })?;
+            unit.peak = split + need;
             if *signed {
-                unit.sign(saving, workspace)?;
+                unit.sign(saving, 0)?;
             }
             // H1 rectangular always provisions a pair, even for IQFT(1).
             2
         }
         Kernel::Grow(c) => {
-            let q = c.engine.qft(&c.tables, &c.root, width)?;
+            let mut q = c.engine.qft(&c.tables, &c.root, width)?;
+            Census::signed_view(&mut q, c.choices.signed);
             unit.base = q.cost.base.into();
             unit.rotations = q.cost.rotations.into();
             unit.peak = q.peak;
@@ -402,13 +421,15 @@ impl Product {
                 let mut unit = Unit {
                     base,
                     rotations,
-                    peak: 2,
+                    // The leaf circuit's own ancillas (product register, row,
+                    // carries; or the signed shell) over the two split bits.
+                    peak: 2 + if *signed { fold::signed_need(x, z) } else { fold::product_need(x, z) },
                     reference: json!({"kernel":"unbalanced_terminal", "signed":[x,z]}),
                     ..Unit::default()
                 };
                 if *signed {
-                    let (saving, extra) = signed_leaf(x, z)?;
-                    unit.sign(saving, extra)?;
+                    let (saving, _) = signed_leaf(x, z)?;
+                    unit.sign(saving, 0)?;
                 }
                 Ok(unit)
             }

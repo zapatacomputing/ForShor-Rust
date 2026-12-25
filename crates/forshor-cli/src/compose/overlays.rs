@@ -3265,3 +3265,22 @@ pub fn apply_provider_overlay(
         "steps": step_evidence
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // G1: an overlay that would remove more than was charged is an error,
+    // never a silent clamp to the charge.
+    #[test]
+    fn census_above_charge_is_an_error() {
+        assert_eq!(take(5u64, 7u64), Ok(5));
+        assert_eq!(take(7u64, 7u64), Ok(7));
+        assert_eq!(take(8u64, 7u64), Err("overlay_census_exceeds_charge"));
+        assert_eq!(take_nat(Nat::from(3u8), &Nat::from(3u8)), Ok(Nat::from(3u8)));
+        assert_eq!(
+            take_nat(Nat::from(4u8), &Nat::from(3u8)),
+            Err("overlay_census_exceeds_charge")
+        );
+    }
+}

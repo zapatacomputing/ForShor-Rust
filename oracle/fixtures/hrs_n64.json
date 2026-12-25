@@ -1,0 +1,131 @@
+{
+ "board": "compose",
+ "contract_version": 1,
+ "readout": "semiclassical",
+ "power_order": "descending",
+ "synthesis": {
+  "default": "mixed_fallback"
+ },
+ "fourier": {
+  "data": {
+   "backend": "catalytic",
+   "max_error": "47952e-9",
+   "target": "approximate"
+  },
+  "work": {
+   "backend": "catalytic",
+   "max_error": "55065e-9",
+   "target": "approximate"
+  }
+ },
+ "comparator": {
+  "cuts": {
+   "accum": {
+    "cut": "classic",
+    "m": 4
+   },
+   "carry": {
+    "cut": "classic",
+    "m": 4
+   },
+   "low": {
+    "cut": "classic",
+    "m": 4
+   },
+   "wide": {
+    "cut": "classic",
+    "m": 4
+   }
+  },
+  "kind": "hrs",
+  "step3": "flag_carry"
+ },
+ "modules": {
+  "d": {
+   "mode": "PhaseProduct",
+   "exact_widths": true,
+   "scratch_negation": false,
+   "overflow": "grow",
+   "bands": [
+    {
+     "threshold": 14,
+     "k": 2,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "use": {
+  "default": "d"
+ },
+ "sizes": [
+  {
+   "n": 64,
+   "work": 74,
+   "rounds": 127
+  }
+ ]
+}

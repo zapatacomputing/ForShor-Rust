@@ -358,7 +358,7 @@ impl ShapeWalker {
         } else {
             Route::Bands
         };
-        let mut engine = Engine::default();
+        let mut engine = Engine::for_request(request).map_err(|_| "cma census")?;
         let data = engine
             .qft(&tables, &root, DATA as u64 + 1)
             .map_err(|_| "cma census")?;

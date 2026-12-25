@@ -130,7 +130,13 @@ fn checked_roles(
             checked[id] = json!("leaf");
             evidence[id] = json!({"kernel":"unbalanced_terminal/v1"});
         } else if msg.contains_key("contract_version") {
-            let (mut req, source) = contract::resolve(value)?;
+            let (mut req, source) = if value == "leaf" {
+                // Only reached when signing: the terminal leaf becomes the
+                // signed terminal below.
+                (json!("leaf"), json!("inline"))
+            } else {
+                contract::resolve(value)?
+            };
             if sign_all {
                 signing[id] = json!(sign_module(&mut req));
             }

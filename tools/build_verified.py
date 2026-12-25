@@ -151,6 +151,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             txt = proc.stdout.decode(errors="replace")
             if re.search(r"^warning(\[[^\]]+\])?:", txt, re.M):
                 warnings_found.append(label)
+                sys.stderr.write(f"WARNING in {label}:\n{txt[-3000:]}\n")
             return proc.stdout
 
         remap = [

@@ -332,7 +332,7 @@ impl GrowCensus {
         Ok(Self {
             tables,
             root,
-            engine: Engine::default(),
+            engine: Engine::for_request(request).map_err(|_| "invalid_or_unsupported_kernel")?,
             choices,
         })
     }

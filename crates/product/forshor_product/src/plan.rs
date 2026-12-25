@@ -243,7 +243,8 @@ fn price(
     let mut local = BTreeMap::new();
     for (&(width, band, child), count) in groups {
         if band < 0 {
-            let (tof, and_count, rot) = tariffs::leaf(width, req.triple());
+            let (tof, and_count, rot) =
+                tariffs::leaf(width, req.triple()).ok_or(Error::Refused("leaf_width"))?;
             toffoli += count * tof;
             ands += count * and_count;
             rotations += count * rot;
@@ -254,19 +255,21 @@ fn price(
         let mut tof = 0u64;
         let mut add = 0u64;
         let mut extra = 0u64;
+        let gidney = req.adder.gidney();
         for op in &req.bands[band as usize].ops {
             match op[0] {
                 2 => {
                     tof += tariffs::negation(child, req.scratch_negation);
-                    extra = if req.scratch_negation {
+                    extra = extra.max(if req.scratch_negation {
                         u64::from(child) + 1
                     } else {
                         1
-                    };
+                    });
                 }
                 3 => {
-                    add += tariffs::adder(child, op[4], req.sliced_add);
-                    extra = extra.max(1);
+                    let (units, anc) = tariffs::add_circuit(child, op[4], req.sliced_add, gidney);
+                    add += units;
+                    extra = extra.max(anc);
                 }
                 _ => (),
             }
@@ -277,6 +280,7 @@ fn price(
             req.triple(),
             req.scratch_negation,
             req.sliced_add,
+            gidney,
         )
         .ok_or(Error::Disagreement)?;
         if terms != (sides * tof, sides * add, extra) {
@@ -297,37 +301,33 @@ fn price(
             .collect();
         check_sum(graph, order, &units, expected)?;
     }
-    // Live workspace depends on the path, not on the node histogram. PP
-    // borrows one shared pool. PTP holds two leaf ancillas plus maximum scratch.
+    // Live workspace depends on the path, not on the node histogram. Every
+    // node holds its growth bits; under them run, one at a time, its own
+    // operations (largest single-operation scratch) and its children. A leaf
+    // holds what its own circuit holds (`tariffs::leaf_need`), so Q and T of a
+    // leaf come from the same circuit.
     let mut peak = vec![0u64; graph.len()];
     for &i in order.iter().rev() {
         let node = &graph[i];
         if let Some(band) = node.band {
             let growth = (u32::from(req.bands[band].k) * node.common).saturating_sub(node.width);
-            let kids = node
-                .children
-                .iter()
-                .flatten()
-                .map(|&j| peak[j])
-                .max()
-                .unwrap_or(0);
-            let own = if req.triple() {
-                0
-            } else {
-                scratch[&(band, node.common)]
-            };
-            peak[i] = sides * u64::from(growth) + kids.max(own);
+            let own = scratch[&(band, node.common)];
             let child_peaks: Vec<_> = node.children.iter().flatten().map(|&id| peak[id]).collect();
+            let kids = child_peaks.iter().copied().max().unwrap_or(0);
+            peak[i] = sides * u64::from(growth) + kids.max(own);
             if !guard::check_peak(sides * u64::from(growth), own, &child_peaks, peak[i]) {
                 return Err(Error::Disagreement);
             }
+        } else {
+            let w = node.width;
+            peak[i] = if req.triple() {
+                tariffs::triple_leaf_need(w, w, w)
+            } else {
+                tariffs::leaf_need(w, w, false)
+            };
         }
     }
-    let tail = if req.triple() {
-        2 + scratch.values().max().copied().unwrap_or(0)
-    } else {
-        0
-    };
+    let tail = 0u64;
     let live = sides * 2048 + peak[0] + tail;
     let base = (&toffoli + &ands) * 4u32;
     let fit = base.to_f64().zip(rotations.to_f64()).and_then(|(t, r)| {
@@ -341,7 +341,7 @@ fn price(
     let label = if fit.is_some() { "FIT" } else { "FIT_OVERFLOW" };
     Ok(
         json!({"basis":"legacy_single_product", "delta":0.01, "T_label":label, "T":fit,
-           "Q_label":"live_formula", "Q":live, "base_T":base.to_string(), "leaves":leaves.to_string(),
+           "Q_label":"live_circuit_peak", "Q":live, "adder": req.adder, "base_T":base.to_string(), "leaves":leaves.to_string(),
            "toffoli":toffoli.to_string(), "and":ands.to_string(), "rotations":rotations.to_string()}),
     )
 }

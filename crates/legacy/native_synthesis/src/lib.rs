@@ -1065,6 +1065,13 @@ mod tests {
                 {"site": "own", "xw": null, "zw": null, "count": 1, "base": 10_000_000, "rotations": 0}
             ]
         });
+        // v1.1.0: the census peak includes each leaf circuit's ancillas; take
+        // it from the same layout walk the overlay checks against.
+        let mut row = row;
+        let layout = walk::layout(&req, &row).unwrap();
+        let native = layout.sites.values().map(|p| p.peak).max().unwrap_or(0).max(3);
+        row["measured_extra"] = json!(native);
+        row["coherent_extra"] = json!(native);
         let product = json!({
             "ok": true, "width": 2048, "mode": "PhaseProduct", "tree": false,
             "overflow": "grow", "sliced_add": false, "scratch_negation": false

@@ -35,6 +35,8 @@ pub(super) struct Choices {
     pub signed: bool,
     pub scratch: bool,
     pub sliced: bool,
+    /// Price additions as Gidney adders (else Cuccaro, the default).
+    pub gidney: bool,
     shifts: Vec<Vec<u64>>,
     bands: HashMap<(u64, u64), Arithmetic>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -61,6 +63,7 @@ impl Choices {
             signed,
             scratch: request["scratch_negation"] == true,
             sliced,
+            gidney: request["adder"] == "gidney",
             shifts,
             bands: HashMap::new(),
             widths: HashMap::new(),
@@ -81,14 +84,18 @@ impl Choices {
         if depth > 64 {
             return Err("arithmetic recursion depth limit".into());
         }
+        let leaf = Arithmetic {
+            peak: if self.signed { fold::signed_need(x, z) } else { fold::product_need(x, z) },
+            ..Arithmetic::default()
+        };
         let (index, children) = match route {
-            Route::Leaf => return Ok(Arithmetic::default()),
+            Route::Leaf => return Ok(leaf),
             Route::Bands => {
                 if let Some(result) = self.bands.get(&(x, z)) {
                     return Ok(result.clone());
                 }
                 let Some(i) = tables.iter().position(|t| t.threshold <= x.max(z)) else {
-                    return Ok(Arithmetic::default());
+                    return Ok(leaf);
                 };
                 (i, None)
             }
@@ -101,7 +108,7 @@ impl Choices {
             .or_insert_with(|| table.widths(x, z))
             .clone();
         if w >= x.max(z) {
-            return Ok(Arithmetic::default());
+            return Ok(leaf);
         }
 
         // Both operands execute the row. Local products fit u64 by the
@@ -116,16 +123,24 @@ impl Choices {
             // #397 sliced_add_overlay: even a one-bit remainder costs zero T.
             let shifts = &self.shifts[index];
             out.count = 2 * shifts.len() as u64;
-            out.removed = 4 * out.count * (w - 1);
+            // Same adder circuit as the unsliced census, at the effective width.
+            let units = |e: u64| fold::add_circuit(e, self.gidney).0;
+            out.removed = 4 * out.count * units(w);
             out.replacement = 8 * shifts
                 .iter()
-                .map(|s| (w - 1).saturating_sub(*s))
+                .map(|s| units(w.saturating_sub(*s)))
                 .sum::<u64>();
+            out.serial = shifts
+                .iter()
+                .map(|s| fold::add_circuit(w.saturating_sub(*s), self.gidney).1)
+                .max()
+                .unwrap_or(0);
         }
         if out.count > 0 {
             out.active_bands.insert(index);
         }
-        out.peak = out.serial.max(u64::from(table.adds + table.negates > 0));
+        let add_anc = if table.adds > 0 { fold::add_circuit(w, self.gidney).1 } else { 0 };
+        out.peak = out.serial.max(add_anc).max(u64::from(table.negates > 0));
         if let Some(children) = children {
             // Checkpoint narrowing affects the children, never the row itself.
             for (child, side) in children.iter().zip(narrow) {

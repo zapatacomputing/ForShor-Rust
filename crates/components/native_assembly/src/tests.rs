@@ -119,10 +119,11 @@ fn selected_shared_gradient_has_one_owner_and_one_charge() {
     assert_eq!(row["fourier_effects"]["required_synthesis"], json!({"fourier_prep":"ross_selinger"}));
     assert_eq!(row["reserve_need"], json!({"data":1,"work":1,"scratch":1,"exponent":0}));
     assert_eq!(row["registers"], 27);
-    assert_eq!(row["disjoint_half_open"]["serial_temporaries"], json!([30,50]));
-    assert_eq!(row["disjoint_half_open"]["fourier"], json!([50,61]));
-    assert_eq!(row["Q_live"], 58);
-    assert_eq!(row["Q_disjoint"], 61);
+    // v1.1.0: terminal products hold their leaf circuit's ancillas.
+    assert_eq!(row["disjoint_half_open"]["serial_temporaries"], json!([30,71]));
+    assert_eq!(row["disjoint_half_open"]["fourier"], json!([71,82]));
+    assert_eq!(row["Q_live"], 82);
+    assert_eq!(row["Q_disjoint"], 82);
 }
 
 #[test]
@@ -250,8 +251,17 @@ fn terminal_matches_explicit_recursion_and_parity() {
         let s = n + w + 3;
         for measured in [false, true] {
             let row = derive(&uniform(&json!("leaf"), measured), n, w, m, measured).unwrap();
-            assert_eq!(row["live_extra"], 3);
-            assert_eq!(row["disjoint_extra"], if measured { 7 } else { 9 });
+            // Each terminal product holds the two split bits plus its own leaf
+            // circuit's ancillas (`tariffs::leaf_need`); live is the worst phase.
+            let need = |x: u64, z: u64| 2 + x + z + 2 * x.max(z);
+            let p = &row["parts"];
+            assert_eq!(p[0]["phase_extra"], need(n + 1, w + 1));
+            assert_eq!(p[1]["phase_extra"], need(n + 2, w + 1));
+            assert_eq!(p[2]["phase_extra"], need(w + 1, n + 2));
+            assert_eq!(p[3]["phase_extra"], need(w + 1, s + 1));
+            let worst = p.as_array().unwrap().iter().map(|q| q["phase_extra"].as_u64().unwrap()).max().unwrap();
+            assert_eq!(row["live_extra"], worst);
+            assert_eq!(row["disjoint_extra"], worst);
             assert!(partition(&row));
             let p = &row["parts"];
             for (i, role, count, (t, r)) in [
@@ -304,7 +314,7 @@ fn mixed_guards_only_use_their_owners_and_count_unsigned_corrections() {
         row["reserve_need"],
         json!({"data":2,"work":2,"scratch":8,"exponent":9})
     );
-    assert_eq!(row["disjoint_extra"], 22);
+    assert_eq!(row["disjoint_extra"], 29);
     assert!(partition(&row));
 
     // Keep the exponent spare but remove scratch spare: the three-bit
@@ -314,7 +324,8 @@ fn mixed_guards_only_use_their_owners_and_count_unsigned_corrections() {
     let (t, r) = leaf(6, 13, false);
     check(&changed["parts"][3], "step4", 14, 14 * t, 14 * r);
     assert_eq!(changed["parts"][3]["reference"]["placement"], "rectangle");
-    assert_eq!(changed["disjoint_extra"], 16);
+    // split + the 6x13 product leaf, 6+13+2*13 = 45.
+    assert_eq!(changed["disjoint_extra"], 2 + 45);
     assert!(partition(&changed));
     changed["disjoint_half_open"]["scratch_reserve"] =
         changed["disjoint_half_open"]["data_reserve"].clone();
@@ -500,7 +511,9 @@ fn active_witness_uses_selected_geometry_and_raw_extended_hash() {
         (3 * (24 * 6 - 16)).to_string()
     );
     assert_eq!(r["signed_saving_T"], (6 * (24 * 6 - 16)).to_string());
-    assert_eq!(r["signed_workspace"], 13);
+    // A signed tree's peak is the signed recurrence itself (every leaf is
+    // the signed shell, `tariffs::leaf_need(.., signed)`), so no flat excess.
+    assert_eq!(r["signed_workspace"], 0);
     assert_eq!(r["expansion"][0]["base_T"], 16 * 6 * 6);
     assert_eq!(
         r["request_sha256"],
@@ -526,7 +539,8 @@ fn active_witness_uses_selected_geometry_and_raw_extended_hash() {
         p["reference"]["signed_saving_T"],
         (2 * (16 * 19 - 8 * 13 - 16)).to_string()
     );
-    assert_eq!(other["disjoint_extra"], 8 + 13);
+    // split + the 6x13 signed shell, min(6+39, 13+18)+1 = 32.
+    assert_eq!(other["disjoint_extra"], 2 + 32);
     assert!(partition(&other));
 }
 
@@ -547,20 +561,23 @@ fn scratch_temporary_is_not_an_operand_or_a_template_negation() {
     // and eight adds; each of the three children is a terminal.
     let p = &after["parts"][1];
     let (t, r) = leaf(10, 10, true);
-    check(p, "step5", 3, 3 * (3 * t + 4 * (4 * 17 + 8 * 9)), 3 * 3 * r);
+    // Cuccaro adders (the default): 2w-3 = 17 Toffoli each, like scratch negation.
+    check(p, "step5", 3, 3 * (3 * t + 4 * (4 * 17 + 8 * 17)), 3 * 3 * r);
     assert_eq!(p["reference"]["active"], json!({"scratch_negation":true}));
     assert_eq!(
         p["reference"]["scratch_negation"]["operations_per_call"],
         "4"
     );
-    assert_eq!(p["phase_extra"], 2 + 8 + 11);
+    // split + growth + max(scratch negation w+1 = 11, 10x10 leaf 10+10+2*10 = 40).
+    assert_eq!(p["phase_extra"], 2 + 8 + 40);
     let sliced = &after["parts"][2]["reference"];
     assert_eq!(sliced["active"], json!({"signed":true,"sliced_add":true}));
-    assert_eq!(sliced["sliced_add"]["saved_T_per_call"], "32");
+    // Cuccaro: each of the two shift-2 adds on each side saves 2*2 Toffoli.
+    assert_eq!(sliced["sliced_add"]["saved_T_per_call"], "64");
     let window = &after["disjoint_half_open"]["serial_temporaries"];
     assert_eq!(
         window[1].as_u64().unwrap() - window[0].as_u64().unwrap(),
-        23
+        101
     );
     let small = derive(&roles, 4, 5, 3, true).unwrap();
     assert_eq!(
@@ -607,7 +624,8 @@ fn only_reached_shifted_rows_are_active() {
         assert_eq!(r["sliced_add"]["active_bands"], indices);
         assert_eq!(
             r["sliced_add"]["saved_T_per_call"],
-            if active { "32" } else { "0" }
+            // Cuccaro (default): 2 * shift Toffoli saved per shifted add.
+            if active { "64" } else { "0" }
         );
         assert!(r["plain_reserve"][0].as_u64().unwrap() > 0);
     }

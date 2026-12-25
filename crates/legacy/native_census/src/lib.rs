@@ -22,6 +22,8 @@ struct Request {
     overflow: String,
     #[serde(default)]
     sliced_add: bool,
+    #[serde(default)]
+    adder: Option<String>,
 }
 
 // B1.5 native/src/wire.rs permits omitted selectors.
@@ -40,6 +42,15 @@ const WORK: u64 = 2347;
 const SCRATCH: u64 = 4398;
 const SIDE: u64 = WORK + 1;
 
+/// The adder circuit the request names (default Cuccaro).
+pub fn gidney(request: &Value) -> Result<bool> {
+    match request.get("adder").map(|v| v.as_str()) {
+        None | Some(Some("cuccaro")) => Ok(false),
+        Some(Some("gidney")) => Ok(true),
+        _ => Err("adder".into()),
+    }
+}
+
 fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
     let req: Request =
         serde_json::from_value(request.clone()).map_err(|e| format!("census request: {e}"))?;
@@ -47,6 +58,7 @@ fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
         || !req.exact_widths
         || req.scratch_negation
         || req.sliced_add
+        || !matches!(req.adder.as_deref(), None | Some("cuccaro") | Some("gidney"))
         || req.overflow != "grow"
     {
         return Err(
@@ -76,7 +88,7 @@ pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u
         return Err("CT dimensions".into());
     }
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::default();
+    let mut engine = Engine::with_adder(gidney(request)?);
     let mut nodes = std::collections::BTreeMap::from([(width, 1u64)]);
     let mut total = Cost::default();
     let mut workspace = 0;
@@ -116,7 +128,7 @@ pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u
 /// The exact core sets their capacities even when some QFTs are later cut.
 pub fn hybrid(request: &Value) -> Result<Value> {
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::default();
+    let mut engine = Engine::with_adder(gidney(request)?);
     let data = engine.qft(&tables, &root, DATA + 1)?;
     let wide = engine.qft(&tables, &root, DATA + 2)?;
     let work = engine.qft(&tables, &root, WORK)?;
@@ -183,7 +195,7 @@ pub fn hybrid(request: &Value) -> Result<Value> {
 /// Returns the six component fields of a reference ledger.
 pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::default();
+    let mut engine = Engine::with_adder(gidney(request)?);
     let data = engine.qft(&tables, &root, DATA + 1)?;
     let work = engine.qft(&tables, &root, WORK)?;
     let iqft = engine.qft(&tables, &root, X)?;

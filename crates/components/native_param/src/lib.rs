@@ -38,6 +38,8 @@ struct Request {
     scratch_negation: bool,
     #[serde(default)]
     sliced_add: bool,
+    #[serde(default)]
+    adder: Option<String>,
 }
 
 fn exact_default() -> bool {
@@ -76,6 +78,7 @@ impl Census {
             || req.overflow != "grow"
             || req.scratch_negation
             || req.sliced_add
+            || !matches!(req.adder.as_deref(), None | Some("cuccaro") | Some("gidney"))
         {
             return Err("expected exact grow PP, one-qubit negation and unsliced addition".into());
         }
@@ -93,7 +96,7 @@ impl Census {
         Ok(Self {
             tables,
             root,
-            engine: Engine::default(),
+            engine: Engine::for_request(request).map_err(|e| e.to_string())?,
         })
     }
 
