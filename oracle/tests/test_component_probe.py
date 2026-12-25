@@ -67,13 +67,14 @@ def test_scratch_negation_component(price, w):
         f"is {q} qubits, charged {got['ancilla_peak']}")
 
 
-@pytest.mark.parametrize("w", [4, 8, 16, 64])
+@pytest.mark.parametrize("w", [1, 2, 3, 4, 5, 6, 7, 8, 16, 64, 2047, 2048])
 def test_onequbit_negation_component(price, w):
+    """Complement + Gidney's one-borrowed-bit increment, built and checked in
+    test_circuits_negation: the binary charges that circuit's Toffoli and qubit."""
     got = require_component(price(component(component="negation", width=w, method="oneQubit")))
     tof, q = priced_negation(w, "oneQubit")
-    assert got["ancilla_peak"] == q == 1
-    assert got["toffoli"] + got["and"] >= 2 * w - 3, (
-        "a negation cannot be cheaper than the scratch one in T while also using one qubit")
+    assert (got["toffoli"], got["and"], got["ancilla_peak"]) == (tof, 0, q), (w, got)
+    assert got["circuit"] == "complement+gidney2015-increment"
 
 
 # ------------------------------------------------------------------- leaves

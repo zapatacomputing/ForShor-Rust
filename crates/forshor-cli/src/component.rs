@@ -104,11 +104,11 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                 _ => return Err("negation_method"),
             };
             let tof = tariffs::negation(w as u32, scratch);
-            let anc = if scratch { w + 1 } else { 1 };
+            let anc = tariffs::negation_ancilla(w as u32, scratch);
             let circuit = if scratch {
                 "complement+cuccaro2004-const1"
             } else {
-                "lean-resource-model-onequbit-negation"
+                "complement+gidney2015-increment"
             };
             Ok(reply("negation", tof, 0, 0, anc, circuit))
         }

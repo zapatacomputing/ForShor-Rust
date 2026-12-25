@@ -140,7 +140,8 @@ impl Choices {
             out.active_bands.insert(index);
         }
         let add_anc = if table.adds > 0 { fold::add_circuit(w, self.gidney).1 } else { 0 };
-        out.peak = out.serial.max(add_anc).max(u64::from(table.negates > 0));
+        let neg_q = if table.negates > 0 { fold::negate_qubits(w) } else { 0 };
+        out.peak = out.serial.max(add_anc).max(neg_q);
         if let Some(children) = children {
             // Checkpoint narrowing affects the children, never the row itself.
             for (child, side) in children.iter().zip(narrow) {

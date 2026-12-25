@@ -57,7 +57,7 @@ impl Program<'_> {
                 json!({"split":"max(x,z) selects first eligible threshold or explicit tree node; u=maximum signed envelope; terminal if u>=max(x,z)",
                   "children":"bands: 2k-1 copies of PP(u,u); tree: one PP per ordered point at its own width",
                   "T":"8*(adds*(u-1)+negates*neg(u))+sum(child.T)","R":"sum(child.R)",
-                  "neg":"max(0,12u-28) even, max(0,10u-18) odd",
+                  "neg":"12u-28 even, 10u-18 odd for u>=7; 0,0,1,9,11,23 for u=1..6",
                   "leaf":"(8*(2xz-max(x,z)+2x+2z-2),x+z)","control":"add 4R once",
                   "peak":"2ku-x-z+max(local_clean,child_peaks)",
                   "full_sites":"use balanced copies if reserve guards pass, otherwise rectangular; provision larger peak"})

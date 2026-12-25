@@ -291,7 +291,8 @@ impl GrowChoices {
         if out.count > 0 {
             out.active_bands.insert(index);
         }
-        out.peak = out.serial.max(u64::from(table.adds + table.negates > 0));
+        let neg_q = if table.negates > 0 { native_param::product::negate_qubits(w) } else { 0 };
+        out.peak = out.serial.max(u64::from(table.adds > 0)).max(neg_q);
         if let Some(children) = children {
             for (child, side) in children.iter().zip(narrow) {
                 out.include(self.product(tables, child, side, side, depth + 1)?, 1)?;

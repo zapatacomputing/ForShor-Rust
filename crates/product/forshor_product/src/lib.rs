@@ -12,6 +12,16 @@ pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
     summary_exact_width, verify_flat_add_step, verify_flat_identity, verify_flat_shift_r_step,
 };
+/// Toffoli of one oneQubit negation (`tariffs::negation`), at any width.
+/// From w = 7 the closed form; below, the generated circuit's own count.
+pub fn negation_toffoli(w: u64) -> u64 {
+    match u32::try_from(w) {
+        Ok(w) => tariffs::negation(w, false),
+        Err(_) if w % 2 == 0 => 12 * w - 28,
+        Err(_) => 10 * w - 18,
+    }
+}
+
 pub use wire::{AdderChoice, AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
 use serde_json::{json, Value};

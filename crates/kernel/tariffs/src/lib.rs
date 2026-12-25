@@ -42,14 +42,42 @@ pub fn leaf(width: u32, triple: bool) -> (terms: Option<(u64, u64, u64)>)
 
 pub open spec fn clipped(x: int) -> int { if x < 0 { 0 } else { x } }
 
+// One negation x -> -x mod 2^w, as ONE circuit.
+// scratch: complement, then a Cuccaro add of a clean constant-one register:
+//   2w-3 Toffoli, w+1 clean qubits.
+// oneQubit: complement, then Gidney's 2015 increment on one borrowed bit
+//   (Barenco MCX ladders and Cuccaro subtractions on the register's own bits).
+//   Its generated gate list has 12w-28 (even) / 10w-18 (odd) Toffoli from
+//   w = 7 and 0, 0, 1, 9, 11, 23 at w = 1..6; it touches the extra qubit only
+//   from w = 4.
+pub open spec fn onequbit_units(w: int) -> int {
+    if w <= 2 { 0 } else if w == 3 { 1 } else if w == 4 { 9 } else if w == 5 { 11 }
+    else if w == 6 { 23 } else if w % 2 == 0 { 12*w - 28 } else { 10*w - 18 }
+}
+
+pub open spec fn negation_units(w: int, scratch: bool) -> int {
+    if scratch { clipped(2*w - 3) } else { onequbit_units(w) }
+}
+
+pub open spec fn negation_qubits(w: int, scratch: bool) -> int {
+    if scratch { w + 1 } else if w >= 4 { 1 } else { 0 }
+}
+
 pub fn negation(width: u32, scratch: bool) -> (toffoli: u64)
-    ensures toffoli == clipped(if scratch { 2*width - 3 }
-        else if width % 2 == 0 { 12*width - 28 } else { 10*width - 18 }),
+    ensures toffoli == negation_units(width as int, scratch),
 {
     let w = width as u64;
     if scratch { (2*w).saturating_sub(3) }
-    else if width % 2 == 0 { (12*w).saturating_sub(28) }
-    else { (10*w).saturating_sub(18) }
+    else if w <= 2 { 0 } else if w == 3 { 1 } else if w == 4 { 9 } else if w == 5 { 11 }
+    else if w == 6 { 23 }
+    else if width % 2 == 0 { 12*w - 28 }
+    else { 10*w - 18 }
+}
+
+pub fn negation_ancilla(width: u32, scratch: bool) -> (q: u64)
+    ensures q == negation_qubits(width as int, scratch),
+{
+    if scratch { width as u64 + 1 } else if width >= 4 { 1 } else { 0 }
 }
 
 pub fn adder(width: u32, shift: u32, sliced: bool) -> (ands: u64)

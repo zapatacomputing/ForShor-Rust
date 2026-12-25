@@ -24,11 +24,9 @@ pub fn working_width(demands: &[u32]) -> (w:u32)
     result
 }
 
-pub open spec fn tariff(w: int, scratch: bool) -> int {
-    tariffs::clipped(if scratch { 2*w-3 } else if w%2==0 { 12*w-28 } else { 10*w-18 })
-}
+pub open spec fn tariff(w: int, scratch: bool) -> int { tariffs::negation_units(w, scratch) }
 
-pub open spec fn neg_q(w: int, scratch: bool) -> int { if scratch {w+1} else {1} }
+pub open spec fn neg_q(w: int, scratch: bool) -> int { tariffs::negation_qubits(w, scratch) }
 
 // (negation Toffoli, adder Toffoli-class units, scratch qubits) of one node's
 // own operations: each add is one circuit (`tariffs::add_circuit`), and the
@@ -75,7 +73,7 @@ pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sl
         if op.len()==0 {return None;}
         if op[0]==2 {
             t += tariffs::negation(width,scratch);
-            let nq = if scratch {width as u64+1} else {1};
+            let nq = tariffs::negation_ancilla(width,scratch);
             if nq > q { q = nq; }
         } else if op[0]==3 {
             if op.len()!=5 {return None;}

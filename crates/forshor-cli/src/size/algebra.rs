@@ -105,7 +105,12 @@ pub fn transform(n: &Nat) -> Charge {
     total
 }
 
+/// One oneQubit negation (complement + Gidney's 2015 one-borrowed-bit
+/// increment): the closed form from w = 7, the generated circuit below.
 pub fn negation(w: &Nat) -> Nat {
+    if let Some(small) = w.to_u64().filter(|w| *w < 7) {
+        return Nat::from(forshor_product::negation_toffoli(small));
+    }
     if w.bit(0) {
         w * 10u32 - 18u32
     } else {

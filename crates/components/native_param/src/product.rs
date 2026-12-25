@@ -64,12 +64,15 @@ pub fn template_adders(n: u64, scratch: u64, gidney: bool) -> (u64, u64) {
     (data_units + 4 * scratch_units, data_anc.max(scratch_anc))
 }
 
+/// Toffoli of one oneQubit negation: complement, then Gidney's 2015 increment
+/// on one borrowed bit; the generated gate list's own count.
 pub fn negate(w: u64) -> u64 {
-    if w % 2 == 0 {
-        (12 * w).saturating_sub(28)
-    } else {
-        (10 * w).saturating_sub(18)
-    }
+    forshor_product::negation_toffoli(w)
+}
+
+/// Clean qubits of that circuit: it touches its extra qubit only from w = 4.
+pub fn negate_qubits(w: u64) -> u64 {
+    u64::from(w >= 4)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -252,7 +255,8 @@ impl Engine {
         let (add_units, add_anc) = add_circuit(w, self.gidney);
         out.cost.base = 8 * (table.adds * add_units + table.negates * negate(w));
         // Own operations run one at a time under the growth bits.
-        let own = (if table.adds > 0 { add_anc } else { 0 }).max(u64::from(table.negates > 0));
+        let own = (if table.adds > 0 { add_anc } else { 0 })
+            .max(if table.negates > 0 { negate_qubits(w) } else { 0 });
         out.peak = own;
         out.signed_peak = own;
         let mut reached = program(index)?.map(|row| {

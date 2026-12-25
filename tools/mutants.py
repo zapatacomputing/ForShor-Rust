@@ -62,8 +62,10 @@ PRODUCT_KERNEL_MUTANTS = [
 
 TARIFFS_MUTANTS = [
     ("tariffs-leaf-pair", "(4*square-2*w,8*w-4,2*w)", "(4*square-w,8*w-4,2*w)"),
-    ("tariffs-negation-even", "else if width % 2 == 0 { (12*w).saturating_sub(28) }",
-     "else if width % 2 == 0 { (12*w).saturating_sub(26) }"),
+    ("tariffs-negation-even", "else if width % 2 == 0 { 12*w - 28 }",
+     "else if width % 2 == 0 { 12*w - 26 }"),
+    ("tariffs-negation-small", "else if w == 6 { 23 }\n", "else if w == 6 { 21 }\n"),
+    ("tariffs-negation-qubit", "else if width >= 4 { 1 } else { 0 }", "else { 1 }"),
     # v1.1.0: one adder circuit and one leaf circuit per price.
     ("tariffs-cuccaro-toffoli", "else { (2*e - 3, 1) }", "else { (2*e - 4, 1) }"),
     ("tariffs-gidney-ancilla", "else if gidney { (e - 1, e - 1) }", "else if gidney { (e - 1, 1) }"),
@@ -85,8 +87,8 @@ COLUMN_CHECK_MUTANTS = [
 
 GUARD_MUTANTS = [
     # v1.1.0 (units.rs): a node's own scratch is its largest single operation.
-    ("guard-units-negation-q", "let nq = if scratch {width as u64+1} else {1};",
-     "let nq = if scratch {width as u64} else {1};", "units.rs"),
+    ("guard-units-negation-q", "let nq = tariffs::negation_ancilla(width,scratch);",
+     "let nq = tariffs::negation_ancilla(width,!scratch);", "units.rs"),
     ("guard-compatible-shave", "else if shave && (scratch || sliced) { 4 }",
      "else if shave && (scratch && sliced) { 4 }"),
     ("guard-seal-nul", "if input[i] == 0 { return None; }", "if false && input[i] == 0 { return None; }"),

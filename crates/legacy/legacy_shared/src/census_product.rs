@@ -54,12 +54,23 @@ pub fn signed_need(x: u64, z: u64) -> u64 {
     (x + 3 * z).min(z + 3 * x) + 1
 }
 
+/// Toffoli of one oneQubit negation: complement, then Gidney's 2015 increment
+/// on one borrowed bit; the generated gate list's own count (`tariffs::negation`).
 pub fn negate(w: u64) -> u64 {
-    if w % 2 == 0 {
-        (12 * w).saturating_sub(28)
-    } else {
-        (10 * w).saturating_sub(18)
+    match w {
+        0..=2 => 0,
+        3 => 1,
+        4 => 9,
+        5 => 11,
+        6 => 23,
+        _ if w % 2 == 0 => 12 * w - 28,
+        _ => 10 * w - 18,
     }
+}
+
+/// Clean qubits of that circuit: it touches its extra qubit only from w = 4.
+pub fn negate_qubits(w: u64) -> u64 {
+    u64::from(w >= 4)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -242,7 +253,8 @@ impl Engine {
         let (add_units, add_anc) = add_circuit(w, self.gidney);
         out.cost.base = 8 * (table.adds * add_units + table.negates * negate(w));
         // Own operations run one at a time under the growth bits.
-        let own = (if table.adds > 0 { add_anc } else { 0 }).max(u64::from(table.negates > 0));
+        let own = (if table.adds > 0 { add_anc } else { 0 })
+            .max(if table.negates > 0 { negate_qubits(w) } else { 0 });
         out.peak = own;
         out.signed_peak = own;
         let mut reached = program(index)?.map(|row| {

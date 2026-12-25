@@ -320,22 +320,26 @@ pub fn negate_resources(w: u64, negation: NegationMethod) -> ElementaryResources
     let wu = u128::from(w);
     match negation {
         NegationMethod::OneQubit => {
-            if w % 2 == 0 {
-                ElementaryResources {
-                    x: (5 * wu).saturating_sub(3),
-                    cnot: (17 * wu).saturating_sub(22),
-                    toffoli: (12 * wu).saturating_sub(28),
-                    clean_anc: 1,
-                    ..ElementaryResources::default()
-                }
-            } else {
-                ElementaryResources {
-                    x: 5 * wu + 1,
-                    cnot: (17 * wu).saturating_sub(5),
-                    toffoli: (10 * wu).saturating_sub(18),
-                    clean_anc: 1,
-                    ..ElementaryResources::default()
-                }
+            // Complement, then Gidney's 2015 increment on one borrowed bit:
+            // the generated gate list's own counts (tariffs::negation).
+            let (x, cnot) = match w {
+                0 => (0, 0),
+                1 => (2, 0),
+                2 => (3, 1),
+                3 => (4, 1),
+                4 => (11, 7),
+                5 => (14, 11),
+                6 => (15, 11),
+                _ if w % 2 == 0 => (5 * wu - 3, 17 * wu - 22),
+                _ => (5 * wu + 1, 17 * wu - 5),
+            };
+            let wn = u32::try_from(w).unwrap_or(u32::MAX);
+            ElementaryResources {
+                x,
+                cnot,
+                toffoli: u128::from(tariffs::negation(wn, false)),
+                clean_anc: tariffs::negation_ancilla(wn, false),
+                ..ElementaryResources::default()
             }
         }
         NegationMethod::Scratch => {

@@ -84,10 +84,8 @@ fn local(band: &Band, w: u64, scratch: bool, sliced: bool) -> (u64, u64, u64) {
     let t = &band.table;
     let negate = if scratch {
         (2 * w).saturating_sub(3)
-    } else if w % 2 == 0 {
-        (12 * w).saturating_sub(28)
     } else {
-        (10 * w).saturating_sub(18)
+        native_param::product::negate(w)
     };
     let ands = if sliced {
         band.add_shifts.iter().map(|s| (w - 1).saturating_sub(*s)).sum()

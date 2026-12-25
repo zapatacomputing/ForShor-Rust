@@ -519,12 +519,7 @@ fn own(n: u64, scratch: u64, gidney: bool) -> Unit {
 
 /// (base T, peak, reference) of the template's own arithmetic per round.
 pub fn own_cost(n: u64, scratch: u64, gidney: bool) -> (Nat, u64, Value) {
-    let s = Nat::from(scratch);
-    let negate = if scratch % 2 == 0 {
-        &s * 12u32 - 28u32
-    } else {
-        &s * 10u32 - 18u32
-    };
+    let negate = Nat::from(fold::negate(scratch));
     let (units, anc) = fold::template_adders(n, scratch, gidney);
     let adders = Nat::from(units);
     (

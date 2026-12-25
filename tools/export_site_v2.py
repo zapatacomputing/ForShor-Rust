@@ -675,8 +675,7 @@ def scratch_negation_delta_t(w: int) -> int:
         return 0
     if w == 2:
         return 4
-    one_q = 12 * w - 28 if w % 2 == 0 else 10 * w - 18
-    return 4 * (max(0, 2 * w - 3) - one_q)
+    return 4 * (max(0, 2 * w - 3) - _tariff_negation(w, False))
 
 
 def signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
@@ -1038,7 +1037,10 @@ def _tariff_leaf(w: int, triple: bool) -> tuple[int, int, int]:
 def _tariff_negation(w: int, scratch: bool) -> int:
     if scratch:
         return max(0, 2 * w - 3)
-    return max(0, 12 * w - 28) if w % 2 == 0 else max(0, 10 * w - 18)
+    # Complement + Gidney's 2015 one-borrowed-bit increment (generated gate list).
+    if w < 7:
+        return (0, 0, 0, 1, 9, 11, 23)[max(w, 0)]
+    return 12 * w - 28 if w % 2 == 0 else 10 * w - 18
 
 
 def _tariff_adder(w: int, shift: int, sliced: bool) -> int:
