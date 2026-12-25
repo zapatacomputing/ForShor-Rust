@@ -1336,7 +1336,7 @@ fn build_bill_circuit_ir(
     bill: &Value,
     request: &Value,
     semiclassical: bool,
-) -> Option<Value> {
+) -> Option<(Value, Value)> {
     if !matches!(board, "pp" | "ptp" | "full") || !bill.is_object() {
         return None;
     }
@@ -1346,15 +1346,32 @@ fn build_bill_circuit_ir(
         .or_else(|| bill.get("live_q"))
         .and_then(parse_u64_field)
         .filter(|&q| q > 0)?;
+    // The pp/ptp bill keeps its integer charges under `attribution` and
+    // `error_budget`; a bill without them has no circuit to emit.
+    let rotations = bill
+        .get("rotations")
+        .or_else(|| bill.get("attribution").and_then(|a| a.get("rotations")))
+        .or_else(|| bill.get("error_budget").and_then(|e| e.get("rotation_count")))
+        .or_else(|| bill.get("counts").and_then(|c| c.get("rotation")))
+        .and_then(parse_u128_field)?;
+    let attribution = &bill["attribution"];
     let base_t = bill
         .get("base_T")
         .or_else(|| bill.get("base"))
+        .or_else(|| attribution.get("base_T"))
         .and_then(parse_u128_field)
-        .unwrap_or(0);
-    let rotations = bill
-        .get("rotations")
-        .and_then(parse_u128_field)
-        .unwrap_or(0);
+        .or_else(|| {
+            // Catalytic leaves itemize a deterministic integer T.
+            let parts: Option<Vec<u128>> = ["arithmetic_T", "phase_T", "prep_T"]
+                .iter()
+                .map(|k| attribution.get(*k).and_then(parse_u128_field))
+                .collect();
+            parts.map(|p| p.iter().sum())
+        })
+        .or_else(|| {
+            let t = bill.get("T").and_then(Value::as_f64)?;
+            (rotations == 0 && t >= 0.0 && t.fract() == 0.0 && t < 1e30).then_some(t as u128)
+        })?;
     let readout_rots = if board == "full" && semiclassical {
         bill.get("readout_ledger")
             .and_then(|r| r.get("feedback"))
@@ -1374,14 +1391,16 @@ fn build_bill_circuit_ir(
                 .and_then(parse_u64_field)
         })
         .unwrap_or(2048);
-    let (rate_num, rate_den) = integer_rate_pair_for_circuit_ir(bill, rotations);
+    let (rate_num, rate_den) = bill_rate_pair(bill, base_t, rotations)
+        .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(bill, rotations));
+    let ir_base = ir_base_t(bill, base_t, rotations);
     let engine_id = format!("forshor_rust_{board}");
     let cir = forshor_cost::emit_circuit_ir_from_bill(
         board,
         engine_id,
         width_bits,
         live_q,
-        base_t,
+        ir_base,
         rotations,
         readout_rots,
         rate_num,
@@ -1390,11 +1409,84 @@ fn build_bill_circuit_ir(
         false,
     )
     .ok()?;
-    serde_json::to_value(cir).ok()
+    let cir = serde_json::to_value(cir).ok()?;
+    let check = circuit_ir_check(&cir, base_t, rotations, bill.get("T").and_then(Value::as_f64));
+    Some((cir, check))
+}
+
+/// The bill's own per-rotation rate, `(T - base_T) / rotations`, as an exact
+/// dyadic rational of the f64 the bill printed. The IR rounds it up to whole T
+/// per rotation, so IR T >= bill T and IR T - bill T <= rotations.
+fn bill_rate_pair(bill: &Value, base_t: u128, rotations: u128) -> Option<(u128, u128)> {
+    if rotations == 0 {
+        return Some((0, 1));
+    }
+    let t = bill
+        .get("T")
+        .or_else(|| bill.get("price").and_then(|p| p.get("T_model")))
+        .and_then(Value::as_f64)?;
+    // Everything the Toffoli+AND field does not hold is charged per rotation,
+    // so the IR total is never below the bill.
+    let rate = (t - (4 * (base_t / 4)) as f64) / rotations as f64;
+    if !rate.is_finite() || rate < 0.0 {
+        return None;
+    }
+    let den: u128 = 1 << 40;
+    Some(((rate * den as f64).ceil() as u128, den))
+}
+
+/// With no rotations, any non-Toffoli T of the bill (single-T preparations,
+/// fractional prep fits) is carried by rounding the Toffoli+AND field up.
+fn ir_base_t(bill: &Value, base_t: u128, rotations: u128) -> u128 {
+    if rotations != 0 {
+        return base_t;
+    }
+    let t = bill
+        .get("T")
+        .or_else(|| bill.get("price").and_then(|p| p.get("T_model")))
+        .and_then(Value::as_f64)
+        .filter(|t| t.is_finite() && *t >= 0.0 && *t < 1e30)
+        .map_or(0, |t| t.ceil() as u128);
+    let top = base_t.max(t);
+    top.div_ceil(4) * 4
+}
+
+/// Attach the exact cross-check between a bill and the circuit_ir built from it.
+fn circuit_ir_check(cir: &Value, base_t: u128, rotations: u128, bill_t: Option<f64>) -> Value {
+    let ir_tof = cir["total_toffoli_and"].as_u64().map(u128::from);
+    let ir_rot = cir["total_rotations"].as_u64().map(u128::from);
+    let ir_t = cir["total_t_per_shot"].as_u64();
+    let exact = ir_tof.is_some_and(|t| 4 * t + 3 >= base_t) && ir_rot == Some(rotations);
+    let t_ok = match (ir_t, bill_t) {
+        // base_T may carry up to 3 single T gates (preparations) that the
+        // Toffoli+AND field cannot hold.
+        (Some(ir), Some(bt)) => {
+            (ir as f64) + 1e-9 * bt + 4.0 >= bt && (ir as f64) - bt <= rotations as f64 + 4.0
+        }
+        (_, None) => true,
+        _ => false,
+    };
+    json!({"toffoli_and_equal": ir_tof == Some(base_t / 4), "rotations_equal": ir_rot == Some(rotations),
+        "bill_T": bill_t, "ir_T": ir_t, "t_rule": "bill_T <= ir_T <= bill_T + rotations (whole T per rotation; base_T below a multiple of 4 is carried per rotation)",
+        "ok": exact && t_ok})
+}
+
+fn attach_compose_circuit_ir(reply: &mut Value, data: &Value) {
+    match build_compose_circuit_ir(reply, data) {
+        Some((cir, check)) if check["ok"] == true => {
+            reply["circuit_ir"] = cir;
+            reply["circuit_ir_check"] = check;
+        }
+        Some((_, check)) => reply["circuit_ir_check"] = check,
+        None if reply["ok"] == true => {
+            reply["circuit_ir_check"] = json!({"ok": false, "reason": "bill_without_integer_charges"})
+        }
+        None => (),
+    }
 }
 
 /// Emit a Verus-checked `forshor.circuit_ir/v1` payload for `compose` evaluations.
-fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<Value> {
+fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<(Value, Value)> {
     if reply.get("ok") != Some(&Value::Bool(true)) {
         return None;
     }
@@ -1411,14 +1503,8 @@ fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<Value> {
         .and_then(parse_u64_field)
         .filter(|&q| q > 0)?;
     let charges = inst.get("charges")?;
-    let base_t = charges
-        .get("base_T")
-        .and_then(parse_u128_field)
-        .unwrap_or(0);
-    let rotations = charges
-        .get("rotations")
-        .and_then(parse_u128_field)
-        .unwrap_or(0);
+    let base_t = charges.get("base_T").and_then(parse_u128_field)?;
+    let rotations = charges.get("rotations").and_then(parse_u128_field)?;
     let width_bits = inst
         .get("n")
         .and_then(parse_u64_field)
@@ -1439,13 +1525,15 @@ fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<Value> {
     } else {
         0
     };
-    let (rate_num, rate_den) = integer_rate_pair_for_circuit_ir(inst, rotations);
+    let (rate_num, rate_den) = bill_rate_pair(inst, base_t, rotations)
+        .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(inst, rotations));
+    let ir_base = ir_base_t(inst, base_t, rotations);
     let cir = forshor_cost::emit_circuit_ir_from_bill(
         "compose",
         "forshor_rust_compose",
         width_bits,
         live_q,
-        base_t,
+        ir_base,
         rotations,
         readout_rots,
         rate_num,
@@ -1454,7 +1542,10 @@ fn build_compose_circuit_ir(reply: &Value, req: &Value) -> Option<Value> {
         false,
     )
     .ok()?;
-    serde_json::to_value(cir).ok()
+    let cir = serde_json::to_value(cir).ok()?;
+    let bill_t = inst.get("price").and_then(|p| p.get("T_model")).and_then(Value::as_f64);
+    let check = circuit_ir_check(&cir, base_t, rotations, bill_t);
+    Some((cir, check))
 }
 
 fn is_extended_refine_provider(name: &str) -> bool {
@@ -1827,9 +1918,7 @@ impl Session {
             Some("iqft") => return compose::fourier::standalone(data),
             Some("compose") if data.get("contract_version").is_none() => {
                 let mut reply = compose::evaluate(data, &mut self.product)?;
-                if let Some(cir) = build_compose_circuit_ir(&reply, data) {
-                    reply["circuit_ir"] = cir;
-                }
+                attach_compose_circuit_ir(&mut reply, data);
                 return Ok(reply);
             }
             Some(board @ ("compose" | "capabilities" | "substitute")) => {
@@ -1840,9 +1929,7 @@ impl Session {
                 };
                 let mut reply = result.unwrap_or_else(compose::contract::decision);
                 if board == "compose" {
-                    if let Some(cir) = build_compose_circuit_ir(&reply, data) {
-                        reply["circuit_ir"] = cir;
-                    }
+                    attach_compose_circuit_ir(&mut reply, data);
                 }
                 json::attach_unknown_field_diagnostic(&mut reply);
                 return Ok(reply);
@@ -2135,8 +2222,14 @@ impl Session {
         }
         let semiclassical = kind == 2
             && choices.get("submitted_readout").and_then(Value::as_str) == Some("semiclassical");
-        if let Some(cir) = build_bill_circuit_ir(board, &bill, &request, semiclassical) {
-            out["circuit_ir"] = cir;
+        match build_bill_circuit_ir(board, &bill, &request, semiclassical) {
+            Some((cir, check)) if check["ok"] == true => {
+                out["circuit_ir"] = cir;
+                out["circuit_ir_check"] = check;
+            }
+            Some((_, check)) => out["circuit_ir_check"] = check,
+            None if bill.is_object() => out["circuit_ir_check"] = json!({"ok": false, "reason": "bill_without_integer_charges"}),
+            None => (),
         }
         out["binding"] = binding;
         if state.starts_with("native_") {
@@ -2351,7 +2444,11 @@ fn enforce_complete_bill(request: &Value, reply: &mut Value) {
         _ => return,
     };
     if !complete {
+        let check = reply.get("circuit_ir_check").cloned();
         *reply = json!({"ok":false,"stage":"pricing","state":"refused","reason":UNPRICED_RESULT});
+        if let Some(check) = check {
+            reply["circuit_ir_check"] = check;
+        }
     }
 }
 

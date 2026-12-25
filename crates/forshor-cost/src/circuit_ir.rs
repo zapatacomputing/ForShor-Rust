@@ -535,7 +535,9 @@ pub fn emit_circuit_ir_from_bill(
     };
     let eff_w = width_bits.clamp(1, MAX_OP_WIDTH_BITS);
     // Split live_q cleanly into persistent_qubits + peak_ancilla_qubits (exact sum == live_q).
-    let persistent_qubits = live_q.min(eff_w.saturating_mul(2)).max(1).min(live_q);
+    // Operand registers: two for PhaseProduct, three for PhaseTripleProduct.
+    let operands = if board == "ptp" { 3 } else { 2 };
+    let persistent_qubits = live_q.min(eff_w.saturating_mul(operands)).max(1).min(live_q);
     let peak_ancilla_qubits = live_q.saturating_sub(persistent_qubits);
 
     emit_board_circuit_ir(&BoardCircuitIrSpec {
