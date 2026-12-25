@@ -2448,11 +2448,8 @@ pub fn apply_primitive_and_leaf(
 
                 let hwp_base_call =
                     &cell_ands_call * 4u32 + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
-                let base_without_leaves_unit = if orig_leaf_base_call <= old_unit_b {
-                    &old_unit_b - &orig_leaf_base_call
-                } else {
-                    Nat::zero()
-                };
+                let base_without_leaves_unit =
+                    &old_unit_b - take_nat(orig_leaf_base_call.clone(), &old_unit_b)?;
                 let new_unit_b = base_without_leaves_unit + &hwp_base_call;
                 let base_without_leaves_tot =
                     &old_base - take_nat(&orig_leaf_base_call * &calls, &old_base)?;

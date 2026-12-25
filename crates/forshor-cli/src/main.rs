@@ -5,6 +5,7 @@
 mod accounting;
 mod allocation;
 mod certify;
+mod component;
 mod compose;
 mod envelope_v2;
 mod json;
@@ -1953,6 +1954,7 @@ impl Session {
         }
         match data["board"].as_str() {
             Some("qft") => return evaluate_qft_board(data),
+            Some("component") => return component::evaluate(data),
             Some("comparator") => return evaluate_comparator_board(data, &mut self.product),
             Some("refine") => {
                 if refine_uses_extended_provider(data) {

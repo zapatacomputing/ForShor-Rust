@@ -5,7 +5,7 @@ pub mod contract;
 mod extended;
 pub mod fourier;
 pub mod mlowgate;
-mod overlays;
+pub(crate) mod overlays;
 mod quotient_census;
 mod refinement;
 pub mod standalone_leaf;

@@ -7,7 +7,7 @@ mod plan;
 mod table;
 mod wire;
 
-pub use extended::{build_product_tree, tree_valid_for_mode, ProductTree};
+pub use extended::{build_product_tree, leaf_need_rect, leaf_tariff_rect, tree_valid_for_mode, ProductTree};
 pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
     summary_exact_width, verify_flat_add_step, verify_flat_identity, verify_flat_shift_r_step,
