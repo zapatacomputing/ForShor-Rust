@@ -51,7 +51,7 @@ def ok(reply):
 
 
 def component(**kw):
-    """Build a request for the component probe board (the interface the caller adds)."""
+    """Build a request for the component probe board."""
     req = {"board": "component"}
     req.update(kw)
     return req

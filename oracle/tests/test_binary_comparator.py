@@ -41,10 +41,10 @@ def test_simulated_site_ancilla_matches_the_measured_law(price, n):
 
 @pytest.mark.parametrize("n", NS)
 def test_whole_comparator_q_covers_one_real_circuit(price, n):
-    """Q must be at least registers + the product register the T price already assumes.
+    """Q is at least registers + the product register the T price already assumes.
 
     This is the (Q, T) honesty rule: the rotations of each leaf act on a wx+wz-bit
-    register, so that register is live.  v1.0.2 charges 2 qubits for it (ledger A2/A4).
+    register, so that register is live and Q holds it.
     """
     r = _reply(price, n)
     h = hrs.honest_q(r)
@@ -56,8 +56,8 @@ def test_whole_comparator_q_covers_one_real_circuit(price, n):
 
 
 @pytest.mark.parametrize("n", NS)
-def test_qft_sites_are_not_underpriced_in_t(price, n):
-    """Every Fourier site must cost at least the honest banded-QFT circuit."""
+def test_qft_sites_cover_a_banded_qft_in_t(price, n):
+    """Every Fourier site costs at least the banded-QFT circuit built here."""
     from sim.fourier import banded_qft_counts
     r = _reply(price, n)
     for s in r["ledger"]["evidence"]["sites"]:

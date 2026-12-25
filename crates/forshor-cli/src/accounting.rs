@@ -1593,7 +1593,7 @@ mod tests {
 
         let d_9e3 = DeltaSpec::parse_opt(Some(&json!("9e-3"))).unwrap();
 
-        // Defect 1: Honor `submitted_full_run.design.synthesis` (`mixed_fallback`) & `method_counts`,
+        // Honor `submitted_full_run.design.synthesis` (`mixed_fallback`) & `method_counts`,
         // NEVER overwrite with Ross-Selinger!
         let bill_mf = json!({
             "Q": 5003,
@@ -1616,11 +1616,11 @@ mod tests {
         // mixed_fallback T is much smaller (~3x lower rate) than Ross-Selinger!
         assert!(
             scaled_mf["T"].as_f64().unwrap() < scaled_rs["T"].as_f64().unwrap() * 0.5,
-            "Defect 1: mixed_fallback must not be overwritten with RS: mf={} rs={}",
+            "mixed_fallback must not be overwritten with RS: mf={} rs={}",
             scaled_mf["T"], scaled_rs["T"]
         );
 
-        // Defect 2: Preserve `- attribution.shell_saving_T` on `signed_product` rows!
+        // Preserve `- attribution.shell_saving_T` on `signed_product` rows!
         let bill_signed = json!({
             "Q": 4207,
             "T": 23661215.0,
@@ -1659,9 +1659,9 @@ mod tests {
         let s_saved = apply_delta_rescaling(bill_signed, &b_pp, &d_9e3).unwrap();
         let s_nosave = apply_delta_rescaling(bill_nosave, &b_pp, &d_9e3).unwrap();
         let diff_save = s_nosave["T"].as_f64().unwrap() - s_saved["T"].as_f64().unwrap();
-        assert!((diff_save - 1_260_000.0).abs() < 1e-6, "Defect 2 shell_saving_T diff={diff_save}");
+        assert!((diff_save - 1_260_000.0).abs() < 1e-6, "shell_saving_T diff={diff_save}");
 
-        // Defect 3: Never apply `leaf_method` to coherent `exponent` IQFT rotations!
+        // Never apply `leaf_method` to coherent `exponent` IQFT rotations!
         let bill_coh_leaf = json!({
             "Q": 13483,
             "T": 1000000.0,
@@ -1713,11 +1713,11 @@ mod tests {
         // Coherent exponent staying RS costs strictly MORE than applying mixed_fallback to exponent!
         assert!(
             s_coh["T"].as_f64().unwrap() > s_all["T"].as_f64().unwrap() + 10000.0,
-            "Defect 3: exponent IQFT must stay RS: coh={} all_mf={}",
+            "exponent IQFT must stay RS: coh={} all_mf={}",
             s_coh["T"], s_all["T"]
         );
 
-        // Defect 4a: Preserve `attribution.prep_T` when top-level `prep_T` is absent!
+        // Preserve `attribution.prep_T` when top-level `prep_T` is absent!
         let bill_attr_prep = json!({
             "Q": 9292,
             "T": 1000000.0,
@@ -1741,10 +1741,10 @@ mod tests {
         let s_np = apply_delta_rescaling(bill_no_prep, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
         assert!(
             ((s_wp["T"].as_f64().unwrap() - s_np["T"].as_f64().unwrap()) - 2149.77).abs() < 1e-6,
-            "Defect 4a: attribution.prep_T dropped"
+            "attribution.prep_T dropped"
         );
 
-        // Defect 4b: Preserve `native_kicks` represented-sine ledger (`deviation + prepBudget`)!
+        // Preserve `native_kicks` represented-sine ledger (`deviation + prepBudget`)!
         let bill_kick = json!({
             "Q": 9289,
             "T": 1000000.0,
@@ -1774,7 +1774,7 @@ mod tests {
         let s_kick = apply_delta_rescaling(bill_kick, &json!({"board":"full","submitted":{}}), &d_9e3).unwrap();
         assert_eq!(s_kick["rotation_pool"], "9/2000");
 
-        // Defect 5: Parse >128-digit (~1,400-digit `2^2347`) internal fraction cleanly!
+        // Parse >128-digit (~1,400-digit `2^2347`) internal fraction cleanly!
         let big_den = (BigUint::from(7u32) << 4400usize) * BigUint::from(10u32).pow(62);
         let big_num = &big_den / BigUint::from(1000u32);
         assert!(big_den.to_string().len() > 1300);
@@ -1803,7 +1803,7 @@ mod tests {
         )
         .is_ok());
 
-        // Defect 6: Allow `lhs == rhs` (zero remaining pool) when `rotation_count == 0`!
+        // Allow `lhs == rhs` (zero remaining pool) when `rotation_count == 0`!
         let bill_zero_rot = json!({
             "Q": 4833,
             "T": 26478500.0,

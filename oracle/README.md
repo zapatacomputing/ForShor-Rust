@@ -17,7 +17,7 @@ For each priced component the suite
 
 | file | what it is |
 |---|---|
-| `CIRCUITS.md` | the closed forms, the Pareto-relevant circuits, and which prices are **not** attainable |
+| `CIRCUITS.md` | the closed forms, the Pareto-relevant circuits, and the circuit behind each price |
 | `sim/rsim.py` | the reversible simulator (gates, ancilla rules, peak by execution) |
 | `sim/adders.py` | Gidney 2018 and Cuccaro 2004 adders, sliced and subtract forms |
 | `sim/dirty.py` | dirty-ancilla primitives: Barenco MCX, HRS carry/constant-add, Takahashi adder |

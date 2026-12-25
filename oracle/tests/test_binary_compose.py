@@ -34,11 +34,10 @@ def test_reference_topology_prices_every_role(price, n, work, rounds):
 
 @pytest.mark.parametrize("n,work,rounds", SIZES)
 def test_quotient_stream_own_row_covers_the_verified_construction(price, n, work, rounds):
-    """The scratch-free Steps 3/4 must be priced at the only verified lowering of them.
+    """The scratch-free Steps 3/4 are priced at their verified lowering.
 
     ``Shor.AF.Quotient`` (re-verified in sim/quotient.py on every basis state at small
     widths) costs 4*(step3 + step4) T per round with 2 + indexWidth(work) clean qubits.
-    Ledger A1: v1.0.1 charged 4*(n+work+2).
     """
     led, rows = _ledger(price, n=n, work=work, rounds=rounds, multiplier="quotient_stream")
     own = rows["own"]
@@ -60,7 +59,7 @@ def test_quotient_stream_drops_the_step4_product_pair(price, n, work, rounds):
 
 @pytest.mark.parametrize("n,work,rounds", SIZES)
 def test_compose_leaf_sites_charge_their_product_register(price, n, work, rounds):
-    """Each step site's T is a product-leaf T; its Q must hold the product register."""
+    """Each step site's T is a product-leaf T; its Q holds the product register."""
     led, rows = _ledger(price, n=n, work=work, rounds=rounds)
     # step1 multiplies the data register (n+1) by the work register: the rotations of
     # its leaves act on registers whose total width is at least the site's rotations

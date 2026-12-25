@@ -1,22 +1,21 @@
-"""G1: an HRS design with a top-level signed_product leaf.
+"""An HRS design with a top-level signed_product leaf.
 
-Three sub-bugs, each checked against the binary on a small HRS design
+Three properties, each checked against the binary on a small HRS design
 (n = 64, fixture ``hrs_n64.json``) with and without catalytic Fourier:
 
-1. leaf_method: the top-level leaf must price exactly as every module
-   choosing ``leaf_method: signed`` (the HRS fold carries the choice and the
-   balanced-square expansion to the overlay instead of re-pricing a
-   different circuit).
+1. leaf_method: the top-level leaf prices exactly as every module choosing
+   ``leaf_method: signed`` (the HRS fold carries the choice and the
+   balanced-square expansion to the overlay, so one circuit is priced).
 2. Fourier tag: catalytic Fourier parts are tagged, so the signed overlay
-   never removes T from a circuit it did not price; the saving is positive
-   and at most 12 T per rotation (the signed shell's best case).
-3. clamps: an overlay census larger than the charge is a hard error
-   (``overlay_census_exceeds_charge``), never a silent ``min``. That path is
-   unreachable from a well-formed request, so it is covered by the Rust unit
-   test ``overlays::tests::census_above_charge_is_an_error``; here we only
-   check no priced HRS part has a negative or clamped-to-zero base.
+   only removes T from a circuit it priced; the saving is positive and at
+   most 12 T per rotation (the signed shell's best case).
+3. no clamps: an overlay census larger than the charge is a hard error
+   (``overlay_census_exceeds_charge``). That path is unreachable from a
+   well-formed request, so it is covered by the Rust unit test
+   ``overlays::tests::census_above_charge_is_an_error``; here we check that
+   every priced HRS part has a non-negative base.
 
-Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_g1_hrs_signed_leaf.py -q
+Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_hrs_signed_leaf.py -q
 """
 import copy
 import json

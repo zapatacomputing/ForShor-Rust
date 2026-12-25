@@ -62,11 +62,9 @@ def test_direct_ct_driver(price, w, t):
 
 
 @pytest.mark.parametrize("w,t", [(6, 3), (8, 4)])
-def test_arithmetic_ct_takes_direct_ct_t_with_a_different_q(price, w, t):
-    """Ledger G5/P7: arithmeticCT reports directCT's T but a larger Q.
-
-    Either the T or the Q belongs to a different circuit; the oracle records which.
-    """
+def test_arithmetic_ct_t_and_q_come_from_one_circuit(price, w, t):
+    """arithmeticCT is its own circuit (every twiddle a product leaf), so a larger Q
+    than directCT's comes with its own T, never with directCT's."""
     d = _qft(price, width=w, driver="directCT", t=t)
     a = _qft(price, width=w, driver="arithmeticCT", t=t)
     assert d.get("ok") and a.get("ok")

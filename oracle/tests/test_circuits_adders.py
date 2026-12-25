@@ -69,11 +69,11 @@ def test_sliced_add(n, shift, subtract, adder):
     assert (c["toffoli"], c["and"], c["ancilla_peak"]) == exp
 
 
-def test_priced_tariff_is_gidney_t_with_cuccaro_q():
-    """The v1.0.2 tariff: ANDs = W-1 (Gidney), ancilla charged 1 (Cuccaro).
+def test_gidney_and_cuccaro_adders_are_distinct_pareto_points():
+    """Gidney: W-1 ANDs with W-1 ancillas.  Cuccaro: 2W-3 Toffoli with 1 ancilla.
 
-    No single adder has both numbers -- this is ledger item A2/G2/G27, restated as
-    a property of the two circuits built here.
+    Each (T, Q) pair belongs to one circuit, and no adder built here has Gidney's T
+    with Cuccaro's Q, which is why the adder law charges each pair together.
     """
     for W in range(3, 9):
         gid = adder_cost(W, "gidney")

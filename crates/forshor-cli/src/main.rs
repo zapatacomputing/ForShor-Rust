@@ -3070,7 +3070,7 @@ mod review_regressions {
 
     #[test]
     fn catalog_207_entries_and_runtime_catalog_overlay() {
-        // All 7 newly added historical submissions (PRs #403-#417) resolve natively via by_id!
+        // Every historical submission in the catalogue resolves natively via by_id.
         for id in [
             "519c77bc09f4edb32001ca626f83ced8c895c09e",
             "1f80eac340abf0a93049949223e449157a4923f0",

@@ -1,10 +1,10 @@
-"""v1.1.0 fixes on the composed (full) board and the product boards.
+"""Composed (full) board checks at the board's sizes.
 
 Fixtures:
 ``af_n2048.json`` (an ancilla-free design at the board's sizes) and
 ``catalytic_cutoff16_n2048.json`` (a catalytic step 2 with ``max_leaf_bits: 16``).
 
-Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_v110_fixes.py -q
+Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_board_options.py -q
 """
 import copy
 import json
@@ -47,7 +47,7 @@ def _parts(inst):
     return {p["role"]: p for p in inst["ledger"]["parts"]}
 
 
-def test_catalytic_cutoff_prices_instead_of_panicking():
+def test_catalytic_cutoff_is_priced():
     inst = _inst(_run(_fixture("catalytic_cutoff16_n2048.json")))
     assert int(inst["charges"]["base_T"]) > 0
 
@@ -71,7 +71,7 @@ def test_signed_leaf_on_ancilla_free_design_is_a_real_circuit():
     ("quotient-exact", False), ("quotient-catalytic", True),
     ("quotient-banded-data-catalytic-work", True),
     ("quotient-fallback-data-catalytic-work", True), ("quotient-step2-fallback", True)])
-def test_quotient_profiles_are_priced_not_labels(profile, changed):
+def test_quotient_profiles_are_priced(profile, changed):
     def price(mult):
         req = _fixture("af_n2048.json")
         req.pop("fourier")
@@ -119,7 +119,8 @@ def test_order_finding_board_flag():
 
 
 def _negate(s):
-    return 12 * s - 28 if s % 2 == 0 else 10 * s - 18
+    from sim.negation import priced_negation
+    return priced_negation(s, "oneQubit")[0]
 
 
 @pytest.mark.parametrize("adder", [None, "gidney"])

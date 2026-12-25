@@ -1,4 +1,4 @@
-"""HRS comparator board: per-site honest costs and the whole-comparator qubit count.
+"""HRS comparator board: per-site circuit costs and the whole-comparator qubit count.
 
 The binary's reply lists every site of one round in ``ledger.evidence.sites`` with its
 template, operand widths, control flag and per-call ``base_T``/``rotations``.  For each

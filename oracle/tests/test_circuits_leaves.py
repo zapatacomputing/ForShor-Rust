@@ -31,7 +31,7 @@ def test_product_leaf_ancilla_law(wx, wz):
 
 @pytest.mark.parametrize("wx,wz", [(3, 3), (4, 4), (3, 5)])
 def test_product_leaf_min_q_variant_costs_more_t(wx, wz):
-    """The min-Q honest leaf (Cuccaro row adds) holds (wx+wz)+max+2 but costs more T."""
+    """The min-Q leaf (Cuccaro row adds) holds (wx+wz)+max+2 and costs more T."""
     gid = check_leaf(build_product_leaf, (wx, wz))
     cuc = check_leaf(build_product_leaf, (wx, wz), adder="cuccaro")
     assert cuc["ancilla_peak"] == (wx + wz) + max(wx, wz) + 2

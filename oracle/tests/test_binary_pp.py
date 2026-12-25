@@ -59,10 +59,8 @@ def test_leaf_census_matches_the_leaf_closed_form(price, threshold):
 
 @pytest.mark.parametrize("threshold", [41, 160])
 def test_pp_q_covers_the_leaf_product_register(price, threshold):
-    """The leaf's rotations act on a wx+wz-bit register, so Q must include it.
-
-    v1.0.2 charges 0 for it on pp (ledger A2/A3) -- this check is the reproduction.
-    """
+    """The leaf's rotations act on a wx+wz-bit register, so Q includes it, together
+    with the leaf's row register and carries."""
     b = _bill(price, threshold=threshold)
     leaves, rots = int(b["leaves"]), int(b["rotations"])
     w = rots // (2 * leaves)
@@ -97,7 +95,7 @@ def test_signed_leaf_charges_its_shell(price):
 
 
 def test_scratch_negation_charges_its_register(price):
-    """Scratch negation is honest: T falls and Q rises by about the register width."""
+    """Scratch negation trades T for Q: T falls and Q rises by about the register width."""
     base = _bill(price, threshold=41)
     scr = _bill(price, threshold=41, scratch_negation=True)
     assert int(scr["Q"]) > int(base["Q"])

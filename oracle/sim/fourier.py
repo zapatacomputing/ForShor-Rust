@@ -95,7 +95,7 @@ def banded_qft_error(w, band):
 
 
 def banded_qft_counts(w, band):
-    """Honest counts of the banded QFT built with one reusable AND ancilla.
+    """Counts of the banded QFT built with one reusable AND ancilla.
 
     Each kept pair at distance 1 is a controlled-Z and at distance 2 a controlled-S:
     both Clifford, no T, no rotation.  Every other pair is one AND (4 T) + one rotation

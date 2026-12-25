@@ -275,7 +275,7 @@ def check_leaf(build, widths, controlled=False, exhaustive_limit=4096, seed=7, *
 # ---------------------------------------------------------------- priced values
 
 def priced_product_leaf(wx, wz, controlled=False):
-    """ForShor-Rust v1.0.2 ``leaf_tariff_rect`` (PP) -- what the binary charges."""
+    """ForShor-Rust ``tariffs::leaf`` / ``leaf_tariff_rect`` (PP) -- what the binary charges."""
     tof = 2 * (2 * wx * wz - max(wx, wz))
     ands = 2 * ((2 * wx - 1) + (2 * wz - 1))
     rot = wx + wz
