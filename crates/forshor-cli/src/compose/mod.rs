@@ -59,7 +59,7 @@ fn sign_module(req: &mut Value) -> &'static str {
         Some(_) => return "module_leaf_kept",
         None => (),
     }
-    if obj.get("overflow").and_then(Value::as_str) != Some("grow") {
+    if !matches!(obj.get("overflow").and_then(Value::as_str), Some("grow" | "shave")) {
         return "not_applicable_grid_leaf";
     }
     obj.insert("leaf_method".into(), json!("signed"));
@@ -376,7 +376,11 @@ impl<'a> Program<'a> {
                 if role == "fourier_prep" {
                     continue;
                 }
-                if !self.preparations.contains(role) && method != self.budget.method(role) {
+                let declared = self.transforms.profile_rotations(role);
+                if !self.preparations.contains(role)
+                    && method != self.budget.method(role)
+                    && declared != Some(self.budget.method(role))
+                {
                     return Err("fourier_synthesis_conflict");
                 }
             }
@@ -556,7 +560,8 @@ impl<'a> Program<'a> {
                 } else {
                     self.budget.method(role)
                 };
-                if !self.preparations.contains(role) && method != m_role {
+                let declared = self.transforms.profile_rotations(role);
+                if !self.preparations.contains(role) && method != m_role && declared != Some(m_role) {
                     return Err("fourier_synthesis_conflict");
                 }
             }
@@ -689,7 +694,11 @@ impl<'a> Program<'a> {
             costs.push((result.charge, result.peak));
             instances.push(result.output);
         }
-        let fits = self.budget.limit.is_none_or(|limit| ceiling <= limit);
+        // Every board's delta is at most 1e-2, so the whole additional-loss
+        // ledger (rotation pool, transforms, preparations, IQFT) must stay
+        // strictly below delta/2 = 5,000,000 ppb, whatever `limit_ppb` says.
+        let fits = ceiling < HALF_DELTA_PPB
+            && self.budget.limit.is_none_or(|limit| ceiling <= limit);
         let success = if fits && !self.transforms.active() {
             scenario
                 .map(|s| s.with_event_loss(&costs, ceiling))
@@ -705,6 +714,71 @@ impl<'a> Program<'a> {
         }
         Ok((item, fits))
     }
+}
+
+/// A `quotient-*` multiplier profile is a named design (Lean
+/// `Shor.FullRunDesign`): the quotient_stream topology plus Fourier and
+/// synthesis choices. Those choices are applied here so the profile is priced,
+/// never a label. An explicit request field that contradicts the profile is
+/// refused; one that agrees is kept. quotient_stream has no Step 4 product, so
+/// a Step 4 transform beside it is refused up front.
+fn apply_multiplier_profile(msg: &mut Object) -> Result<()> {
+    let Some(mult) = msg.get("multiplier") else {
+        return Ok(());
+    };
+    let spec = extended::MultiplierSpec::parse(mult)?;
+    if spec.is_quotient_stream()
+        && msg
+            .get("transforms")
+            .and_then(Value::as_object)
+            .is_some_and(|t| t.values().any(|v| v.get("step4").is_some()))
+    {
+        return Err("quotient_has_no_step4");
+    }
+    let exact = json!({"backend": "ross_selinger", "target": "exact"});
+    let catalytic = json!({"backend": "catalytic", "target": "approximate", "max_error": "25e-5"});
+    let banded = json!({"backend": "ross_selinger", "target": "approximate", "max_error": "25e-5"});
+    let (fourier, synthesis): (Vec<(&str, Value)>, Vec<(&str, &str)>) = match spec.profile.as_str() {
+        "quotient-exact" => (vec![("data", exact.clone()), ("work", exact)], vec![]),
+        "quotient-catalytic" => (vec![("data", catalytic.clone()), ("work", catalytic)], vec![]),
+        "quotient-banded-data-catalytic-work" => (vec![("data", banded), ("work", catalytic)], vec![]),
+        "quotient-fallback-data-catalytic-work" => {
+            (vec![("data", banded), ("work", catalytic)], vec![("data", "fallback")])
+        }
+        "quotient-step2-fallback" => {
+            (vec![("data", catalytic.clone()), ("work", catalytic)], vec![("step2", "fallback")])
+        }
+        _ => return Ok(()),
+    };
+    for (family, choice) in fourier {
+        let f = msg
+            .entry("fourier")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("fourier")?;
+        match f.get(family) {
+            None => {
+                f.insert(family.to_owned(), choice);
+            }
+            Some(given) if given == &choice => {}
+            Some(_) => return Err("multiplier_profile_conflict"),
+        }
+    }
+    for (site, method) in synthesis {
+        let s = msg
+            .entry("synthesis")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or("synthesis")?;
+        match s.get(site).and_then(Value::as_str) {
+            None => {
+                s.insert(site.to_owned(), json!(method));
+            }
+            Some(given) if given == method => {}
+            Some(_) => return Err("multiplier_profile_conflict"),
+        }
+    }
+    Ok(())
 }
 
 pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Result<Value> {
@@ -762,6 +836,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     if sign_all {
         normalized.remove("leaf");
     }
+    apply_multiplier_profile(&mut normalized)?;
     let program = Program::parse(&normalized, validator, sign_all)?;
     let mut spec = msg.clone();
     spec.remove("sizes");
@@ -783,9 +858,40 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
         _ => return Err("composition_batch"),
     };
     let mut results = Vec::new();
+    let mut derived: Option<u64> = None;
     for (index, input) in inputs.iter().enumerate() {
-        match program.bind(input) {
-            Ok((value, true)) => results.push(value),
+        let mut bound = program.bind(input);
+        // With no declared `pool_ppb`, the rotation pool gives up what the
+        // fixed reservations (transforms, preparations, IQFT, driver cuts)
+        // take beyond delta/2, so the ledger fits instead of being refused.
+        if let Ok((value, false)) = &bound {
+            let ceiling = value["additional_loss_ceiling_ppb"].as_u64().unwrap_or(u64::MAX);
+            if !msg.contains_key("pool_ppb") && ceiling >= HALF_DELTA_PPB && ceiling < u64::MAX {
+                let pool = HALF_DELTA_PPB
+                    .checked_sub(ceiling - HALF_DELTA_PPB + 1)
+                    .filter(|p| *p >= 1);
+                if let Some(pool) = pool {
+                    let mut retry = normalized.clone();
+                    retry.insert("pool_ppb".into(), json!(pool));
+                    let again = Program::parse(&retry, validator, sign_all)?;
+                    bound = again.bind(input).map(|(mut v, ok)| {
+                        v["derived_pool_ppb"] = json!(pool);
+                        (v, ok)
+                    });
+                    derived = Some(pool);
+                }
+            }
+        }
+        match bound {
+            Ok((mut value, true)) => {
+                // The binary prices any size; only these are the Order
+                // Finding board's instance (A7). A publisher ranks a result on
+                // that board only when this is true.
+                value["order_finding_board"] = json!(input["n"] == 2048
+                    && input["work"] == 2347
+                    && input["rounds"] == 4095);
+                results.push(value)
+            }
             Ok((value, false)) => {
                 if msg.contains_key("contract_version") {
                     let mut reply = contract::decision("error_limit");
@@ -816,9 +922,13 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     Ok(
         json!({"ok":true,"state":if inputs.is_empty(){"composition_plan"}else{"composition_evaluation"},
         "qualified":false,"hosted_verdict":false,"board":"compose","binding":data,"binding_sha256":digest(&bytes(data)),
-        "plan":program.plan,"plan_sha256":id,"evaluations":results}),
+        "plan":program.plan,"plan_sha256":id,"evaluations":results,
+        "derived_pool_ppb":derived}),
     )
 }
+
+/// delta/2 for the largest board delta (1e-2), in parts per billion.
+const HALF_DELTA_PPB: u64 = 5_000_000;
 
 #[cfg(test)]
 mod slot3_tests {

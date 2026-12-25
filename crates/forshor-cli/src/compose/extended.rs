@@ -136,7 +136,14 @@ pub fn validate_module(req: &Value) -> Result<()> {
             return Err("invalid_or_unsupported_kernel");
         }
     }
-    let clean = strip_leaf_overlay(req);
+    let mut clean = strip_leaf_overlay(req);
+    // A signed-product leaf on an ancilla-free (shave) module replaces its
+    // grid leaves' taps by the signed shell (`Walk::with_signed_leaf`).
+    if clean["overflow"] == "shave" && clean["leaf_method"] == "signed" {
+        if let Some(obj) = clean.as_object_mut() {
+            obj.remove("leaf_method");
+        }
+    }
     if is_ptp(&clean) {
         if clean.get("tree").is_some()
             || clean["exact_widths"] != true
@@ -521,7 +528,11 @@ impl ExtKernel {
                 let bands = clean["bands"]
                     .as_array()
                     .ok_or("invalid_or_unsupported_kernel")?;
-                let walk = ShaveWalk::new(bands).map_err(|_| "invalid_or_unsupported_kernel")?;
+                let mut walk =
+                    ShaveWalk::new(bands).map_err(|_| "invalid_or_unsupported_kernel")?;
+                if request["leaf_method"] == "signed" {
+                    walk = walk.with_signed_leaf();
+                }
                 Ok(Self::Internal(walk))
             }
             _ => Err("invalid_or_unsupported_kernel"),
@@ -719,9 +730,12 @@ fn transform_native(kernel: &mut ExtKernel, width: u64) -> Result<(ExtUnit, u64)
                 .map_err(|_| "assembly_geometry_or_count_limit")?;
             unit.base = t.into();
             unit.rotations = r.into();
-            unit.peak = split;
+            unit.peak = split + counts.leaf_need();
             unit.reference = json!({"kernel": "internal_borrow", "counters": counts});
-            split
+            if counts.leaf_need() > 0 {
+                unit.reference["leaf_method"] = json!("signed");
+            }
+            split + counts.leaf_need()
         }
         ExtKernel::Ptp(req) => {
             unit.reference = json!({"kernel": "phase_triple_product"});
@@ -790,10 +804,11 @@ fn eval_middle_ext(kernel: &mut ExtKernel, x: u64, z: u64) -> Result<(Nat, Nat, 
             let counts = walk
                 .signed(x as u32, z as u32)
                 .map_err(|_| "assembly_geometry_or_count_limit")?;
+            let need = counts.leaf_need();
             let (t, r) = counts
                 .charge()
                 .map_err(|_| "assembly_geometry_or_count_limit")?;
-            Ok((Nat::from(t), Nat::from(r), 0, [0, 0], 0))
+            Ok((Nat::from(t), Nat::from(r), need, [0, 0], need))
         }
         ExtKernel::Ptp(req) => {
             let ev = eval_ptp(req, x.max(z), false)?;
@@ -1147,13 +1162,15 @@ pub fn assemble_scratch_ext(
                     .strip((x - 1) as u32, (z - 1) as u32)
                     .and_then(|c| c.control(controlled))
                     .map_err(|_| "assembly_geometry_or_count_limit")?;
+                let need = counters.leaf_need();
                 let (base, rot) = counters
                     .charge()
                     .map_err(|_| "assembly_geometry_or_count_limit")?;
                 ExtUnit {
                     base: base.into(),
                     rotations: rot.into(),
-                    peak: 0,
+                    peak: need,
+                    serial: need,
                     reference: json!({
                         "kernel": "internal_borrow",
                         "unsigned_strip": [x - 1, z - 1],
@@ -1627,12 +1644,15 @@ fn hrs_product(kernel: &mut ExtKernel, x: u64, z: u64, controlled: bool) -> Resu
                 .signed(a as u32, b as u32)
                 .and_then(|c| c.control(controlled))
                 .map_err(|_| "hrs_geometry_or_limit")?;
+            let need = counts.leaf_need();
             let (sb, sr) = counts.charge().map_err(|_| "hrs_geometry_or_limit")?;
             let correction = u128::from(a + b - 2);
             let (t, r) = if controlled { (8, 5) } else { (0, 3) };
             Ok(HrsUnit {
                 base: u128::from(sb) + t * correction,
                 rotations: u128::from(sr) + r * correction,
+                peak: need,
+                serial: need,
                 ..HrsUnit::default()
             })
         }
@@ -2643,6 +2663,7 @@ fn eval_product_unit_for_topo(
                 .strip((x - 1) as u32, (z - 1) as u32)
                 .and_then(|c| c.control(controlled))
                 .map_err(|_| "assembly_geometry_or_count_limit")?;
+            let need = counters.leaf_need();
             let (base, rot) = counters
                 .charge()
                 .map_err(|_| "assembly_geometry_or_count_limit")?;
@@ -2650,7 +2671,8 @@ fn eval_product_unit_for_topo(
                 ExtUnit {
                     base: base.into(),
                     rotations: rot.into(),
-                    peak: 0,
+                    peak: need,
+                    serial: need,
                     reference: json!({
                         "kernel": "internal_borrow",
                         "unsigned_strip": [x - 1, z - 1],

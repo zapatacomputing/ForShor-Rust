@@ -1170,7 +1170,7 @@ fn screen_turn(
     }
     let scaled = rem << cap;
     let q = &scaled / den;
-    let r = &scaled % den;
+    let r = &scaled - &q * den;
     let round_up = (&r << 1usize) >= *den;
     let k = if round_up { q + 1u32 } else { q };
     let dist_num = if round_up { den - &r } else { r };
@@ -1210,8 +1210,7 @@ fn screen_leaves_kick(
     rate: f64,
     already_signed: bool,
 ) -> Vec<KickCounts> {
-    let mut rows = Vec::with_capacity(multipliers.len());
-    for r in multipliers {
+    par_rows(multipliers, |r| {
         let mut kc = KickCounts::default();
         for (num, den, lx, lz, mult) in leaves {
             let eff_num = num * BigInt::from(r.clone());
@@ -1255,9 +1254,38 @@ fn screen_leaves_kick(
                 }
             }
         }
-        rows.push(kc);
+        kc
+    })
+}
+
+/// Screen every round factor independently and keep the rows in order. A
+/// row depends only on its own factor, so the threads change no number; they
+/// make cold pricing of the controlled steps (4095 factors) tractable.
+fn par_rows<F>(multipliers: &[Nat], row: F) -> Vec<KickCounts>
+where
+    F: Fn(&Nat) -> KickCounts + Sync,
+{
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 16);
+    if threads == 1 || multipliers.len() < 2 * threads {
+        return multipliers.iter().map(&row).collect();
     }
-    rows
+    let chunk = multipliers.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = multipliers
+            .chunks(chunk)
+            .map(|part| {
+                let row = &row;
+                scope.spawn(move || part.iter().map(row).collect::<Vec<_>>())
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 /// Screen exact AF shave taps (uncontrolled CP = 3 half-angle rotations,
@@ -1272,8 +1300,7 @@ fn screen_shave_taps_kick(
     eps: f64,
     rate: f64,
 ) -> Vec<KickCounts> {
-    let mut rows = Vec::with_capacity(multipliers.len());
-    for r in multipliers {
+    par_rows(multipliers, |r| {
         let mut kc = KickCounts::default();
         for (num, den, copies) in taps {
             let eff_num = num * BigInt::from(r.clone());
@@ -1308,9 +1335,16 @@ fn screen_shave_taps_kick(
             } else {
                 // CCP(theta) = 2 Ccx (retained in base_T) + 2 half-angle (±theta/2) + 3 quarter-angle (±theta/4)
                 let mut tap_kicked = false;
-                for (shift_exp, mult_r) in [(1usize, 2u64), (2usize, 3u64)] {
-                    let d_sub = &eff_den << shift_exp;
-                    let rem_sub = residue_mod(&eff_num, &d_sub);
+                // One division: X mod 2D follows from X mod 4D.
+                let d_quarter = &eff_den << 2usize;
+                let rem_quarter = residue_mod(&eff_num, &d_quarter);
+                let d_half = &eff_den << 1usize;
+                let rem_half = if rem_quarter >= d_half {
+                    &rem_quarter - &d_half
+                } else {
+                    rem_quarter.clone()
+                };
+                for (d_sub, rem_sub, mult_r) in [(d_half, rem_half, 2u64), (d_quarter, rem_quarter, 3u64)] {
                     if let Some((is_id, is_ex, w, ch, err, up)) =
                         screen_turn(&rem_sub, &d_sub, cap, eps, rate)
                     {
@@ -1340,9 +1374,8 @@ fn screen_shave_taps_kick(
                 }
             }
         }
-        rows.push(kc);
-    }
-    rows
+        kc
+    })
 }
 
 fn site_geometry_from_ledger(
@@ -1859,16 +1892,21 @@ pub fn apply_catalytic_ext(
         steps_ev[role] = grid_ev;
     }
 
-    let prep = json!({"base_T": "1", "rotations": (max_w - 3).to_string()});
-    parts.push(json!({
-        "role": "catalyst",
-        "count": 1,
-        "phase_extra": 0,
-        "base_T": prep["base_T"],
-        "rotations": prep["rotations"],
-        "per_call": prep,
-        "reference": {"kernel": "shared_gradient_preparation", "W": max_w}
-    }));
+    // A max_leaf_bits cutoff can leave no step on the catalytic route: then
+    // there is no gradient to prepare (and none is held). A w-bit gradient
+    // needs w-3 rotations (its low bits are Clifford+T) and one T.
+    if max_w > 0 {
+        let prep = json!({"base_T": "1", "rotations": max_w.saturating_sub(3).to_string()});
+        parts.push(json!({
+            "role": "catalyst",
+            "count": 1,
+            "phase_extra": 0,
+            "base_T": prep["base_T"],
+            "rotations": prep["rotations"],
+            "per_call": prep,
+            "reference": {"kernel": "shared_gradient_preparation", "W": max_w}
+        }));
+    }
     let total_live = live.checked_add(max_w).ok_or("transform_workspace")?;
     let extra = live
         .saturating_sub(disjoint)

@@ -323,6 +323,18 @@ impl Selection {
         self.comparator.is_some()
     }
 
+    /// The rotation method a named multiplier profile assigns to a Fourier
+    /// family's Ross-Selinger driver (Lean `FullRunDesign.dataRotations`).
+    /// `quotient-fallback-data-catalytic-work` synthesises the banded data
+    /// QFT's rotations by the fallback method; that is a declared design
+    /// choice, so the driver is priced at that method, not refused.
+    pub fn profile_rotations(&self, role: &str) -> Option<&'static str> {
+        match (self.multiplier().map(|m| m.profile.as_str()), role) {
+            (Some("quotient-fallback-data-catalytic-work"), "data") => Some("fallback"),
+            _ => None,
+        }
+    }
+
     pub fn multiplier(&self) -> Option<&MultiplierSpec> {
         self.multiplier.as_ref().filter(|m| !m.is_reference())
     }
@@ -380,7 +392,8 @@ impl Selection {
         if let Some(choices) = self.fourier.as_ref().and_then(Value::as_object) {
             for (k, v) in choices {
                 let role_key = if k == "comparator" { "scratch" } else { k.as_str() };
-                if v["backend"] == "ross_selinger" && budget.method(role_key) != "ross_selinger" {
+                let declared = self.profile_rotations(role_key).unwrap_or("ross_selinger");
+                if v["backend"] == "ross_selinger" && budget.method(role_key) != declared {
                     return Err("fourier_synthesis_conflict");
                 }
             }

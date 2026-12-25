@@ -109,3 +109,18 @@ def test_sliced_add_only_removes_ands(price):
     sl = _bill(price, threshold=41, sliced_add=True)
     assert int(sl["and"]) <= int(base["and"])
     assert int(sl["toffoli"]) == int(base["toffoli"])
+
+
+@pytest.mark.parametrize("width", [128, 512])
+def test_g33_signed_leaf_prices_at_small_widths_and_a8_flags_them(price, width):
+    """G33: leaf options price below 2048 (small-n checks); A8: such a result is
+    marked as not the board's operands, so it is never ranked."""
+    plain = _request(41)
+    plain["request"]["widths"] = [width, width]
+    signed = _request(41, leaf={"form": "signed_product", "schema": "forshor.phase-leaf/v1"})
+    signed["request"]["widths"] = [width, width]
+    r0, r1 = price(plain), price(signed)
+    assert r0.get("ok") and r1.get("ok"), (r0.get("reason"), r1.get("reason"))
+    assert r0["board_operands"] is False and r1["board_operands"] is False
+    assert r1["bill"]["Q"] >= r0["bill"]["Q"]
+    assert price(_request(41))["board_operands"] is True

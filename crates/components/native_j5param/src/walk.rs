@@ -15,6 +15,19 @@ pub struct Counts {
     ccp: u64,
     lin: u64,
     nl: u64,
+    /// Signed-product leaves only: single-qubit Rz on the product register
+    /// (one rotation each), their controlled form (two rotations each), and
+    /// the largest clean workspace one leaf holds while it runs.
+    #[serde(skip_serializing_if = "is_zero")]
+    rz: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    crz: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    need: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 impl Counts {
@@ -30,6 +43,12 @@ impl Counts {
         self.ccp = add(self.ccp, other.ccp)?;
         self.lin = add(self.lin, other.lin)?;
         self.nl = add(self.nl, other.nl)?;
+        self.rz = add(self.rz, other.rz)?;
+        self.crz = add(self.crz, other.crz)?;
+        // Leaves run one at a time: workspace is a maximum, never a sum.
+        if copies != 0 {
+            self.need = self.need.max(other.need);
+        }
         Ok(())
     }
 
@@ -50,14 +69,26 @@ impl Counts {
         if controlled {
             self.ccp = self.cp;
             self.cp = 0;
+            // A controlled signed-product leaf computes its product
+            // uncontrolled and controls only the final Rz layer.
+            self.crz = self.crz.checked_add(self.rz).ok_or("J5 RZ overflow")?;
+            self.rz = 0;
             self.lin = self.lin.checked_add(self.nl).ok_or("J5 LIN overflow")?;
         }
         Ok(self)
     }
 
+    /// The clean workspace (qubits) the largest leaf holds; 0 for tap leaves.
+    pub fn leaf_need(&self) -> u64 {
+        self.need
+    }
+
     pub fn charge(self) -> Result<(u64, u64)> {
         let base = 4 * (u128::from(self.tof) + 2 * u128::from(self.ccp));
-        let rotations = 3 * u128::from(self.cp) + 5 * u128::from(self.ccp);
+        let rotations = 3 * u128::from(self.cp)
+            + 5 * u128::from(self.ccp)
+            + u128::from(self.rz)
+            + 2 * u128::from(self.crz);
         Ok((
             base.try_into().map_err(|_| "J5 base overflow")?,
             rotations.try_into().map_err(|_| "J5 rotations overflow")?,
@@ -66,6 +97,7 @@ impl Counts {
 }
 
 pub struct Walk {
+    signed_leaf: bool,
     bands: Vec<Band>,
     products: BTreeMap<(u32, u32), Counts>,
     transforms: BTreeMap<u32, Counts>,
@@ -74,10 +106,20 @@ pub struct Walk {
 impl Walk {
     pub fn new(bands: &[Value]) -> Result<Self> {
         Ok(Self {
+            signed_leaf: false,
             bands: bands.iter().map(Band::parse).collect::<Result<_>>()?,
             products: BTreeMap::new(),
             transforms: BTreeMap::new(),
         })
+    }
+
+    /// Replace every grid leaf's phase taps by the `signed_product` shell
+    /// (oracle CIRCUITS.md (b)): 4·x·z Toffoli-class units (16·x·z T),
+    /// x+z rotations and min(x+3z, z+3x)+1 clean ancillas. The walk's leaf is
+    /// the signed product of its operands, which is what the shell computes.
+    pub fn with_signed_leaf(mut self) -> Self {
+        self.signed_leaf = true;
+        self
     }
 
     fn child(&mut self, x: u32, z: u32, signed: bool) -> Result<Counts> {
@@ -125,6 +167,12 @@ impl Walk {
                 counts.include(arithmetic, 1)?;
                 counts.include(self.child(left.child, right.child, left.signed)?, 1)?;
             }
+        } else if self.signed_leaf {
+            let (xx, zz) = (u64::from(x), u64::from(z));
+            counts.tof = 4 * xx * zz;
+            counts.rz = xx + zz;
+            counts.need = (xx + 3 * zz).min(zz + 3 * xx) + 1;
+            counts.nl = 1;
         } else {
             counts.phase(taps(x, z))?;
             counts.nl = 1;

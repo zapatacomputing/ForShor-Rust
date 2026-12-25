@@ -686,8 +686,21 @@ pub fn derive_with_delta(
         Some("pp" | "full") => false,
         _ => return Err("board".into()),
     };
+    // The product boards score 2048-bit operands; a smaller `widths` request
+    // (checked by the product validator) is priced by the same leaf census, so
+    // leaf options can be checked at small sizes. Order finding stays at 2048.
+    let declared = req
+        .get("widths")
+        .or_else(|| req.get("operand_widths"))
+        .and_then(|w| w.get(0))
+        .map_or(Some(2048), V::as_u64);
+    let width_ok = product["width"].as_u64().is_some_and(|w| {
+        (1..=2048).contains(&w)
+            && Some(w) == declared
+            && (binding["board"] != "full" || w == 2048)
+    });
     if product["ok"] != true
-        || product["width"] != 2048
+        || !width_ok
         || product["mode"] != req["mode"]
         || req["mode"]
             != if triple {

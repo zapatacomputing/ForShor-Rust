@@ -692,6 +692,24 @@ fn apply_delta_rescaling(mut bill: Value, binding: &Value, delta: &DeltaSpec) ->
         if bill.get("eps").is_some() {
             bill["eps"] = json!(eps_down);
         }
+        // Keep the attribution in step with the rescaled rates: its `rate` is
+        // the bill's single-method rate, and `delta_T` is that method's extra T
+        // over Ross-Selinger at the same per-rotation error.
+        if let Some(rf) = bill["rate"].as_f64() {
+            let rs = BigRat::from_biguints(eps_n.clone(), eps_d.clone())
+                .ok()
+                .and_then(|e| ross_selinger_t_per_rot(&e).ok())
+                .map(|r| rat_to_f64(&r));
+            let count = rotations.to_f64();
+            if let Some(attr) = bill.get_mut("attribution").and_then(Value::as_object_mut) {
+                if attr.contains_key("rate") {
+                    attr.insert("rate".into(), json!(rf));
+                }
+                if let (true, Some(rs), Some(count)) = (attr.contains_key("delta_T"), rs, count) {
+                    attr.insert("delta_T".into(), json!(count * (rf - rs)));
+                }
+            }
+        }
         if let Some(eb) = bill.get_mut("error_budget").and_then(Value::as_object_mut) {
             let avail_s = format!("{avail_n}/{avail_d}");
             eb.insert("pool".into(), json!(half_str));
@@ -1143,6 +1161,9 @@ pub fn calculate_with_delta(
             native_synthesis::derive(binding, product, None)
         }
         .map_err(|e| {
+            if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
+                eprintln!("forshor: synthesis refused: {e}");
+            }
             if e == "error_pool_exhausted" || e == "B2 rounding exceeds share" {
                 "error_pool_exhausted"
             } else if e == "no_catalytic_shape" {

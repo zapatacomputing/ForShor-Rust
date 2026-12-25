@@ -2272,6 +2272,16 @@ impl Session {
         let mut out = json!({"ok":true,"stage":"resolved","state":state,"board":board,
             "binding_sha256":method_digest,"product":product_evidence,"resolved":plan,"bill":bill,
             "parent":parent_id,"experiment":experiment,"hosted_verdict":false,"qualified":false});
+        // The binary prices any operand width; the product boards score only
+        // 2048-bit operands (A8). A publisher ranks a result only when true.
+        if matches!(board, "pp" | "ptp") {
+            let widths = request.get("widths").or_else(|| request.get("operand_widths"));
+            out["board_operands"] = json!(widths.is_none_or(|w| {
+                w.as_array().is_some_and(|a| {
+                    a.len() == if board == "ptp" { 3 } else { 2 } && a.iter().all(|v| v == 2048)
+                })
+            }));
+        }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
                 "methods":r["methods"],"qualification":r["qualification"]});
