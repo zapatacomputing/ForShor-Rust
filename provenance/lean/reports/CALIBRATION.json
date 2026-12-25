@@ -1,0 +1,96 @@
+{
+  "purpose": "The 6 sealed crates had no surviving extraction script. Recipes were recovered by re-running candidate Charon/Aeneas flag sets on the INTERNAL aa4136f sources and keeping the one whose generated Lean is byte-identical to the archived Core.lean (and, where a receipt recorded it, to the archived LLBC).",
+  "schema": "forshor2.public-reextract-calibration/v1",
+  "sealed_recipes": {
+    "f2_phase_verus": {
+      "archived_core_lean": "<lean-unified>/F2PhaseVerus.lean",
+      "archived_core_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": true,
+      "variant": "opt"
+    },
+    "forshor-kernel-op-ir": {
+      "archived_core_lean": "<campaign>/OpIrCore.lean",
+      "archived_core_sha256": "e03e459e50cffb80949ed6d38493bb2ae163d97f133aef06d655b526022fccfd",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "e03e459e50cffb80949ed6d38493bb2ae163d97f133aef06d655b526022fccfd",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": false,
+      "variant": "plain"
+    },
+    "forshor-kernel-toomcook-fast": {
+      "archived_core_lean": "<campaign>/ToomCookFastCore.lean",
+      "archived_core_sha256": "8dd829ab2d0f32ddf370e6d61981f1941f7d48b30b5d2d41fee9fb7ad16274da",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "8dd829ab2d0f32ddf370e6d61981f1941f7d48b30b5d2d41fee9fb7ad16274da",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": true,
+      "variant": "opt"
+    },
+    "gadget_dag_core": {
+      "archived_core_lean": "<lean-unified>/GadgetDagCore.lean",
+      "archived_core_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": true,
+      "variant": "opt"
+    },
+    "order_finding_s5": {
+      "archived_core_lean": "<lean-unified>/OrderFindingS5.lean",
+      "archived_core_sha256": "cd761b6c7adb32b0480ad1a32b225835d58e43038cfe2fdb1845c9b19bc71ee5",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--consts=values"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "cd761b6c7adb32b0480ad1a32b225835d58e43038cfe2fdb1845c9b19bc71ee5",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": true,
+      "variant": "opt_values"
+    },
+    "rns_arith_s5_core": {
+      "archived_core_lean": "<campaign>/RnsArithS5V2Core.lean",
+      "archived_core_sha256": "ec2e33e7e925eb467be9c4bf8a785d2c793879f1ecec09ac793229f6820648cc",
+      "byte_identical_to_archived": true,
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--consts=values"
+      ],
+      "recalibrated_internal_aa4136f_sha256": "ec2e33e7e925eb467be9c4bf8a785d2c793879f1ecec09ac793229f6820648cc",
+      "roots": "every executable `pub fn` of src/lib.rs, in source order (--start-from)",
+      "rustflags_mir_passes": true,
+      "variant": "opt_values"
+    }
+  },
+  "toolchain": {
+    "aeneas": "ab0f2177",
+    "charon": "0.1.343",
+    "host": "aarch64-apple-darwin",
+    "rust_nightly": "nightly-2026-11-25",
+    "vstd": "=0.0.0-2026-12-13-1030"
+  },
+  "wave_a_b_control": {
+    "method": "extract_layer1_wave_{a,b}.py recipes, re-run here on internal aa4136f",
+    "result": "all 7 crates: LLBC and Lean byte-identical to the archived wave receipts and Core.lean"
+  }
+}

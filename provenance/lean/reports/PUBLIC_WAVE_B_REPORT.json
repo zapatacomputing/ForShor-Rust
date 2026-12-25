@@ -1,0 +1,298 @@
+{
+  "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+  "all_axioms_standard_only": true,
+  "allowed_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "charon_version": "0.1.343",
+  "compile_flags": [
+    "-j2",
+    "-M4096",
+    "-DwarningAsError=true"
+  ],
+  "crates": {
+    "borrow_primitive": {
+      "all_rs_sha256": {
+        "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "BorrowPrimBridge": {
+          "lean_sha256": "e883ebf45fc74b422459c8f158093748efd06f99e4c9a91f7cef23b447773c8c",
+          "public_theorem_count": 6,
+          "theorems": [
+            "ForShor2.BorrowPrimBridge.s5_borrow_split_spec",
+            "ForShor2.BorrowPrimBridge.s5_borrow_residue_spec",
+            "ForShor2.BorrowPrimBridge.s5_borrow_term_spec",
+            "ForShor2.BorrowPrimBridge.s5_borrow_taps_spec",
+            "ForShor2.BorrowPrimBridge.s5_borrow_compensation_spec",
+            "ForShor2.BorrowPrimBridge.s5_borrow_triple_grid_spec"
+          ]
+        },
+        "Layer1WaveBNonVacuity": {
+          "lean_sha256": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveBNonVacuity.nv_dispatch_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_tariffs_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_borrow_primitive_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_native_guards_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_guard_pos_and_neg"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=borrow_primitive::<6 roots>"
+      ],
+      "core_lean_definitions": 6,
+      "core_lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+      "core_module": "BorrowPrimCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+      "public_source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+      "roots": [
+        "split",
+        "residue",
+        "term",
+        "taps",
+        "compensation",
+        "triple_grid"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "dispatch": {
+      "all_rs_sha256": {
+        "src/grammar.rs": "b08318c34617f71dc1e4411aad7d8aa9276b12cf459bffad86d027d0605773a6",
+        "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "DispatchBridge": {
+          "lean_sha256": "5d1253cd879489c3da737b300c9abed550c4b186b4a6858383502a7d4830363a",
+          "public_theorem_count": 4,
+          "theorems": [
+            "ForShor2.DispatchBridge.s5_dispatch_select_spec",
+            "ForShor2.DispatchBridge.s5_dispatch_descending_iff",
+            "ForShor2.DispatchBridge.s5_dispatch_tree_valid_iff",
+            "ForShor2.DispatchBridge.s5_dispatch_tree_valid_iff_lowering_tree"
+          ]
+        },
+        "Layer1WaveBNonVacuity": {
+          "lean_sha256": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveBNonVacuity.nv_dispatch_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_tariffs_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_borrow_primitive_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_native_guards_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_guard_pos_and_neg"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--start-from=dispatch::<3 roots>"
+      ],
+      "core_lean_definitions": 9,
+      "core_lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
+      "core_module": "DispatchCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "8061795ed1c00d45bcff6b3dd7212b70a44e320d3a47caa0082b23a3b31016ca",
+      "public_source_sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38",
+      "roots": [
+        "select",
+        "descending",
+        "tree_valid"
+      ],
+      "rustflags_mir_passes": false,
+      "source_path": "crates/kernel/dispatch/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "native_guards": {
+      "all_rs_sha256": {
+        "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "Layer1WaveBNonVacuity": {
+          "lean_sha256": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveBNonVacuity.nv_dispatch_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_tariffs_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_borrow_primitive_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_native_guards_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_guard_pos_and_neg"
+          ]
+        },
+        "NativeGuardsBridge": {
+          "lean_sha256": "c46608699b704b5773b030c3e5e755dedeb6cfd20585e7a99a2307557a208272",
+          "public_theorem_count": 15,
+          "theorems": [
+            "ForShor2.NativeGuardsBridge.s5_iqft_layer_spec",
+            "ForShor2.NativeGuardsBridge.s5_qft_control_spec",
+            "ForShor2.NativeGuardsBridge.s5_iqft_pairs_spec",
+            "ForShor2.NativeGuardsBridge.s5_dyadic_work_spec",
+            "ForShor2.NativeGuardsBridge.s5_error_fits_spec",
+            "ForShor2.NativeGuardsBridge.s5_owner_fits_iff",
+            "ForShor2.NativeGuardsBridge.s5_replace_capacity_spec",
+            "ForShor2.NativeGuardsBridge.s5_phase_site_iff",
+            "ForShor2.NativeGuardsBridge.s5_phase_observed_iff",
+            "ForShor2.NativeGuardsBridge.s5_pair_at_spec",
+            "ForShor2.NativeGuardsBridge.s5_primitive_at_spec",
+            "ForShor2.NativeGuardsBridge.s5_signed_weight_spec",
+            "ForShor2.NativeGuardsBridge.s5_charge_occurrences_spec",
+            "ForShor2.NativeGuardsBridge.s5_rotation_uses_spec",
+            "ForShor2.NativeGuardsBridge.s5_phase_key_spec"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=native_guards::<15 roots>"
+      ],
+      "core_lean_definitions": 15,
+      "core_lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
+      "core_module": "NativeGuardsCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "0edc5dff609cb43347583fed2779dfb5299d18bb16aac014589a9b863396c10b",
+      "public_source_sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea",
+      "roots": [
+        "iqft_layer",
+        "qft_control",
+        "iqft_pairs",
+        "dyadic_work",
+        "error_fits",
+        "owner_fits",
+        "replace_capacity",
+        "phase_site",
+        "pair_at",
+        "primitive_at",
+        "phase_observed",
+        "signed_weight",
+        "charge_occurrences",
+        "rotation_uses",
+        "phase_key"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/native_guards/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "tariffs": {
+      "all_rs_sha256": {
+        "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "Layer1WaveBNonVacuity": {
+          "lean_sha256": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveBNonVacuity.nv_dispatch_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_tariffs_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_borrow_primitive_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_native_guards_pos_and_neg",
+            "ForShor2.Layer1WaveBNonVacuity.nv_guard_pos_and_neg"
+          ]
+        },
+        "TariffsBridge": {
+          "lean_sha256": "09574be64eb115a84f8fb7e06274f67a9be9974386e682ad33b0ccd353f6be61",
+          "public_theorem_count": 4,
+          "theorems": [
+            "ForShor2.TariffsBridge.s5_tariffs_leaf_spec",
+            "ForShor2.TariffsBridge.s5_tariffs_leaf_matches_verus_formulas",
+            "ForShor2.TariffsBridge.s5_tariffs_negation_spec",
+            "ForShor2.TariffsBridge.s5_tariffs_adder_spec"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=tariffs::<3 roots>"
+      ],
+      "core_lean_definitions": 3,
+      "core_lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+      "core_module": "TariffsCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+      "public_source_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
+      "roots": [
+        "leaf",
+        "negation",
+        "adder"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/tariffs/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    }
+  },
+  "lean_work_dir": "<lean-workdir>",
+  "max_concurrent_lean_processes": 1,
+  "observed_axiom_union": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "passed": true,
+  "schema": "forshor2.aeneas-public-reextract-report/v1",
+  "sf_check_entries": 51,
+  "sf_check_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
+  "sf_check_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+  "sf_check_module": "SFCheck_PubWaveB_408c8aae",
+  "source_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+  "source_repo": "https://github.com/zapatacomputing/ForShor-Rust",
+  "source_tag": "v1.0.0",
+  "source_tree": "public 00b50d8",
+  "toolchain": "leanprover/lean4:v4.36.0",
+  "total_public_theorems": 49,
+  "wave": "public_wave_b",
+  "zero_admit": true,
+  "zero_custom_axioms": true,
+  "zero_native_decide": true,
+  "zero_sorry": true,
+  "zero_warnings": true
+}

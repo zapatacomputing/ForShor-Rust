@@ -1,6 +1,6 @@
 """v1.1.0 fixes on the composed (full) board and the product boards.
 
-Each test names the ledger item it closes. Fixtures:
+Fixtures:
 ``af_n2048.json`` (an ancilla-free design at the board's sizes) and
 ``catalytic_cutoff16_n2048.json`` (a catalytic step 2 with ``max_leaf_bits: 16``).
 
@@ -47,12 +47,12 @@ def _parts(inst):
     return {p["role"]: p for p in inst["ledger"]["parts"]}
 
 
-def test_a5_catalytic_cutoff_prices_instead_of_panicking():
+def test_catalytic_cutoff_prices_instead_of_panicking():
     inst = _inst(_run(_fixture("catalytic_cutoff16_n2048.json")))
     assert int(inst["charges"]["base_T"]) > 0
 
 
-def test_a9_signed_leaf_on_ancilla_free_design_is_a_real_circuit():
+def test_signed_leaf_on_ancilla_free_design_is_a_real_circuit():
     plain = _inst(_run(_fixture("af_n2048.json")))
     req = _fixture("af_n2048.json")
     req["leaf"] = SIGNED
@@ -71,7 +71,7 @@ def test_a9_signed_leaf_on_ancilla_free_design_is_a_real_circuit():
     ("quotient-exact", False), ("quotient-catalytic", True),
     ("quotient-banded-data-catalytic-work", True),
     ("quotient-fallback-data-catalytic-work", True), ("quotient-step2-fallback", True)])
-def test_a11_quotient_profiles_are_priced_not_labels(profile, changed):
+def test_quotient_profiles_are_priced_not_labels(profile, changed):
     def price(mult):
         req = _fixture("af_n2048.json")
         req.pop("fourier")
@@ -82,13 +82,13 @@ def test_a11_quotient_profiles_are_priced_not_labels(profile, changed):
     assert (got["charges"] != base["charges"]) == changed
 
 
-def test_a11_profile_conflicting_with_explicit_fourier_is_refused():
+def test_profile_conflicting_with_explicit_fourier_is_refused():
     req = _fixture("af_n2048.json")
     req["multiplier"] = "quotient-exact"     # fixture's own Fourier differs from the profile's
     assert _run(req)["reason"] == "multiplier_profile_conflict"
 
 
-def test_a12_step4_transform_beside_quotient_stream_is_refused_up_front():
+def test_step4_transform_beside_quotient_stream_is_refused_up_front():
     req = _fixture("af_n2048.json")
     req["multiplier"] = "quotient_stream"
     req.pop("sizes")                         # no evaluation: the refusal is at parse time
@@ -96,7 +96,7 @@ def test_a12_step4_transform_beside_quotient_stream_is_refused_up_front():
     assert _run(req)["reason"] == "quotient_has_no_step4"
 
 
-def test_a6_error_ledger_stays_below_half_delta():
+def test_error_ledger_stays_below_half_delta():
     req = _fixture("af_n2048.json")
     reply = _run(req)                        # default pool: derived so the ledger fits
     ev = reply["evaluations"][0]
@@ -109,7 +109,7 @@ def test_a6_error_ledger_stays_below_half_delta():
     assert _run(req)["reason"] == "error_limit"
 
 
-def test_a7_order_finding_board_flag():
+def test_order_finding_board_flag():
     reply = _run(_fixture("af_n2048.json"))
     assert reply["evaluations"][0]["order_finding_board"] is True
     req = _fixture("af_n2048.json")
@@ -123,7 +123,7 @@ def _negate(s):
 
 
 @pytest.mark.parametrize("adder", [None, "gidney"])
-def test_g3_template_adders_follow_the_adder_law(adder):
+def test_template_adders_follow_the_adder_law(adder):
     """The template's own (n+1)-bit and four scratch-width adds are priced by
     the same adder circuit as every product add: Cuccaro (2e-3 Toffoli, 1
     ancilla) by default, Gidney (e-1 ANDs, e-1 ancillas) when the modules ask."""

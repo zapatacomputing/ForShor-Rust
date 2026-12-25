@@ -107,14 +107,18 @@ fn layout(n: u32, work: u32, scratch: u32, rounds: u32, reserves: [u32; 4]) -> V
 
 // #397 IncrementerNegate -> bound_counts; #102 negateToffoliGates. This is
 // the charged count, even at s=6 where the flattened gate list is cheaper.
-fn shell(n: u32, scratch: u32, rounds: u32) -> u64 {
+/// The template's own arithmetic: one (n+1)-bit and four scratch-width adds
+/// by the request's adder (Cuccaro 2e-3 Toffoli by default, Gidney e-1 ANDs),
+/// and six negations.
+fn shell(n: u32, scratch: u32, rounds: u32, gidney: bool) -> u64 {
     let s = u64::from(scratch);
     let negate = if s % 2 == 0 {
         12 * s - 28
     } else {
         10 * s - 18
     };
-    let adders = u64::from(n) + 4 * (s - 1);
+    let add = |e: u64| if gidney { e - 1 } else { 2 * e - 3 };
+    let adders = add(u64::from(n) + 1) + 4 * add(s);
     4 * u64::from(rounds) * (adders + 6 * negate)
 }
 
@@ -174,7 +178,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
             "base": base, "rotations": rotations
         }));
     }
-    let own = shell(n, scratch, rounds);
+    let own = shell(n, scratch, rounds, request["adder"] == "gidney");
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let mut coherent = body;
     coherent.include(iqft, 1)?;
@@ -255,7 +259,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         let (base, rotations) = part.charge()?;
         parts.push(json!({"site": site, "xw": x, "zw": z, "count": count, "base": base, "rotations": rotations}));
     }
-    let own = shell(n, scratch, rounds);
+    let own = shell(n, scratch, rounds, request["adder"] == "gidney");
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
 
     let mut iqft_total = Counts::default();

@@ -1,0 +1,319 @@
+{
+  "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+  "all_axioms_standard_only": true,
+  "allowed_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "charon_version": "0.1.343",
+  "compile_flags": [
+    "-j2",
+    "-M4096",
+    "-DwarningAsError=true"
+  ],
+  "crates": {
+    "f2_phase_verus": {
+      "all_rs_sha256": {
+        "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "F2PhaseComposition": {
+          "lean_sha256": "234fb62dbed870fa70be6c3e1d0a402b89de50eb2d26370bf72d7d08d7b2d7a2",
+          "public_theorem_count": 1,
+          "theorems": [
+            "ForShor2.F2PhaseComposition.unified_f2_phase_trace_s5_end_to_end"
+          ]
+        },
+        "F2PhaseNonVacuity": {
+          "lean_sha256": "c2c2164baeb80a261310e14b82d6136f44db3bddc999a0ac80188bf4042974bf",
+          "public_theorem_count": 7,
+          "theorems": [
+            "ForShor2.F2PhaseNonVacuity.nv_f2_dims_ok",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_op_admissible",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_monomial_class",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_final_verdict_ok",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_mul_budget_ok",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_unified_coherent",
+            "ForShor2.F2PhaseNonVacuity.nv_f2_unified_cond_cz"
+          ]
+        },
+        "F2PhaseVerusBridge": {
+          "lean_sha256": "536471e66aecf1c09e5e1b3ccacb36d773c8e58d3b976ed2a630b113a64b5d09",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.F2PhaseVerusBridge.s5_f2_dims_ok_iff",
+            "ForShor2.F2PhaseVerusBridge.s5_f2_op_admissible_iff",
+            "ForShor2.F2PhaseVerusBridge.s5_f2_monomial_class_iff",
+            "ForShor2.F2PhaseVerusBridge.s5_f2_final_verdict_ok_iff",
+            "ForShor2.F2PhaseVerusBridge.s5_f2_mul_budget_ok_iff"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=f2_phase_verus::<5 roots>"
+      ],
+      "core_lean_definitions": 5,
+      "core_lean_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+      "core_module": "F2PhaseVerus",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "sealed_variant:opt",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "402cdf3863edf29ffd73278654866db4eac729ac515f5c3fb74abf8033f894c5",
+      "public_source_sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
+      "roots": [
+        "f2_dims_ok",
+        "f2_op_admissible",
+        "f2_monomial_class",
+        "f2_final_verdict_ok",
+        "f2_mul_budget_ok"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/f2_phase_verus/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "gadget_dag_core": {
+      "all_rs_sha256": {
+        "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "GadgetDagS5Bridge": {
+          "lean_sha256": "f4ded05c0fc74713c034d2d8ed413a88c2d90db7735439927b3870221c02d53c",
+          "public_theorem_count": 9,
+          "theorems": [
+            "ForShor2.GadgetDagS5Bridge.s5_dag_op_admissible_iff",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_op_context_admissible_iff",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_ordered_two_ctrl_distinct_iff",
+            "ForShor2.GadgetDagS5Bridge.check_no_dup_spec",
+            "ForShor2.GadgetDagS5Bridge.check_pair_disjoint_spec",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_wire_disjoint_slices_iff",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_ancilla_balance_ok_iff",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_edge_topological_ok_iff",
+            "ForShor2.GadgetDagS5Bridge.s5_dag_live_peak_and_t_arith_iff"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=gadget_dag_core::<7 roots>"
+      ],
+      "core_lean_definitions": 17,
+      "core_lean_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+      "core_module": "GadgetDagCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "sealed_variant:opt",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "6e6e286018b055a858b93f7502b10dc88b07ad8ca4cf98fd6744deab080e3bd0",
+      "public_source_sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c",
+      "roots": [
+        "dag_op_admissible",
+        "dag_op_context_admissible",
+        "dag_ordered_two_ctrl_distinct",
+        "dag_wire_disjoint_slices",
+        "dag_ancilla_balance_ok",
+        "dag_edge_topological_ok",
+        "dag_live_peak_and_t_arith"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/gadget_dag_core/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "order_finding_s5": {
+      "all_rs_sha256": {
+        "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+      },
+      "bridge_files_ported": [
+        "OrderFindingS5BridgeCD.lean",
+        "OrderFindingS5Bridge.lean",
+        "OrderFindingS5NonVacuity.lean"
+      ],
+      "bridge_modules": {
+        "N5_OrderFindingS5": {
+          "lean_sha256": "73d42a83347ab1d18f72face505d15f23f7690955767794fac47e72088bef9a2",
+          "public_theorem_count": 6,
+          "theorems": [
+            "ForShor2.Unified.order_finding_s5_ccx14_all_gates_ok",
+            "ForShor2.Unified.order_finding_s5_ccx14_truth_table_all8",
+            "ForShor2.Unified.order_finding_s5_cyclo_mul_wrap",
+            "ForShor2.Unified.order_finding_s5_choi_outward_ge_pow18",
+            "ForShor2.Unified.order_finding_s5_settle_exact_charge",
+            "ForShor2.Unified.order_finding_s5_codec_forbids_float_bytes"
+          ]
+        },
+        "OrderFindingS5Bridge": {
+          "lean_sha256": "421494562f6bf1cb09d7d5f66f350601c0b1828a84a279ec67e7d3ed2cbb0de1",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.OrderFindingS5Bridge.s5_codec_frame_bounds_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_codec_rfc_ws_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_codec_is_lower_hex_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_codec_number_byte_int_only_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_codec_head_id_len_ok_iff"
+          ]
+        },
+        "OrderFindingS5BridgeAB": {
+          "lean_sha256": "78326f1109a3078c49deb60405507f71934be1918a581a11cc642a5f7a9371f3",
+          "public_theorem_count": 18,
+          "theorems": [
+            "ForShor2.OrderFindingS5Bridge.wp_to_exists",
+            "ForShor2.OrderFindingS5Bridge.u64_max_val",
+            "ForShor2.OrderFindingS5Bridge.u128_max_val",
+            "ForShor2.OrderFindingS5Bridge.s5_words_domain_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_pi_domain_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_gate_step_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_cyclo_phase_sign_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_cyclo_conj_sign_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_cyclo_mul_cell_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_pi_angle_reduce_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_outward_sqrt_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_precision_step_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_words_bigint_ceil_sqrt_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_channel14_domain_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_channel14_weight_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_channel14_gate_step_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_channel14_choi_outward_params_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_channel14_cost_invariant_ok_iff"
+          ]
+        },
+        "OrderFindingS5BridgeCD": {
+          "lean_sha256": "3aaa85c5f8619114c1bbce018f31b8df212f1cfbd16795e48a5ef8047e619c84",
+          "public_theorem_count": 12,
+          "theorems": [
+            "ForShor2.OrderFindingS5Bridge.ccx14_gate_ok_spec",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_gate_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_counts_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_truth_step_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_truth_row_ok_iff",
+            "ForShor2.OrderFindingS5Bridge.ccx14_t_charge_spec",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_t_charge_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_ccx14_program_gate_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_plan_cost_prefix_checked_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_plan_cost_ip_modmul_checked_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_plan_cost_pebbling_checked_iff",
+            "ForShor2.OrderFindingS5Bridge.s5_plan_cost_order_finding_settle_iff"
+          ]
+        },
+        "OrderFindingS5NonVacuity": {
+          "lean_sha256": "c7b4a2a774474beca533deba03721f66f426cb0cea36fbd52daade578319b73d",
+          "public_theorem_count": 14,
+          "theorems": [
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_domain_ok",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_pi_domain_ok",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_gate_step",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_phase_sign",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_conj_sign",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_mul_cell",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_pi_angle_reduce",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_outward_sqrt_ok",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_precision_step_ok",
+            "ForShor2.OrderFindingS5NonVacuity.nv_words_bigint_ceil_sqrt_ok",
+            "ForShor2.OrderFindingS5NonVacuity.nv_channel14_all5",
+            "ForShor2.OrderFindingS5NonVacuity.nv_ccx14_all6",
+            "ForShor2.OrderFindingS5NonVacuity.nv_plan_cost_all4",
+            "ForShor2.OrderFindingS5NonVacuity.nv_codec_all5"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--consts=values",
+        "--start-from=order_finding_s5::<30 roots>"
+      ],
+      "core_lean_definitions": 33,
+      "core_lean_sha256": "96c9f63b07cec7c65a8d93b81787061016f2087d775152c0afec00563736085a",
+      "core_module": "OrderFindingS5",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "sealed_variant:opt_values",
+      "generated_lean_vs_internal_aa4136f": "pub fn plan_cost_regev_checked renamed to plan_cost_prefix_checked (2 lines)",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "ebc19386367b08e79f38f32da08a8a13fe4f4be26fa5c5df0e42fb1da217e620",
+      "public_source_sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027",
+      "roots": [
+        "words_domain_ok",
+        "words_pi_domain_ok",
+        "words_gate_step",
+        "words_cyclo_phase_sign",
+        "words_cyclo_conj_sign",
+        "words_cyclo_mul_cell",
+        "words_pi_angle_reduce",
+        "words_outward_sqrt_ok",
+        "words_precision_step_ok",
+        "words_bigint_ceil_sqrt_ok",
+        "channel14_domain_ok",
+        "channel14_weight_ok",
+        "channel14_gate_step",
+        "channel14_choi_outward_params",
+        "channel14_cost_invariant_ok",
+        "ccx14_gate_ok",
+        "ccx14_counts_ok",
+        "ccx14_truth_step",
+        "ccx14_truth_row_ok",
+        "ccx14_t_charge",
+        "ccx14_program_gate",
+        "plan_cost_prefix_checked",
+        "plan_cost_ip_modmul_checked",
+        "plan_cost_pebbling_checked",
+        "plan_cost_order_finding_settle",
+        "codec_frame_bounds_ok",
+        "codec_rfc_ws",
+        "codec_is_lower_hex",
+        "codec_number_byte_int_only",
+        "codec_head_id_len_ok"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/order_finding_s5/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    }
+  },
+  "lean_work_dir": "<lean-workdir>",
+  "max_concurrent_lean_processes": 1,
+  "observed_axiom_union": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "passed": true,
+  "schema": "forshor2.aeneas-public-reextract-report/v1",
+  "sf_check_entries": 77,
+  "sf_check_lean_sha256": "a15d0b48f5a05e4b92b7c87ba3f2feba40101c2b2903e051826334dfb8ed7b91",
+  "sf_check_log_sha256": "d6b90e430ecb7656a7369408b0de720106b277e716fe8d7de0bd1551ff5fec9c",
+  "sf_check_module": "SFCheck_PubSealedCore_a15d0b48",
+  "source_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+  "source_repo": "https://github.com/zapatacomputing/ForShor-Rust",
+  "source_tag": "v1.0.0",
+  "source_tree": "public 00b50d8",
+  "toolchain": "leanprover/lean4:v4.36.0",
+  "total_public_theorems": 77,
+  "wave": "public_sealed_core",
+  "zero_admit": true,
+  "zero_custom_axioms": true,
+  "zero_native_decide": true,
+  "zero_sorry": true,
+  "zero_warnings": true
+}

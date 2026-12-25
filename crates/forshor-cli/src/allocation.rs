@@ -190,6 +190,8 @@ pub fn settle(b: &Value) -> Result<Value> {
     };
     let combined = resident.checked_add(channel).ok_or("workspace_range")?;
     let q = method_rules::peak(registers, registers, peak, combined).ok_or("workspace_range")?;
+    // Error-budget gate only: with zero cost terms the kernel returns q as is;
+    // the order-finding Q comes from `method_rules::peak` above.
     let (_, _, settled_q) = match order_finding_s5::plan_cost_order_finding_settle(
         0,
         0,

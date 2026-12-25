@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import time
 
@@ -63,6 +64,12 @@ TARIFFS_MUTANTS = [
     ("tariffs-leaf-pair", "(4*square-2*w,8*w-4,2*w)", "(4*square-w,8*w-4,2*w)"),
     ("tariffs-negation-even", "else if width % 2 == 0 { (12*w).saturating_sub(28) }",
      "else if width % 2 == 0 { (12*w).saturating_sub(26) }"),
+    # v1.1.0: one adder circuit and one leaf circuit per price.
+    ("tariffs-cuccaro-toffoli", "else { (2*e - 3, 1) }", "else { (2*e - 4, 1) }"),
+    ("tariffs-gidney-ancilla", "else if gidney { (e - 1, e - 1) }", "else if gidney { (e - 1, 1) }"),
+    ("tariffs-signed-orientation", "(if a < b { a } else { b }) + 1", "(if a < b { b } else { a }) + 1"),
+    ("tariffs-product-need-row", "x + z + 2*(if x > z { x } else { z })", "x + z + (if x > z { x } else { z })"),
+    ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
 ]
 
 WIDE_CHECK_MUTANTS = [
@@ -77,6 +84,9 @@ COLUMN_CHECK_MUTANTS = [
 ]
 
 GUARD_MUTANTS = [
+    # v1.1.0 (units.rs): a node's own scratch is its largest single operation.
+    ("guard-units-negation-q", "let nq = if scratch {width as u64+1} else {1};",
+     "let nq = if scratch {width as u64} else {1};", "units.rs"),
     ("guard-compatible-shave", "else if shave && (scratch || sliced) { 4 }",
      "else if shave && (scratch && sliced) { 4 }"),
     ("guard-seal-nul", "if input[i] == 0 { return None; }", "if false && input[i] == 0 { return None; }"),
@@ -289,7 +299,23 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         src_path = stage / rel_src
         src_text = src_path.read_text(encoding="utf-8")
         by_crate[crate] = 0
-        for label, old_s, new_s in items:
+        for item in items:
+            label, old_s, new_s = item[:3]
+            if len(item) == 4:
+                # A mutant in a submodule file: copy the crate's sources into
+                # their own folder, mutate that file, verify from its root.
+                mdir = src_path.parent / f"_mutant_{label}"
+                shutil.rmtree(mdir, ignore_errors=True)
+                shutil.copytree(src_path.parent, mdir,
+                                ignore=shutil.ignore_patterns("_mutant_*"))
+                target = mdir / item[3]
+                text = target.read_text(encoding="utf-8")
+                if text.count(old_s) != 1:
+                    raise ValueError(f"mutant anchor missing or non-unique: {label} (count={text.count(old_s)})")
+                target.write_text(text.replace(old_s, new_s), encoding="utf-8")
+                rel_m = str((mdir / src_path.name).relative_to(stage))
+                jobs.append((crate, f"mutant_{label}", [*base_cmd, rel_m]))
+                continue
             if src_text.count(old_s) != 1:
                 raise ValueError(f"mutant anchor missing or non-unique: {label} (count={src_text.count(old_s)})")
             mpath = src_path.parent / f"_mutant_{label}.rs"

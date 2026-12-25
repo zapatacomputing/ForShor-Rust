@@ -1,0 +1,104 @@
+import OrderFindingS5BridgeAB
+import OrderFindingS5BridgeCD
+import OrderFindingS5Bridge
+import N5_OrderFindingS5
+import OrderFindingS5NonVacuity
+import GadgetDagS5Bridge
+import F2PhaseVerusBridge
+import F2PhaseComposition
+import F2PhaseNonVacuity
+
+-- OrderFindingS5BridgeAB (18 public theorems)
+#print axioms ForShor2.OrderFindingS5Bridge.wp_to_exists
+#print axioms ForShor2.OrderFindingS5Bridge.u64_max_val
+#print axioms ForShor2.OrderFindingS5Bridge.u128_max_val
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_domain_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_pi_domain_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_gate_step_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_cyclo_phase_sign_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_cyclo_conj_sign_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_cyclo_mul_cell_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_pi_angle_reduce_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_outward_sqrt_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_precision_step_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_words_bigint_ceil_sqrt_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_channel14_domain_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_channel14_weight_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_channel14_gate_step_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_channel14_choi_outward_params_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_channel14_cost_invariant_ok_iff
+
+-- OrderFindingS5BridgeCD (12 public theorems)
+#print axioms ForShor2.OrderFindingS5Bridge.ccx14_gate_ok_spec
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_gate_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_counts_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_truth_step_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_truth_row_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.ccx14_t_charge_spec
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_t_charge_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_ccx14_program_gate_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_plan_cost_prefix_checked_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_plan_cost_ip_modmul_checked_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_plan_cost_pebbling_checked_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_plan_cost_order_finding_settle_iff
+
+-- OrderFindingS5Bridge (5 public theorems)
+#print axioms ForShor2.OrderFindingS5Bridge.s5_codec_frame_bounds_ok_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_codec_rfc_ws_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_codec_is_lower_hex_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_codec_number_byte_int_only_iff
+#print axioms ForShor2.OrderFindingS5Bridge.s5_codec_head_id_len_ok_iff
+
+-- N5_OrderFindingS5 (6 public theorems)
+#print axioms ForShor2.Unified.order_finding_s5_ccx14_all_gates_ok
+#print axioms ForShor2.Unified.order_finding_s5_ccx14_truth_table_all8
+#print axioms ForShor2.Unified.order_finding_s5_cyclo_mul_wrap
+#print axioms ForShor2.Unified.order_finding_s5_choi_outward_ge_pow18
+#print axioms ForShor2.Unified.order_finding_s5_settle_exact_charge
+#print axioms ForShor2.Unified.order_finding_s5_codec_forbids_float_bytes
+
+-- OrderFindingS5NonVacuity (14 public theorems)
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_domain_ok
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_pi_domain_ok
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_gate_step
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_phase_sign
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_conj_sign
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_cyclo_mul_cell
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_pi_angle_reduce
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_outward_sqrt_ok
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_precision_step_ok
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_words_bigint_ceil_sqrt_ok
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_channel14_all5
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_ccx14_all6
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_plan_cost_all4
+#print axioms ForShor2.OrderFindingS5NonVacuity.nv_codec_all5
+
+-- GadgetDagS5Bridge (9 public theorems)
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_op_admissible_iff
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_op_context_admissible_iff
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_ordered_two_ctrl_distinct_iff
+#print axioms ForShor2.GadgetDagS5Bridge.check_no_dup_spec
+#print axioms ForShor2.GadgetDagS5Bridge.check_pair_disjoint_spec
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_wire_disjoint_slices_iff
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_ancilla_balance_ok_iff
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_edge_topological_ok_iff
+#print axioms ForShor2.GadgetDagS5Bridge.s5_dag_live_peak_and_t_arith_iff
+
+-- F2PhaseVerusBridge (5 public theorems)
+#print axioms ForShor2.F2PhaseVerusBridge.s5_f2_dims_ok_iff
+#print axioms ForShor2.F2PhaseVerusBridge.s5_f2_op_admissible_iff
+#print axioms ForShor2.F2PhaseVerusBridge.s5_f2_monomial_class_iff
+#print axioms ForShor2.F2PhaseVerusBridge.s5_f2_final_verdict_ok_iff
+#print axioms ForShor2.F2PhaseVerusBridge.s5_f2_mul_budget_ok_iff
+
+-- F2PhaseComposition (1 public theorems)
+#print axioms ForShor2.F2PhaseComposition.unified_f2_phase_trace_s5_end_to_end
+
+-- F2PhaseNonVacuity (7 public theorems)
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_dims_ok
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_op_admissible
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_monomial_class
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_final_verdict_ok
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_mul_budget_ok
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_unified_coherent
+#print axioms ForShor2.F2PhaseNonVacuity.nv_f2_unified_cond_cz

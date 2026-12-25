@@ -276,7 +276,7 @@ fn terminal_matches_explicit_recursion_and_parity() {
                     8,
                     "own",
                     m,
-                    (4 * (n + 4 * (s - 1) + 6 * fold::negate(s)), 0),
+                    (4 * (fold::template_adders(n, s, false).0 + 6 * fold::negate(s)), 0),
                 ),
             ] {
                 check(&p[i], role, count, t * count, r * count);

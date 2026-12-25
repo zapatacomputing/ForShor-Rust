@@ -805,8 +805,9 @@ fn rescale_bill_for_delta(bill: Value, binding: &Value, delta: &DeltaSpec) -> Re
 }
 
 /// Delta-parameterized counterpart to `allocation::settle` when explicit `delta != 1e-2`
-/// is supplied on `board: "full"`. Preserves exact workspace peak (`method_rules::peak`)
-/// and live Verus S5 `order_finding_s5::plan_cost_order_finding_settle` enforcement.
+/// is supplied on `board: "full"`. Keeps the workspace peak (`method_rules::peak`) and
+/// the error-budget gate (`order_finding_s5::plan_cost_order_finding_settle` with zero
+/// cost terms: it refuses an over-budget ledger and otherwise returns Q unchanged).
 pub fn settle_for_delta(b: &Value, delta: &DeltaSpec) -> Result<Value> {
     let (half_n, half_d) = delta.half_delta();
     let (model, budget_ok, budget_err) = if let Some(s) = b.get("error_budget") {
@@ -893,6 +894,7 @@ pub fn settle_for_delta(b: &Value, delta: &DeltaSpec) -> Result<Value> {
     };
     let combined = resident.checked_add(channel).ok_or("workspace_range")?;
     let q = method_rules::peak(registers, registers, peak, combined).ok_or("workspace_range")?;
+    // Error-budget gate only: with zero cost terms the kernel returns q as is.
     let (_, _, settled_q) =
         match order_finding_s5::plan_cost_order_finding_settle(0, 0, 0, q, 0, budget_ok) {
             Some(v) => v,

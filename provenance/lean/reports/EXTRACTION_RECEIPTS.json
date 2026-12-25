@@ -1,0 +1,2126 @@
+{
+  "pub_ab": {
+    "byte_identical": {
+      "borrow_primitive": {
+        "lean": true,
+        "llbc": true
+      },
+      "column_check": {
+        "lean": true,
+        "llbc": true
+      },
+      "dispatch": {
+        "lean": true,
+        "llbc": true
+      },
+      "exact_budget": {
+        "lean": true,
+        "llbc": true
+      },
+      "native_guards": {
+        "lean": true,
+        "llbc": true
+      },
+      "product_kernel": {
+        "lean": true,
+        "llbc": true
+      },
+      "tariffs": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "column_check",
+      "exact_budget",
+      "product_kernel",
+      "borrow_primitive",
+      "dispatch",
+      "native_guards",
+      "tariffs"
+    ],
+    "elapsed_seconds": 136.85,
+    "first": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 6,
+          "lean_lines": 130,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+          "namespace": "borrow_primitive",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+        },
+        "column_check": {
+          "aeneas_file": "ColumnCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=product_kernel::_",
+            "--include=core::option::_",
+            "--start-from=column_check::<1 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "product_kernel.valid_op",
+            "product_kernel.checkpoints",
+            "product_kernel.narrow",
+            "product_kernel.add_scaled_loop.body",
+            "product_kernel.add_scaled_loop",
+            "product_kernel.add_scaled",
+            "product_kernel.exact_right",
+            "product_kernel.multiply",
+            "Cell.Insts.CoreCloneClone.clone",
+            "Cell.number",
+            "Cell.right",
+            "expected_loop.body",
+            "expected_loop",
+            "expected",
+            "instruction",
+            "restored_loop.body",
+            "restored_loop",
+            "restored",
+            "column_loop.body",
+            "column_loop",
+            "column",
+            "fresh_loop.body",
+            "fresh_loop",
+            "fresh",
+            "unique_loop.body",
+            "unique_loop",
+            "unique",
+            "certify_loop.body",
+            "certify_loop",
+            "certify"
+          ],
+          "definitions_count": 32,
+          "lean_lines": 692,
+          "lean_name": "ColumnCheckCore.lean",
+          "lean_sha256": "bd0403cd6677707cb5770c3604fcbeb2aba91e8bc5e79612641d6da6eaa09d7e",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "d9bd9bcef010fdcb7b3a46bdd4173a78c3c1c12f6d913137ee0d28707f56a056",
+          "namespace": "column_check_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "certify"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+        },
+        "dispatch": {
+          "aeneas_file": "Dispatch.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b08318c34617f71dc1e4411aad7d8aa9276b12cf459bffad86d027d0605773a6",
+            "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=dispatch::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "select_loop.body",
+            "select_loop",
+            "select",
+            "descending_loop.body",
+            "descending_loop",
+            "descending",
+            "tree_valid_loop.body",
+            "tree_valid_loop",
+            "tree_valid"
+          ],
+          "definitions_count": 9,
+          "lean_lines": 189,
+          "lean_name": "DispatchCore.lean",
+          "lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8061795ed1c00d45bcff6b3dd7212b70a44e320d3a47caa0082b23a3b31016ca",
+          "namespace": "dispatch",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "select",
+            "descending",
+            "tree_valid"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+        },
+        "exact_budget": {
+          "aeneas_file": "ExactBudget.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=exact_budget::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "initial",
+            "debit_loop.body",
+            "debit_loop",
+            "debit",
+            "allocate_loop.body",
+            "allocate_loop",
+            "allocate",
+            "check_pool_loop.body",
+            "check_pool_loop",
+            "check_pool",
+            "allocate_from_loop.body",
+            "allocate_from_loop",
+            "allocate_from"
+          ],
+          "definitions_count": 13,
+          "lean_lines": 235,
+          "lean_name": "ExactBudgetCore.lean",
+          "lean_sha256": "a5b3f1c9fab47dce54ea065570b293e68b0944f009c6eecd66ef9c9ef4bf9ec3",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "6c0ce59413c7c09181eebfe1e1a96fad97326d07d62ab17f1e1152784ba1ee4c",
+          "namespace": "exact_budget",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "allocate",
+            "check_pool",
+            "allocate_from"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+        },
+        "native_guards": {
+          "aeneas_file": "NativeGuards.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=native_guards::<15 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "iqft_layer",
+            "qft_control",
+            "iqft_pairs",
+            "dyadic_work",
+            "error_fits",
+            "owner_fits",
+            "replace_capacity",
+            "phase_site",
+            "pair_at",
+            "primitive_at",
+            "phase_observed",
+            "signed_weight",
+            "charge_occurrences",
+            "rotation_uses",
+            "phase_key"
+          ],
+          "definitions_count": 15,
+          "lean_lines": 313,
+          "lean_name": "NativeGuardsCore.lean",
+          "lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "0edc5dff609cb43347583fed2779dfb5299d18bb16aac014589a9b863396c10b",
+          "namespace": "native_guards",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "iqft_layer",
+            "qft_control",
+            "iqft_pairs",
+            "dyadic_work",
+            "error_fits",
+            "owner_fits",
+            "replace_capacity",
+            "phase_site",
+            "pair_at",
+            "primitive_at",
+            "phase_observed",
+            "signed_weight",
+            "charge_occurrences",
+            "rotation_uses",
+            "phase_key"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+        },
+        "product_kernel": {
+          "aeneas_file": "ProductKernel.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=product_kernel::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "valid_op",
+            "checkpoints",
+            "narrow",
+            "add_scaled_loop.body",
+            "add_scaled_loop",
+            "add_scaled",
+            "exact_right",
+            "multiply",
+            "plan_step"
+          ],
+          "definitions_count": 9,
+          "lean_lines": 209,
+          "lean_name": "ProductKernelCore.lean",
+          "lean_sha256": "52ab0ad6449c1ddba89b1e1d49a7e7c37d29858fd54cc0acc384660f3513dd48",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8a88e8fde967f8b1ae971ea6840cf3120f32ee9be20f2472569456311592284d",
+          "namespace": "product_kernel",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "valid_op",
+            "checkpoints",
+            "add_scaled",
+            "exact_right",
+            "multiply",
+            "plan_step"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "definitions_count": 3,
+          "lean_lines": 84,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+          "namespace": "tariffs",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+        }
+      },
+      "utc": "2026-12-23T23:11:10.891069+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 6,
+          "lean_lines": 130,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+          "namespace": "borrow_primitive",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+        },
+        "column_check": {
+          "aeneas_file": "ColumnCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=product_kernel::_",
+            "--include=core::option::_",
+            "--start-from=column_check::<1 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "product_kernel.valid_op",
+            "product_kernel.checkpoints",
+            "product_kernel.narrow",
+            "product_kernel.add_scaled_loop.body",
+            "product_kernel.add_scaled_loop",
+            "product_kernel.add_scaled",
+            "product_kernel.exact_right",
+            "product_kernel.multiply",
+            "Cell.Insts.CoreCloneClone.clone",
+            "Cell.number",
+            "Cell.right",
+            "expected_loop.body",
+            "expected_loop",
+            "expected",
+            "instruction",
+            "restored_loop.body",
+            "restored_loop",
+            "restored",
+            "column_loop.body",
+            "column_loop",
+            "column",
+            "fresh_loop.body",
+            "fresh_loop",
+            "fresh",
+            "unique_loop.body",
+            "unique_loop",
+            "unique",
+            "certify_loop.body",
+            "certify_loop",
+            "certify"
+          ],
+          "definitions_count": 32,
+          "lean_lines": 692,
+          "lean_name": "ColumnCheckCore.lean",
+          "lean_sha256": "bd0403cd6677707cb5770c3604fcbeb2aba91e8bc5e79612641d6da6eaa09d7e",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "d9bd9bcef010fdcb7b3a46bdd4173a78c3c1c12f6d913137ee0d28707f56a056",
+          "namespace": "column_check_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "certify"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+        },
+        "dispatch": {
+          "aeneas_file": "Dispatch.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b08318c34617f71dc1e4411aad7d8aa9276b12cf459bffad86d027d0605773a6",
+            "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=dispatch::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "select_loop.body",
+            "select_loop",
+            "select",
+            "descending_loop.body",
+            "descending_loop",
+            "descending",
+            "tree_valid_loop.body",
+            "tree_valid_loop",
+            "tree_valid"
+          ],
+          "definitions_count": 9,
+          "lean_lines": 189,
+          "lean_name": "DispatchCore.lean",
+          "lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8061795ed1c00d45bcff6b3dd7212b70a44e320d3a47caa0082b23a3b31016ca",
+          "namespace": "dispatch",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "select",
+            "descending",
+            "tree_valid"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38"
+        },
+        "exact_budget": {
+          "aeneas_file": "ExactBudget.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=exact_budget::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "initial",
+            "debit_loop.body",
+            "debit_loop",
+            "debit",
+            "allocate_loop.body",
+            "allocate_loop",
+            "allocate",
+            "check_pool_loop.body",
+            "check_pool_loop",
+            "check_pool",
+            "allocate_from_loop.body",
+            "allocate_from_loop",
+            "allocate_from"
+          ],
+          "definitions_count": 13,
+          "lean_lines": 235,
+          "lean_name": "ExactBudgetCore.lean",
+          "lean_sha256": "a5b3f1c9fab47dce54ea065570b293e68b0944f009c6eecd66ef9c9ef4bf9ec3",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "6c0ce59413c7c09181eebfe1e1a96fad97326d07d62ab17f1e1152784ba1ee4c",
+          "namespace": "exact_budget",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "allocate",
+            "check_pool",
+            "allocate_from"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+        },
+        "native_guards": {
+          "aeneas_file": "NativeGuards.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=native_guards::<15 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "iqft_layer",
+            "qft_control",
+            "iqft_pairs",
+            "dyadic_work",
+            "error_fits",
+            "owner_fits",
+            "replace_capacity",
+            "phase_site",
+            "pair_at",
+            "primitive_at",
+            "phase_observed",
+            "signed_weight",
+            "charge_occurrences",
+            "rotation_uses",
+            "phase_key"
+          ],
+          "definitions_count": 15,
+          "lean_lines": 313,
+          "lean_name": "NativeGuardsCore.lean",
+          "lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "0edc5dff609cb43347583fed2779dfb5299d18bb16aac014589a9b863396c10b",
+          "namespace": "native_guards",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "iqft_layer",
+            "qft_control",
+            "iqft_pairs",
+            "dyadic_work",
+            "error_fits",
+            "owner_fits",
+            "replace_capacity",
+            "phase_site",
+            "pair_at",
+            "primitive_at",
+            "phase_observed",
+            "signed_weight",
+            "charge_occurrences",
+            "rotation_uses",
+            "phase_key"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea"
+        },
+        "product_kernel": {
+          "aeneas_file": "ProductKernel.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=product_kernel::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "valid_op",
+            "checkpoints",
+            "narrow",
+            "add_scaled_loop.body",
+            "add_scaled_loop",
+            "add_scaled",
+            "exact_right",
+            "multiply",
+            "plan_step"
+          ],
+          "definitions_count": 9,
+          "lean_lines": 209,
+          "lean_name": "ProductKernelCore.lean",
+          "lean_sha256": "52ab0ad6449c1ddba89b1e1d49a7e7c37d29858fd54cc0acc384660f3513dd48",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8a88e8fde967f8b1ae971ea6840cf3120f32ee9be20f2472569456311592284d",
+          "namespace": "product_kernel",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "valid_op",
+            "checkpoints",
+            "add_scaled",
+            "exact_right",
+            "multiply",
+            "plan_step"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<3 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "definitions_count": 3,
+          "lean_lines": 84,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+          "namespace": "tariffs",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+        }
+      },
+      "utc": "2026-12-23T23:12:22.254843+00:00"
+    },
+    "schema": "forshor2.aeneas-public-reextract/v1",
+    "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "calibrated"
+  },
+  "pub_deps": {
+    "byte_identical": {
+      "guard": {
+        "lean": true,
+        "llbc": true
+      },
+      "method_rules": {
+        "lean": true,
+        "llbc": true
+      },
+      "wide_check": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "method_rules",
+      "wide_check",
+      "guard"
+    ],
+    "elapsed_seconds": 61.6,
+    "first": {
+      "crates": {
+        "guard": {
+          "aeneas_file": "Guard.lean",
+          "all_rs_sha256": {
+            "src/accept.rs": "f034c3ed2bce7beeb6464ba09d87ef8014ee07fc13e047b2f9cfc2d8132fdb73",
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "13e6f65a80c9cd53b6806b0cf266aa7a408548b95a4ee3bfc5fa7ebb1d26e235"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=tariffs::_",
+            "--include=core::option::_",
+            "--start-from=guard::<14 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+            "tariffs.negation",
+            "tariffs.adder",
+            "cache.same_ops_loop.body",
+            "cache.same_ops_loop",
+            "cache.same_ops",
+            "cache.same_points_loop.body",
+            "cache.same_points_loop",
+            "cache.same_points",
+            "decimal.extend_loop.body",
+            "decimal.extend_loop",
+            "decimal.extend",
+            "decimal.threshold_loop0.body",
+            "decimal.threshold_loop0",
+            "decimal.threshold_loop1.body",
+            "decimal.threshold_loop1",
+            "decimal.threshold",
+            "graph.rooted_loop.body",
+            "graph.rooted_loop",
+            "graph.rooted",
+            "layout.check_segment_loop.body",
+            "layout.check_segment_loop",
+            "layout.check_segment",
+            "compatible",
+            "identical_loop.body",
+            "identical_loop",
+            "identical",
+            "seal_loop0_loop0.body",
+            "seal_loop0_loop0",
+            "seal_loop0.body",
+            "seal_loop0",
+            "seal",
+            "sum.add_loop.body",
+            "sum.add_loop",
+            "sum.add",
+            "sum.equal_nat_loop.body",
+            "sum.equal_nat_loop",
+            "sum.equal_nat",
+            "units.working_width_loop.body",
+            "units.working_width_loop",
+            "units.working_width",
+            "units.local_terms_loop.body",
+            "units.local_terms_loop",
+            "units.local_terms",
+            "units.check_peak_loop.body",
+            "units.check_peak_loop",
+            "units.check_peak"
+          ],
+          "definitions_count": 47,
+          "lean_lines": 1007,
+          "lean_name": "GuardCore.lean",
+          "lean_sha256": "f5be480efb0584fdd3ea4a516ffa1c785d6c5d8380e04266f821901111174635",
+          "llbc_embedded_files_sha256": {
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "13e6f65a80c9cd53b6806b0cf266aa7a408548b95a4ee3bfc5fa7ebb1d26e235"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "27a367afa68801c50935859c177ba001e06f0b9c8d31fe4a930facee20df2819",
+          "namespace": "guard_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "compatible",
+            "identical",
+            "seal",
+            "decimal::threshold",
+            "units::working_width",
+            "units::local_terms",
+            "units::check_peak",
+            "graph::rooted",
+            "decimal::extend",
+            "sum::add",
+            "sum::equal_nat",
+            "layout::check_segment",
+            "cache::same_ops",
+            "cache::same_points"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8"
+        },
+        "method_rules": {
+          "aeneas_file": "MethodRules.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=method_rules::<28 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same_loop.body",
+            "same_loop",
+            "same",
+            "parent_ok",
+            "ceiling_loop.body",
+            "ceiling_loop",
+            "ceiling",
+            "aggregate_loop.body",
+            "aggregate_loop",
+            "aggregate",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi_loop.body",
+            "feedback_rotations_multi_loop",
+            "feedback_rotations_multi"
+          ],
+          "definitions_count": 39,
+          "lean_lines": 946,
+          "lean_name": "MethodRulesCore.lean",
+          "lean_sha256": "40e42417f9dff919f7061e73967209b6a6d909ff33f47d4b648974441261b7ab",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
+          "namespace": "method_rules",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same",
+            "parent_ok",
+            "ceiling",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+        },
+        "wide_check": {
+          "aeneas_file": "WideCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=wide_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor_loop.body",
+            "factor_loop",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row_loop.body",
+            "initial_row_loop",
+            "initial_row"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 179,
+          "lean_name": "WideCheckCore.lean",
+          "lean_sha256": "75f5b92d3f88ee188de484ad90681315dfc113028403f0cd24320742c7894d35",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
+          "namespace": "wide_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+        }
+      },
+      "utc": "2026-12-23T23:14:46.831356+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "guard": {
+          "aeneas_file": "Guard.lean",
+          "all_rs_sha256": {
+            "src/accept.rs": "f034c3ed2bce7beeb6464ba09d87ef8014ee07fc13e047b2f9cfc2d8132fdb73",
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "13e6f65a80c9cd53b6806b0cf266aa7a408548b95a4ee3bfc5fa7ebb1d26e235"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=tariffs::_",
+            "--include=core::option::_",
+            "--start-from=guard::<14 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+            "tariffs.negation",
+            "tariffs.adder",
+            "cache.same_ops_loop.body",
+            "cache.same_ops_loop",
+            "cache.same_ops",
+            "cache.same_points_loop.body",
+            "cache.same_points_loop",
+            "cache.same_points",
+            "decimal.extend_loop.body",
+            "decimal.extend_loop",
+            "decimal.extend",
+            "decimal.threshold_loop0.body",
+            "decimal.threshold_loop0",
+            "decimal.threshold_loop1.body",
+            "decimal.threshold_loop1",
+            "decimal.threshold",
+            "graph.rooted_loop.body",
+            "graph.rooted_loop",
+            "graph.rooted",
+            "layout.check_segment_loop.body",
+            "layout.check_segment_loop",
+            "layout.check_segment",
+            "compatible",
+            "identical_loop.body",
+            "identical_loop",
+            "identical",
+            "seal_loop0_loop0.body",
+            "seal_loop0_loop0",
+            "seal_loop0.body",
+            "seal_loop0",
+            "seal",
+            "sum.add_loop.body",
+            "sum.add_loop",
+            "sum.add",
+            "sum.equal_nat_loop.body",
+            "sum.equal_nat_loop",
+            "sum.equal_nat",
+            "units.working_width_loop.body",
+            "units.working_width_loop",
+            "units.working_width",
+            "units.local_terms_loop.body",
+            "units.local_terms_loop",
+            "units.local_terms",
+            "units.check_peak_loop.body",
+            "units.check_peak_loop",
+            "units.check_peak"
+          ],
+          "definitions_count": 47,
+          "lean_lines": 1007,
+          "lean_name": "GuardCore.lean",
+          "lean_sha256": "f5be480efb0584fdd3ea4a516ffa1c785d6c5d8380e04266f821901111174635",
+          "llbc_embedded_files_sha256": {
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "13e6f65a80c9cd53b6806b0cf266aa7a408548b95a4ee3bfc5fa7ebb1d26e235"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "27a367afa68801c50935859c177ba001e06f0b9c8d31fe4a930facee20df2819",
+          "namespace": "guard_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "compatible",
+            "identical",
+            "seal",
+            "decimal::threshold",
+            "units::working_width",
+            "units::local_terms",
+            "units::check_peak",
+            "graph::rooted",
+            "decimal::extend",
+            "sum::add",
+            "sum::equal_nat",
+            "layout::check_segment",
+            "cache::same_ops",
+            "cache::same_points"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8"
+        },
+        "method_rules": {
+          "aeneas_file": "MethodRules.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=method_rules::<28 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same_loop.body",
+            "same_loop",
+            "same",
+            "parent_ok",
+            "ceiling_loop.body",
+            "ceiling_loop",
+            "ceiling",
+            "aggregate_loop.body",
+            "aggregate_loop",
+            "aggregate",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi_loop.body",
+            "feedback_rotations_multi_loop",
+            "feedback_rotations_multi"
+          ],
+          "definitions_count": 39,
+          "lean_lines": 946,
+          "lean_name": "MethodRulesCore.lean",
+          "lean_sha256": "40e42417f9dff919f7061e73967209b6a6d909ff33f47d4b648974441261b7ab",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
+          "namespace": "method_rules",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same",
+            "parent_ok",
+            "ceiling",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+        },
+        "wide_check": {
+          "aeneas_file": "WideCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=wide_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor_loop.body",
+            "factor_loop",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row_loop.body",
+            "initial_row_loop",
+            "initial_row"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 179,
+          "lean_name": "WideCheckCore.lean",
+          "lean_sha256": "75f5b92d3f88ee188de484ad90681315dfc113028403f0cd24320742c7894d35",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
+          "namespace": "wide_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+        }
+      },
+      "utc": "2026-12-23T23:15:18.528583+00:00"
+    },
+    "schema": "forshor2.aeneas-public-reextract/v1",
+    "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "calibrated"
+  },
+  "pub_sealed": {
+    "byte_identical": {
+      "f2_phase_verus": {
+        "lean": true,
+        "llbc": true
+      },
+      "forshor-kernel-op-ir": {
+        "lean": true,
+        "llbc": true
+      },
+      "forshor-kernel-toomcook-fast": {
+        "lean": true,
+        "llbc": true
+      },
+      "gadget_dag_core": {
+        "lean": true,
+        "llbc": true
+      },
+      "order_finding_s5": {
+        "lean": true,
+        "llbc": true
+      },
+      "rns_arith_s5_core": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "order_finding_s5",
+      "gadget_dag_core",
+      "f2_phase_verus",
+      "rns_arith_s5_core",
+      "forshor-kernel-op-ir",
+      "forshor-kernel-toomcook-fast"
+    ],
+    "elapsed_seconds": 128.44,
+    "first": {
+      "crates": {
+        "f2_phase_verus": {
+          "aeneas_file": "F2PhaseVerus.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=f2_phase_verus::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "f2_dims_ok",
+            "f2_op_admissible",
+            "f2_monomial_class",
+            "f2_final_verdict_ok",
+            "f2_mul_budget_ok"
+          ],
+          "definitions_count": 5,
+          "lean_lines": 420,
+          "lean_name": "F2PhaseVerus.lean",
+          "lean_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "402cdf3863edf29ffd73278654866db4eac729ac515f5c3fb74abf8033f894c5",
+          "namespace": "f2_phase_verus",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "f2_dims_ok",
+            "f2_op_admissible",
+            "f2_monomial_class",
+            "f2_final_verdict_ok",
+            "f2_mul_budget_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+        },
+        "forshor-kernel-op-ir": {
+          "aeneas_file": "ForshorKernelOpIr.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=forshor_kernel_op_ir::<11 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "op_kind_valid",
+            "op_is_measurement_or_ghost",
+            "op_well_formed",
+            "op_total_toffoli_and_checked",
+            "op_total_rotations_checked",
+            "op_total_t_checked",
+            "ordered_two_ctrl_binding_eq",
+            "circuit_ir_step_accumulate_ok",
+            "circuit_ir_peak_live_q_checked",
+            "stage1_window0_zero_overhead_ok",
+            "circuit_ir_matches_ledger_ok"
+          ],
+          "definitions_count": 11,
+          "lean_lines": 734,
+          "lean_name": "OpIrCore.lean",
+          "lean_sha256": "e03e459e50cffb80949ed6d38493bb2ae163d97f133aef06d655b526022fccfd",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "236d13a1f39939521378529e072976cfb01597eb60566af2e68fba8fc451a16e",
+          "namespace": "forshor_kernel_op_ir",
+          "recipe": "sealed_variant:plain",
+          "roots": [
+            "op_kind_valid",
+            "op_is_measurement_or_ghost",
+            "op_well_formed",
+            "op_total_toffoli_and_checked",
+            "op_total_rotations_checked",
+            "op_total_t_checked",
+            "ordered_two_ctrl_binding_eq",
+            "circuit_ir_step_accumulate_ok",
+            "circuit_ir_peak_live_q_checked",
+            "stage1_window0_zero_overhead_ok",
+            "circuit_ir_matches_ledger_ok"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+        },
+        "forshor-kernel-toomcook-fast": {
+          "aeneas_file": "ForshorKernelToomcookFast.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=forshor_kernel_toomcook_fast::<9 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "mat_dot_row_checked_loop.body",
+            "mat_dot_row_checked_loop",
+            "mat_dot_row_checked",
+            "good_points_inv_entry_ok",
+            "flat_dot_checked_loop.body",
+            "flat_dot_checked_loop",
+            "flat_dot_checked",
+            "good_points_by_inv_row_ok_loop.body",
+            "good_points_by_inv_row_ok_loop",
+            "good_points_by_inv_row_ok",
+            "good_points_by_inv_ok_loop.body",
+            "good_points_by_inv_ok_loop",
+            "good_points_by_inv_ok",
+            "witnessed_exact_width_ok",
+            "row_summary_dominates_ok",
+            "row_summary_demand_checked",
+            "flat_row_add_step_ok_loop.body",
+            "flat_row_add_step_ok_loop",
+            "flat_row_add_step_ok",
+            "flat_row_shift_r_step_ok_loop.body",
+            "flat_row_shift_r_step_ok_loop",
+            "flat_row_shift_r_step_ok",
+            "flat_identity_row_ok_loop.body",
+            "flat_identity_row_ok_loop",
+            "flat_identity_row_ok",
+            "flat_identity_matrix_ok_loop.body",
+            "flat_identity_matrix_ok_loop",
+            "flat_identity_matrix_ok"
+          ],
+          "definitions_count": 28,
+          "lean_lines": 636,
+          "lean_name": "ToomCookFastCore.lean",
+          "lean_sha256": "8dd829ab2d0f32ddf370e6d61981f1941f7d48b30b5d2d41fee9fb7ad16274da",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "07d8c776e5e3beb48c059766f7b6b57e738ad219958a4097c38e03d6425e8c19",
+          "namespace": "forshor_kernel_toomcook_fast",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "mat_dot_row_checked",
+            "good_points_inv_entry_ok",
+            "good_points_by_inv_ok",
+            "witnessed_exact_width_ok",
+            "row_summary_dominates_ok",
+            "row_summary_demand_checked",
+            "flat_row_add_step_ok",
+            "flat_row_shift_r_step_ok",
+            "flat_identity_matrix_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+        },
+        "gadget_dag_core": {
+          "aeneas_file": "GadgetDagCore.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=gadget_dag_core::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "dag_op_admissible",
+            "dag_op_context_admissible",
+            "dag_ordered_two_ctrl_distinct",
+            "check_no_dup_loop0_loop0.body",
+            "check_no_dup_loop0_loop0",
+            "check_no_dup_loop0.body",
+            "check_no_dup_loop0",
+            "check_no_dup",
+            "check_pair_disjoint_loop0_loop0.body",
+            "check_pair_disjoint_loop0_loop0",
+            "check_pair_disjoint_loop0.body",
+            "check_pair_disjoint_loop0",
+            "check_pair_disjoint",
+            "dag_wire_disjoint_slices",
+            "dag_ancilla_balance_ok",
+            "dag_edge_topological_ok",
+            "dag_live_peak_and_t_arith"
+          ],
+          "definitions_count": 17,
+          "lean_lines": 354,
+          "lean_name": "GadgetDagCore.lean",
+          "lean_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "6e6e286018b055a858b93f7502b10dc88b07ad8ca4cf98fd6744deab080e3bd0",
+          "namespace": "gadget_dag_core",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "dag_op_admissible",
+            "dag_op_context_admissible",
+            "dag_ordered_two_ctrl_distinct",
+            "dag_wire_disjoint_slices",
+            "dag_ancilla_balance_ok",
+            "dag_edge_topological_ok",
+            "dag_live_peak_and_t_arith"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+        },
+        "order_finding_s5": {
+          "aeneas_file": "OrderFindingS5.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=order_finding_s5::<30 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "words_domain_ok",
+            "words_pi_domain_ok",
+            "words_gate_step",
+            "words_cyclo_phase_sign",
+            "words_cyclo_conj_sign",
+            "words_cyclo_mul_cell",
+            "words_pi_angle_reduce",
+            "words_outward_sqrt_ok",
+            "words_precision_step_ok",
+            "words_bigint_ceil_sqrt_ok",
+            "channel14_domain_ok",
+            "channel14_weight_ok",
+            "channel14_gate_step",
+            "channel14_choi_outward_params",
+            "channel14_cost_invariant_ok",
+            "ccx14_gate_ok",
+            "ccx14_counts_ok",
+            "bit3_val",
+            "flip_bit3_val",
+            "ccx14_truth_step",
+            "ccx14_truth_row_ok",
+            "ccx14_t_charge",
+            "ccx14_program_gate",
+            "checked_mul_u128_s5",
+            "plan_cost_prefix_checked",
+            "plan_cost_ip_modmul_checked",
+            "plan_cost_pebbling_checked",
+            "plan_cost_order_finding_settle",
+            "codec_frame_bounds_ok",
+            "codec_rfc_ws",
+            "codec_is_lower_hex",
+            "codec_number_byte_int_only",
+            "codec_head_id_len_ok"
+          ],
+          "definitions_count": 33,
+          "lean_lines": 837,
+          "lean_name": "OrderFindingS5.lean",
+          "lean_sha256": "96c9f63b07cec7c65a8d93b81787061016f2087d775152c0afec00563736085a",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "ebc19386367b08e79f38f32da08a8a13fe4f4be26fa5c5df0e42fb1da217e620",
+          "namespace": "order_finding_s5",
+          "recipe": "sealed_variant:opt_values",
+          "roots": [
+            "words_domain_ok",
+            "words_pi_domain_ok",
+            "words_gate_step",
+            "words_cyclo_phase_sign",
+            "words_cyclo_conj_sign",
+            "words_cyclo_mul_cell",
+            "words_pi_angle_reduce",
+            "words_outward_sqrt_ok",
+            "words_precision_step_ok",
+            "words_bigint_ceil_sqrt_ok",
+            "channel14_domain_ok",
+            "channel14_weight_ok",
+            "channel14_gate_step",
+            "channel14_choi_outward_params",
+            "channel14_cost_invariant_ok",
+            "ccx14_gate_ok",
+            "ccx14_counts_ok",
+            "ccx14_truth_step",
+            "ccx14_truth_row_ok",
+            "ccx14_t_charge",
+            "ccx14_program_gate",
+            "plan_cost_prefix_checked",
+            "plan_cost_ip_modmul_checked",
+            "plan_cost_pebbling_checked",
+            "plan_cost_order_finding_settle",
+            "codec_frame_bounds_ok",
+            "codec_rfc_ws",
+            "codec_is_lower_hex",
+            "codec_number_byte_int_only",
+            "codec_head_id_len_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+        },
+        "rns_arith_s5_core": {
+          "aeneas_file": "RnsArithS5Core.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=rns_arith_s5_core::<26 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "compat_check_ok",
+            "rns_assurance_ceiling_ok",
+            "coercion_edge_tier",
+            "unified_assurance_ceiling_ok",
+            "unary_shared_lookup_ands",
+            "rolling_anf_lookup_ands",
+            "rolling_anf_scratch_q",
+            "bilinear_anf_lookup_ands",
+            "split_anf_phase_ands",
+            "half_dfs_phase_ands",
+            "half_dfs_phase_anc_q",
+            "universal_cz_phase_ands",
+            "bench_sqrt_phase_ands_loop.body",
+            "bench_sqrt_phase_ands_loop",
+            "bench_sqrt_phase_ands",
+            "signed_lane_add_ands",
+            "trimmed_width_ok",
+            "lazy_residue_width_ok",
+            "non_restoring_ctz_div_ands",
+            "dyadic_torus_diameter_ok",
+            "rns_pool_capacity_ok",
+            "rns_r_injection_ok",
+            "rns_correlated_windows_lane_ok",
+            "rns_retention_ceiling_ok",
+            "rns_pmin_guard_ok",
+            "ceil_div_pow2_bits_loop.body",
+            "ceil_div_pow2_bits_loop",
+            "ceil_div_pow2_bits",
+            "rns_abel_retention_bound_q32_loop0.body",
+            "rns_abel_retention_bound_q32_loop0",
+            "rns_abel_retention_bound_q32_loop1.body",
+            "rns_abel_retention_bound_q32_loop1",
+            "rns_abel_retention_bound_q32_loop2.body",
+            "rns_abel_retention_bound_q32_loop2",
+            "rns_abel_retention_bound_q32",
+            "rns_abel_p_keep_bounds_ppb",
+            "rns_abel_p_keep_ok"
+          ],
+          "definitions_count": 37,
+          "lean_lines": 1368,
+          "lean_name": "RnsArithS5V2Core.lean",
+          "lean_sha256": "70dcefeb54db89244268d761573018816aa83c84bbb01bc58864614232e2bb85",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "5517476f3351626c77ae2e2e5fb54d9da95474573ec65e7d450c66325beeb356",
+          "namespace": "rns_arith_s5_core",
+          "recipe": "sealed_variant:opt_values",
+          "roots": [
+            "compat_check_ok",
+            "rns_assurance_ceiling_ok",
+            "coercion_edge_tier",
+            "unified_assurance_ceiling_ok",
+            "unary_shared_lookup_ands",
+            "rolling_anf_lookup_ands",
+            "rolling_anf_scratch_q",
+            "bilinear_anf_lookup_ands",
+            "split_anf_phase_ands",
+            "half_dfs_phase_ands",
+            "half_dfs_phase_anc_q",
+            "universal_cz_phase_ands",
+            "bench_sqrt_phase_ands",
+            "signed_lane_add_ands",
+            "trimmed_width_ok",
+            "lazy_residue_width_ok",
+            "non_restoring_ctz_div_ands",
+            "dyadic_torus_diameter_ok",
+            "rns_pool_capacity_ok",
+            "rns_r_injection_ok",
+            "rns_correlated_windows_lane_ok",
+            "rns_retention_ceiling_ok",
+            "rns_pmin_guard_ok",
+            "rns_abel_retention_bound_q32",
+            "rns_abel_p_keep_bounds_ppb",
+            "rns_abel_p_keep_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+        }
+      },
+      "utc": "2026-12-23T23:11:05.717170+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "f2_phase_verus": {
+          "aeneas_file": "F2PhaseVerus.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=f2_phase_verus::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "f2_dims_ok",
+            "f2_op_admissible",
+            "f2_monomial_class",
+            "f2_final_verdict_ok",
+            "f2_mul_budget_ok"
+          ],
+          "definitions_count": 5,
+          "lean_lines": 420,
+          "lean_name": "F2PhaseVerus.lean",
+          "lean_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "402cdf3863edf29ffd73278654866db4eac729ac515f5c3fb74abf8033f894c5",
+          "namespace": "f2_phase_verus",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "f2_dims_ok",
+            "f2_op_admissible",
+            "f2_monomial_class",
+            "f2_final_verdict_ok",
+            "f2_mul_budget_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee"
+        },
+        "forshor-kernel-op-ir": {
+          "aeneas_file": "ForshorKernelOpIr.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--start-from=forshor_kernel_op_ir::<11 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "op_kind_valid",
+            "op_is_measurement_or_ghost",
+            "op_well_formed",
+            "op_total_toffoli_and_checked",
+            "op_total_rotations_checked",
+            "op_total_t_checked",
+            "ordered_two_ctrl_binding_eq",
+            "circuit_ir_step_accumulate_ok",
+            "circuit_ir_peak_live_q_checked",
+            "stage1_window0_zero_overhead_ok",
+            "circuit_ir_matches_ledger_ok"
+          ],
+          "definitions_count": 11,
+          "lean_lines": 734,
+          "lean_name": "OpIrCore.lean",
+          "lean_sha256": "e03e459e50cffb80949ed6d38493bb2ae163d97f133aef06d655b526022fccfd",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "236d13a1f39939521378529e072976cfb01597eb60566af2e68fba8fc451a16e",
+          "namespace": "forshor_kernel_op_ir",
+          "recipe": "sealed_variant:plain",
+          "roots": [
+            "op_kind_valid",
+            "op_is_measurement_or_ghost",
+            "op_well_formed",
+            "op_total_toffoli_and_checked",
+            "op_total_rotations_checked",
+            "op_total_t_checked",
+            "ordered_two_ctrl_binding_eq",
+            "circuit_ir_step_accumulate_ok",
+            "circuit_ir_peak_live_q_checked",
+            "stage1_window0_zero_overhead_ok",
+            "circuit_ir_matches_ledger_ok"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1"
+        },
+        "forshor-kernel-toomcook-fast": {
+          "aeneas_file": "ForshorKernelToomcookFast.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=forshor_kernel_toomcook_fast::<9 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "mat_dot_row_checked_loop.body",
+            "mat_dot_row_checked_loop",
+            "mat_dot_row_checked",
+            "good_points_inv_entry_ok",
+            "flat_dot_checked_loop.body",
+            "flat_dot_checked_loop",
+            "flat_dot_checked",
+            "good_points_by_inv_row_ok_loop.body",
+            "good_points_by_inv_row_ok_loop",
+            "good_points_by_inv_row_ok",
+            "good_points_by_inv_ok_loop.body",
+            "good_points_by_inv_ok_loop",
+            "good_points_by_inv_ok",
+            "witnessed_exact_width_ok",
+            "row_summary_dominates_ok",
+            "row_summary_demand_checked",
+            "flat_row_add_step_ok_loop.body",
+            "flat_row_add_step_ok_loop",
+            "flat_row_add_step_ok",
+            "flat_row_shift_r_step_ok_loop.body",
+            "flat_row_shift_r_step_ok_loop",
+            "flat_row_shift_r_step_ok",
+            "flat_identity_row_ok_loop.body",
+            "flat_identity_row_ok_loop",
+            "flat_identity_row_ok",
+            "flat_identity_matrix_ok_loop.body",
+            "flat_identity_matrix_ok_loop",
+            "flat_identity_matrix_ok"
+          ],
+          "definitions_count": 28,
+          "lean_lines": 636,
+          "lean_name": "ToomCookFastCore.lean",
+          "lean_sha256": "8dd829ab2d0f32ddf370e6d61981f1941f7d48b30b5d2d41fee9fb7ad16274da",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "07d8c776e5e3beb48c059766f7b6b57e738ad219958a4097c38e03d6425e8c19",
+          "namespace": "forshor_kernel_toomcook_fast",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "mat_dot_row_checked",
+            "good_points_inv_entry_ok",
+            "good_points_by_inv_ok",
+            "witnessed_exact_width_ok",
+            "row_summary_dominates_ok",
+            "row_summary_demand_checked",
+            "flat_row_add_step_ok",
+            "flat_row_shift_r_step_ok",
+            "flat_identity_matrix_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a"
+        },
+        "gadget_dag_core": {
+          "aeneas_file": "GadgetDagCore.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=gadget_dag_core::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "dag_op_admissible",
+            "dag_op_context_admissible",
+            "dag_ordered_two_ctrl_distinct",
+            "check_no_dup_loop0_loop0.body",
+            "check_no_dup_loop0_loop0",
+            "check_no_dup_loop0.body",
+            "check_no_dup_loop0",
+            "check_no_dup",
+            "check_pair_disjoint_loop0_loop0.body",
+            "check_pair_disjoint_loop0_loop0",
+            "check_pair_disjoint_loop0.body",
+            "check_pair_disjoint_loop0",
+            "check_pair_disjoint",
+            "dag_wire_disjoint_slices",
+            "dag_ancilla_balance_ok",
+            "dag_edge_topological_ok",
+            "dag_live_peak_and_t_arith"
+          ],
+          "definitions_count": 17,
+          "lean_lines": 354,
+          "lean_name": "GadgetDagCore.lean",
+          "lean_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "6e6e286018b055a858b93f7502b10dc88b07ad8ca4cf98fd6744deab080e3bd0",
+          "namespace": "gadget_dag_core",
+          "recipe": "sealed_variant:opt",
+          "roots": [
+            "dag_op_admissible",
+            "dag_op_context_admissible",
+            "dag_ordered_two_ctrl_distinct",
+            "dag_wire_disjoint_slices",
+            "dag_ancilla_balance_ok",
+            "dag_edge_topological_ok",
+            "dag_live_peak_and_t_arith"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c"
+        },
+        "order_finding_s5": {
+          "aeneas_file": "OrderFindingS5.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=order_finding_s5::<30 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "words_domain_ok",
+            "words_pi_domain_ok",
+            "words_gate_step",
+            "words_cyclo_phase_sign",
+            "words_cyclo_conj_sign",
+            "words_cyclo_mul_cell",
+            "words_pi_angle_reduce",
+            "words_outward_sqrt_ok",
+            "words_precision_step_ok",
+            "words_bigint_ceil_sqrt_ok",
+            "channel14_domain_ok",
+            "channel14_weight_ok",
+            "channel14_gate_step",
+            "channel14_choi_outward_params",
+            "channel14_cost_invariant_ok",
+            "ccx14_gate_ok",
+            "ccx14_counts_ok",
+            "bit3_val",
+            "flip_bit3_val",
+            "ccx14_truth_step",
+            "ccx14_truth_row_ok",
+            "ccx14_t_charge",
+            "ccx14_program_gate",
+            "checked_mul_u128_s5",
+            "plan_cost_prefix_checked",
+            "plan_cost_ip_modmul_checked",
+            "plan_cost_pebbling_checked",
+            "plan_cost_order_finding_settle",
+            "codec_frame_bounds_ok",
+            "codec_rfc_ws",
+            "codec_is_lower_hex",
+            "codec_number_byte_int_only",
+            "codec_head_id_len_ok"
+          ],
+          "definitions_count": 33,
+          "lean_lines": 837,
+          "lean_name": "OrderFindingS5.lean",
+          "lean_sha256": "96c9f63b07cec7c65a8d93b81787061016f2087d775152c0afec00563736085a",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "ebc19386367b08e79f38f32da08a8a13fe4f4be26fa5c5df0e42fb1da217e620",
+          "namespace": "order_finding_s5",
+          "recipe": "sealed_variant:opt_values",
+          "roots": [
+            "words_domain_ok",
+            "words_pi_domain_ok",
+            "words_gate_step",
+            "words_cyclo_phase_sign",
+            "words_cyclo_conj_sign",
+            "words_cyclo_mul_cell",
+            "words_pi_angle_reduce",
+            "words_outward_sqrt_ok",
+            "words_precision_step_ok",
+            "words_bigint_ceil_sqrt_ok",
+            "channel14_domain_ok",
+            "channel14_weight_ok",
+            "channel14_gate_step",
+            "channel14_choi_outward_params",
+            "channel14_cost_invariant_ok",
+            "ccx14_gate_ok",
+            "ccx14_counts_ok",
+            "ccx14_truth_step",
+            "ccx14_truth_row_ok",
+            "ccx14_t_charge",
+            "ccx14_program_gate",
+            "plan_cost_prefix_checked",
+            "plan_cost_ip_modmul_checked",
+            "plan_cost_pebbling_checked",
+            "plan_cost_order_finding_settle",
+            "codec_frame_bounds_ok",
+            "codec_rfc_ws",
+            "codec_is_lower_hex",
+            "codec_number_byte_int_only",
+            "codec_head_id_len_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027"
+        },
+        "rns_arith_s5_core": {
+          "aeneas_file": "RnsArithS5Core.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=rns_arith_s5_core::<26 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "compat_check_ok",
+            "rns_assurance_ceiling_ok",
+            "coercion_edge_tier",
+            "unified_assurance_ceiling_ok",
+            "unary_shared_lookup_ands",
+            "rolling_anf_lookup_ands",
+            "rolling_anf_scratch_q",
+            "bilinear_anf_lookup_ands",
+            "split_anf_phase_ands",
+            "half_dfs_phase_ands",
+            "half_dfs_phase_anc_q",
+            "universal_cz_phase_ands",
+            "bench_sqrt_phase_ands_loop.body",
+            "bench_sqrt_phase_ands_loop",
+            "bench_sqrt_phase_ands",
+            "signed_lane_add_ands",
+            "trimmed_width_ok",
+            "lazy_residue_width_ok",
+            "non_restoring_ctz_div_ands",
+            "dyadic_torus_diameter_ok",
+            "rns_pool_capacity_ok",
+            "rns_r_injection_ok",
+            "rns_correlated_windows_lane_ok",
+            "rns_retention_ceiling_ok",
+            "rns_pmin_guard_ok",
+            "ceil_div_pow2_bits_loop.body",
+            "ceil_div_pow2_bits_loop",
+            "ceil_div_pow2_bits",
+            "rns_abel_retention_bound_q32_loop0.body",
+            "rns_abel_retention_bound_q32_loop0",
+            "rns_abel_retention_bound_q32_loop1.body",
+            "rns_abel_retention_bound_q32_loop1",
+            "rns_abel_retention_bound_q32_loop2.body",
+            "rns_abel_retention_bound_q32_loop2",
+            "rns_abel_retention_bound_q32",
+            "rns_abel_p_keep_bounds_ppb",
+            "rns_abel_p_keep_ok"
+          ],
+          "definitions_count": 37,
+          "lean_lines": 1368,
+          "lean_name": "RnsArithS5V2Core.lean",
+          "lean_sha256": "70dcefeb54db89244268d761573018816aa83c84bbb01bc58864614232e2bb85",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "5517476f3351626c77ae2e2e5fb54d9da95474573ec65e7d450c66325beeb356",
+          "namespace": "rns_arith_s5_core",
+          "recipe": "sealed_variant:opt_values",
+          "roots": [
+            "compat_check_ok",
+            "rns_assurance_ceiling_ok",
+            "coercion_edge_tier",
+            "unified_assurance_ceiling_ok",
+            "unary_shared_lookup_ands",
+            "rolling_anf_lookup_ands",
+            "rolling_anf_scratch_q",
+            "bilinear_anf_lookup_ands",
+            "split_anf_phase_ands",
+            "half_dfs_phase_ands",
+            "half_dfs_phase_anc_q",
+            "universal_cz_phase_ands",
+            "bench_sqrt_phase_ands",
+            "signed_lane_add_ands",
+            "trimmed_width_ok",
+            "lazy_residue_width_ok",
+            "non_restoring_ctz_div_ands",
+            "dyadic_torus_diameter_ok",
+            "rns_pool_capacity_ok",
+            "rns_r_injection_ok",
+            "rns_correlated_windows_lane_ok",
+            "rns_retention_ceiling_ok",
+            "rns_pmin_guard_ok",
+            "rns_abel_retention_bound_q32",
+            "rns_abel_p_keep_bounds_ppb",
+            "rns_abel_p_keep_ok"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4"
+        }
+      },
+      "utc": "2026-12-23T23:12:10.916835+00:00"
+    },
+    "schema": "forshor2.aeneas-public-reextract/v1",
+    "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "calibrated"
+  }
+}

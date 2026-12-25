@@ -1,0 +1,229 @@
+{
+  "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+  "all_axioms_standard_only": true,
+  "allowed_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "charon_version": "0.1.343",
+  "compile_flags": [
+    "-j2",
+    "-M4096",
+    "-DwarningAsError=true"
+  ],
+  "crates": {
+    "column_check": {
+      "all_rs_sha256": {
+        "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "ColumnCheckBridge": {
+          "lean_sha256": "e7019125b67afa0eefa40db8b0fdbf34013f712ad94c5aeee908a5c68cb59457",
+          "public_theorem_count": 9,
+          "theorems": [
+            "ForShor2.ColumnCheckBridge.s5_cell_number_spec",
+            "ForShor2.ColumnCheckBridge.s5_cell_right_spec",
+            "ForShor2.ColumnCheckBridge.s5_expected_spec",
+            "ForShor2.ColumnCheckBridge.s5_instruction_spec",
+            "ForShor2.ColumnCheckBridge.s5_restored_spec",
+            "ForShor2.ColumnCheckBridge.s5_column_spec",
+            "ForShor2.ColumnCheckBridge.s5_unique_iff",
+            "ForShor2.ColumnCheckBridge.s5_column_check_certify_sound",
+            "ForShor2.ColumnCheckBridge.s5_column_check_certify_refuses_invalid"
+          ]
+        },
+        "Layer1WaveANonVacuity": {
+          "lean_sha256": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveANonVacuity.nv_product_kernel_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_exact_budget_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_column_check_toom2_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_wide_check_radix256_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_method_rules_pos_and_neg"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--include=product_kernel::_",
+        "--include=core::option::_",
+        "--start-from=column_check::<1 roots>"
+      ],
+      "core_lean_definitions": 32,
+      "core_lean_sha256": "bd0403cd6677707cb5770c3604fcbeb2aba91e8bc5e79612641d6da6eaa09d7e",
+      "core_module": "ColumnCheckCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "d9bd9bcef010fdcb7b3a46bdd4173a78c3c1c12f6d913137ee0d28707f56a056",
+      "public_source_sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e",
+      "roots": [
+        "certify"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/column_check/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "exact_budget": {
+      "all_rs_sha256": {
+        "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "ExactBudgetBridge": {
+          "lean_sha256": "a9a8868d6701fbc3a1a050b9a168db0f014584fe0e3d23b6b5939dbbb5e8b34d",
+          "public_theorem_count": 8,
+          "theorems": [
+            "ForShor2.ExactBudgetBridge.s5_initial_spec",
+            "ForShor2.ExactBudgetBridge.s5_check_pool_iff",
+            "ForShor2.ExactBudgetBridge.s5_debit_spec",
+            "ForShor2.ExactBudgetBridge.s5_allocate_spec",
+            "ForShor2.ExactBudgetBridge.s5_allocate_from_spec",
+            "ForShor2.ExactBudgetBridge.s5_allocate_rat_conservation",
+            "ForShor2.ExactBudgetBridge.s5_allocate_from_rat_conservation",
+            "ForShor2.ExactBudgetBridge.s5_allocate_refuses_exhaustion_or_overdraw"
+          ]
+        },
+        "Layer1WaveANonVacuity": {
+          "lean_sha256": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveANonVacuity.nv_product_kernel_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_exact_budget_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_column_check_toom2_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_wide_check_radix256_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_method_rules_pos_and_neg"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--start-from=exact_budget::<3 roots>"
+      ],
+      "core_lean_definitions": 13,
+      "core_lean_sha256": "a5b3f1c9fab47dce54ea065570b293e68b0944f009c6eecd66ef9c9ef4bf9ec3",
+      "core_module": "ExactBudgetCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "13 source-span comment lines only (doc-comment scrub shortened the header)",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "6c0ce59413c7c09181eebfe1e1a96fad97326d07d62ab17f1e1152784ba1ee4c",
+      "public_source_sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8",
+      "roots": [
+        "allocate",
+        "check_pool",
+        "allocate_from"
+      ],
+      "rustflags_mir_passes": false,
+      "source_path": "crates/kernel/exact_budget/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    },
+    "product_kernel": {
+      "all_rs_sha256": {
+        "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+      },
+      "bridge_files_ported": [],
+      "bridge_modules": {
+        "Layer1WaveANonVacuity": {
+          "lean_sha256": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02",
+          "public_theorem_count": 5,
+          "theorems": [
+            "ForShor2.Layer1WaveANonVacuity.nv_product_kernel_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_exact_budget_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_column_check_toom2_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_wide_check_radix256_pos_and_neg",
+            "ForShor2.Layer1WaveANonVacuity.nv_method_rules_pos_and_neg"
+          ]
+        },
+        "ProductKernelBridge": {
+          "lean_sha256": "07ad849f2f9a14f702bc19035954abc5c5e3c36717f239de03177291a31e8c66",
+          "public_theorem_count": 9,
+          "theorems": [
+            "ForShor2.ProductKernelBridge.s5_narrow_spec",
+            "ForShor2.ProductKernelBridge.s5_valid_op_iff",
+            "ForShor2.ProductKernelBridge.s5_checkpoints_spec",
+            "ForShor2.ProductKernelBridge.s5_add_scaled_spec",
+            "ForShor2.ProductKernelBridge.s5_exact_right_spec",
+            "ForShor2.ProductKernelBridge.s5_multiply_spec",
+            "ForShor2.ProductKernelBridge.s5_plan_step_spec",
+            "ForShor2.ProductKernelBridge.s5_plan_step_range",
+            "ForShor2.ProductKernelBridge.s5_exact_right_refuses_indivisible"
+          ]
+        }
+      },
+      "charon_flags": [
+        "--preset=aeneas",
+        "--mir=optimized",
+        "--start-from=product_kernel::<6 roots>"
+      ],
+      "core_lean_definitions": 9,
+      "core_lean_sha256": "52ab0ad6449c1ddba89b1e1d49a7e7c37d29858fd54cc0acc384660f3513dd48",
+      "core_module": "ProductKernelCore",
+      "double_extraction_byte_identical": {
+        "lean": true,
+        "llbc": true
+      },
+      "extraction_recipe": "wave_a_b_verbatim",
+      "generated_lean_vs_internal_aa4136f": "byte-identical",
+      "llbc_embedded_files_sha256": {
+        "src/lib.rs": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
+      },
+      "llbc_embedded_src_matches_public_source": true,
+      "llbc_sha256": "8a88e8fde967f8b1ae971ea6840cf3120f32ee9be20f2472569456311592284d",
+      "public_source_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
+      "roots": [
+        "valid_op",
+        "checkpoints",
+        "add_scaled",
+        "exact_right",
+        "multiply",
+        "plan_step"
+      ],
+      "rustflags_mir_passes": true,
+      "source_path": "crates/kernel/product_kernel/src/lib.rs",
+      "status": "REPROVED_FROM_PUBLIC_SOURCE"
+    }
+  },
+  "lean_work_dir": "<lean-workdir>",
+  "max_concurrent_lean_processes": 1,
+  "observed_axiom_union": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "passed": true,
+  "schema": "forshor2.aeneas-public-reextract-report/v1",
+  "sf_check_entries": 73,
+  "sf_check_lean_sha256": "00a454f95484cc1eee93ba625ae9e3d452e0b9f45e42140099fec1f234e85f0d",
+  "sf_check_log_sha256": "2ca8a5ec49ebf9cf8e2be3d59ae012f0c1caac8f1aadc272e6fc26277fe729a9",
+  "sf_check_module": "SFCheck_PubWaveA_00a454f9",
+  "source_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
+  "source_repo": "https://github.com/zapatacomputing/ForShor-Rust",
+  "source_tag": "v1.0.0",
+  "source_tree": "public 00b50d8",
+  "toolchain": "leanprover/lean4:v4.36.0",
+  "total_public_theorems": 41,
+  "wave": "public_wave_a",
+  "zero_admit": true,
+  "zero_custom_axioms": true,
+  "zero_native_decide": true,
+  "zero_sorry": true,
+  "zero_warnings": true
+}

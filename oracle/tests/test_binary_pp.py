@@ -112,8 +112,8 @@ def test_sliced_add_only_removes_ands(price):
 
 
 @pytest.mark.parametrize("width", [128, 512])
-def test_g33_signed_leaf_prices_at_small_widths_and_a8_flags_them(price, width):
-    """G33: leaf options price below 2048 (small-n checks); A8: such a result is
+def test_signed_leaf_prices_at_small_widths_and_is_flagged_off_board(price, width):
+    """Leaf options price below 2048 (small-n checks); such a result is
     marked as not the board's operands, so it is never ranked."""
     plain = _request(41)
     plain["request"]["widths"] = [width, width]

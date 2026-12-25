@@ -122,7 +122,12 @@ fn rectangular(d: &Dimensions, measured: bool) -> (Charge, Value) {
     let mut parts = Vec::new();
     let x = &d.n + 1u32;
     let w = &d.work + 1u32;
-    let own = (&d.n + (&d.scratch - 1u32) * 4u32 + negation(&d.scratch) * 6u32) * 4u32;
+    // The template's own adds: one (n+1)-bit and four scratch-width Cuccaro
+    // adders (2e-3 Toffoli each, the default adder), and six negations.
+    let own = ((&d.n + 1u32) * 2u32 - 3u32
+        + ((&d.scratch * 2u32) - 3u32) * 4u32
+        + negation(&d.scratch) * 6u32)
+        * 4u32;
     for i in 0..ROLES.len() {
         let mut times = &d.rounds * COPIES[i];
         let mut role = ROLES[i];
@@ -388,11 +393,27 @@ pub fn evaluate(
         } else {
             7 + 2 * (d.num_regs() as u32)
         };
+        // Each terminal product holds its two split bits and its own leaf
+        // circuit's ancillas (`tariffs::leaf_need`: product register, row and
+        // carries); the widest is Step 4's (work+1) x (scratch+1) leaf.
+        let need = |x: &Nat, z: &Nat| x + z + x.max(z) * 2u32;
+        let (x, w) = (&d.n + 1u32, &d.work + 1u32);
+        let live = [
+            need(&x, &w),
+            need(&(&x + 1u32), &w),
+            need(&w, &(&d.scratch + 1u32)),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or_default()
+            + 2u32;
+        let live = live.max(3u32.into());
+        let static_extra = Nat::from(reserved) + &live - 3u32;
         (
             cost,
             parts,
-            3u32.into(),
-            reserved.into(),
+            live,
+            static_extra,
             json!({"data":2,"work":2,"scratch":2,"exponent":2 * (d.num_regs() as u32)}),
         )
     };

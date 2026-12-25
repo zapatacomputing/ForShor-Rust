@@ -3,7 +3,7 @@
   "repo": "https://github.com/zapatacomputing/ForShor-Rust",
   "homepage": "https://forshor.ai",
   "license": "Apache-2.0",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "legacy_epoch_link": {
     "upstream_repo": "https://github.com/VerifiedQC/ForShor",
     "epoch_id": "ab1f8887b1b50e56",
@@ -42,60 +42,16 @@
       "cache_stats"
     ]
   },
-  "verified_release_binary": {
-    "platform": "aarch64-apple-darwin",
-    "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-    "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-    "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-    "catalog_entries": 207,
-    "catalog_sha256": "01840ec2976e03fe8649b870a3fab7122998e3b8717ea6e8bb1acda7ee04f24d",
-    "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-    "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-    "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
-    "release_eq_cold_bit_identical": true,
-    "compiler_warnings": 0,
-    "forbid_unsafe_code": true,
-    "release_binary_bytes": 12949392,
-    "release_tarball_bytes": 4490254
-  },
-  "verified_release_binaries": {
-    "aarch64-apple-darwin": {
-      "status": "verified",
-      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-      "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-      "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-      "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-      "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-      "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
-      "release_eq_cold_bit_identical": true,
-      "compiler_warnings": 0,
-      "release_binary_bytes": 12949392,
-      "release_tarball_bytes": 4490254
-    },
-    "x86_64-unknown-linux-gnu": {
-      "status": "verified",
-      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-      "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-      "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-      "release_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
-      "cold_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
-      "release_tarball_sha256": "c81bdec64e8d694fe22f3f3ce28297e8b62032d356ea55a05ef22077e3aca3bb",
-      "release_eq_cold_bit_identical": true,
-      "compiler_warnings": 0,
-      "release_binary_bytes": 15282968,
-      "release_tarball_bytes": 5058852
-    }
-  },
   "verus_verification": {
     "flags": [
       "--no-cheating",
       "--compile"
     ],
     "crates_verified": 16,
-    "total_checks": 634,
+    "total_checks": 637,
     "total_errors": 0,
-    "mutants_rejected": 147,
-    "mutants_total": 147,
+    "mutants_rejected": 153,
+    "mutants_total": 153,
     "mutant_kill_rate_pct": 100.0,
     "crates": {
       "borrow_primitive": {
@@ -103,28 +59,28 @@
         "sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
         "verus_checks": 12,
         "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "column_check": {
         "path": "crates/kernel/column_check/src/lib.rs",
         "sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e",
         "verus_checks": 18,
         "mutants_killed": 1,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "dispatch": {
         "path": "crates/kernel/dispatch/src/lib.rs",
         "sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38",
         "verus_checks": 12,
         "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "exact_budget": {
         "path": "crates/kernel/exact_budget/src/lib.rs",
         "sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8",
         "verus_checks": 22,
         "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "f2_phase_verus": {
         "path": "crates/kernel/f2_phase_verus/src/lib.rs",
@@ -158,7 +114,7 @@
         "path": "crates/kernel/guard/src/lib.rs",
         "sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
         "verus_checks": 69,
-        "mutants_killed": 4,
+        "mutants_killed": 5,
         "s5_aeneas_extracted": false
       },
       "method_rules": {
@@ -173,7 +129,7 @@
         "sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea",
         "verus_checks": 32,
         "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "order_finding_s5": {
         "path": "crates/kernel/order_finding_s5/src/lib.rs",
@@ -187,7 +143,7 @@
         "sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
         "verus_checks": 10,
         "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "rns_arith_s5_core": {
         "path": "crates/kernel/rns_arith_s5_core/src/lib.rs",
@@ -198,10 +154,10 @@
       },
       "tariffs": {
         "path": "crates/kernel/tariffs/src/lib.rs",
-        "sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
-        "verus_checks": 7,
-        "mutants_killed": 2,
-        "s5_aeneas_extracted": false
+        "sha256": "e044be82bdf07f47efa43d6ccca5b049f41f3d885ed3a608917162006a44d3a3",
+        "verus_checks": 10,
+        "mutants_killed": 7,
+        "s5_aeneas_extracted": true
       },
       "wide_check": {
         "path": "crates/kernel/wide_check/src/lib.rs",
@@ -213,7 +169,7 @@
     }
   },
   "s5_aeneas_lean_kernels": {
-    "count": 6,
+    "count": 13,
     "lean_toolchain": "leanprover/lean4:v4.36.0",
     "allowed_axioms": [
       "propext",
@@ -226,66 +182,385 @@
       "order_finding_s5": {
         "source_path": "crates/kernel/order_finding_s5/src/lib.rs",
         "source_sha256": "5f0cb4fb486485ab7a550f33cb389d4ea4831699b5b99fca47e36e07745dc027",
-        "lean_bridge": "OrderFindingS5.lean + OrderFindingS5Bridge.lean",
-        "public_theorems": 49,
-        "status": "SEALED_BYTE_PINNED"
+        "lean_bridge": "OrderFindingS5.lean + OrderFindingS5BridgeAB/CD.lean + OrderFindingS5Bridge.lean + N5_OrderFindingS5.lean + OrderFindingS5NonVacuity.lean",
+        "public_theorems": 55,
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "96c9f63b07cec7c65a8d93b81787061016f2087d775152c0afec00563736085a",
+        "bridge_lean_sha256": {
+          "N5_OrderFindingS5": "73d42a83347ab1d18f72face505d15f23f7690955767794fac47e72088bef9a2",
+          "OrderFindingS5Bridge": "421494562f6bf1cb09d7d5f66f350601c0b1828a84a279ec67e7d3ed2cbb0de1",
+          "OrderFindingS5BridgeAB": "78326f1109a3078c49deb60405507f71934be1918a581a11cc642a5f7a9371f3",
+          "OrderFindingS5BridgeCD": "3aaa85c5f8619114c1bbce018f31b8df212f1cfbd16795e48a5ef8047e619c84",
+          "OrderFindingS5NonVacuity": "c7b4a2a774474beca533deba03721f66f426cb0cea36fbd52daade578319b73d"
+        },
+        "sfcheck_module": "SFCheck_PubSealedCore_a15d0b48",
+        "sfcheck_lean_sha256": "a15d0b48f5a05e4b92b7c87ba3f2feba40101c2b2903e051826334dfb8ed7b91",
+        "sfcheck_log_sha256": "d6b90e430ecb7656a7369408b0de720106b277e716fe8d7de0bd1551ff5fec9c",
+        "pub_fns_extracted_and_proved": "30/30",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "ebc19386367b08e79f38f32da08a8a13fe4f4be26fa5c5df0e42fb1da217e620",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/order_finding_s5/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "note": "Public source renames pub fn plan_cost_regev_checked -> plan_cost_prefix_checked; the bridge/non-vacuity files were ported by that rename only, no theorem weakened."
       },
       "gadget_dag_core": {
         "source_path": "crates/kernel/gadget_dag_core/src/lib.rs",
         "source_sha256": "d7f4816a3e21339b6ccc4efbf72f173171c600ccc4317bef41d897bc06a9c83c",
-        "lean_bridge": "GadgetDagCore.lean + GadgetDagBridge.lean",
-        "status": "SEALED_BYTE_PINNED"
+        "lean_bridge": "GadgetDagCore.lean + GadgetDagS5Bridge.lean",
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "8f98c362682702fc75b5b45a3ec09d96724b7e8be840127f1d65e5b85408136b",
+        "bridge_lean_sha256": {
+          "GadgetDagS5Bridge": "f4ded05c0fc74713c034d2d8ed413a88c2d90db7735439927b3870221c02d53c"
+        },
+        "sfcheck_module": "SFCheck_PubSealedCore_a15d0b48",
+        "sfcheck_lean_sha256": "a15d0b48f5a05e4b92b7c87ba3f2feba40101c2b2903e051826334dfb8ed7b91",
+        "sfcheck_log_sha256": "d6b90e430ecb7656a7369408b0de720106b277e716fe8d7de0bd1551ff5fec9c",
+        "public_theorems": 9,
+        "pub_fns_extracted_and_proved": "7/7",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "6e6e286018b055a858b93f7502b10dc88b07ad8ca4cf98fd6744deab080e3bd0",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/gadget_dag_core/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry."
       },
       "f2_phase_verus": {
         "source_path": "crates/kernel/f2_phase_verus/src/lib.rs",
         "source_sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
-        "lean_bridge": "F2PhaseVerusBridge.lean + F2PhaseComposition.lean",
-        "status": "SEALED_BYTE_PINNED"
+        "lean_bridge": "F2PhaseVerus.lean + F2PhaseVerusBridge.lean + F2PhaseComposition.lean + F2PhaseNonVacuity.lean",
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "f21dd19784b170fb2aa251f918ecc293489535546e1b26037840a75ecf837320",
+        "bridge_lean_sha256": {
+          "F2PhaseComposition": "234fb62dbed870fa70be6c3e1d0a402b89de50eb2d26370bf72d7d08d7b2d7a2",
+          "F2PhaseNonVacuity": "c2c2164baeb80a261310e14b82d6136f44db3bddc999a0ac80188bf4042974bf",
+          "F2PhaseVerusBridge": "536471e66aecf1c09e5e1b3ccacb36d773c8e58d3b976ed2a630b113a64b5d09"
+        },
+        "sfcheck_module": "SFCheck_PubSealedCore_a15d0b48",
+        "sfcheck_lean_sha256": "a15d0b48f5a05e4b92b7c87ba3f2feba40101c2b2903e051826334dfb8ed7b91",
+        "sfcheck_log_sha256": "d6b90e430ecb7656a7369408b0de720106b277e716fe8d7de0bd1551ff5fec9c",
+        "public_theorems": 13,
+        "pub_fns_extracted_and_proved": "5/5",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "402cdf3863edf29ffd73278654866db4eac729ac515f5c3fb74abf8033f894c5",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/f2_phase_verus/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry."
       },
       "rns_arith_s5_core": {
         "source_path": "crates/kernel/rns_arith_s5_core/src/lib.rs",
         "source_sha256": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4",
-        "lean_bridge": "RnsArithS5V2Core.lean + RnsArithS5V2Bridge.lean",
-        "sfcheck_module": "SFCheck_8999040c",
-        "sfcheck_lean_sha256": "8999040cf8e57902fe72c3203c7a432185c98769d3cb81e162386b8e9bbcc263",
-        "sfcheck_log_sha256": "a8966c3bc7dded5c265dbead33110451f29fc80b1e0de543f582411e63cd7129",
-        "public_theorems": 93,
-        "status": "SEALED_BYTE_PINNED"
+        "lean_bridge": "RnsArithS5V2Core.lean + RnsArithS5V2Bridge.lean + RegevParetoNonVacuity.lean",
+        "sfcheck_module": "SFCheck_PubSealedIr_1c5a7e6e",
+        "sfcheck_lean_sha256": "1c5a7e6e074a7dbc82eed9786d20b1eeff6732c8f02c17561305698eb23768c5",
+        "sfcheck_log_sha256": "2a8bb41c383e1e74d324099811772e6f50af985fa42079400fb66b6ec601318b",
+        "public_theorems": 33,
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "70dcefeb54db89244268d761573018816aa83c84bbb01bc58864614232e2bb85",
+        "bridge_lean_sha256": {
+          "RegevParetoNonVacuity": "2b86af24401f6074700f31facd9eb948faeb04191cc51a3cdc7cdcd82e38a8f1",
+          "RnsArithS5V2Bridge": "51b19ebe6d240c319d2514ff93239ab75af2a249f0107e2518473357cbe9c885"
+        },
+        "pub_fns_extracted_and_proved": "7/26",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "5517476f3351626c77ae2e2e5fb54d9da95474573ec65e7d450c66325beeb356",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/rns_arith_s5_core/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "note": "RnsArithS5V2Core.lean covers all 26 public functions of the shipped crate; RnsArithS5V2Bridge.lean proves specifications for the 7 retention/injection/window functions. The other 19 have bridge theorems only against an older revision of this crate (RnsArithS5Core/Bridge), which is NOT the shipped source."
       },
       "forshor-kernel-op-ir": {
         "source_path": "crates/kernel/forshor-kernel-op-ir/src/lib.rs",
         "source_sha256": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1",
         "lean_bridge": "OpIrCore.lean + OpIrSemanticsBridge.lean + OpIrNonVacuity.lean",
-        "sfcheck_module": "SFCheck_1cfce483",
-        "sfcheck_lean_sha256": "07bf78894c054b6e826c30407e5ece9a7d5f3c15445962e362780c82c3bd126d",
-        "sfcheck_log_sha256": "abc304adcf5ce7aa42a97e261a6a0ef32c8d0ea6876a3dba49acd2746954bad8",
+        "sfcheck_module": "SFCheck_PubSealedIr_1c5a7e6e",
+        "sfcheck_lean_sha256": "1c5a7e6e074a7dbc82eed9786d20b1eeff6732c8f02c17561305698eb23768c5",
+        "sfcheck_log_sha256": "2a8bb41c383e1e74d324099811772e6f50af985fa42079400fb66b6ec601318b",
         "public_theorems": 40,
         "live_pub_fns_called": "11/11 (forshor-cost::circuit_ir)",
-        "status": "SEALED_BYTE_PINNED"
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "e03e459e50cffb80949ed6d38493bb2ae163d97f133aef06d655b526022fccfd",
+        "bridge_lean_sha256": {
+          "OpIrNonVacuity": "fd8aed876f6b09c7b25bae07464b926c286e464477320c4ff51ade3dd8d07906",
+          "OpIrSemanticsBridge": "e02d90aac4292582200b5e5d3836f0e030392d4afe7bc8170b58503360652540"
+        },
+        "pub_fns_extracted_and_proved": "11/11",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "236d13a1f39939521378529e072976cfb01597eb60566af2e68fba8fc451a16e",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/forshor-kernel-op-ir/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry."
       },
       "forshor-kernel-toomcook-fast": {
         "source_path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
         "source_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
         "lean_bridge": "ToomCookFastCore.lean + ToomCookFastBridge.lean + ToomCookFastNonVacuity.lean",
-        "sfcheck_module": "SFCheck_7af78413",
-        "sfcheck_lean_sha256": "e0683b0beda803be1e7a2bb643816a82540332b44f64297b21e9368979a2dabd",
-        "sfcheck_log_sha256": "5a27830e87a39757d0efa878e5091bbf4d0f7a17314743e9a3ce3417dbf08cf9",
+        "sfcheck_module": "SFCheck_PubSealedIr_1c5a7e6e",
+        "sfcheck_lean_sha256": "1c5a7e6e074a7dbc82eed9786d20b1eeff6732c8f02c17561305698eb23768c5",
+        "sfcheck_log_sha256": "2a8bb41c383e1e74d324099811772e6f50af985fa42079400fb66b6ec601318b",
         "public_theorems": 29,
+        "status": "SEALED_BYTE_PINNED",
+        "core_lean_sha256": "8dd829ab2d0f32ddf370e6d61981f1941f7d48b30b5d2d41fee9fb7ad16274da",
+        "bridge_lean_sha256": {
+          "ToomCookFastBridge": "f65ed9634fd38fbb23db8da9b8a0ed61262cc9929ad05335bffc96397d964842",
+          "ToomCookFastNonVacuity": "1f996a01c0d8092304f485486e2e6eed717b240817a03056e82b22a305e21471"
+        },
+        "pub_fns_extracted_and_proved": "9/9",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "07d8c776e5e3beb48c059766f7b6b57e738ad219958a4097c38e03d6425e8c19",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/forshor-kernel-toomcook-fast/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry."
+      },
+      "column_check": {
+        "source_path": "crates/kernel/column_check/src/lib.rs",
+        "source_sha256": "df342910ffcee77ca83c60b0585c358f4e4517ec7cfbf2b6dead98e8fbbabd5e",
+        "lean_bridge": "ColumnCheckCore.lean + ColumnCheckBridge.lean + Layer1WaveANonVacuity.lean",
+        "core_lean_sha256": "bd0403cd6677707cb5770c3604fcbeb2aba91e8bc5e79612641d6da6eaa09d7e",
+        "bridge_lean_sha256": {
+          "ColumnCheckBridge": "e7019125b67afa0eefa40db8b0fdbf34013f712ad94c5aeee908a5c68cb59457",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        },
+        "sfcheck_module": "SFCheck_PubWaveA_00a454f9",
+        "sfcheck_lean_sha256": "00a454f95484cc1eee93ba625ae9e3d452e0b9f45e42140099fec1f234e85f0d",
+        "sfcheck_log_sha256": "2ca8a5ec49ebf9cf8e2be3d59ae012f0c1caac8f1aadc272e6fc26277fe729a9",
+        "public_theorems": 14,
+        "pub_fns_extracted_and_proved": "1/1",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "d9bd9bcef010fdcb7b3a46bdd4173a78c3c1c12f6d913137ee0d28707f56a056",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/column_check/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "exact_budget": {
+        "source_path": "crates/kernel/exact_budget/src/lib.rs",
+        "source_sha256": "f3e2c9c9a34dc31ad53222bc15913b76540c8db65bf49856ec45f07bc784cdc8",
+        "lean_bridge": "ExactBudgetCore.lean + ExactBudgetBridge.lean + Layer1WaveANonVacuity.lean",
+        "core_lean_sha256": "a5b3f1c9fab47dce54ea065570b293e68b0944f009c6eecd66ef9c9ef4bf9ec3",
+        "bridge_lean_sha256": {
+          "ExactBudgetBridge": "a9a8868d6701fbc3a1a050b9a168db0f014584fe0e3d23b6b5939dbbb5e8b34d",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        },
+        "sfcheck_module": "SFCheck_PubWaveA_00a454f9",
+        "sfcheck_lean_sha256": "00a454f95484cc1eee93ba625ae9e3d452e0b9f45e42140099fec1f234e85f0d",
+        "sfcheck_log_sha256": "2ca8a5ec49ebf9cf8e2be3d59ae012f0c1caac8f1aadc272e6fc26277fe729a9",
+        "public_theorems": 13,
+        "pub_fns_extracted_and_proved": "3/3",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "6c0ce59413c7c09181eebfe1e1a96fad97326d07d62ab17f1e1152784ba1ee4c",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/exact_budget/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "product_kernel": {
+        "source_path": "crates/kernel/product_kernel/src/lib.rs",
+        "source_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
+        "lean_bridge": "ProductKernelCore.lean + ProductKernelBridge.lean + Layer1WaveANonVacuity.lean",
+        "core_lean_sha256": "52ab0ad6449c1ddba89b1e1d49a7e7c37d29858fd54cc0acc384660f3513dd48",
+        "bridge_lean_sha256": {
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02",
+          "ProductKernelBridge": "07ad849f2f9a14f702bc19035954abc5c5e3c36717f239de03177291a31e8c66"
+        },
+        "sfcheck_module": "SFCheck_PubWaveA_00a454f9",
+        "sfcheck_lean_sha256": "00a454f95484cc1eee93ba625ae9e3d452e0b9f45e42140099fec1f234e85f0d",
+        "sfcheck_log_sha256": "2ca8a5ec49ebf9cf8e2be3d59ae012f0c1caac8f1aadc272e6fc26277fe729a9",
+        "public_theorems": 14,
+        "pub_fns_extracted_and_proved": "6/6",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "8a88e8fde967f8b1ae971ea6840cf3120f32ee9be20f2472569456311592284d",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/product_kernel/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "dispatch": {
+        "source_path": "crates/kernel/dispatch/src/lib.rs",
+        "source_sha256": "55d9f0c38e33b860ae6ffdc0c93d4f50727cb1d64c171b1985d76738c061de38",
+        "lean_bridge": "DispatchCore.lean + DispatchBridge.lean + Layer1WaveBNonVacuity.lean",
+        "core_lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
+        "bridge_lean_sha256": {
+          "DispatchBridge": "5d1253cd879489c3da737b300c9abed550c4b186b4a6858383502a7d4830363a",
+          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+        },
+        "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
+        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
+        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "public_theorems": 9,
+        "pub_fns_extracted_and_proved": "3/3",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "8061795ed1c00d45bcff6b3dd7212b70a44e320d3a47caa0082b23a3b31016ca",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/dispatch/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "tariffs": {
+        "source_path": "crates/kernel/tariffs/src/lib.rs",
+        "source_sha256": "e044be82bdf07f47efa43d6ccca5b049f41f3d885ed3a608917162006a44d3a3",
+        "lean_bridge": "TariffsCore.lean + TariffsBridge.lean + Layer1WaveBNonVacuity.lean",
+        "core_lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+        "bridge_lean_sha256": {
+          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "TariffsBridge": "09574be64eb115a84f8fb7e06274f67a9be9974386e682ad33b0ccd353f6be61"
+        },
+        "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
+        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
+        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "public_theorems": 9,
+        "pub_fns_extracted_and_proved": "3/3",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/tariffs/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
+        "lean_proved_source_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
+        "note": "v1.1.0 adds add_circuit, leaf_need and triple_leaf_need and makes leaf() partial. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new functions."
+      },
+      "borrow_primitive": {
+        "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
+        "source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+        "lean_bridge": "BorrowPrimCore.lean + BorrowPrimBridge.lean + Layer1WaveBNonVacuity.lean",
+        "core_lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+        "bridge_lean_sha256": {
+          "BorrowPrimBridge": "e883ebf45fc74b422459c8f158093748efd06f99e4c9a91f7cef23b447773c8c",
+          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+        },
+        "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
+        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
+        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "public_theorems": 11,
+        "pub_fns_extracted_and_proved": "6/6",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/borrow_primitive/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
+      },
+      "native_guards": {
+        "source_path": "crates/kernel/native_guards/src/lib.rs",
+        "source_sha256": "bb2479ca605d35e0f568650c046590a001d01b58833b272b9a6ebe3c4786c6ea",
+        "lean_bridge": "NativeGuardsCore.lean + NativeGuardsBridge.lean + Layer1WaveBNonVacuity.lean",
+        "core_lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
+        "bridge_lean_sha256": {
+          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "NativeGuardsBridge": "c46608699b704b5773b030c3e5e755dedeb6cfd20585e7a99a2307557a208272"
+        },
+        "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
+        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
+        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "public_theorems": 20,
+        "pub_fns_extracted_and_proved": "15/15",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "llbc_sha256": "0edc5dff609cb43347583fed2779dfb5299d18bb16aac014589a9b863396c10b",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/native_guards/src/**",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
         "status": "SEALED_BYTE_PINNED"
       }
-    }
+    },
+    "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
+    "byte_pinned_to_shipped_source": 12,
+    "lean_evidence": "provenance/lean/",
+    "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json"
+  },
+  "release_binaries": {
+    "status": "produced_at_release",
+    "note": "Release and cold binaries, tarballs and their hashes are recorded when v1.1.0 is built for release."
   },
   "verification_battery": {
-    "acyclic_dag_check": "PASS (65 crates, 175 edges, 0 source escapes, 0 violations, 0 sibling edges)",
-    "rust_unit_tests_macos_arm64": "PASS (41/41 forshor-cli unit tests incl. quotient_census Lean numerals at n=2048 and simulator bounds at n=4,6,8,12; 45 passed, 0 failed across 18 non-Verus cargo crates; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
-    "boards_dual_run": "PASS (15/15 boards byte-identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu, 6/6 S5 kernel pins verified, 100.0% SDK agreement)",
-    "darwin_sandbox_zero_lean": "PASS (15/15 boards byte-identical under Darwin sandbox-exec zero-Lean profile; active probes all denied)",
-    "sdk_4way_parity": "PASS (100.0%, 0 disagreements, C == Rust == Python == ref_parser.py)",
-    "qualtran_ir_compiler": "PASS (pp, ptp, full, compose: delta_q=0, delta_toffoli_and=0, delta_rot=0, delta_t=0; 3/3 SFCheck logs SHA-verified)",
-    "forshor_site_v2_contracts": "PASS (56/56 live forshor.publish/v2 requests, 218 PolicyPanels, BundleV2 6/6 JSON Schemas, 8/8 negative controls)",
-    "historical_archive_207_parity": "PASS (207/207 accepted, 338/338 omitted == explicit 1e-2 identical, 935/935 4-delta panels delta_Q=0 & max |delta_T|/T = 3.565e-16, 0 rank swaps)",
-    "cargo_trace_rebuild": "PASS (55 cold crates, 0 noop, Trace A=2, Trace B=7, warm == cold byte-identical)",
-    "rust_hygiene": "PASS (audit_rust_hygiene: 184 .rs files scanned, 0 violations)",
-    "compatible_release_parity_v1_0_1": "PASS (epoch ea4e888f79dda488: 223/223 ForShor-Rust-priced rows covered, 2093/2093 requests per target byte-identical to v1.0.1 on both targets; only pp/ptp hwp/load_free_leaf_p and compose quotient_stream requests change)"
+    "verus": "PASS (16/16 crates, 637 checks, 0 errors; 153/153 mutants rejected)",
+    "compiler_warnings": "0",
+    "rust_unit_tests": "PASS (every workspace crate, tools/build_verified.py --unit-tests)",
+    "circuit_oracle": "PASS (oracle/tests, 324 checks: each priced component against its own gate-level circuit)",
+    "qualtran_ir_record_check": "PASS (pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0, record against bill)"
+  },
+  "previous_release": {
+    "version": "1.0.2",
+    "verified_release_binary": {
+      "platform": "aarch64-apple-darwin",
+      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+      "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
+      "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
+      "catalog_entries": 207,
+      "catalog_sha256": "01840ec2976e03fe8649b870a3fab7122998e3b8717ea6e8bb1acda7ee04f24d",
+      "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
+      "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
+      "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
+      "release_eq_cold_bit_identical": true,
+      "compiler_warnings": 0,
+      "forbid_unsafe_code": true,
+      "release_binary_bytes": 12949392,
+      "release_tarball_bytes": 4490254
+    },
+    "verified_release_binaries": {
+      "aarch64-apple-darwin": {
+        "status": "verified",
+        "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+        "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
+        "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
+        "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
+        "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
+        "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
+        "release_eq_cold_bit_identical": true,
+        "compiler_warnings": 0,
+        "release_binary_bytes": 12949392,
+        "release_tarball_bytes": 4490254
+      },
+      "x86_64-unknown-linux-gnu": {
+        "status": "verified",
+        "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
+        "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
+        "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
+        "release_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
+        "cold_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
+        "release_tarball_sha256": "c81bdec64e8d694fe22f3f3ce28297e8b62032d356ea55a05ef22077e3aca3bb",
+        "release_eq_cold_bit_identical": true,
+        "compiler_warnings": 0,
+        "release_binary_bytes": 15282968,
+        "release_tarball_bytes": 5058852
+      }
+    },
+    "verification_battery": {
+      "acyclic_dag_check": "PASS (65 crates, 175 edges, 0 source escapes, 0 violations, 0 sibling edges)",
+      "rust_unit_tests_macos_arm64": "PASS (41/41 forshor-cli unit tests incl. quotient_census Lean numerals at n=2048 and simulator bounds at n=4,6,8,12; 45 passed, 0 failed across 18 non-Verus cargo crates; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
+      "boards_dual_run": "PASS (15/15 boards byte-identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu, 6/6 S5 kernel pins verified, 100.0% SDK agreement)",
+      "darwin_sandbox_zero_lean": "PASS (15/15 boards byte-identical under Darwin sandbox-exec zero-Lean profile; active probes all denied)",
+      "sdk_4way_parity": "PASS (100.0%, 0 disagreements, C == Rust == Python == ref_parser.py)",
+      "qualtran_ir_compiler": "PASS (pp, ptp, full, compose: delta_q=0, delta_toffoli_and=0, delta_rot=0, delta_t=0; 3/3 SFCheck logs SHA-verified)",
+      "forshor_site_v2_contracts": "PASS (56/56 live forshor.publish/v2 requests, 218 PolicyPanels, BundleV2 6/6 JSON Schemas, 8/8 negative controls)",
+      "historical_archive_207_parity": "PASS (207/207 accepted, 338/338 omitted == explicit 1e-2 identical, 935/935 4-delta panels delta_Q=0 & max |delta_T|/T = 3.565e-16, 0 rank swaps)",
+      "cargo_trace_rebuild": "PASS (55 cold crates, 0 noop, Trace A=2, Trace B=7, warm == cold byte-identical)",
+      "rust_hygiene": "PASS (audit_rust_hygiene: 184 .rs files scanned, 0 violations)",
+      "compatible_release_parity_v1_0_1": "PASS (epoch ea4e888f79dda488: 223/223 ForShor-Rust-priced rows covered, 2093/2093 requests per target byte-identical to v1.0.1 on both targets; only pp/ptp hwp/load_free_leaf_p and compose quotient_stream requests change)"
+    }
   }
 }
