@@ -1523,22 +1523,22 @@ pub fn apply_kick_ext(
         let mut step_sum = KickCounts::default();
         let mut round_costs = Vec::with_capacity(rows.len());
         for row in &rows {
-            let save = row.saving.min(unit_base);
+            let save = take(row.saving, unit_base)?;
             let adj_base = unit_base
                 .checked_sub(save)
                 .and_then(|v| v.checked_add(row.charge))
                 .ok_or("kick_census_or_limit")?;
-            let removed_r = (row.identities + row.kicks).min(unit_sites);
+            let removed_r = take(row.identities + row.kicks, unit_sites)?;
             let adj_rot = unit_sites - removed_r;
             round_costs.push((adj_base, adj_rot));
             step_sum.add(row, repeat);
         }
-        let tot_save = step_sum.saving.min(total_base);
+        let tot_save = take(step_sum.saving, total_base)?;
         let new_base = total_base
             .checked_sub(tot_save)
             .and_then(|v| v.checked_add(step_sum.charge))
             .ok_or("kick_census_or_limit")?;
-        let tot_removed = (step_sum.identities + step_sum.kicks).min(total_sites);
+        let tot_removed = take(step_sum.identities + step_sum.kicks, total_sites)?;
         let new_rot = total_sites - tot_removed;
 
         part["base_T"] = json!(new_base.to_string());
@@ -1616,7 +1616,7 @@ pub fn apply_kick_ext(
             "reference": {"kernel": "fresh_gradient", "gradient_bits": g}
         }));
     }
-    let removed = (sum.identities + sum.kicks).min(original_rotations);
+    let removed = take(sum.identities + sum.kicks, original_rotations)?;
     let kept = original_rotations - removed;
     let ppb = sum
         .upper
@@ -1800,7 +1800,7 @@ pub fn apply_catalytic_ext(
                     } else {
                         raw_save
                     };
-                    let rem = integer(&grid["rotations_removed"])?.min(old_rot_u64);
+                    let rem = take(integer(&grid["rotations_removed"])?, old_rot_u64)?;
                     let lq = integer(&grid["leaf_qubits"])?;
                     let bnd = big_dec(&grid["bound_units"])?;
                     let rsv = big_dec(&grid["reserved_units"])?;
@@ -1827,7 +1827,7 @@ pub fn apply_catalytic_ext(
             }
         };
 
-        let eff_save_nat = Nat::from(shell_credit).min(old_base.clone());
+        let eff_save_nat = take_nat(Nat::from(shell_credit), &old_base)?;
         let new_base = (&old_base - &eff_save_nat) + Nat::from(ands) * 4u32;
         let new_rot = &old_rot - Nat::from(removed);
         let ws = integer(&part["phase_extra"])?
@@ -2191,6 +2191,23 @@ pub(super) fn collect_part_leaf_shapes(
     Ok(shapes)
 }
 
+/// An overlay may remove at most what the part was charged for the leaves or
+/// sites it replaces. More means its census does not describe the circuit that
+/// was priced; that is an error, never a clamp.
+fn take<T: PartialOrd>(amount: T, charged: T) -> Result<T> {
+    if amount > charged {
+        return Err("overlay_census_exceeds_charge");
+    }
+    Ok(amount)
+}
+
+fn take_nat(amount: Nat, charged: &Nat) -> Result<Nat> {
+    if &amount > charged {
+        return Err("overlay_census_exceeds_charge");
+    }
+    Ok(amount)
+}
+
 fn is_native_product_or_qft_part(part: &Value) -> bool {
     let role = part["role"].as_str().unwrap_or("");
     if matches!(
@@ -2329,11 +2346,11 @@ pub fn apply_primitive_and_leaf(
                 }
                 let calls = nat(&part["count"])?;
                 let old_base = nat(&part["base_T"])?;
-                let total_s = (&save_call * &calls).min(old_base.clone());
+                let total_s = take_nat(&save_call * &calls, &old_base)?;
                 let new_base = &old_base - &total_s;
                 part["base_T"] = json!(new_base.to_string());
                 let old_unit = nat(&part["per_call"]["base_T"])?;
-                let unit_s = save_call.min(old_unit.clone());
+                let unit_s = take_nat(save_call.clone(), &old_unit)?;
                 part["per_call"]["base_T"] = json!((old_unit - unit_s).to_string());
                 let new_peak = integer(&part["phase_extra"])? + extra_ws;
                 part["phase_extra"] = json!(new_peak);
@@ -2437,16 +2454,13 @@ pub fn apply_primitive_and_leaf(
                     Nat::zero()
                 };
                 let new_unit_b = base_without_leaves_unit + &hwp_base_call;
-                let base_without_leaves_tot = if &orig_leaf_base_call * &calls <= old_base {
-                    &old_base - &orig_leaf_base_call * &calls
-                } else {
-                    Nat::zero()
-                };
+                let base_without_leaves_tot =
+                    &old_base - take_nat(&orig_leaf_base_call * &calls, &old_base)?;
                 let new_base = base_without_leaves_tot + &hwp_base_call * &calls;
 
-                let rot_rem_unit = orig_leaf_rot_call.clone().min(old_unit_r.clone());
+                let rot_rem_unit = take_nat(orig_leaf_rot_call.clone(), &old_unit_r)?;
                 let new_unit_r = (&old_unit_r - &rot_rem_unit) + &hwp_rot_call;
-                let rot_rem_tot = (&orig_leaf_rot_call * &calls).min(old_rot.clone());
+                let rot_rem_tot = take_nat(&orig_leaf_rot_call * &calls, &old_rot)?;
                 let new_rot = (&old_rot - &rot_rem_tot) + &hwp_rot_call * &calls;
 
                 part["base_T"] = json!(new_base.to_string());
@@ -2944,13 +2958,13 @@ pub fn apply_primitive_and_leaf(
                     let old_rot = nat(&part["rotations"])?;
                     let old_unit_b = nat(&part["per_call"]["base_T"])?;
                     let old_unit_r = nat(&part["per_call"]["rotations"])?;
-                    let save_tot = (&save_call * calls).min(old_base.clone());
+                    let save_tot = take_nat(&save_call * calls, &old_base)?;
                     let new_base =
                         (&old_base - &save_tot) + Nat::from(ands_call * calls) * 4u32;
-                    let new_unit_b = (&old_unit_b - save_call.min(old_unit_b.clone()))
+                    let new_unit_b = (&old_unit_b - take_nat(save_call.clone(), &old_unit_b)?)
                         + Nat::from(ands_call) * 4u32;
-                    let rem_tot = Nat::from(rem_rot_call * calls).min(old_rot.clone());
-                    let rem_u = Nat::from(rem_rot_call).min(old_unit_r.clone());
+                    let rem_tot = take_nat(Nat::from(rem_rot_call * calls), &old_rot)?;
+                    let rem_u = take_nat(Nat::from(rem_rot_call), &old_unit_r)?;
                     let new_rot = &old_rot - &rem_tot;
                     let new_unit_r = &old_unit_r - &rem_u;
                     part["base_T"] = json!(new_base.to_string());
@@ -3250,4 +3264,23 @@ pub fn apply_provider_overlay(
         "error_units_2_128": "0",
         "steps": step_evidence
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // G1: an overlay that would remove more than was charged is an error,
+    // never a silent clamp to the charge.
+    #[test]
+    fn census_above_charge_is_an_error() {
+        assert_eq!(take(5u64, 7u64), Ok(5));
+        assert_eq!(take(7u64, 7u64), Ok(7));
+        assert_eq!(take(8u64, 7u64), Err("overlay_census_exceeds_charge"));
+        assert_eq!(take_nat(Nat::from(3u8), &Nat::from(3u8)), Ok(Nat::from(3u8)));
+        assert_eq!(
+            take_nat(Nat::from(4u8), &Nat::from(3u8)),
+            Err("overlay_census_exceeds_charge")
+        );
+    }
 }

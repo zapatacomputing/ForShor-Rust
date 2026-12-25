@@ -36,10 +36,41 @@ struct Program<'a> {
     plan: Value,
 }
 
+/// The top-level `leaf: {"form": "signed_product"}` selects the signed shell
+/// for every PhaseProduct leaf of the design. It is applied as the module
+/// field `leaf_method: "signed"` on every module that has product leaves, so
+/// the engines price the shell at exactly the leaves they price (including
+/// balanced HRS squares and native Fourier twiddles), once. A module that
+/// already chose a leaf keeps its own choice. Shave modules use grid leaves,
+/// which have no product register for a shell to replace.
+fn sign_module(req: &mut Value) -> &'static str {
+    if req == "leaf" {
+        *req = json!({"terminal": true, "leaf_method": "signed"});
+        return "signed";
+    }
+    if extended::signed_terminal(req) {
+        return "already_signed";
+    }
+    let Some(obj) = req.as_object_mut() else {
+        return "not_applicable";
+    };
+    match obj.get("leaf_method").and_then(Value::as_str) {
+        Some("signed") => return "already_signed",
+        Some(_) => return "module_leaf_kept",
+        None => (),
+    }
+    if obj.get("overflow").and_then(Value::as_str) != Some("grow") {
+        return "not_applicable_grid_leaf";
+    }
+    obj.insert("leaf_method".into(), json!("signed"));
+    "signed"
+}
+
 fn checked_roles(
     msg: &Object,
     sites: &[&str],
     validator: &mut forshor_product::Session,
+    sign_all: bool,
 ) -> Result<(Value, Value)> {
     let modules = msg
         .get("modules")
@@ -81,6 +112,7 @@ fn checked_roles(
     }
     let mut checked = json!({});
     let mut evidence = json!({});
+    let mut signing = json!({});
     for (id, raw_value) in modules {
         // A band's `inv_cert` is checked exactly as on the standalone boards and
         // then removed: it certifies the points and never changes the price.
@@ -94,11 +126,20 @@ fn checked_roles(
         {
             return Err("module_id");
         }
-        if value == "leaf" {
+        if value == "leaf" && !sign_all {
             checked[id] = json!("leaf");
             evidence[id] = json!({"kernel":"unbalanced_terminal/v1"});
         } else if msg.contains_key("contract_version") {
-            let (req, source) = contract::resolve(value)?;
+            let (mut req, source) = if value == "leaf" {
+                // Only reached when signing: the terminal leaf becomes the
+                // signed terminal below.
+                (json!("leaf"), json!("inline"))
+            } else {
+                contract::resolve(value)?
+            };
+            if sign_all {
+                signing[id] = json!(sign_module(&mut req));
+            }
             extended::validate_module(&req)?;
             evidence[id] = json!({"kernel":contract::family(&req),"source":source,"program_sha256":digest(&bytes(&req)),
                 "scope":"structural validation; implementation qualification separate"});
@@ -128,7 +169,12 @@ fn checked_roles(
         let id = owners[key].as_str().ok_or("role_owner")?;
         roles[key] = checked[id].clone();
     }
-    Ok((roles, json!({"owners":owners,"modules":evidence})))
+    let mut plan = json!({"owners":owners,"modules":evidence});
+    if sign_all {
+        plan["leaf_selection"] = json!({"form":"signed_product","applied_as":"module leaf_method",
+            "modules":signing});
+    }
+    Ok((roles, plan))
 }
 
 fn bounded_width(v: &Value) -> Result<u32> {
@@ -147,7 +193,11 @@ struct Instance {
 }
 
 impl<'a> Program<'a> {
-    fn parse(msg: &'a Object, validator: &mut forshor_product::Session) -> Result<Self> {
+    fn parse(
+        msg: &'a Object,
+        validator: &mut forshor_product::Session,
+        sign_all: bool,
+    ) -> Result<Self> {
         let readout = tag(msg, "readout", "coherent")?;
         let order = schedule_order(msg, readout)?;
         let measured = readout == "semiclassical";
@@ -159,7 +209,7 @@ impl<'a> Program<'a> {
         if !measured && direct.is_none() {
             sites.push("exponent");
         }
-        let (roles, mut plan) = checked_roles(msg, &sites, validator)?;
+        let (roles, mut plan) = checked_roles(msg, &sites, validator, sign_all)?;
         let transforms = transforms::Selection::parse(msg, &roles)?;
         if msg.contains_key("contract_version") {
             plan["contract_version"] = json!(contract::VERSION);
@@ -701,7 +751,18 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     {
         return Err("contract_version_required");
     }
-    let program = Program::parse(msg, validator)?;
+    // A signed_product leaf is a per-module leaf choice (see `sign_module`),
+    // never a saving subtracted from an already-priced bill.
+    let leaf_spec = msg
+        .get("leaf")
+        .map(overlays::LeafSpec::parse)
+        .transpose()?;
+    let sign_all = matches!(leaf_spec, Some(overlays::LeafSpec::SignedProduct));
+    let mut normalized = msg.clone();
+    if sign_all {
+        normalized.remove("leaf");
+    }
+    let program = Program::parse(&normalized, validator, sign_all)?;
     let mut spec = msg.clone();
     spec.remove("sizes");
     spec.remove("plan_sha256");
