@@ -882,6 +882,13 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         }
     }
 
+    // A catalytic driver consumes a prepared W-bit phase gradient: charge its
+    // preparation once, as compose's `fourier_prep` does (one T and W-3
+    // rotations; the low bits are Clifford+T).
+    if max_catalyst > 0 {
+        total_base += 1u32;
+        total_rots += max_catalyst.saturating_sub(3);
+    }
     if target_opt == Some("exact") && truncated {
         return Err("qft_target_conflict");
     }

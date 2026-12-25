@@ -238,7 +238,9 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     }
     // G1's AddScaled destinations: one data+1 and four scratch per round.
     // Six one-qubit-scratch negations; all other own gates are Clifford.
-    let own = 4 * rounds * (n + 4 * (scratch - 1) + 6 * negate(scratch));
+    let own = 4
+        * rounds
+        * (product::template_adders(n, scratch, census.engine.gidney).0 + 6 * negate(scratch));
     total.add(
         Cost {
             base: own,
@@ -360,7 +362,9 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         parts.push(json!({"site":"qft", "description":description, "xw":width, "zw":0,
             "count":count, "base":part.base, "rotations":part.rotations, "expansion":null}));
     }
-    let own = 4 * rounds * (n + 4 * (scratch - 1) + 6 * negate(scratch));
+    let own = 4
+        * rounds
+        * (product::template_adders(n, scratch, census.engine.gidney).0 + 6 * negate(scratch));
     total.add(Cost { base: own, rotations: 0 }, 1)?;
     parts.push(json!({"site":"own", "description":"the template's own arithmetic",
         "xw":null, "zw":null, "count":1, "base":own, "rotations":0, "expansion":null}));

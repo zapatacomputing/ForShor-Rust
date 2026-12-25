@@ -116,3 +116,27 @@ def test_a7_order_finding_board_flag():
     req["sizes"] = [{"n": 1024, "work": 1200, "rounds": 2047}]
     reply = _run(req)
     assert reply["evaluations"][0]["order_finding_board"] is False
+
+
+def _negate(s):
+    return 12 * s - 28 if s % 2 == 0 else 10 * s - 18
+
+
+@pytest.mark.parametrize("adder", [None, "gidney"])
+def test_g3_template_adders_follow_the_adder_law(adder):
+    """The template's own (n+1)-bit and four scratch-width adds are priced by
+    the same adder circuit as every product add: Cuccaro (2e-3 Toffoli, 1
+    ancilla) by default, Gidney (e-1 ANDs, e-1 ancillas) when the modules ask."""
+    req = _fixture("af_n2048.json")
+    if adder:
+        for m in req["modules"].values():
+            m["adder"] = adder
+    own = _parts(_inst(_run(req)))["own"]
+    n, s = 2048, int(own["reference"]["scratch_width"])
+    if adder == "gidney":
+        units, peak = n + 4 * (s - 1), s - 1
+    else:
+        units, peak = (2 * (n + 1) - 3) + 4 * (2 * s - 3), 3
+    assert own["reference"]["adder"] == (adder or "cuccaro")
+    assert int(own["per_call"]["base_T"]) == 4 * (units + 6 * _negate(s))
+    assert own["phase_extra"] == peak

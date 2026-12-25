@@ -84,9 +84,9 @@ def test_catalytic_driver_declares_its_catalyst(price, w, m):
     assert r.get("ok"), r
     base, rot, q, cat = _nums(r)
     k = m - 1
-    assert base == 4 * k * (2 * w - k - 1)
-    assert rot == 0, "the catalytic route pays no rotations"
+    # the kicks themselves pay no rotations; the m-bit gradient they rotate against
+    # is prepared once: 1 T and m-3 rotations, as compose's `fourier_prep`.
+    assert base == 4 * k * (2 * w - k - 1) + 1
+    assert rot == max(m - 3, 0)
     assert cat >= m, "a resident gradient of m bits must be live"
-    # the gradient has to be PREPARED somewhere: m-3 rotations + 1 T (compose charges
-    # this as `fourier_prep`).  On the standalone board it is absent (ledger G5/P7).
     assert q >= w + cat

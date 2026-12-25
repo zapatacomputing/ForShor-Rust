@@ -497,22 +497,43 @@ impl Product {
     }
 }
 
-fn own(n: u64, scratch: u64) -> Unit {
+/// The template's adders follow the product modules' adder: Gidney only when
+/// every product module selects it, else Cuccaro (the default).
+pub fn template_gidney(roles: &Value) -> bool {
+    let mut modules = roles
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter(|v| v.get("bands").is_some())
+        .peekable();
+    modules.peek().is_some() && modules.all(|v| v["adder"] == "gidney")
+}
+
+/// The template's own arithmetic per round: its adders (`template_adders`,
+/// the same adder law as the products) and six negations. Peak: the widest
+/// adder's ancillas, at least the negations' 3.
+fn own(n: u64, scratch: u64, gidney: bool) -> Unit {
+    let (base, peak, reference) = own_cost(n, scratch, gidney);
+    Unit { base, rotations: Nat::default(), peak, reference, ..Unit::default() }
+}
+
+/// (base T, peak, reference) of the template's own arithmetic per round.
+pub fn own_cost(n: u64, scratch: u64, gidney: bool) -> (Nat, u64, Value) {
     let s = Nat::from(scratch);
     let negate = if scratch % 2 == 0 {
         &s * 12u32 - 28u32
     } else {
         &s * 10u32 - 18u32
     };
-    let adders = Nat::from(n) + (s - 1u32) * 4u32;
-    Unit {
-        base: (&adders + &negate * 6u32) * 4u32,
-        rotations: Nat::default(),
-        peak: 3,
-        reference: json!({"kernel":"template", "adders":adders.to_string(),
+    let (units, anc) = fold::template_adders(n, scratch, gidney);
+    let adders = Nat::from(units);
+    (
+        (&adders + &negate * 6u32) * 4u32,
+        anc.max(3),
+        json!({"kernel":"template", "adders":adders.to_string(),
+            "adder": if gidney {"gidney"} else {"cuccaro"},
             "negations":6, "negate_toffoli":negate.to_string(), "scratch_width":scratch}),
-        ..Unit::default()
-    }
+    )
 }
 
 fn bind(unit: &mut Unit, request: &Value, x: u64, z: u64, controlled: bool) -> Result<()> {
@@ -661,7 +682,7 @@ pub fn assemble_selected(
         parts.push(unit.part(product.role, product.count));
     }
     parts.extend(transforms);
-    parts.push(own(n, scratch).part("own", m));
+    parts.push(own(n, scratch, template_gidney(roles)).part("own", m));
     let ledger = readout.finish(
         parts,
         &[
@@ -776,7 +797,7 @@ pub fn assemble_multi(
         parts.push(unit.part(product.role, product.count));
     }
     parts.extend(transforms);
-    parts.push(own(n, scratch).part("own", m));
+    parts.push(own(n, scratch, template_gidney(roles)).part("own", m));
     let ledger = readout.finish(
         parts,
         &[

@@ -54,6 +54,16 @@ pub fn signed_need(x: u64, z: u64) -> u64 {
     (x + 3 * z).min(z + 3 * x) + 1
 }
 
+/// The template's own adders per round (G1 AddScaled destinations): one
+/// (n+1)-bit add into data and four scratch-width adds. Returns their
+/// Toffoli-class units and the clean ancillas the widest one holds, by the
+/// same adder law as every other add (`add_circuit`).
+pub fn template_adders(n: u64, scratch: u64, gidney: bool) -> (u64, u64) {
+    let (data_units, data_anc) = add_circuit(n + 1, gidney);
+    let (scratch_units, scratch_anc) = add_circuit(scratch, gidney);
+    (data_units + 4 * scratch_units, data_anc.max(scratch_anc))
+}
+
 pub fn negate(w: u64) -> u64 {
     if w % 2 == 0 {
         (12 * w).saturating_sub(28)

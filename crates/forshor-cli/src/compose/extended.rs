@@ -653,25 +653,13 @@ fn bind_unit(unit: &mut ExtUnit, request: &Value, x: u64, z: u64, controlled: bo
     }
 }
 
-fn own_scratch_unit(n: u64, scratch: u64) -> ExtUnit {
-    let s = Nat::from(scratch);
-    let neg = if scratch % 2 == 0 {
-        &s * 12u32 - 28u32
-    } else {
-        &s * 10u32 - 18u32
-    };
-    let adders = Nat::from(n) + (s - 1u32) * 4u32;
+fn own_scratch_unit(n: u64, scratch: u64, roles: &Value) -> ExtUnit {
+    let (base, peak, reference) =
+        native_assembly::own_cost(n, scratch, native_assembly::template_gidney(roles));
     ExtUnit {
-        base: (&adders + &neg * 6u32) * 4u32,
-        rotations: Nat::zero(),
-        peak: 3,
-        reference: json!({
-            "kernel": "template",
-            "adders": adders.to_string(),
-            "negations": 6,
-            "negate_toffoli": neg.to_string(),
-            "scratch_width": scratch
-        }),
+        base,
+        peak,
+        reference,
         ..ExtUnit::default()
     }
 }
@@ -1265,7 +1253,7 @@ pub fn assemble_scratch_ext(
         parts.push(unit.part(role, count));
     }
     parts.extend(transforms);
-    parts.push(own_scratch_unit(n, scratch).part("own", m));
+    parts.push(own_scratch_unit(n, scratch, roles).part("own", m));
 
     // Insert exponent rows right before "scratch" (matching native_assembly::frame)
     if !exp_rows.is_empty() {
@@ -3185,7 +3173,7 @@ pub fn assemble_split_step_compare_ext(
     }
     parts.push(scratch_qft);
 
-    let mut own = own_scratch_unit(n, scratch);
+    let mut own = own_scratch_unit(n, scratch, roles);
     own.base += Nat::from(4 * (split_hi + 2));
     own.reference["topology"] = json!("split_step_compare");
     own.reference["profile"] = json!(mult.profile);
