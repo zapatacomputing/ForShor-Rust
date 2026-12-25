@@ -1201,6 +1201,58 @@ fn screen_turn(
     }
 }
 
+/// The binary expansion of `w / d` used to screen every site of one leaf for
+/// every round factor with one multiplication.
+///
+/// `prefix = floor(w * 2^bits / d)`, so for a factor `r` with at most
+/// `r_bits` bits, `w*r*2^bits/d` lies in `[prefix*r, prefix*r + r)`. Site `b`
+/// needs `frac(2^(b+cap) * w*r/d)`: the low `s = bits - b - cap` bits of
+/// `prefix*r` over `2^s`, plus less than `r / 2^s <= 2^-128`. The top 64 of
+/// those bits, `f`, place the fraction in `[f, f+2) / 2^64` (mod 1).
+struct Expansion {
+    w: Nat,
+    d: Nat,
+    prefix: Nat,
+    bits: u64,
+}
+
+impl Expansion {
+    fn new(num: &BigInt, d: Nat, sites: u64, cap: u32, r_bits: u64) -> Self {
+        let w = residue_mod(num, &d);
+        let bits = r_bits + sites + u64::from(cap) + 128;
+        let prefix = (&w << bits) / &d;
+        Self { w, d, prefix, bits }
+    }
+}
+
+/// 64 bits of `digits` (little-endian limbs) starting at bit `lo`.
+fn bits64(digits: &[u64], lo: u64) -> u64 {
+    let limb = (lo / 64) as usize;
+    let shift = lo % 64;
+    let at = |i: usize| digits.get(i).copied().unwrap_or(0);
+    if shift == 0 {
+        at(limb)
+    } else {
+        (at(limb) >> shift) | (at(limb + 1) << (64 - shift))
+    }
+}
+
+/// A site whose turn lies farther than `eps/4` (with a 1e-6 relative margin)
+/// from every point of the `cap`-bit grid cannot be kicked: `screen_turn`
+/// prices `err = 2 sin(pi d) >= 4d > eps` for it. `far` is that distance in
+/// units of `2^-(64+cap)` turns; `None` means no site can be skipped.
+fn far_threshold(eps: f64, cap: u32) -> Option<u128> {
+    let x = eps / 4.0 * (1.0 + 1e-6) * 2f64.powi(64 + cap as i32);
+    (x.is_finite() && x < 2f64.powi(62)).then(|| x.ceil() as u128)
+}
+
+/// True when the fraction in `[f, f+2) / 2^64` (mod 1) is farther than
+/// `far / 2^64` from both 0 and 1.
+fn surely_far(f: u64, far: u128) -> bool {
+    let f = u128::from(f);
+    f > far && f + 2 + far <= 1u128 << 64
+}
+
 fn screen_leaves_kick(
     leaves: &[LeafRow],
     multipliers: &[Nat],
@@ -1210,17 +1262,36 @@ fn screen_leaves_kick(
     rate: f64,
     already_signed: bool,
 ) -> Vec<KickCounts> {
+    let r_bits = multipliers.iter().map(Nat::bits).max().unwrap_or(0);
+    let far = far_threshold(eps, cap);
+    let expansions: Vec<Expansion> = leaves
+        .iter()
+        .map(|(num, den, lx, lz, _)| Expansion::new(num, den * mod_n, lx + lz, cap, r_bits))
+        .collect();
     par_rows(multipliers, |r| {
         let mut kc = KickCounts::default();
-        for (num, den, lx, lz, mult) in leaves {
-            let eff_num = num * BigInt::from(r.clone());
-            let eff_den = den * mod_n;
+        for ((_, _, lx, lz, mult), ex) in leaves.iter().zip(&expansions) {
+            let eff_den = &ex.d;
             let n_sites = lx + lz;
             let mut leaf_kicked = false;
-            let mut cur_rem = residue_mod(&eff_num, &eff_den);
-            for _bit in 0..n_sites {
+            let rem0 = (&ex.w * r) % eff_den;
+            let digits = if far.is_some() && !rem0.is_zero() {
+                (&ex.prefix * r).to_u64_digits()
+            } else {
+                Vec::new()
+            };
+            for bit in 0..n_sites {
+                if let Some(far) = far {
+                    if !rem0.is_zero() {
+                        let s = ex.bits - bit - u64::from(cap);
+                        if surely_far(bits64(&digits, s - 64), far) {
+                            continue;
+                        }
+                    }
+                }
+                let cur_rem = (&rem0 << bit) % eff_den;
                 if let Some((is_id, is_ex, w, ch, err, up)) =
-                    screen_turn(&cur_rem, &eff_den, cap, eps, rate)
+                    screen_turn(&cur_rem, eff_den, cap, eps, rate)
                 {
                     if is_id {
                         kc.identities += *mult;
@@ -1237,10 +1308,6 @@ fn screen_leaves_kick(
                         kc.deviation += err * *mult as f64;
                         leaf_kicked = true;
                     }
-                }
-                cur_rem <<= 1usize;
-                if cur_rem >= eff_den {
-                    cur_rem -= &eff_den;
                 }
             }
             if leaf_kicked {
