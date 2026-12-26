@@ -854,12 +854,18 @@ impl Selection {
         } else {
             0
         };
+        let hrs_units60 = if self.hrs() {
+            ledger["evidence"].get("error_units60").cloned().unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         let Some(modulus) = &self.modulus else {
             if self.hrs() {
                 return Ok((
                     json!({
                         "hrs": {
                             "charged_ppb": hrs_loss,
+                            "charged_units60": hrs_units60,
                             "assumption": "odd modulus; comparator bundle replaces scratch"
                         }
                     }),
@@ -883,6 +889,7 @@ impl Selection {
         if self.hrs() {
             receipt["hrs"] = json!({
                 "charged_ppb": hrs_loss,
+                "charged_units60": hrs_units60,
                 "assumption": "odd modulus; comparator bundle replaces scratch"
             });
         }

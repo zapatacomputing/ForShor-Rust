@@ -1,0 +1,219 @@
+//! The exact error ledger of one compose instance.
+//!
+//! The run's error is bounded by the triangle inequality over its items: the
+//! rotation pool, the IQFT tail, verified preparations and every transform,
+//! primitive and leaf reservation. Each item is carried as its own bound in
+//! units of 10^-60, rounded up once (exact whenever the bound is a multiple of
+//! the unit, e.g. any dyadic bound 2^-b with b <= 60). The total is the exact
+//! sum of those item bounds, so it is an upper bound of the true sum and never
+//! more than one unit per item above it, unlike a sum of per-item whole-ppb
+//! ceilings. Strictly-below checks run on the total in the Verus-verified
+//! `exact_budget` kernel (sixty decimal digits, no rounding).
+use crate::json::Result;
+use num_bigint::BigUint as Nat;
+use num_traits::{One, Zero};
+use serde_json::{json, Value};
+
+/// 10^60 units per 1 (probability / operator-norm error).
+fn one() -> Nat {
+    Nat::from(10u32).pow(60)
+}
+
+/// One ppb in units of 10^-60.
+fn per_ppb() -> Nat {
+    Nat::from(10u32).pow(51)
+}
+
+pub fn from_ppb(ppb: u64) -> Nat {
+    Nat::from(ppb) * per_ppb()
+}
+
+fn ceil_div(num: &Nat, den: &Nat) -> Nat {
+    (num + den - 1u32) / den
+}
+
+/// A bound held in units of 2^-128, re-expressed in units of 10^-60 (rounded up).
+pub fn from_2neg128(units: &Nat) -> Nat {
+    ceil_div(&(units * one()), &(Nat::one() << 128usize))
+}
+
+fn parse_units(v: &Value) -> Option<Nat> {
+    v.as_str().and_then(|s| s.parse::<Nat>().ok())
+}
+
+struct Item {
+    name: String,
+    ppb: u64,
+    units: Nat,
+}
+
+#[derive(Default)]
+pub struct Ledger {
+    items: Vec<Item>,
+}
+
+impl Ledger {
+    /// Add an item with its whole-ppb ceiling and, when the producer reported
+    /// it, its bound in units of 10^-60. Without one the ppb ceiling is used
+    /// (an upper bound). A finer bound can never exceed its own ceiling; if a
+    /// producer reports one that does, the larger is kept.
+    fn push(&mut self, name: &str, ppb: u64, units: Option<Nat>) {
+        let ceiling = from_ppb(ppb);
+        let units = match units {
+            Some(u) if u <= ceiling => u,
+            _ => ceiling,
+        };
+        if ppb == 0 && units.is_zero() {
+            return;
+        }
+        self.items.push(Item { name: name.to_owned(), ppb, units });
+    }
+
+    pub fn push_exact(&mut self, name: &str, ppb: u64, units: Nat) {
+        self.push(name, ppb, Some(units));
+    }
+
+    /// The transform, primitive and leaf reservations of `receipt`, whose
+    /// whole-ppb ceilings sum to `transform_ppb`. Anything the receipt does not
+    /// itemize is kept at its ppb ceiling, so the ledger never under-counts.
+    pub fn push_transforms(&mut self, receipt: &Value, transform_ppb: u64) -> Result<()> {
+        let before = self.items.len();
+        let ppb_of = |v: &Value| v.as_u64().unwrap_or(0);
+        if let Some(h) = receipt.get("hrs") {
+            self.push("hrs_comparator_cuts", ppb_of(&h["charged_ppb"]), parse_units(&h["charged_units60"]));
+        }
+        if let Some(k) = receipt.get("selective_kick") {
+            let d = &k["details"];
+            let upper = parse_units(&d["distance_upper_units_2neg96"])
+                .or_else(|| parse_units(&d["budget"]["distance_upper_units_2neg96"]));
+            // 2 sin(pi d) <= (710/113) d, d in units of 2^-96.
+            let units = upper.map(|u| ceil_div(&(u * 710u32 * one()), &(Nat::from(113u32) << 96usize)));
+            self.push("selective_kick", ppb_of(&k["charged_ppb"]), units);
+        }
+        if let Some(c) = receipt.get("catalytic") {
+            let d = &c["details"];
+            let units = match (parse_units(&d["reserved_units"]), parse_units(&d["denominator"])) {
+                (Some(r), Some(den)) if !den.is_zero() => Some(ceil_div(&(r * one()), &den)),
+                _ => None,
+            };
+            self.push("catalytic_steps", ppb_of(&c["charged_ppb"]), units);
+        }
+        if let Some(f) = receipt.get("fourier") {
+            self.push("fourier", ppb_of(&f["charged_ppb"]), parse_units(&f["details"]["reserved_units60"]));
+        }
+        if let Some(p) = receipt.get("primitive_leaf") {
+            self.push_primitive(p);
+        }
+        let itemized: u64 = self.items[before..].iter().map(|i| i.ppb).sum();
+        if itemized > transform_ppb {
+            return Err("exact_ledger_mismatch");
+        }
+        if itemized < transform_ppb {
+            self.push("unitemized_reservations", transform_ppb - itemized, None);
+        }
+        Ok(())
+    }
+
+    fn push_primitive(&mut self, ev: &Value) {
+        let ppb_of = |v: &Value| v.as_u64().unwrap_or(0);
+        match ev["kind"].as_str().unwrap_or("") {
+            "catalytic_b2" => self.push("catalytic_b2_rounding", ppb_of(&ev["rounding_ppb_ceil"]), parse_units(&ev["rounding_units60"])),
+            "load_free_leaf_p" => self.push("load_free_leaf_rounding", ppb_of(&ev["rounding_ppb_ceil"]), parse_units(&ev["rounding_units60"])),
+            "adaptive_b3" => self.push("adaptive_b3_sites", ppb_of(&ev["site_allowance_ppb"]), parse_units(&ev["site_allowance_units60"])),
+            "cma_leaf" | "cma_leaf_multi" => self.push("cma_leaf", ppb_of(&ev["claimed_ppb"]), parse_units(&ev["claimed_units60"])),
+            "mixed_b2_cma" => {
+                self.push_primitive(&ev["catalytic_b2"]);
+                self.push_primitive(&ev["cma"]);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn total(&self) -> Nat {
+        self.items.iter().map(|i| &i.units).sum()
+    }
+
+    /// Whether the exact total is strictly below 0.005 = delta / 2 at delta = 1e-2,
+    /// decided by the verified `exact_budget::allocate` (`total < pool`).
+    pub fn strictly_below_default_half_delta(&self) -> bool {
+        let mut terms = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            match digits60(&item.units) {
+                Some(d) => terms.push(d),
+                None => return false,
+            }
+        }
+        exact_budget::allocate(&terms).is_some()
+    }
+
+    pub fn evidence(&self) -> Value {
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|i| json!({"item": i.name, "ceiling_ppb": i.ppb, "units": i.units.to_string()}))
+            .collect();
+        json!({
+            "unit": "10^-60",
+            "rule": "triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds",
+            "items": items,
+            "total_units": self.total().to_string(),
+            "strictly_below_5e-3": self.strictly_below_default_half_delta()
+        })
+    }
+}
+
+/// Sixty big-endian decimal digits of `units` (a value below 1), or None.
+fn digits60(units: &Nat) -> Option<Vec<u8>> {
+    if units.is_zero() || units >= &one() {
+        return None;
+    }
+    let s = units.to_str_radix(10);
+    let mut d = vec![0u8; 60 - s.len()];
+    d.extend(s.bytes().map(|b| b - b'0'));
+    Some(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sub_ppb_items_sum_exactly_and_compare_strictly() {
+        // pool delta/2 - 1 ppb plus a 0.73 ppb rounding: whole-ppb ceilings reach delta/2, the exact sum does not.
+        let mut l = Ledger::default();
+        l.push_exact("pool", 4_999_999, from_ppb(4_999_999));
+        l.push_exact("b2", 1, Nat::from(73u32) * Nat::from(10u32).pow(49));
+        assert!(l.strictly_below_default_half_delta());
+        assert_eq!(l.items.iter().map(|i| i.ppb).sum::<u64>(), 5_000_000);
+        // exactly delta / 2 is refused
+        let mut l = Ledger::default();
+        l.push_exact("pool", 4_999_999, from_ppb(4_999_999));
+        l.push_exact("b2", 1, from_ppb(1));
+        assert!(!l.strictly_below_default_half_delta());
+        // a missing exact bound falls back to the ceiling
+        let mut l = Ledger::default();
+        l.push("pool", 4_999_999, None);
+        l.push("b2", 1, None);
+        assert!(!l.strictly_below_default_half_delta());
+        // a reported bound above its own ceiling is not trusted
+        let mut l = Ledger::default();
+        l.push("x", 1, Some(from_ppb(2)));
+        assert_eq!(l.total(), from_ppb(1));
+    }
+
+    #[test]
+    fn units_of_2neg128_round_up() {
+        assert_eq!(from_2neg128(&Nat::zero()), Nat::zero());
+        // 2^-128 = 2.938735877055718769921...e-39: rounded up once to the 10^-60 unit
+        assert_eq!(from_2neg128(&Nat::one()), "2938735877055718769922".parse::<Nat>().unwrap());
+        assert_eq!(from_2neg128(&(Nat::one() << 128usize)), one());
+    }
+
+    #[test]
+    fn unitemized_reservations_are_kept_at_their_ceiling() {
+        let mut l = Ledger::default();
+        l.push_transforms(&json!({"fourier": {"charged_ppb": 10, "details": {"reserved_units60": "1"}}}), 15).unwrap();
+        assert_eq!(l.total(), Nat::one() + from_ppb(5));
+        assert!(Ledger::default().push_transforms(&json!({"fourier": {"charged_ppb": 10}}), 9).is_err());
+    }
+}

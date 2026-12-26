@@ -2,6 +2,7 @@
 //! and price are separate passes over the same ordered, size-bound ledger.
 mod budget;
 pub mod contract;
+mod exact_ledger;
 mod extended;
 pub mod fourier;
 pub mod mlowgate;
@@ -190,6 +191,7 @@ struct Instance {
     charge: Charge,
     peak: Nat,
     loss_ppb: u64,
+    loss_units60: Nat,
 }
 
 impl<'a> Program<'a> {
@@ -440,6 +442,13 @@ impl<'a> Program<'a> {
             .allowance
             .checked_add(specific_ppb)
             .ok_or("error_range")?;
+        // The same ledger with each item's own bound (triangle inequality, exact sum).
+        let mut exact = exact_ledger::Ledger::default();
+        exact.push_exact("rotation_pool", settlement.allowance, exact_ledger::from_ppb(settlement.allowance));
+        exact.push_exact("iqft_tail", tail_ppb, exact_ledger::from_2neg128(&certified));
+        exact.push_exact("preparations", prep_ppb, exact_ledger::from_2neg128(&prep_error));
+        exact.push_transforms(&receipt, transform_ppb)?;
+        let loss_units60 = exact.total();
         let fits = self.budget.limit.map(|limit| {
             native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
         });
@@ -457,6 +466,7 @@ impl<'a> Program<'a> {
                 "conditional_residual_ppb":settlement.allowance,"combined_ceiling_ppb":loss_ppb,
                 "limit_ppb":self.budget.limit,"within_limit":fits,
                 "scope":"additional synthesis and Fourier loss only; assumes residual site contracts and common reference, excludes algorithmic precision loss"}});
+        output["error"]["exact"] = exact.evidence();
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -480,6 +490,7 @@ impl<'a> Program<'a> {
             charge: settlement.charge,
             peak: peak.into(),
             loss_ppb,
+            loss_units60,
         })
     }
 
@@ -622,6 +633,13 @@ impl<'a> Program<'a> {
             .allowance
             .checked_add(specific_ppb)
             .ok_or("error_range")?;
+        // The same ledger with each item's own bound (triangle inequality, exact sum).
+        let mut exact = exact_ledger::Ledger::default();
+        exact.push_exact("rotation_pool", settlement.allowance, exact_ledger::from_ppb(settlement.allowance));
+        exact.push_exact("iqft_tail", tail_ppb, exact_ledger::from_2neg128(&certified));
+        exact.push_exact("preparations", prep_ppb, exact_ledger::from_2neg128(&prep_error));
+        exact.push_transforms(&receipt, transform_ppb)?;
+        let loss_units60 = exact.total();
         let fits = self.budget.limit.map(|limit| {
             native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
         });
@@ -654,6 +672,7 @@ impl<'a> Program<'a> {
                 "scope": "multi-register additional synthesis and Fourier loss only; algorithmic precision loss separate"
             }
         });
+        output["error"]["exact"] = exact.evidence();
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -683,6 +702,7 @@ impl<'a> Program<'a> {
             charge: settlement.charge,
             peak: peak.into(),
             loss_ppb,
+            loss_units60,
         })
     }
 
@@ -700,9 +720,11 @@ impl<'a> Program<'a> {
         let mut instances = Vec::new();
         let mut costs = Vec::new();
         let mut ceiling = 0;
+        let mut exact_ceiling = Nat::zero();
         for args in dimensions {
             let result = self.specialize(args, input["h"].as_u64().map(|v| v as u32))?;
             ceiling = ceiling.max(result.loss_ppb);
+            exact_ceiling = exact_ceiling.max(result.loss_units60.clone());
             costs.push((result.charge, result.peak));
             instances.push(result.output);
         }
@@ -715,6 +737,7 @@ impl<'a> Program<'a> {
             None
         };
         let mut item = json!({"input":input,"instances":instances,"additional_loss_ceiling_ppb":ceiling,
+            "additional_loss_exact_units60":exact_ceiling.to_string(),
             "verified_factor_bound":success});
         if self.transforms.active() {
             item["success_scope"] =

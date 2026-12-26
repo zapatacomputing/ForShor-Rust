@@ -1368,6 +1368,7 @@ pub fn assemble_scratch_ext(
         ledger["fourier_effects"] = json!({
             "error_ppb_ceil": scale.ppb(&f_omitted).map_err(|_| "fourier_geometry_or_limit")?,
             "reserved_ppb_ceil": scale.ppb(&f_reserved).map_err(|_| "fourier_geometry_or_limit")?,
+            "reserved_units60": scale.units60(&f_reserved),
             "changes": f_changes,
             "required_synthesis": f_req_synth,
             "catalyst": f_catalyst,
@@ -2026,6 +2027,7 @@ pub fn assemble_hrs_ext(
 
     // Apply explicit HRS cuts on all 7 slots x 3 cut kinds
     let mut cut_ppb: Option<u64> = None;
+    let mut cut_units60: Option<String> = None;
     if !hrs.cuts.is_empty() {
         let bits = sites
             .iter()
@@ -2064,7 +2066,10 @@ pub fn assemble_hrs_ext(
             }
             site.cut = Some(cut);
         }
-        let ppb = (allowance * rounds * 1_000_000_000u32 + &den - 1u32) / den;
+        let total = allowance * rounds;
+        // The same bound in units of 10^-60, rounded up once (exact when it divides).
+        cut_units60 = Some(((&total * Nat::from(10u32).pow(60) + &den - 1u32) / &den).to_string());
+        let ppb = (total * 1_000_000_000u32 + &den - 1u32) / den;
         cut_ppb = Some(u64::try_from(ppb).map_err(|_| "hrs_geometry_or_limit")?);
     }
 
@@ -2442,6 +2447,9 @@ pub fn assemble_hrs_ext(
         evidence["cuts"] = raw_comp["cuts"].clone();
         evidence["error_role"] = json!("scratch");
         evidence["error_ppb_ceil"] = json!(ppb);
+        if let Some(units60) = &cut_units60 {
+            evidence["error_units60"] = json!(units60);
+        }
     }
 
     let mut result = json!({
@@ -2464,6 +2472,7 @@ pub fn assemble_hrs_ext(
         result["fourier_effects"] = json!({
             "error_ppb_ceil": f_scale.ppb(&f_omitted).map_err(|_| "fourier_geometry_or_limit")?,
             "reserved_ppb_ceil": f_scale.ppb(&f_reserved).map_err(|_| "fourier_geometry_or_limit")?,
+            "reserved_units60": f_scale.units60(&f_reserved),
             "changes": f_changes,
             "required_synthesis": f_req_synth,
             "catalyst": f_catalyst,
@@ -2983,6 +2992,7 @@ pub fn assemble_quotient_stream_ext(
         ledger["fourier_effects"] = json!({
             "error_ppb_ceil": scale.ppb(&f_omitted).map_err(|_| "fourier_geometry_or_limit")?,
             "reserved_ppb_ceil": scale.ppb(&f_reserved).map_err(|_| "fourier_geometry_or_limit")?,
+            "reserved_units60": scale.units60(&f_reserved),
             "changes": f_changes,
             "required_synthesis": f_req_synth,
             "catalyst": f_catalyst,
@@ -3276,6 +3286,7 @@ pub fn assemble_split_step_compare_ext(
         ledger["fourier_effects"] = json!({
             "error_ppb_ceil": scale.ppb(&f_omitted).map_err(|_| "fourier_geometry_or_limit")?,
             "reserved_ppb_ceil": scale.ppb(&f_reserved).map_err(|_| "fourier_geometry_or_limit")?,
+            "reserved_units60": scale.units60(&f_reserved),
             "changes": f_changes,
             "required_synthesis": f_req_synth,
             "catalyst": f_catalyst,

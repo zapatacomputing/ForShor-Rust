@@ -49,6 +49,14 @@ impl Scale {
         rounded.to_u64().ok_or_else(|| "driver ppb overflow".into())
     }
 
+    /// The same amount as an upper bound in units of 10^-60 (decimal string):
+    /// ceil(amount * 10^60 / unit). The unit is 7 * 10^60 * 2^max_width, so
+    /// this is ceil(amount / (7 * 2^max_width)); exact whenever that divides.
+    pub fn units60(&self, amount: &BigUint) -> String {
+        let decimal = BigUint::from(10u32).pow(60);
+        ((amount * decimal + &self.unit - 1u32) / &self.unit).to_string()
+    }
+
     // Sum (w - s + 1) / 2^s for s = depth + 1 .. w, times coefficient.
     fn tail(coeff: &BigUint, w: u64, depth: u64) -> BigUint {
         let dropped = w - depth;

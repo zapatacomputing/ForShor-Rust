@@ -167,7 +167,7 @@ impl<'a> Drivers<'a> {
             self.required_synthesis["fourier_prep"] = json!("ross_selinger");
         }
         ledger["fourier_effects"] = json!({"error_ppb_ceil":self.scale.ppb(&self.omitted)?,
-            "reserved_ppb_ceil":self.scale.ppb(&self.reserved)?,"changes":self.changes,
+            "reserved_ppb_ceil":self.scale.ppb(&self.reserved)?,"reserved_units60":self.scale.units60(&self.reserved),"changes":self.changes,
             "required_synthesis":self.required_synthesis,"catalyst":width,
             "scope":"one run; omission only; price all rotations including catalyst preparation by role"});
         Ok(ledger)
