@@ -1,0 +1,259 @@
+"""Every valid phase-leaf, kick and adder choice is priced as the circuit it
+names, or refused with the figures that make it invalid.
+
+* A composed design takes each module's own leaf; a design-wide leaf fills
+  only the modules that chose none.
+* A design-wide loss outside the rotation pool (load-free rounding) is
+  checked against delta/2 with the derived pool, and a real overflow is
+  refused with ``required_ppb``.
+* On the full board, the ancilla-free walk takes ``uniform``, ``cma`` and
+  ``signed_product`` leaves inside the walk: ``uniform`` is the B2 kick at
+  every tap, ``cma`` the catalytic register kick, so each equals the
+  explicit ``kick_form`` request; a leaf beside a ``kick_form`` is refused.
+* Adaptive B3 on the full ancilla-free walk is refused with its site count
+  against the atlas limit, not left unpriced.
+* The hybrid comparator's scaled member follows the declared adder: its
+  in-register multiplier adds are Gidney ``L-1`` ANDs or Cuccaro ``2L-3``
+  Toffolis; its additions into the gradient are kicks under both.
+
+Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_board_leaf_choices.py -q
+"""
+import copy
+import json
+import os
+import subprocess
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIX = os.path.join(os.path.dirname(HERE), "fixtures")
+SCHEMA = "forshor.phase-leaf/v1"
+WORK = 2347
+ROUNDS_CALLS = 8190          # cmpLowM: two calls per exponent bit
+
+
+def _bin():
+    path = os.environ.get("FORSHOR_BIN")
+    if not path or not os.access(path, os.X_OK):
+        pytest.skip("set FORSHOR_BIN to a forshor binary")
+    return path
+
+
+def _run(req):
+    p = subprocess.run([_bin(), "--clean"], input=json.dumps(req).encode(),
+                       capture_output=True, timeout=900)
+    assert p.returncode == 0, p.stderr.decode()[-400:]
+    return json.loads(p.stdout.decode().strip().splitlines()[-1])
+
+
+def _af():
+    with open(os.path.join(FIX, "af_n2048.json")) as f:
+        return json.load(f)
+
+
+def _module(overflow="shave"):
+    req = _af()
+    return dict(copy.deepcopy(req["modules"][req["use"]["default"]]), overflow=overflow)
+
+
+def _inst(reply):
+    ev = reply.get("evaluations") or []
+    assert ev and ev[0].get("instances"), f"refused: {reply.get('reason')}"
+    return ev[0]["instances"][0]
+
+
+def _parts(reply):
+    return {p["role"]: p for p in _inst(reply)["ledger"]["parts"]}
+
+
+def _full(request, submitted=None):
+    req = {"board": "full", "experiment": True, "request": request}
+    if submitted:
+        req["submitted"] = submitted
+    return _run(req)
+
+
+def _priced(reply):
+    assert reply.get("ok") is True, (reply.get("reason"), reply.get("detail"))
+    assert reply["circuit_ir_check"]["ok"] is True, reply["circuit_ir_check"]
+    return reply["bill"]
+
+
+# ----------------------------------------------------------------- composed designs
+
+@pytest.mark.parametrize("leaf", [
+    {"form": "hwp", "measured_uncompute": False, "r_cap": 8},
+    {"form": "rotations", "method": "ross_selinger"},
+    {"form": "cma", "max_error": "1e-6"},
+])
+def test_module_leaf_wins_over_the_design_wide_leaf(leaf):
+    req = _af()
+    req["modules"][req["use"]["default"]]["overflow"] = "grow"
+    req["modules"]["m2"] = dict(_module("grow"), leaf_method="cma", max_error="1e-4")
+    req["use"]["step2"] = "m2"
+    req["leaf"] = dict(leaf, schema=SCHEMA)
+    step2 = _parts(_run(req))["step2"]
+    cma = step2["reference"].get("cma") or {}
+    assert cma.get("max_error") == "1e-4", step2["reference"].keys()
+    assert int(step2["rotations"]) == 0
+
+
+def test_design_wide_load_free_leaf_uses_the_derived_pool():
+    req = _af()
+    req["leaf"] = {"form": "load_free_leaf_p", "catalyst_bits": 48, "mixed_rounding": False,
+                   "fresh_rng": True, "schema": SCHEMA}
+    inst = _inst(_run(req))
+    assert inst["Q_live"] > 0
+
+
+def test_design_wide_load_free_overflow_states_the_required_budget():
+    req = _af()
+    req["leaf"] = {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": False,
+                   "fresh_rng": True, "schema": SCHEMA}
+    reply = _run(req)
+    assert reply["ok"] is False and reply["reason"] == "error_limit"
+    assert int(reply["required_ppb"]) > 5_000_000
+
+
+# ----------------------------------------------------------------- full board, ancilla-free walk
+
+def test_full_shave_uniform_leaf_is_the_b2_kick_walk():
+    leaf = _priced(_full(_module(), {"submitted_phase_leaf": {"form": "uniform", "schema": SCHEMA}}))
+    kick = _priced(_full(dict(_module(), kick_form="b2u")))
+    assert (leaf["Q"], leaf["T"]) == (kick["Q"], kick["T"])
+
+
+def test_full_shave_cma_leaf_is_the_catalytic_register_walk():
+    sel = {"form": "cma", "max_error": "1e-9", "max_leaf_bits": 16, "schema": SCHEMA}
+    leaf = _full(_module(), {"submitted_phase_leaf": sel})
+    bill = _priced(leaf)
+    assert bill["phase_leaf"]["walk"]["b2r_claim"] == "1/1000000000"
+    # The walk's own B2r form claims 1/400; the leaf's tighter claim needs a
+    # catalyst at least as wide, never a cheaper circuit.
+    kick = _priced(_full(dict(_module(), kick_form={"form": "b2r", "mstar": 16})))
+    assert bill["T"] >= kick["T"] and bill["Q"] >= kick["Q"]
+    tight = _priced(_full(_module(), {"submitted_phase_leaf": dict(sel, max_error="1e-12")}))
+    assert tight["T"] >= bill["T"] and tight["Q"] >= bill["Q"]
+
+
+def test_full_shave_signed_leaf_replaces_the_taps():
+    plain = _priced(_full(_module()))
+    signed = _priced(_full(_module(), {"submitted_phase_leaf": {"form": "signed_product",
+                                                                "schema": SCHEMA}}))
+    assert signed["phase_leaf"]["walk"]["signed_leaf"] is True
+    assert int(signed["rotations"]) < int(plain["rotations"])   # x+z per leaf, not the taps
+    assert int(signed["base_T"]) > int(plain["base_T"])         # its 4xz Toffolis
+    assert signed["Q"] > plain["Q"]                             # its clean ancillas
+
+
+def test_full_shave_leaf_beside_a_kick_form_is_refused():
+    reply = _full(dict(_module(), kick_form="b2u"),
+                  {"submitted_phase_leaf": {"form": "uniform", "schema": SCHEMA}})
+    assert reply["ok"] is False and reply["reason"] == "phase_leaf_beside_kick_form"
+
+
+def test_full_shave_b3_states_its_sites_against_the_atlas():
+    reply = _full(dict(_module(), kick_form="b3"))
+    assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
+    sites = int(reply["kick_sites"])
+    assert sites > reply["atlas_max_sites"] == 1_125_000_000
+    assert int(reply["required_ppb"]) == -(-sites // 225)
+
+
+def test_adaptive_b3_primitive_is_the_b3_kick_walk():
+    prim = {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp",
+                                    "backend": "adaptive-b3"}}
+    leaf = _priced(_run({"board": "pp", "request": _module(), "submitted": prim}))
+    kick = _priced(_run({"board": "pp", "request": dict(_module(), kick_form="b3")}))
+    assert (leaf["Q"], leaf["T"]) == (kick["Q"], kick["T"])
+    full = _full(_module(), prim)
+    assert full["ok"] is False and full["reason"] == "kick_b3_atlas", full.get("reason")
+
+
+def test_full_shave_b2_primitive_kicks_every_walk_rotation():
+    prim = {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp",
+                                    "backend": "catalytic-b2"}}
+    plain = _priced(_full(_module()))
+    b2 = _priced(_full(_module(), prim))["attribution"]
+    # Every synthesised rotation of the walk is one B2 kick, as on the product board.
+    assert b2["leaf"] == "catalytic-b2" and int(b2["rotations"]) == 0
+    assert int(b2["B2"]["sites"]) == int(plain["rotations"])
+    assert int(b2["B2"]["phase_T"]) == int(b2["B2"]["sites"]) * (4 * (b2["B2"]["b"] - 3) + 1)
+
+
+def test_pp_shave_cma_leaf_has_a_circuit_record():
+    sel = {"form": "cma", "max_error": "1e-9", "max_leaf_bits": 16, "schema": SCHEMA}
+    _priced(_run({"board": "pp", "request": _module(), "submitted": {"submitted_phase_leaf": sel}}))
+
+
+# ----------------------------------------------------------------- hybrid scaled member
+
+def _hybrid(route, adder):
+    request = _module("grow")
+    if adder:
+        request["adder"] = adder
+    qft = {"data": {"backend": "catalytic", "max_error": "2e-7", "target": "approximate"},
+           "work": {"backend": "catalytic", "max_error": "2e-7", "target": "approximate"},
+           "comparator": {"backend": "catalytic", "target": "exact"}}
+    sub = {"submitted_comparator": "HRS-PP-hybrid",
+           "submitted_full_run": {"design": {"qft": qft, "schema": "forshor.design-local/v1"},
+                                  "schema": "forshor.full-run-selection/v1"},
+           "submitted_hybrid_approx_ct": {c: {"cut": "truncated", "t": 33}
+                                          for c in ("accum", "carry", "low", "wide")}
+           | {"schema": "forshor.hybrid-approx-ct/v2"},
+           "submitted_hybrid_step3": "flag_carry", "submitted_readout": "semiclassical"}
+    if route != "A":
+        sub["submitted_scaled_catalytic_route"] = route
+    reply = _full(request, sub)
+    _priced(reply)
+    rows = [a for a in reply["bill"]["attribution"] if a.get("slot") == "cmpLowM"]
+    assert len(rows) == 1 and rows[0]["calls"] == ROUNDS_CALLS
+    return reply["bill"], rows[0]
+
+
+def _node_sizes(n):
+    out, todo = {}, {n: 1}
+    while todo:
+        m = max(todo)
+        k = todo.pop(m)
+        if m < 2:
+            continue
+        out[m] = out.get(m, 0) + k
+        for h in (m // 2, m - m // 2):
+            todo[h] = todo.get(h, 0) + k
+    return out
+
+
+def _add(L, gidney):
+    return 0 if L < 2 else (L - 1 if gidney else 2 * L - 3)
+
+
+def _member(route, gidney):
+    n = WORK
+    if route == "A":
+        return sum(_add(L, gidney) for L in range(1, n)) + n * (n - 1)
+    total = 0
+    for m, k in _node_sizes(n).items():
+        l, r = m // 2, m - m // 2
+        mul = 2 * sum(_add(m - 1 - i, gidney) for i in range(r))
+        rows = sum(2 * (m - i) - 1 for i in range(l))
+        total += k * (mul + rows)
+    return total
+
+
+@pytest.mark.parametrize("route", ["A", "B-ext"])
+def test_scaled_member_follows_the_declared_adder(route):
+    assert _member("A", True) == 8_256_747 and _member("B-ext", True) == 16_478_094
+    cu_bill, cu = _hybrid(route, None)
+    gi_bill, gi = _hybrid(route, "gidney")
+    assert cu["source"]["adder"] == "cuccaro" and gi["source"]["adder"] == "gidney"
+    assert int(gi["per_call_base"]) == 4 * _member(route, True)
+    assert int(cu["per_call_base"]) == 4 * _member(route, False)
+    assert cu["workspace"] == gi["workspace"] + 2
+
+
+@pytest.mark.parametrize("route", ["B-Y", "B-pp"])
+def test_gradient_only_members_are_the_same_under_both_adders(route):
+    _, cu = _hybrid(route, None)
+    _, gi = _hybrid(route, "gidney")
+    assert (cu["per_call_base"], cu["workspace"]) == (gi["per_call_base"], gi["workspace"])
