@@ -197,6 +197,24 @@ def test_catalytic_step_beside_the_driver():
 
 # --------------------------------------------------------- catalytic B2 on the hybrid
 
+@pytest.mark.parametrize("delta", [None, "1e-6"])
+def test_j5_catalytic_b2_is_the_uniform_leafs_b2u_walk(delta):
+    """`formOf .catalyticB2 = formOf .rossSelinger .uniform = .b2u`: on the J5
+    ancilla-free run catalytic B2 is the B2u kick at every tap site, the
+    walk a uniform leaf selects, with its carries live inside each kick."""
+    b2 = _bill(_full(_module(), _prim("catalytic-b2"), delta))
+    uniform = _bill(_full(_module(), UNIFORM, delta))
+    kick = _bill(_full(_module(kick_form="b2u"), {}, delta))
+    assert (b2["Q"], b2["T"]) == (uniform["Q"], uniform["T"]) == (kick["Q"], kick["T"])
+    assert b2["primitive"]["backend"] == "catalytic-b2" and b2["kick"]["form"] == "b2u"
+    k = b2["kick"]
+    assert k["catalyst"] == k["carries"] == k["W"] - 3
+    # Every scope is kicked: each phase holds the carries, the Fourier phases
+    # their transient too, and the catalyst is resident.
+    assert b2["Q"] == b2["registers"] + max(b2["phasePeaks"]) + k["catalyst"]
+    assert max(b2["phasePeaks"]) == 2 + k["carries"]
+
+
 @pytest.mark.parametrize("extra", [{}, DRIVER])
 def test_hybrid_catalytic_b2_is_its_b2u_kick(extra):
     sub = dict(HYBRID, **extra)

@@ -2131,9 +2131,10 @@ impl Session {
         //    kicks no scope (`ofDecl false`): the run is the plain
         //    ancilla-free lowering, with the design's own step and family
         //    forms;
-        //  * on the full board's hybrid comparator catalytic B2 is the B2u
-        //    kick form (`formOf .catalyticB2`), the circuit a uniform leaf
-        //    selects there.
+        //  * on the full board catalytic B2 is the B2u kick form
+        //    (`formOf .catalyticB2 = formOf .rossSelinger .uniform`): on the
+        //    hybrid comparator its `kick_form`, on J5 the uniform leaf's walk,
+        //    so on either circuit it is exactly what a uniform leaf selects.
         let mut request = request;
         let b3_scope = if kind == 1 { "ptp" } else { "pp" };
         let shave_primitive = |backend: &str| {
@@ -2147,6 +2148,7 @@ impl Session {
         let b2_hybrid_kick = shave_primitive("catalytic-b2")
             && kind == 2
             && choices["submitted_comparator"] == "HRS-PP-hybrid";
+        let b2_j5_kick = shave_primitive("catalytic-b2") && kind == 2 && !b2_hybrid_kick;
         if b3_kick || b2_hybrid_kick {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
@@ -2154,9 +2156,15 @@ impl Session {
             request["kick_form"] = json!(if b3_kick { "b3" } else { "b2u" });
         }
         let declared_primitive = choices["submitted_primitive"].clone();
-        if b3_kick || b3_unkicked || b2_hybrid_kick {
+        if b3_kick || b3_unkicked || b2_hybrid_kick || b2_j5_kick {
             if let Some(map) = choices.as_object_mut() {
                 map.remove("submitted_primitive");
+                if b2_j5_kick {
+                    map.insert(
+                        "submitted_phase_leaf".into(),
+                        json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"}),
+                    );
+                }
             }
         }
         let request_data = bytes(&request);
@@ -2323,6 +2331,8 @@ impl Session {
                       ancilla-free lowering with the design's own step and family forms")
             } else if b2_hybrid_kick {
                 Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
+            } else if b2_j5_kick {
+                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
             } else {
                 None
             };
