@@ -2476,7 +2476,7 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
     ),
     (
         "j5_hybrid_kick_form",
-        "The HRS-PP-hybrid comparator rebuilds the ancilla-free walk out of its own rectangles, and a kick form (kick_form, or the uniform or cma phase leaf) would have to divide one error pool between those rectangles' shared catalyst, the catalyst's preparation and the rotations the hybrid still synthesises. That three-way settlement is not derived, so no circuit is priced here. Use the hybrid without a kick form, or the kick form without the hybrid.",
+        "Under a kick form (kick_form, or the uniform or cma phase leaf) every rotation of the HRS-PP-hybrid's Steps 1, 2, 4 and 5 is already a kick site on the run's shared catalyst, so a selective_kick on one of those steps has no rotation left to screen: the two declarations describe two different circuits for the same sites. Keep the kick form, or the selective kick without the kick form.",
     ),
     (
         "phase_leaf_beside_kick_form",

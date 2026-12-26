@@ -163,11 +163,28 @@ impl Scale {
         cost: Cost,
         options: &Selection,
     ) -> Result<Settlement> {
+        self.settle_reserving(cuts, catalyst, cost, options, &(&self.unit / 200u32), &BigUint::zero())
+    }
+
+    /// `settle` against an explicit rotation pool (`pool` units of `unit`),
+    /// with `reserved` units already claimed beside the declared losses (a
+    /// shared kick catalyst's rounding and preparation). With the 1e-2 pool
+    /// and nothing reserved it is `settle` exactly.
+    pub fn settle_reserving(
+        &self,
+        cuts: &BigUint,
+        catalyst: usize,
+        cost: Cost,
+        options: &Selection,
+        pool: &BigUint,
+        reserved: &BigUint,
+    ) -> Result<Settlement> {
         let families: BigUint = options.families.values().map(|f| &f.allowance).sum();
         let phases: BigUint = options.phases.values().map(|p| &p.allowance).sum();
         let rotations = cost.rot;
-        let pool = &self.unit / 200u32;
-        let claimed = cuts + &families + &phases;
+        let pool = pool.clone();
+        let identity = reserved.is_zero() && pool == &self.unit / 200u32;
+        let claimed = cuts + &families + &phases + reserved;
         if claimed >= pool || rotations == 0 {
             return Err("hybrid synthesis pool exhausted");
         }
@@ -182,7 +199,7 @@ impl Scale {
         let rest = &available - &prep;
         let denominator = &self.unit * rotations;
         let synthesis_down = binary64(&rest, &denominator, false)?;
-        let eps = if catalyst == 0 && options.families.is_empty() && cuts.is_zero() {
+        let eps = if identity && catalyst == 0 && options.families.is_empty() && cuts.is_zero() {
             // #397 deliberately keeps the original floating division for identity.
             0.005 / rotations as f64
         } else {

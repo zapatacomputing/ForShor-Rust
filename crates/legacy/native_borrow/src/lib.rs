@@ -462,8 +462,8 @@ pub fn unsigned_shared(
     {
         return Err("unsigned AF requires shave bands".into());
     }
-    if cfg.kick_form == KickForm::B3 {
-        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+    if cfg.kick_form == KickForm::B3 && shared != KickWidth::B3 {
+        return Err("adaptive B3 kicks need the shared B3 width".into());
     }
     let run_cfg = match shared {
         KickWidth::B2r { mstar, .. } => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
@@ -717,8 +717,8 @@ pub fn arithmetic_ct_shared(
     if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
         return Err("invalid J5 CT".into());
     }
-    if cfg.kick_form == KickForm::B3 {
-        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+    if cfg.kick_form == KickForm::B3 && shared != KickWidth::B3 {
+        return Err("adaptive B3 kicks need the shared B3 width".into());
     }
     let bands = opt_bands(request)?;
     let run_cfg = match shared {

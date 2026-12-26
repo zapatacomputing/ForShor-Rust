@@ -216,13 +216,96 @@ impl Member {
     }
 }
 
+/// The shared kick catalyst's part of the hybrid's one rotation pool.
+struct KickPlan {
+    /// The run's rotation pool, delta / 2, in `scale.unit` units (rounded down).
+    pool: BigUint,
+    /// What the declared losses claim before the catalyst.
+    claims: BigUint,
+    shares: native_borrow::KickShares,
+    /// Units the catalyst reserves: its gradient's rounding (or B3's certified
+    /// loss), and its preparation's rotations.
+    rounding_units: BigUint,
+    prep_units: BigUint,
+    prep_t: u64,
+    width: native_borrow::KickWidth,
+    /// The design-wide kick sites the width was chosen for.
+    sites: u64,
+}
+
+impl KickPlan {
+    fn reserved(&self) -> BigUint {
+        &self.rounding_units + &self.prep_units
+    }
+
+    /// Adaptive B3: the atlas's certified loss over `sites` probes, rounded up,
+    /// claimed from what the declared losses leave; no gradient to prepare.
+    fn b3_reserve(&mut self, scale: &Scale, sites: u64) -> Result<()> {
+        let den = BigUint::from(225_000_000_000u64);
+        let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+        let left = &self.pool - &self.claims;
+        if allowance >= left {
+            let max_sites = &left * &den / &scale.unit;
+            record_b3_refusal(format!(
+                "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+                 (1/225000000000 each, total within delta/2); required_ppb={}",
+                sites.div_ceil(225)
+            ));
+            return Err("kick_b3_atlas");
+        }
+        self.rounding_units = allowance;
+        self.prep_units = BigUint::zero();
+        self.prep_t = 0;
+        Ok(())
+    }
+}
+
+thread_local! {
+    static LAST_B3: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn record_b3_refusal(text: String) {
+    LAST_B3.with(|c| *c.borrow_mut() = Some(text));
+}
+
+/// The figures behind this thread's last `kick_b3_atlas` refusal.
+pub fn last_kick_b3_refusal() -> Option<String> {
+    LAST_B3.with(|c| c.borrow_mut().take())
+}
+
+/// The run's pool (delta / 2) less the declared losses `claims`, split for a
+/// kick catalyst: a quarter for its rounding, a quarter for its preparation,
+/// half left to the rotations the hybrid still synthesises.
+fn kick_settlement(scale: &Scale, delta: Option<(u128, u128)>, claims: &BigUint) -> Result<KickPlan> {
+    let (dn, dd) = delta.unwrap_or((1, 100));
+    let pool = &scale.unit * BigUint::from(dn) / (BigUint::from(dd) * 2u32);
+    if *claims >= pool {
+        return Err("hybrid synthesis pool exhausted");
+    }
+    let quarter = (&pool - claims) / 4u32;
+    if quarter.is_zero() {
+        return Err("hybrid synthesis pool exhausted");
+    }
+    let share = (quarter.clone(), scale.unit.clone());
+    Ok(KickPlan {
+        pool,
+        claims: claims.clone(),
+        shares: native_borrow::KickShares { rounding: share.clone(), prep: share },
+        rounding_units: quarter.clone(),
+        prep_units: quarter,
+        prep_t: 0,
+        width: native_borrow::KickWidth::None,
+        sites: 0,
+    })
+}
+
 fn lower(
     request: &Value,
     ledger: &Value,
     options: &Selection,
     scale: &Scale,
     delta: Option<(u128, u128)>,
-) -> Result<(Vec<Member>, usize)> {
+) -> Result<(Vec<Member>, usize, Option<KickPlan>)> {
     if options.signed || !options.phases.is_empty() {
         return Err("AF hybrid does not support grow signed shells or grow catalytic steps");
     }
@@ -425,21 +508,59 @@ fn lower(
         })
         .collect();
     let own_iqft = !options.measured && options.families.get("exponent").is_none();
-    let shares = native_borrow::KickShares::quarters(delta);
-    let kick = native_borrow::shared_width(cfg, leaf_cfg, &shares, |run_cfg| {
+    let census = |run_cfg: native_borrow::NodeCfg| {
         let mut total = native_borrow::unsigned_census(request, &weighted, run_cfg, leaf_cfg)?;
         if own_iqft {
             let term = native_borrow::CtTerm { width: ROUNDS, t: ROUNDS, calls: 1 };
             total.include(&native_borrow::ct_term_census(request, term, run_cfg, leaf_cfg)?, 1)?;
         }
         Ok(total)
-    })
-    .map_err(|_| "unsigned AF census")?;
-    if kick != native_borrow::KickWidth::None {
-        // The hybrid's rotations, its declared cuts and the catalyst would
-        // have to divide one pool three ways; that settlement is not derived.
-        return Err("AF hybrid kick form");
-    }
+    };
+    // The three-way settlement of one rotation pool (delta / 2): the declared
+    // losses (the cuts' and the designed families' allowances) are claimed
+    // first; of what they leave, the shared kick catalyst takes a quarter for
+    // its gradient's rounding and a quarter for its preparation, and the
+    // rotations the hybrid still synthesises keep the other half. Adaptive B3
+    // keeps no gradient: it claims its atlas's certified loss over its sites.
+    let kicked = cfg.kick_form != native_borrow::KickForm::None;
+    let plan = if kicked {
+        let pre_cuts: BigUint = rows.iter().map(|r| &r.cut_units).sum();
+        let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
+        Some(kick_settlement(scale, delta, &(&pre_cuts + &family_units))?)
+    } else {
+        None
+    };
+    let shares = match &plan {
+        Some(p) => p.shares.clone(),
+        None => native_borrow::KickShares::quarters(delta),
+    };
+    let kick = native_borrow::shared_width(cfg, leaf_cfg, &shares, &census).map_err(|e| {
+        if e.starts_with("kick_b3_atlas: ") {
+            record_b3_refusal(e);
+            "kick_b3_atlas"
+        } else {
+            "unsigned AF census"
+        }
+    })?;
+    let plan = match plan {
+        None => None,
+        Some(mut p) => {
+            let run_cfg = match kick {
+                native_borrow::KickWidth::B2r { mstar, .. } => {
+                    native_borrow::NodeCfg { kick_form: native_borrow::KickForm::B2r(mstar), ..cfg }
+                }
+                _ => cfg,
+            };
+            p.sites = census(run_cfg).map_err(|_| "unsigned AF census")?.kick_sites;
+            if kick == native_borrow::KickWidth::B3 {
+                p.b3_reserve(scale, p.sites)?;
+            } else {
+                p.prep_t = kick.prep_t(&p.shares).map_err(|_| "kick preparation")?;
+            }
+            p.width = kick;
+            Some(p)
+        }
+    };
     let costs = native_borrow::unsigned_shared(request, &rectangles, delta, kick)
         .map_err(|_| "unsigned AF census")?;
     if costs.len() != rectangles.len() {
@@ -526,14 +647,18 @@ fn lower(
         let (base, rot, peak) =
             native_borrow::arithmetic_ct_shared(request, ROUNDS, ROUNDS, delta, kick)
                 .map_err(|_| "IQFT census")?;
-        if iq["base"] != base || iq["rotations"] != rot || ledger["iqft_extra"] != peak {
+        // The walk's ledger kicks on its own catalyst; beside the hybrid's
+        // rectangles the exponent's CT kicks on the hybrid's shared one.
+        if kick == native_borrow::KickWidth::None
+            && (iq["base"] != base || iq["rotations"] != rot || ledger["iqft_extra"] != peak)
+        {
             return Err("E1 exponent transform mismatch");
         }
         iqft.cost = Cost { base, rot };
         iqft.workspace = peak;
         rows.push(iqft);
     }
-    Ok((rows, catalyst))
+    Ok((rows, catalyst, plan))
 }
 
 fn resolve<'a>(row: &Member, options: &Selection<'a>) -> (&'a str, &'static str) {
@@ -569,7 +694,12 @@ fn compose(
     let caps = kick::take_caps(&mut submitted)?;
     let options = selection::parse(&submitted, &scale)?;
     let request = &binding["request"];
-    let (mut rows, route_catalyst) = lower(request, ledger, &options, &scale, delta)?;
+    let (mut rows, route_catalyst, kick_plan) = lower(request, ledger, &options, &scale, delta)?;
+    if kick_plan.is_some() && !caps.is_empty() {
+        // A selective kick screens a step's rotations; under a kick form the
+        // step has none left to screen (every one is already a kick site).
+        return Err("AF hybrid selective kick beside kick form");
+    }
 
     let pre_cuts: BigUint = rows.iter().map(|r| &r.cut_units).sum();
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
@@ -880,12 +1010,18 @@ fn compose(
 
     // Eligibility and all surviving rotations retain the pre-kick precision on uncarved kicks.
     let original = kicks.as_ref().map_or(total, |k| k.original);
-    let bill = scale.settle(&cuts, route_catalyst, original, &options)?;
+    let bill = match &kick_plan {
+        None => scale.settle(&cuts, route_catalyst, original, &options)?,
+        Some(plan) => {
+            scale.settle_reserving(&cuts, route_catalyst, original, &options, &plan.pool, &plan.reserved())?
+        }
+    };
     let prep_method = options.global.unwrap_or("ross_selinger");
     let prep_channel = u64::from(
         route_catalyst > 0 && matches!(prep_method, "fallback" | "mixed_fallback"),
     );
-    let mut t = total.base as f64 + bill.prep_t;
+    let kick_prep_t = kick_plan.as_ref().map_or(0, |p| p.prep_t) as f64;
+    let mut t = total.base as f64 + bill.prep_t + kick_prep_t;
     output["synthesis"] = json!("per_site");
     output["rate"] = Value::Null;
     for (&method, &rotations) in &counts {
@@ -909,18 +1045,58 @@ fn compose(
         return Err("AF hybrid price range");
     }
     let final_ancilla = ancilla.max(prep_channel);
-    let final_peak = peak.max(final_ancilla);
+    let (kick_catalyst, kick_carries) = kick_plan.as_ref().map_or((0, 0), |p| p.width.resident());
+    // The kick's gradient add holds its carries (B3: its probe) while it runs.
+    let final_peak = peak.max(final_ancilla).max(u64::from(kick_carries));
+    let kick_catalyst = u64::from(kick_catalyst);
     let expected = final_ancilla != 0
         || counts.contains_key("direct")
         || (route_catalyst > 0 && prep_method != "ross_selinger");
+    let b3 = kick_plan.as_ref().is_some_and(|p| p.width == native_borrow::KickWidth::B3);
+    let expected = expected || b3;
     output["T"] = json!(t);
     output["T_kind"] = json!(if expected { "expected" } else { "deterministic" });
     output["eps"] = bill.budget["per_use_down"].clone();
     output["budget"] = bill.budget;
-    output["prep_T"] = json!(bill.prep_t);
+    output["prep_T"] = json!(bill.prep_t + kick_prep_t);
     output["measured_ancilla"] = json!(final_ancilla);
     output["peak_extra"] = json!(final_peak);
-    output["Q"] = json!(registers + final_peak + route_catalyst as u64);
+    output["Q"] = json!(registers + final_peak + route_catalyst as u64 + kick_catalyst);
+    if let Some(plan) = &kick_plan {
+        // The ledger's partition names: the kick's rounding (B3: its atlas
+        // loss) is a phase claim, its preparation joins the route's.
+        let budget = &mut output["budget"];
+        let num = |v: &Value| v.as_str().and_then(|s| s.parse::<BigUint>().ok()).unwrap_or_default();
+        let route_prep = num(&budget["prep_units"]);
+        budget["phase_units"] = json!(plan.rounding_units.to_string());
+        budget["prep_units"] = json!((&route_prep + &plan.prep_units).to_string());
+        budget["route_prep_units"] = json!(route_prep.to_string());
+        budget["kick_rounding_units"] = json!(plan.rounding_units.to_string());
+        budget["kick_prep_units"] = json!(plan.prep_units.to_string());
+        if let Some((dn, dd)) = delta {
+            budget["delta"] = json!(format!("{dn}/{dd}"));
+            budget["pool"] = json!(format!("{dn}/{}", dd * 2));
+            budget["reserved"] = json!(format!("{dn}/{}", dd * 2));
+        }
+        let (form, bits) = match plan.width {
+            native_borrow::KickWidth::B2u { b } => ("b2u", b),
+            native_borrow::KickWidth::B2r { w, .. } => ("b2r", w),
+            native_borrow::KickWidth::B3 => ("b3", 0),
+            native_borrow::KickWidth::None => ("none", 0),
+        };
+        output["kick"] = json!({
+            "form": form, "gradient_bits": bits, "catalyst": kick_catalyst, "carries": kick_carries,
+            "sites": plan.sites,
+            "prep_T": plan.prep_t, "rounding_share": format!("{}/{}", plan.shares.rounding.0, plan.shares.rounding.1),
+            "prep_share": format!("{}/{}", plan.shares.prep.0, plan.shares.prep.1),
+            "settlement": "declared losses first; of what they leave, a quarter for the kick's rounding, a quarter for its preparation, half for the hybrid's own rotations (B3: its certified atlas loss, no preparation)"
+        });
+        // Two resident gradients: the scaled route's (if any) and the kick's.
+        output["catalyst"] = json!(route_catalyst as u64 + kick_catalyst);
+        output["workspace"]["catalyst"] = json!(route_catalyst as u64 + kick_catalyst);
+        output["workspace"]["kick_catalyst"] = json!(kick_catalyst);
+        output["readout_ledger"]["kick_catalyst"] = json!(kick_catalyst);
+    }
     output["workspace"]["peak_extra_including_synthesis"] = json!(final_peak);
     output["readout_ledger"]["body_extra"] = json!(body_peak.max(final_ancilla));
     output["limitations"] = json!([

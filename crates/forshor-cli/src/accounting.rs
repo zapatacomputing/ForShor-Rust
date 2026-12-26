@@ -1545,7 +1545,11 @@ pub fn calculate_with_delta(
                 }
                 match reason.as_str() {
                     "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
-                    "AF hybrid kick form" => "j5_hybrid_kick_form",
+                    "kick_b3_atlas" => match native_j5hybrid::last_kick_b3_refusal() {
+                        Some(text) => shave_refusal(text),
+                        None => "kick_b3_atlas",
+                    },
+                    "AF hybrid selective kick beside kick form" => "j5_hybrid_kick_form",
                     _ => "j5_hybrid_overlay",
                 }
             })?;

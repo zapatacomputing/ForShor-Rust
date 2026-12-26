@@ -231,18 +231,92 @@ def test_hybrid_sizes_its_rectangles_at_the_runs_delta():
     assert tight["T"] > loose["T"] and tight["Q"] == loose["Q"]
 
 
-@pytest.mark.parametrize("selection", [
-    ({"kick_form": "b2u"}, None),
-    ({}, {"submitted_phase_leaf": {"schema": LEAF_SCHEMA, "form": "uniform"}}),
+HYBRID_KICKS = [
+    ({"kick_form": "b2u"}, None, "b2u"),
+    ({"kick_form": {"form": "b2r", "mstar": 0}}, None, "b2r"),
+    ({}, {"submitted_phase_leaf": {"schema": LEAF_SCHEMA, "form": "uniform"}}, "b2u"),
     ({}, {"submitted_phase_leaf": {"schema": LEAF_SCHEMA, "form": "cma",
-                                   "max_error": "1e-9", "max_leaf_bits": 16}}),
-])
-def test_hybrid_with_a_kick_form_says_what_is_not_derived(selection):
-    """Refused for one stated cause, never priced against a budget it lacks."""
-    request, submitted = selection
-    reply = _hybrid(_module(**request), submitted)
-    assert reply["ok"] is False
-    assert reply["reason"] in ("j5_hybrid_kick_form", "unpriced_leaf")
-    detail = reply.get("detail", "")
-    if reply["reason"] == "j5_hybrid_kick_form":
-        assert "three-way settlement is not derived" in detail
+                                   "max_error": "1e-9", "max_leaf_bits": 16}}, "b2r"),
+]
+
+
+def _units(budget, key):
+    return Fraction(int(budget[key]), int(budget["denominator"]))
+
+
+@pytest.mark.parametrize("request_extra,submitted,form", HYBRID_KICKS)
+def test_hybrid_with_a_kick_form_settles_one_pool_three_ways(request_extra, submitted, form):
+    """The declared losses first; of what they leave, a quarter for the kick's
+    rounding, a quarter for its preparation, half for the hybrid's own
+    rotations. The ledger closes on delta / 2 exactly."""
+    plain = _priced(_hybrid(_module()))
+    bill = _priced(_hybrid(_module(**request_extra), submitted))
+    kick, budget = bill["kick"], bill["budget"]
+    assert kick["form"] == form
+    pool = Fraction(1, 200)
+    claims = _units(budget, "cut_units") + _units(budget, "family_units")
+    left = pool - claims
+    rounding = _fraction(kick["rounding_share"])
+    prep = _fraction(kick["prep_share"])
+    assert rounding == prep and left / 4 - Fraction(1, int(budget["denominator"])) < rounding <= left / 4
+    assert _units(budget, "phase_units") == rounding
+    assert _units(budget, "prep_units") == prep + _units(budget, "route_prep_units")
+    total = sum(_units(budget, k) for k in ("cut_units", "family_units", "phase_units", "prep_units",
+                                            "synthesis_units"))
+    assert total == pool
+    assert _units(budget, "synthesis_units") >= left / 2
+    # The kick removes the rectangles' rotations; the hybrid's own remain.
+    assert 0 < int(bill["rotations"]) < int(plain["rotations"])
+    # Two resident gradients at most: the route's and the kick's, each charged.
+    assert bill["Q"] == bill["registers"] + bill["peak_extra"] + bill["catalyst"]
+    assert bill["catalyst"] >= kick["catalyst"] > 0
+    assert bill["peak_extra"] >= kick["carries"]
+    # The preparation is that share's: W - 3 rotations at prep_share / (W - 3).
+    assert kick["prep_T"] == _prep_t(kick["gradient_bits"] - 3, prep)
+    if form == "b2u":
+        b = kick["gradient_bits"]
+        assert kick["catalyst"] == b - 3
+        assert PI_UP * kick["sites"] / 2 ** b <= rounding < PI_UP * kick["sites"] / 2 ** (b - 1)
+    assert bill["T"] < plain["T"]
+
+
+@pytest.mark.parametrize("request_extra,submitted,form", HYBRID_KICKS[:2])
+def test_hybrid_kick_shares_what_a_cut_leaves(request_extra, submitted, form):
+    """A classic cut's allowance is claimed before the catalyst."""
+    cut = {"submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2",
+                                          "t1": {"cut": "classic", "m": 40}}}
+    bill = _priced(_hybrid(_module(**request_extra), dict(cut, **(submitted or {}))))
+    budget, kick = bill["budget"], bill["kick"]
+    claims = _units(budget, "cut_units")
+    assert claims > 0
+    left = Fraction(1, 200) - claims
+    assert left / 4 - Fraction(1, int(budget["denominator"])) < _fraction(kick["rounding_share"]) <= left / 4
+    total = sum(_units(budget, k) for k in ("cut_units", "family_units", "phase_units", "prep_units",
+                                            "synthesis_units"))
+    assert total == Fraction(1, 200)
+
+
+def test_hybrid_kick_is_sized_at_the_runs_delta():
+    loose = _priced(_hybrid(_module(kick_form="b2u")))
+    tight = _priced(_hybrid(_module(kick_form="b2u"), delta="1e-6"))
+    assert tight["kick"]["gradient_bits"] > loose["kick"]["gradient_bits"]
+    assert tight["T"] > loose["T"] and tight["Q"] > loose["Q"]
+
+
+def test_hybrid_b3_kick_is_bounded_by_its_atlas():
+    """B3 claims its certified loss over the hybrid's kick sites; the full
+    board's sites exceed what the atlas certifies at the board's deltas."""
+    reply = _hybrid(_module(kick_form="b3"))
+    assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
+    assert int(reply["kick_sites"]) > int(reply["atlas_max_sites"])
+
+
+def test_hybrid_selective_kick_beside_a_kick_form_names_the_conflict():
+    """Under a kick form a step has no rotation left for a selective kick."""
+    design = {"submitted_readout": "semiclassical", "submitted_full_run": {
+        "schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {
+            "step2": {"backend": "selective_kick", "max_gradient_bits": 20}}}}}
+    assert _priced(_hybrid(_module(), design))["T"] > 0
+    reply = _hybrid(_module(kick_form="b2u"), design)
+    assert reply["ok"] is False and reply["reason"] == "j5_hybrid_kick_form"
+    assert "no rotation left to screen" in reply.get("detail", "")
