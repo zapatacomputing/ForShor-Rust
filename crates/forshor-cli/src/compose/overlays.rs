@@ -2301,6 +2301,7 @@ fn commit_workspace(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_primitive_and_leaf(
     roles: &Value,
     ledger: &mut Value,
@@ -2309,6 +2310,7 @@ pub fn apply_primitive_and_leaf(
     pool_ppb: u64,
     used_fixed_ppb: u64,
     resident_before: u64,
+    reservable_ppb: u64,
 ) -> Result<(Option<Value>, u64)> {
     let (mod_b2, mod_cma) = detect_module_overlays(roles);
     if primitive.is_none() && leaf.is_none() && !mod_b2 && mod_cma.is_empty() {
@@ -2756,7 +2758,12 @@ pub fn apply_primitive_and_leaf(
             b2_ev = Some(json!({"kind": "catalytic_b2", "sites": "0", "b": 0}));
         } else {
             let avail_ppb = pool_ppb.saturating_sub(used_fixed_ppb).max(2);
-            let rounding_cap = (avail_ppb / 2).max(1);
+            // The rounding is charged outside the rotation pool, beside the
+            // fixed reservations. The width is the engine's choice, so never
+            // pick one whose rounding alone takes the run past the budget
+            // when a wider gradient keeps it inside.
+            let headroom_ppb = reservable_ppb.saturating_sub(used_fixed_ppb).max(1);
+            let rounding_cap = (avail_ppb / 2).max(1).min(headroom_ppb);
             let (b, rounding_ppb) = b2_width(&total_sites, rounding_cap)?;
             let carries = b - 3;
             let per_site_t = 4 * carries + 1;

@@ -102,7 +102,7 @@ pub fn price(
         "evidence": {}
     });
     let (evidence, reserved_ppb) =
-        apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0)?;
+        apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0, u64::MAX)?;
     let evidence = evidence.ok_or("leaf_not_offered")?;
     let mut base_t = Nat::zero();
     let mut rot = Nat::zero();

@@ -791,6 +791,7 @@ impl Selection {
         roles: &Value,
         ledger: &mut Value,
         pool_ppb: u64,
+        reservable_ppb: u64,
     ) -> Result<(Value, u64)> {
         let (mut receipt, mut loss) = self.phase(roles, ledger)?;
         if let Some(details) = ledger.get("fourier_effects").cloned() {
@@ -823,6 +824,7 @@ impl Selection {
             pool_ppb,
             loss,
             resident_before,
+            reservable_ppb,
         )?;
         if let Some(ev) = prim_ev {
             if receipt.is_null() {

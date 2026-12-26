@@ -193,6 +193,19 @@ struct Instance {
 }
 
 impl<'a> Program<'a> {
+    /// See `Budget::reservable`: the IQFT tail and preparation ceilings are
+    /// charged outside the transform reservations, so they come off first.
+    fn reservable(&self, certified: &Nat) -> Result<u64> {
+        let scale = Nat::one() << 128usize;
+        let tail_ppb = ((certified * 1_000_000_000u64 + &scale - 1u32) / &scale)
+            .to_u64()
+            .ok_or("error_range")?;
+        let prep_ppb = small(&crate::certify::settle::ppb(&self.preparations.error()))?;
+        Ok(self
+            .budget
+            .reservable(tail_ppb.checked_add(prep_ppb).ok_or("error_range")?))
+    }
+
     fn parse(
         msg: &'a Object,
         validator: &mut forshor_product::Session,
@@ -381,9 +394,11 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        let reservable = self.reservable(&certified)?;
         self.preparations.assign(&mut ledger, true)?;
         let (mut receipt, transform_ppb) =
-            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+            self.transforms
+                .apply(&self.roles, &mut ledger, self.budget.pool(), reservable)?;
         self.preparations.assign(&mut ledger, false)?;
         if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
             receipt["selective_kick"]["inventory_scope"]=json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
@@ -561,9 +576,11 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        let reservable = self.reservable(&certified)?;
         self.preparations.assign(&mut ledger, true)?;
         let (mut receipt, transform_ppb) =
-            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+            self.transforms
+                .apply(&self.roles, &mut ledger, self.budget.pool(), reservable)?;
         self.preparations.assign(&mut ledger, false)?;
         if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
             receipt["selective_kick"]["inventory_scope"] = json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
