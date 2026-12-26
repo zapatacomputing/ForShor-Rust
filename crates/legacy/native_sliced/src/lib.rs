@@ -1113,7 +1113,7 @@ pub fn compose_at(
 
     if sub
         .get("submitted_phase_leaf")
-        .is_some_and(|v| !matches!(v["form"].as_str(), Some("rotations" | "signed_product")))
+        .is_some_and(|v| !matches!(v["form"].as_str(), Some("rotations" | "signed_product" | "uniform" | "cma")))
     {
         return Err("unsupported sliced product leaf".into());
     }

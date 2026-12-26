@@ -4,8 +4,8 @@ kick circuits that differ only in their rounding share differ only by its width.
 * A uniform (catalytic B2) leaf at a delta with no pinned preparation words is
   charged its Ross-Selinger preparation allowance rounded up once, so the bill
   is a whole T count with a circuit record.
-* The sliced adder beside a full-board primitive prices the primitive at the
-  run's delta: B2's width follows the pool, and B3 is priced wherever its atlas
+* The sliced adder beside a full-board primitive (on the reference run or the
+  HRS-PP-hybrid) prices the primitive at the run's delta: B2's width follows the pool, and B3 is priced wherever its atlas
   fits (and refused, with the run's figures, where it does not).
 * A full-board B3 refusal names the whole run's probe sites, not the product's.
 * The ancilla-free cma leaf is the B2r kick walk at the leaf's claim: at the
@@ -96,15 +96,40 @@ def test_uniform_leaf_without_pinned_words_is_a_whole_count(overflow, delta):
 
 # ----------------------------------------------------------------- the sliced adder beside a full-board primitive
 
+HYBRID = {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid"}
+
+
+@pytest.mark.parametrize("delta", ["1e-2", "1e-6"])
+@pytest.mark.parametrize("leaf", ["uniform", "cma"])
+def test_sliced_adder_beside_a_pool_dividing_leaf(delta, leaf):
+    """The uniform and cma leaves price rotations the sliced adder does not touch: the slicing saves its adds once and
+    the leaf's sites, width and qubits are unchanged; the uniform leaf is catalytic B2's circuit, sliced or not."""
+    sub = UNIFORM if leaf == "uniform" else _cma("1e-7")
+    plain = _bill(_run(_req("full", _module("grow"), sub, delta)))
+    sliced = _bill(_run(_req("full", _module("grow", sliced_add=True), sub, delta)))
+    saved = [_bill(_run(_req("full", _module("grow", sliced_add=s), _prim("catalytic-b2"), delta)))["T"] for s in (False, True)]
+    assert sliced["Q"] == plain["Q"]
+    assert plain["T"] - sliced["T"] == pytest.approx(saved[0] - saved[1], abs=1)
+    if leaf == "uniform":
+        assert sliced["T"] == pytest.approx(saved[1], abs=1)
+
+
 @pytest.mark.parametrize("delta", ["3e-4", "1e-6", "2e-1"])
-def test_sliced_b2_is_sized_at_the_runs_delta(delta):
-    plain = _bill(_run(_req("full", _module("grow"), _prim("catalytic-b2"), delta)))
-    sliced = _bill(_run(_req("full", _module("grow", sliced_add=True), _prim("catalytic-b2"), delta)))
-    assert sliced["attribution"]["B2"]["b"] == plain["attribution"]["B2"]["b"]
-    assert sliced["attribution"]["B2"]["sites"] == plain["attribution"]["B2"]["sites"]
+@pytest.mark.parametrize("comparator", ["reference", "hybrid"])
+def test_sliced_b2_is_sized_at_the_runs_delta(delta, comparator):
+    extra = HYBRID if comparator == "hybrid" else {}
+    b2 = lambda: {**extra, **_prim("catalytic-b2")}  # noqa: E731
+    plain = _bill(_run(_req("full", _module("grow"), b2(), delta)))
+    sliced = _bill(_run(_req("full", _module("grow", sliced_add=True), b2(), delta)))
+    if comparator == "reference":
+        assert sliced["attribution"]["B2"]["b"] == plain["attribution"]["B2"]["b"]
+        assert sliced["attribution"]["B2"]["sites"] == plain["attribution"]["B2"]["sites"]
+    else:
+        keep = lambda a: [(r.get("role"), r.get("b2_sites"), r.get("b2_phase_T"), r.get("rotations")) for r in a]  # noqa: E731
+        assert keep(sliced["attribution"]) == keep(plain["attribution"])
     assert sliced["Q"] == plain["Q"]
     # the slicing saves the same adds at every delta
-    at_1e2 = [_bill(_run(_req("full", _module("grow", sliced_add=s), _prim("catalytic-b2"))))["T"] for s in (False, True)]
+    at_1e2 = [_bill(_run(_req("full", _module("grow", sliced_add=s), b2())))["T"] for s in (False, True)]
     assert plain["T"] - sliced["T"] == pytest.approx(at_1e2[0] - at_1e2[1], abs=1)
 
 

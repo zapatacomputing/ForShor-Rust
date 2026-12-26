@@ -1510,10 +1510,10 @@ pub fn calculate_with_delta(
         // structural sliced ledger at the default 1e-2 snapshot, then rescale cleanly
         // to the requested delta below.
         let plain = reference(unsliced, choices, &DeltaSpec::default_one_percent())?;
-        // A primitive is sized against the run's pool (a B2 width, the B3
-        // atlas): price it at the run's delta on the sliced census rather
-        // than rescaling a 1e-2 sizing.
-        if non_default_delta && choices.get("submitted_primitive").is_some() && choices["submitted_comparator"] != "HRS-PP-hybrid" {
+        // A primitive or a pool-dividing leaf is sized against the run's pool
+        // (a B2 width, the B3 atlas, a gradient preparation): price it at the
+        // run's delta on the sliced census rather than rescaling a 1e-2 sizing.
+        if non_default_delta && is_uniform_or_primitive(choices) {
             let mut base = binding.clone();
             let mut validator = forshor_product::Session::default();
             let checked = validator.check(&bytes(&original));
