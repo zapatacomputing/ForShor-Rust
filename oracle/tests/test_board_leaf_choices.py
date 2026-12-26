@@ -176,11 +176,14 @@ def test_full_shave_b2_primitive_kicks_every_walk_rotation():
     prim = {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp",
                                     "backend": "catalytic-b2"}}
     plain = _priced(_full(_module()))
-    b2 = _priced(_full(_module(), prim))["attribution"]
-    # Every synthesised rotation of the walk is one B2 kick, as on the product board.
-    assert b2["leaf"] == "catalytic-b2" and int(b2["rotations"]) == 0
-    assert int(b2["B2"]["sites"]) == int(plain["rotations"])
-    assert int(b2["B2"]["phase_T"]) == int(b2["B2"]["sites"]) * (4 * (b2["B2"]["b"] - 3) + 1)
+    b2 = _priced(_full(_module(), prim))
+    # Every tap site of the walk is one B2u kick (ForShor `formOf .catalyticB2 = .b2u`), on W - 3 resident
+    # catalyst qubits plus as many carries live inside each kick: no rotation is left to synthesise.
+    k = b2["kick"]
+    assert k["form"] == "b2u" and b2["primitive"]["backend"] == "catalytic-b2"
+    assert k["catalyst"] == k["carries"] == k["W"] - 3 and k.get("external_sites", 0) == 0
+    assert b2["T"] < plain["T"] and b2["Q"] > plain["Q"]
+    assert b2["Q"] == b2["registers"] + max(b2["phasePeaks"]) + k["catalyst"]
 
 
 def test_pp_shave_cma_leaf_has_a_circuit_record():
