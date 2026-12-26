@@ -2222,14 +2222,27 @@ pub(super) fn collect_part_leaf_shapes(
     let mut shapes = BTreeMap::new();
     let clean = strip_leaf_overlay(req);
 
-    // Shave: uncontrolled CP = 3 rot/tap -> (2, 1, false); controlled CCP = 5 rot/tap -> (3, 2, true)
+    // Shave: every phase tap of the ancilla-free walk is one CP (3 rotations, no Toffoli),
+    // keyed (2, 1, false), or one CCP (5 rotations, 2 Toffolis), keyed (3, 2, true). The
+    // walk's own counters give the exact tap census; a signed-shell leaf of a signed shave
+    // module is not a tap and is never re-priced as one.
     if clean["overflow"] == "shave" {
-        let rot = small(&nat(&part["per_call"]["rotations"])?)?;
-        let ctrl = r["controlled"] == true;
-        let (lx, lz, denom) = if ctrl { (3u64, 2u64, 5u64) } else { (2, 1, 3) };
-        let taps = rot / denom;
-        if taps > 0 {
-            shapes.insert((lx, lz, ctrl), taps);
+        let counters = &r["counters"];
+        let (cp, ccp) = if counters.is_object() {
+            (integer(&counters["CP"])?, integer(&counters["CCP"])?)
+        } else {
+            let rot = small(&nat(&part["per_call"]["rotations"])?)?;
+            if r["controlled"] == true {
+                (0, rot / 5)
+            } else {
+                (rot / 3, 0)
+            }
+        };
+        if cp > 0 {
+            shapes.insert((2, 1, false), cp);
+        }
+        if ccp > 0 {
+            shapes.insert((3, 2, true), ccp);
         }
         return Ok(shapes);
     }
@@ -2294,6 +2307,33 @@ pub(super) fn collect_part_leaf_shapes(
         collect_rect_shapes(req, x, z, 1, ctrl, &mut shapes)?;
     }
     Ok(shapes)
+}
+
+/// What a part was actually charged for one leaf of the census
+/// `collect_part_leaf_shapes` returns: `(base_T, rotations)`. A leaf overlay
+/// removes exactly this before adding its own leaf, so a census key is never
+/// priced as a circuit the part did not run.
+///  * shave tap: CP = 0 T and 3 rotations; CCP = 2 Toffolis (8 T) and 5 rotations;
+///  * product leaf: the unsigned product with two sign folds (`terminal_cost`),
+///    less the signed shell's saving when the part's leaves are signed shells.
+pub(super) fn charged_leaf_cost(req: &Value, part: &Value, lx: u64, lz: u64, ctrl: bool) -> Result<(Nat, Nat)> {
+    let clean = strip_leaf_overlay(req);
+    if clean["overflow"] == "shave" {
+        return match (lx, lz) {
+            (2, 1) => Ok((Nat::zero(), Nat::from(3u32))),
+            (3, 2) => Ok((Nat::from(8u32), Nat::from(5u32))),
+            _ => Err("overlay_census_exceeds_charge"),
+        };
+    }
+    let (mut base, rot) = super::extended::terminal_cost(lx, lz, ctrl);
+    let signed = part["reference"]["leaf_method"] == "signed"
+        || req.get("leaf_method").and_then(Value::as_str) == Some("signed")
+        || signed_terminal(req);
+    if signed && !is_ptp(&clean) {
+        let (save, _) = signed_leaf_delta(lx, lz)?;
+        base = take_nat(save, &base).map(|s| base.clone() - s)?;
+    }
+    Ok((base, rot))
 }
 
 /// An overlay may remove at most what the part was charged for the leaves or
@@ -2438,6 +2478,11 @@ pub fn apply_primitive_and_leaf(
                 }
                 let role = part["role"].as_str().unwrap_or("");
                 let req = roles.get(role).unwrap_or(&Value::Null);
+                // Shave modules take the shell inside their walk (`sign_module`); their
+                // census keys are phase taps, which have no product register to replace.
+                if strip_leaf_overlay(req)["overflow"] == "shave" {
+                    continue;
+                }
                 let shapes = collect_part_leaf_shapes(req, part, hrs_sites_owned.as_deref())?;
                 if shapes.is_empty() {
                     continue;
@@ -2540,8 +2585,8 @@ pub fn apply_primitive_and_leaf(
                     if eff_ctrl {
                         hwp_ctrl_rot_call += &hr_c;
                     }
-                    orig_leaf_rot_call += Nat::from(lx + lz) * c;
-                    let (orig_b, _) = super::extended::terminal_cost(lx, lz, eff_ctrl);
+                    let (orig_b, orig_r) = charged_leaf_cost(req, part, lx, lz, eff_ctrl)?;
+                    orig_leaf_rot_call += orig_r * c;
                     orig_leaf_base_call += orig_b * c;
                     leaf_sc = leaf_sc.max(sc);
                 }

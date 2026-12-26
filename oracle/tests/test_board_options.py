@@ -141,3 +141,32 @@ def test_template_adders_follow_the_adder_law(adder):
     assert own["reference"]["adder"] == (adder or "cuccaro")
     assert int(own["per_call"]["base_T"]) == 4 * (units + 6 * _negate(s))
     assert own["phase_extra"] == peak
+
+
+HWP = {"form": "hwp", "measured_uncompute": False, "r_cap": 8, "schema": "forshor.phase-leaf/v1"}
+
+
+def test_hwp_leaf_on_ancilla_free_design_is_priced():
+    # The shave step's rotations are carry taps, not product leaves: the
+    # overlay replaces only what that step charged for them.
+    plain = _inst(_run(_fixture("af_n2048.json")))
+    req = _fixture("af_n2048.json")
+    req["leaf"] = HWP
+    hwp = _inst(_run(req))
+    assert int(hwp["charges"]["rotations"]) < int(plain["charges"]["rotations"])
+    assert int(hwp["charges"]["base_T"]) >= int(plain["charges"]["base_T"])
+
+
+def test_top_level_leaf_on_a_signed_module_saves_once():
+    # A design-wide leaf replaces each product leaf; a module's signed shell
+    # must not be subtracted a second time on top of that replacement.
+    req = _fixture("af_n2048.json")
+    module = req["modules"][req["use"]["default"]]
+    module["overflow"] = "grow"
+    req["leaf"] = HWP
+    plain = _inst(_run(copy.deepcopy(req)))
+    module["leaf_method"] = "signed"
+    signed = _inst(_run(req))
+    assert int(signed["charges"]["base_T"]) >= int(plain["charges"]["base_T"])
+    assert signed["charges"]["rotations"] == plain["charges"]["rotations"]
+

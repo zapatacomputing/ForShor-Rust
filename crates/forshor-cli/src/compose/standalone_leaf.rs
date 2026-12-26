@@ -9,8 +9,7 @@
 //! What the board adds is only its error reservation: the leaf's rounding loss (load-free only) is
 //! reserved from the rotation share `delta / 2` before the remaining rotations are priced.
 
-use super::extended::terminal_cost;
-use super::overlays::{apply_primitive_and_leaf, collect_part_leaf_shapes, LeafSpec};
+use super::overlays::{apply_primitive_and_leaf, charged_leaf_cost, collect_part_leaf_shapes, LeafSpec};
 use crate::json::Result;
 use crate::size::algebra::nat;
 use num_bigint::BigUint as Nat;
@@ -82,8 +81,9 @@ pub fn price(
         if ctrl {
             return Err("leaf_controlled_product");
         }
-        census_rot += Nat::from(lx + lz) * c;
-        census_base += terminal_cost(lx, lz, false).0 * c;
+        let (b, r) = charged_leaf_cost(request, &part, lx, lz, false)?;
+        census_rot += r * c;
+        census_base += b * c;
     }
     if census_rot != rotations || census_base > base {
         return Err("leaf_census_mismatch");
