@@ -34,7 +34,21 @@ fn validate(binding: &Value, ledger: &Value) -> Result<()> {
         || request.as_object().ok_or("request")?.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "mode" | "overflow" | "bands" | "exact_widths" | "scratch_negation" | "sliced_add"
+                "mode"
+                    | "overflow"
+                    | "bands"
+                    | "exact_widths"
+                    | "scratch_negation"
+                    | "sliced_add"
+                    // Ancilla-free node options and the design's phase leaf.
+                    // They change the rectangles the hybrid builds, and
+                    // `native_borrow` prices those changes.
+                    | "adder"
+                    | "tap_merge"
+                    | "cnot_taps"
+                    | "external_borrow"
+                    | "kick_form"
+                    | "phase_leaf"
             )
         })
         || request.get("exact_widths").is_some_and(|v| v != true)
@@ -45,7 +59,9 @@ fn validate(binding: &Value, ledger: &Value) -> Result<()> {
     }
     let iq = &ledger["parts"][6];
     if ledger["circuit"] != "j5"
-        || ledger["borrow"] != "internal"
+        // `external_borrow` lends the walk one dirty qubit from outside; the
+        // circuit is the same J5 walk, and the ledger prices the difference.
+        || !matches!(ledger["borrow"].as_str(), Some("internal" | "external"))
         || ledger["currency"] != "lean"
         || ledger.get("request").is_some_and(|v| v != request)
         || ledger["widths"]["xW"] != ROUNDS
@@ -53,7 +69,10 @@ fn validate(binding: &Value, ledger: &Value) -> Result<()> {
         || ledger["widths"]["workW"] != WORK
         || ledger["widths"]["scratchW"] != 4398
         || ledger["iqft"] != 6
-        || ledger["iqft_extra"] != 2
+        // 2 on the plain walk; a Gidney adder, a signed leaf shell, a kick
+        // gradient or a borrowed outside qubit each hold more while they run,
+        // and the exponent's own CT below must agree with the figure.
+        || ledger["iqft_extra"].as_u64().is_none_or(|e| e < 2)
         || iq["site"] != "qft"
         || iq["xw"] != ROUNDS
         || iq["zw"] != 0
@@ -202,6 +221,7 @@ fn lower(
     ledger: &Value,
     options: &Selection,
     scale: &Scale,
+    delta: Option<(u128, u128)>,
 ) -> Result<(Vec<Member>, usize)> {
     if options.signed || !options.phases.is_empty() {
         return Err("AF hybrid does not support grow signed shells or grow catalytic steps");
@@ -389,7 +409,39 @@ fn lower(
     }
 
     let rectangles: Vec<_> = rows.iter().flat_map(|r| r.terms.keys().copied()).collect();
-    let costs = native_borrow::unsigned(request, &rectangles).map_err(|_| "unsigned AF census")?;
+    // One shared kick catalyst for the whole hybrid: every rectangle, with
+    // the multiplicity the design calls it at, and the exponent's own CT,
+    // choose one gradient together at the run's delta, so their rounding
+    // losses share one budget instead of each claiming it.
+    let (mut cfg, leaf_cfg) =
+        native_borrow::resolve_cfg(request).map_err(|_| "unsigned AF census")?;
+    cfg.delta = delta;
+    let weighted: Vec<(u32, u32, bool, u32)> = rows
+        .iter()
+        .flat_map(|r| {
+            r.terms.iter().map(move |(&(x, z, c), &copies)| {
+                (x, z, c, u32::try_from(copies * r.calls).unwrap_or(u32::MAX))
+            })
+        })
+        .collect();
+    let own_iqft = !options.measured && options.families.get("exponent").is_none();
+    let shares = native_borrow::KickShares::quarters(delta);
+    let kick = native_borrow::shared_width(cfg, leaf_cfg, &shares, |run_cfg| {
+        let mut total = native_borrow::unsigned_census(request, &weighted, run_cfg, leaf_cfg)?;
+        if own_iqft {
+            let term = native_borrow::CtTerm { width: ROUNDS, t: ROUNDS, calls: 1 };
+            total.include(&native_borrow::ct_term_census(request, term, run_cfg, leaf_cfg)?, 1)?;
+        }
+        Ok(total)
+    })
+    .map_err(|_| "unsigned AF census")?;
+    if kick != native_borrow::KickWidth::None {
+        // The hybrid's rotations, its declared cuts and the catalyst would
+        // have to divide one pool three ways; that settlement is not derived.
+        return Err("AF hybrid kick form");
+    }
+    let costs = native_borrow::unsigned_shared(request, &rectangles, delta, kick)
+        .map_err(|_| "unsigned AF census")?;
     if costs.len() != rectangles.len() {
         return Err("incomplete AF census");
     }
@@ -472,7 +524,8 @@ fn lower(
             json!({"signed_extended_iqft": ROUNDS}),
         );
         let (base, rot, peak) =
-            native_borrow::arithmetic_ct(request, ROUNDS, ROUNDS).map_err(|_| "IQFT census")?;
+            native_borrow::arithmetic_ct_shared(request, ROUNDS, ROUNDS, delta, kick)
+                .map_err(|_| "IQFT census")?;
         if iq["base"] != base || iq["rotations"] != rot || ledger["iqft_extra"] != peak {
             return Err("E1 exponent transform mismatch");
         }
@@ -504,14 +557,19 @@ fn resolve<'a>(row: &Member, options: &Selection<'a>) -> (&'a str, &'static str)
     }
 }
 
-fn compose(binding: &Value, ledger: &Value, price: bool) -> Result<Value> {
+fn compose(
+    binding: &Value,
+    ledger: &Value,
+    price: bool,
+    delta: Option<(u128, u128)>,
+) -> Result<Value> {
     validate(binding, ledger)?;
     let scale = Scale::new();
     let mut submitted = binding["submitted"].clone();
     let caps = kick::take_caps(&mut submitted)?;
     let options = selection::parse(&submitted, &scale)?;
     let request = &binding["request"];
-    let (mut rows, route_catalyst) = lower(request, ledger, &options, &scale)?;
+    let (mut rows, route_catalyst) = lower(request, ledger, &options, &scale, delta)?;
 
     let pre_cuts: BigUint = rows.iter().map(|r| &r.cut_units).sum();
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
@@ -880,11 +938,21 @@ fn compose(binding: &Value, ledger: &Value, price: bool) -> Result<Value> {
 /// Pre-price member ledger. A caller replacing members must still settle the
 /// error budget and recompute the peak for the resulting windows.
 pub fn members(binding: &Value, ledger: &Value) -> Result<Value, String> {
-    compose(binding, ledger, false).map_err(str::to_owned)
+    compose(binding, ledger, false, None).map_err(str::to_owned)
 }
 
 pub fn derive(binding: &Value, ledger: &Value) -> Result<Value, String> {
-    compose(binding, ledger, true).map_err(str::to_owned)
+    derive_at(binding, ledger, None)
+}
+
+/// `derive` at the run's failure budget: the rectangles' kick forms and the
+/// exponent's own CT size their catalyst against it.
+pub fn derive_at(
+    binding: &Value,
+    ledger: &Value,
+    delta: Option<(u128, u128)>,
+) -> Result<Value, String> {
+    compose(binding, ledger, true, delta).map_err(str::to_owned)
 }
 
 #[cfg(test)]

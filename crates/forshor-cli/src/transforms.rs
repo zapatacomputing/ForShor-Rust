@@ -118,7 +118,57 @@ fn band(s: &Scale, w: usize, count: u64, q: &Value) -> Result<Replacement> {
     })
 }
 
-fn driver(s: &Scale, w: usize, count: u64, d: &Value, request: &Value) -> Result<Replacement> {
+/// The families a full-board design can replace: `(name, driver role,
+/// width, calls)`.
+fn families(rounds: u64, data: u64, work: u64, scratch: u64) -> [(&'static str, &'static str, u64, u64); 4] {
+    [
+        ("data", "dataCarry", data, rounds * 2),
+        ("work", "work", work, rounds * 2),
+        ("scratch", "scratch", scratch, rounds * 4),
+        ("exponent", "exponent", rounds, 1),
+    ]
+}
+
+/// Every loss a full-board design declares beside its kick catalyst: the
+/// approximate families' ceilings, the catalytic phase steps' ceilings and
+/// the drivers' exact truncation tails, as one fraction of 1.
+pub fn declared_claim(binding: &Value) -> Result<(BigUint, BigUint)> {
+    let selection = &binding["submitted"];
+    let design = &selection["submitted_full_run"]["design"];
+    let scale = Scale::new(4398);
+    let mut total = BigUint::zero();
+    for (name, role, width, count) in families(4095, 2049, 2347, 4398) {
+        let q = &design["qft"][name];
+        let d = &selection["submitted_aqft_driver"][role];
+        if d.is_object() {
+            total += driver_tail(&scale, width as usize, count, d)?;
+        } else if q["target"] == "approximate" || q["backend"] == "catalytic" {
+            if let Some(text) = q["max_error"].as_str() {
+                total += scale.allowance(text)?;
+            }
+        }
+    }
+    if let Some(steps) = design["phase_product"].as_object() {
+        for step in steps.values() {
+            if let Some(text) = step["max_error"].as_str() {
+                total += scale.allowance(text)?;
+            }
+        }
+    }
+    Ok((total, scale.unit.clone()))
+}
+
+/// The exact tail one driver drops, without pricing its circuit.
+fn driver_tail(s: &Scale, w: usize, count: u64, d: &Value) -> Result<BigUint> {
+    Ok(driver_shape(s, w, count, d)?.2)
+}
+
+fn driver_shape(
+    s: &Scale,
+    w: usize,
+    count: u64,
+    d: &Value,
+) -> Result<(u64, u64, BigUint, &'static str, usize)> {
     let (kind, parameter) = match d["choice"].as_str() {
         Some("classic") => ("classic", d["m"].as_u64()),
         Some("directCT") => ("directCT", d["t"].as_u64()),
@@ -164,8 +214,24 @@ fn driver(s: &Scale, w: usize, count: u64, d: &Value, request: &Value) -> Result
         }
         (b, r, residual.min(&s.unit * 2u32))
     };
+    Ok((base, rotations, tail * count, kind, p))
+}
+
+/// One driver's replacement, priced as the circuit the request builds: an
+/// arithmeticCT driver on an ancilla-free walk is the walk's own CT, charged
+/// on the design's one shared kick catalyst at the run's delta.
+fn driver(
+    s: &Scale,
+    w: usize,
+    count: u64,
+    d: &Value,
+    request: &Value,
+    delta: Option<(u128, u128)>,
+    shared: native_borrow::KickWidth,
+) -> Result<Replacement> {
+    let (base, rotations, bound, kind, p) = driver_shape(s, w, count, d)?;
     let (base, rotations, workspace) = if kind == "arithmeticCT" && request["overflow"] == "shave" {
-        native_borrow::arithmetic_ct(request, w as u64, p as u64)
+        native_borrow::arithmetic_ct_shared(request, w as u64, p as u64, delta, shared)
             .map_err(|_| "arithmetic_ct_range")?
     } else if kind == "arithmeticCT" {
         let (base, rotations, workspace, _, _) =
@@ -175,7 +241,6 @@ fn driver(s: &Scale, w: usize, count: u64, d: &Value, request: &Value) -> Result
     } else {
         (base, rotations, 1)
     };
-    let bound = tail * count;
     Ok(Replacement {
         kind,
         parameter: p,
@@ -245,16 +310,27 @@ pub fn check_driver(selection: &Value, plan: &Value) -> Result<()> {
         if parameters["choice"] == "arithmeticCT" {
             parameters["choice"] = json!("directCT");
         }
-        let cost = driver(&scale, width, calls, &parameters, &Value::Null)?;
-        if cost.bound >= remainder {
+        let bound = driver_tail(&scale, width, calls, &parameters)?;
+        if bound >= remainder {
             return Err("transform_pool_exhausted");
         }
-        remainder -= cost.bound;
+        remainder -= bound;
     }
     Ok(())
 }
 
-pub fn price(reference: &Value, binding: &Value, plan: &Value) -> Result<Value> {
+/// `price` at the run's delta, on the design's one shared kick catalyst.
+/// `kick_claim` is the fraction of 1 that catalyst's rounding and its
+/// preparation reserve together: it is charged against the same pool as
+/// every other declared loss.
+pub fn price_at(
+    reference: &Value,
+    binding: &Value,
+    plan: &Value,
+    delta: Option<(u128, u128)>,
+    shared: native_borrow::KickWidth,
+    kick_claim: Option<(BigUint, BigUint)>,
+) -> Result<Value> {
     let selection = &binding["submitted"];
     let run = &plan["order_finding"];
     let design = &selection["submitted_full_run"]["design"];
@@ -309,7 +385,7 @@ pub fn price(reference: &Value, binding: &Value, plan: &Value) -> Result<Value> 
             return Err("ambiguous_transform");
         }
         let change = if d.is_object() {
-            driver(&scale, width as usize, count, d, &binding["request"])?
+            driver(&scale, width as usize, count, d, &binding["request"], delta, shared)?
         } else {
             band(&scale, width as usize, count, q)?
         };
@@ -354,6 +430,14 @@ pub fn price(reference: &Value, binding: &Value, plan: &Value) -> Result<Value> 
             catalyst = catalyst.max(number(&change["W"])? as usize);
             changes[key] = change.clone();
         }
+    }
+    // The shared kick catalyst's own rounding and preparation come out of
+    // the same pool as the declared ceilings above.
+    if let Some((num, den)) = kick_claim {
+        if den.is_zero() {
+            return Err("transform_pool_exhausted");
+        }
+        reserved += (num * &scale.unit + (&den - 1u32)) / den;
     }
     settle(
         reference, &scale, base, rotations, workspace, catalyst, reserved, changes,
@@ -461,7 +545,9 @@ fn settle(
         return Err("no_transform");
     }
     let pool = &scale.unit / 200u32;
-    if reserved >= pool || rotations == 0 {
+    // A kicked walk has no rotations left to synthesise: its whole pool may
+    // be reserved. With rotations remaining, some pool must survive for them.
+    if reserved > pool || (rotations > 0 && reserved == pool) {
         return Err("transform_pool_exhausted");
     }
     let available = &pool - &reserved;
@@ -471,8 +557,13 @@ fn settle(
         BigUint::zero()
     };
     let rest = &available - &prep;
-    let eps = lower(&rest, &(&scale.unit * rotations))?;
     let rate = |eps: f64| 3.075 * (1.0 / eps).log2() + 0.86;
+    let (eps, rot_rate) = if rotations == 0 {
+        (0.0, 0.0)
+    } else {
+        let eps = lower(&rest, &(&scale.unit * rotations))?;
+        (eps, rate(eps))
+    };
     let (prep_t, prep_precision) = if catalyst == 0 {
         (0.0, Value::Null)
     } else {
@@ -497,8 +588,8 @@ fn settle(
     )
     .ok_or("workspace_range")?;
     Ok(
-        json!({"Q":q,"T":base as f64+rotations as f64*rate(eps)+prep_t,"T_kind":"FIT",
-        "base_T":base,"rotations":rotations,"rate":rate(eps),"eps":eps,"changes":changes,
+        json!({"Q":q,"T":base as f64+rotations as f64*rot_rate+prep_t,"T_kind":"FIT",
+        "base_T":base,"rotations":rotations,"rate":rot_rate,"eps":eps,"changes":changes,
         "catalyst":catalyst,"prep_T":prep_t,"prep_precision":prep_precision,"reference_Q":reference["Q"],"registers":regs,
         "budget":{"denominator":scale.unit.to_string(),"pool":pool.to_string(),"reserved":reserved.to_string(),
         "preparation":prep.to_string(),"synthesis":rest.to_string()},"scope":"one logical order-finding run; #397 scratch QFT model"}),

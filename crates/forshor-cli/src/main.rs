@@ -2244,7 +2244,8 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
-                Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form")) => return Err(reason),
+                Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
+                    | "j5_hybrid_kick_form")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }
@@ -2472,6 +2473,10 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
     (
         "kick_b3_atlas",
         "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
+    ),
+    (
+        "j5_hybrid_kick_form",
+        "The HRS-PP-hybrid comparator rebuilds the ancilla-free walk out of its own rectangles, and a kick form (kick_form, or the uniform or cma phase leaf) would have to divide one error pool between those rectangles' shared catalyst, the catalyst's preparation and the rotations the hybrid still synthesises. That three-way settlement is not derived, so no circuit is priced here. Use the hybrid without a kick form, or the kick form without the hybrid.",
     ),
     (
         "phase_leaf_beside_kick_form",

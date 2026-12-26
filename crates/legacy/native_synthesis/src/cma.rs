@@ -345,7 +345,7 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
         };
         let t = base as f64 + r as f64 * rate;
         let peak = layout.peak(|w| 4 * w + 1);
-        let q = 4096 + peak + u64::from(r > 0 && channel(rest));
+        let q = layout.registers + peak + u64::from(r > 0 && channel(rest));
         return answer(
             q,
             t,
@@ -390,7 +390,7 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
             4 * w + 1
         }
     });
-    let q = 4096 + plan.width + peak + u64::from(r > 0 && channel(rest));
+    let q = layout.registers + plan.width + peak + u64::from(r > 0 && channel(rest));
     answer(
         q,
         t,

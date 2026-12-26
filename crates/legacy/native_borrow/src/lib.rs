@@ -7,7 +7,8 @@ mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
 use legacy_shared::unsigned::{Band, Counts, Walk};
-use options::{choose_b2r, kick_b2_width, node_cfg_json, CfgWalk, OptBand, OptCounts};
+use num_traits::Zero;
+use options::{choose_b2r, kick_b2_width, kick_b2_width_share, node_cfg_json, CfgWalk, OptBand, OptCounts};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -154,19 +155,176 @@ pub fn b3_max_sites(delta: Option<(u128, u128)>) -> u128 {
         .unwrap_or(u128::MAX)
 }
 
-/// The B2r rounding claim: the leaf's own claim, tightened to delta/4 when
-/// that is smaller (1/400 at delta = 1e-2).
-fn b2r_claim(leaf: LeafCfg, cfg: NodeCfg) -> (u128, u128) {
-    let (dn, dd) = cfg.delta.unwrap_or((1, 100));
-    let quarter = (dn, dd.saturating_mul(4));
-    let (ln, ld) = (u128::from(leaf.claim.0), u128::from(leaf.claim.1));
-    // ln/ld <= dn/(4 dd)  <=>  ln * 4dd <= dn * ld (exact in 256 bits)
-    let lhs = num_bigint::BigUint::from(ln) * num_bigint::BigUint::from(quarter.1);
-    let rhs = num_bigint::BigUint::from(quarter.0) * num_bigint::BigUint::from(ld);
-    if lhs <= rhs {
+/// The two shares of the run's failure budget a kick form spends: the
+/// gradient's rounding loss, and the loss of the rotations that prepare the
+/// catalyst. A design with nothing else declared splits its rotation pool
+/// (delta/2) in half, as the product boards do (delta/4 each); a design that
+/// has already claimed part of the pool, or that still has rotations to
+/// synthesise, passes what is actually left instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KickShares {
+    pub rounding: (num_bigint::BigUint, num_bigint::BigUint),
+    pub prep: (num_bigint::BigUint, num_bigint::BigUint),
+}
+
+impl KickShares {
+    /// delta/4 for rounding and delta/4 for preparation.
+    pub fn quarters(delta: Option<(u128, u128)>) -> Self {
+        let (dn, dd) = delta.unwrap_or((1, 100));
+        let quarter = (
+            num_bigint::BigUint::from(dn),
+            num_bigint::BigUint::from(dd) * 4u32,
+        );
+        Self { rounding: quarter.clone(), prep: quarter }
+    }
+}
+
+/// The largest binary64 at or below `num / den` for arbitrary magnitudes.
+fn ratio_f64(num: &num_bigint::BigUint, den: &num_bigint::BigUint) -> Result<f64> {
+    use num_traits::ToPrimitive;
+    if num.is_zero() || den.is_zero() || num >= den {
+        return Err("invalid kick share".into());
+    }
+    let mut exponent = den.bits() - num.bits();
+    if (num << exponent) < *den {
+        exponent += 1;
+    }
+    if exponent > 1022 {
+        return Err("kick share below binary64 range".into());
+    }
+    let significand = ((num << (exponent + 52)) / den)
+        .to_u64()
+        .ok_or("kick share range")?;
+    Ok(f64::from_bits(
+        ((1023 - exponent) << 52) | (significand - (1u64 << 52)),
+    ))
+}
+
+/// One shared kick catalyst for a whole design. Every path that kicks
+/// (the J5 walk, an arithmeticCT driver, the hybrid's unsigned rectangles)
+/// charges its sites at this one gradient, chosen once from the design-wide
+/// census, so all their rounding losses together fit the one delta/4 share
+/// instead of each path claiming delta/4 for itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KickWidth {
+    /// No kick form: ordinary rotations.
+    #[default]
+    None,
+    /// Uniform B2 kicks on a `b`-bit gradient (`b - 3` catalyst slots).
+    B2u { b: u64 },
+    /// Catalytic register kicks on a `w`-bit gradient, `g` guard bits,
+    /// register cutoff `mstar`.
+    B2r { w: u64, g: u64, mstar: u32 },
+    /// Adaptive B3 probes: no gradient, one probe qubit.
+    B3,
+}
+
+impl KickWidth {
+    /// The catalyst qubits this gradient keeps resident, and the clean
+    /// carries its gradient add holds: `(catalyst, carries)`.
+    pub fn resident(self) -> (u32, u32) {
+        match self {
+            KickWidth::None => (0, 0),
+            KickWidth::B2u { b } => (((b - 3) as u32), ((b - 3) as u32)),
+            KickWidth::B2r { w, .. } => (w as u32, (w - 2) as u32),
+            KickWidth::B3 => (0, 1),
+        }
+    }
+
+    /// Ross-Selinger T to prepare the catalyst once, rounded up: its
+    /// `slots` gradient rotations share the preparation budget, exactly as
+    /// the product boards charge the same catalyst
+    /// (`forshor_product::kick_prep_rate`).
+    pub fn prep_t(self, shares: &KickShares) -> Result<u64> {
+        let slots = match self {
+            KickWidth::None | KickWidth::B3 => return Ok(0),
+            KickWidth::B2u { b } => b.saturating_sub(3),
+            KickWidth::B2r { w, .. } => w.saturating_sub(3),
+        };
+        if slots == 0 {
+            return Ok(1);
+        }
+        let share = ratio_f64(&shares.prep.0, &shares.prep.1)?;
+        let rate = (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0);
+        let t = (slots as f64) * rate + 1.0;
+        if !t.is_finite() || t < 0.0 || t > 9e15 {
+            return Err("kick preparation range".into());
+        }
+        Ok(t.ceil() as u64)
+    }
+
+}
+
+/// A share of the run's failure budget as an exact fraction.
+fn share_text(share: &(num_bigint::BigUint, num_bigint::BigUint)) -> String {
+    format!("{}/{}", share.0, share.1)
+}
+
+/// Charge one part's census at the design's shared catalyst.
+fn charge_shared(counts: &OptCounts, width: KickWidth) -> Result<(u64, u64)> {
+    match width {
+        KickWidth::None => counts.charge(),
+        KickWidth::B2u { b } => Ok((counts.kick_charge_b2u(b)?, 0)),
+        KickWidth::B2r { w, g, .. } => Ok((counts.kick_charge_b2r(w, g)?, 0)),
+        KickWidth::B3 => Ok((counts.kick_charge_b3()?, 0)),
+    }
+}
+
+/// Choose the one gradient a whole design kicks on. `census` returns the
+/// design-wide census (every path's sites and registers, with multiplicity)
+/// under a given node configuration, so the width that is chosen bounds the
+/// rounding of all of them together.
+pub fn shared_width(
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+    shares: &KickShares,
+    mut census: impl FnMut(NodeCfg) -> Result<OptCounts>,
+) -> Result<KickWidth> {
+    match cfg.kick_form {
+        KickForm::None => Ok(KickWidth::None),
+        KickForm::B2u => {
+            let total = census(cfg)?;
+            Ok(KickWidth::B2u {
+                b: kick_b2_width_share(total.kick_sites, &shares.rounding.0, &shares.rounding.1)?,
+            })
+        }
+        KickForm::B2r(declared) => {
+            let (claim_n, claim_d) = b2r_claim(leaf, shares);
+            let (w, g, mstar, _, ()) = choose_b2r(declared, claim_n, claim_d, |ms| {
+                Ok((census(NodeCfg { kick_form: KickForm::B2r(ms), ..cfg })?, ()))
+            })?;
+            Ok(KickWidth::B2r { w, g, mstar })
+        }
+        KickForm::B3 => {
+            let total = census(cfg)?;
+            let sites = total.kick_sites;
+            let max_sites = b3_max_sites(cfg.delta);
+            if u128::from(sites) > max_sites {
+                return Err(format!(
+                    "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+                     (1/225000000000 each, total within delta/2); required_ppb={}",
+                    sites.div_ceil(225)
+                ));
+            }
+            Ok(KickWidth::B3)
+        }
+    }
+}
+
+/// The B2r rounding claim: the leaf's own claim, tightened to the design's
+/// rounding share when that is smaller (1/400 at delta = 1e-2 with nothing
+/// else declared).
+fn b2r_claim(leaf: LeafCfg, shares: &KickShares) -> (num_bigint::BigUint, num_bigint::BigUint) {
+    let (rn, rd) = (shares.rounding.0.clone(), shares.rounding.1.clone());
+    let (ln, ld) = (
+        num_bigint::BigUint::from(leaf.claim.0),
+        num_bigint::BigUint::from(leaf.claim.1),
+    );
+    // ln/ld <= rn/rd  <=>  ln * rd <= rn * ld (exact)
+    if &ln * &rd <= &rn * &ld {
         (ln, ld)
     } else {
-        quarter
+        (rn, rd)
     }
 }
 
@@ -264,6 +422,67 @@ pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
     Ok((cfg, leaf))
 }
 
+/// The census of unextended, unsigned AF rectangles, each weighted by how
+/// many times the design calls it, for a design-wide kick budget.
+pub fn unsigned_census(
+    request: &Value,
+    calls: &[(u32, u32, bool, u32)],
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+) -> Result<OptCounts> {
+    let bands = opt_bands(request)?;
+    let mut walk = CfgWalk::new(bands, cfg).with_signed_leaf(leaf.signed);
+    let mut total = OptCounts::default();
+    for &(x, z, controlled, copies) in calls {
+        if x.min(z) == 0 || x.max(z) > WORK {
+            return Err("unsigned hybrid rectangle out of range".into());
+        }
+        let part = walk.call_child(x, z, false, false, controlled, None)?;
+        total.include(&part, copies)?;
+    }
+    Ok(total)
+}
+
+/// Cost unextended, unsigned AF rectangles on the design's shared catalyst
+/// (`shared_width`), at the run's delta.
+pub fn unsigned_shared(
+    request: &Value,
+    calls: &[(u32, u32, bool)],
+    delta: Option<(u128, u128)>,
+    shared: KickWidth,
+) -> Result<Vec<(u64, u64)>> {
+    let (mut cfg, leaf) = resolve_cfg(request)?;
+    cfg.delta = delta;
+    if cfg.is_default() && leaf.is_default() {
+        return legacy_shared::unsigned::unsigned(request, calls);
+    }
+    if request["mode"] != "PhaseProduct"
+        || request["overflow"] != "shave"
+        || request.get("tree").is_some()
+    {
+        return Err("unsigned AF requires shave bands".into());
+    }
+    if cfg.kick_form == KickForm::B3 {
+        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+    }
+    let run_cfg = match shared {
+        KickWidth::B2r { mstar, .. } => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
+        _ => cfg,
+    };
+    let bands = opt_bands(request)?;
+    let mut walk = CfgWalk::new(bands, run_cfg).with_signed_leaf(leaf.signed);
+    calls
+        .iter()
+        .map(|&(x, z, controlled)| {
+            if x.min(z) == 0 || x.max(z) > WORK {
+                return Err("unsigned hybrid rectangle out of range".into());
+            }
+            let counts = walk.call_child(x, z, false, false, controlled, None)?;
+            charge_shared(&counts, shared)
+        })
+        .collect()
+}
+
 /// For an already verified J5 request, cost unextended, unsigned AF rectangles
 /// without the J5 strip decomposition. Honors node options on `request`.
 pub fn unsigned(request: &Value, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64, u64)>> {
@@ -315,7 +534,8 @@ fn unsigned_with_leaf(
                 if x.min(z) == 0 || x.max(z) > WORK {
                     return Err("unsigned hybrid rectangle out of range".into());
                 }
-                let (w, g, _, counts, _) = choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
+                let claim = b2r_claim(leaf, &KickShares::quarters(cfg.delta));
+                let (w, g, _, counts, _) = choose_b2r(declared, claim.0, claim.1, |ms| {
                     let mut wlk = CfgWalk::new(
                         bands.clone(),
                         NodeCfg {
@@ -432,6 +652,96 @@ pub fn arithmetic_ct_with_cfg(
     arithmetic_ct_with_leaf(request, width, t, cfg, LeafCfg::default())
 }
 
+/// The census of one arithmeticCT component: the Cooley-Tukey recursion's
+/// retained middle products at `width`, keeping the high `t` bits.
+fn ct_census(
+    bands: &[OptBand],
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+    width: u64,
+    t: u64,
+) -> Result<OptCounts> {
+    let mut walk = CfgWalk::new(bands.to_vec(), cfg).with_signed_leaf(leaf.signed);
+    let mut levels = BTreeMap::from([(width as u32, 1u32)]);
+    let mut total = OptCounts::default();
+    let cutoff = t.min(width) as u32;
+    while let Some((size, multiplicity)) = levels.pop_last() {
+        if size < 2 {
+            continue;
+        }
+        let (l, r) = (size / 2, size - size / 2);
+        for child in [l, r] {
+            *levels.entry(child).or_default() += multiplicity;
+        }
+        let part = walk.product(l.min(cutoff) + 1, r.min(cutoff) + 1, true, true, false)?;
+        total.include(&part, multiplicity)?;
+    }
+    Ok(total)
+}
+
+/// An arithmeticCT driver component of `width` keeping `t` bits, used
+/// `calls` times in the design. Its kick sites count towards the design's
+/// one shared catalyst beside the walk's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CtTerm {
+    pub width: u64,
+    pub t: u64,
+    pub calls: u32,
+}
+
+/// Parse the request's ancilla-free bands once.
+fn opt_bands(request: &Value) -> Result<Vec<OptBand>> {
+    request["bands"]
+        .as_array()
+        .filter(|b| (1..=4096).contains(&b.len()))
+        .ok_or("invalid band count")?
+        .iter()
+        .map(OptBand::parse)
+        .collect()
+}
+
+/// `arithmetic_ct` charged on a design's shared catalyst (`shared_width`),
+/// at the run's delta. `KickWidth::None` means no kick form is active.
+pub fn arithmetic_ct_shared(
+    request: &Value,
+    width: u64,
+    t: u64,
+    delta: Option<(u128, u128)>,
+    shared: KickWidth,
+) -> Result<(u64, u64, u64)> {
+    let (mut cfg, leaf) = resolve_cfg(request)?;
+    cfg.delta = delta;
+    if cfg.is_default() && leaf.is_default() {
+        return arithmetic_ct_default(request, width, t);
+    }
+    if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
+        return Err("invalid J5 CT".into());
+    }
+    if cfg.kick_form == KickForm::B3 {
+        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+    }
+    let bands = opt_bands(request)?;
+    let run_cfg = match shared {
+        KickWidth::B2r { mstar, .. } => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
+        _ => cfg,
+    };
+    let total = ct_census(&bands, run_cfg, leaf, width, t)?;
+    let (base, rotations) = charge_shared(&total, shared)?;
+    let workspace = 2 + u64::from(cfg.external_borrow);
+    let adder = u64::from(total.adder_need.max(total.leaf_need));
+    let (_, carries) = shared.resident();
+    Ok((base, rotations, (workspace + adder).max(u64::from(carries))))
+}
+
+/// The census of one arithmeticCT component for a design-wide kick budget.
+pub fn ct_term_census(request: &Value, term: CtTerm, cfg: NodeCfg, leaf: LeafCfg) -> Result<OptCounts> {
+    let bands = opt_bands(request)?;
+    let part = ct_census(&bands, cfg, leaf, term.width, term.t)?;
+    let mut total = OptCounts::default();
+    total.include(&part, term.calls)?;
+    Ok(total)
+}
+
 fn arithmetic_ct_with_leaf(
     request: &Value,
     width: u64,
@@ -448,30 +758,8 @@ fn arithmetic_ct_with_leaf(
     if cfg.kick_form == KickForm::B3 {
         return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
     }
-    let bands = request["bands"]
-        .as_array()
-        .ok_or("bands")?
-        .iter()
-        .map(OptBand::parse)
-        .collect::<Result<Vec<_>>>()?;
-    let eval_ct = |run_cfg: NodeCfg| -> Result<OptCounts> {
-        let mut walk = CfgWalk::new(bands.clone(), run_cfg).with_signed_leaf(leaf.signed);
-        let mut levels = BTreeMap::from([(width as u32, 1u32)]);
-        let mut total = OptCounts::default();
-        let cutoff = t.min(width) as u32;
-        while let Some((size, multiplicity)) = levels.pop_last() {
-            if size < 2 {
-                continue;
-            }
-            let (l, r) = (size / 2, size - size / 2);
-            for child in [l, r] {
-                *levels.entry(child).or_default() += multiplicity;
-            }
-            let part = walk.product(l.min(cutoff) + 1, r.min(cutoff) + 1, true, true, false)?;
-            total.include(&part, multiplicity)?;
-        }
-        Ok(total)
-    };
+    let bands = opt_bands(request)?;
+    let eval_ct = |run_cfg: NodeCfg| -> Result<OptCounts> { ct_census(&bands, run_cfg, leaf, width, t) };
     let workspace = 2 + u64::from(cfg.external_borrow);
     match cfg.kick_form {
         KickForm::None => {
@@ -487,7 +775,8 @@ fn arithmetic_ct_with_leaf(
             Ok((total.kick_charge_b2u(b)?, 0, (workspace + adder).max(b - 3)))
         }
         KickForm::B2r(declared) => {
-            let (w, g, _, total, _) = choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
+            let claim = b2r_claim(leaf, &KickShares::quarters(cfg.delta));
+            let (w, g, _, total, _) = choose_b2r(declared, claim.0, claim.1, |ms| {
                 Ok((
                     eval_ct(NodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -526,12 +815,37 @@ pub fn ledger(request: &Value, product: &Value) -> Result<Value> {
 /// `ledger` at an explicit failure budget `delta = num/den` (`None` = 1e-2):
 /// kick forms size their catalyst and B3 sites against it.
 pub fn ledger_at(request: &Value, product: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
+    ledger_shared(request, product, delta, &[])
+}
+
+/// `ledger_at`, with the design's other kicking parts (`ext`, the
+/// arithmeticCT driver components it also builds) counted into the one
+/// shared catalyst, so the walk and those parts round against one delta/4
+/// share instead of claiming it each.
+pub fn ledger_shared(
+    request: &Value,
+    product: &Value,
+    delta: Option<(u128, u128)>,
+    ext: &[CtTerm],
+) -> Result<Value> {
+    ledger_shared_at(request, product, delta, ext, &KickShares::quarters(delta))
+}
+
+/// `ledger_shared` with explicit kick shares: a design that has already
+/// claimed part of its rotation pool passes what is left.
+pub fn ledger_shared_at(
+    request: &Value,
+    product: &Value,
+    delta: Option<(u128, u128)>,
+    ext: &[CtTerm],
+    shares: &KickShares,
+) -> Result<Value> {
     let (mut cfg, leaf) = resolve_cfg(request)?;
-    if cfg.is_default() && leaf.is_default() {
+    if cfg.is_default() && leaf.is_default() && ext.is_empty() {
         return ledger_default(request, product);
     }
     cfg.delta = delta;
-    ledger_with_leaf(request, product, cfg, leaf)
+    ledger_with_ext(request, product, cfg, leaf, ext, shares)
 }
 
 fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
@@ -643,7 +957,18 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
 }
 
 fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCfg) -> Result<Value> {
-    if cfg.is_default() && leaf.is_default() {
+    ledger_with_ext(request, product, cfg, leaf, &[], &KickShares::quarters(cfg.delta))
+}
+
+fn ledger_with_ext(
+    request: &Value,
+    product: &Value,
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+    ext: &[CtTerm],
+    shares: &KickShares,
+) -> Result<Value> {
+    if cfg.is_default() && leaf.is_default() && ext.is_empty() {
         return ledger_default(request, product);
     }
     verify_product_evidence(request, product)?;
@@ -695,79 +1020,77 @@ fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCf
         Ok((coherent, (body, iqft, raw_parts)))
     };
 
-    // Choose a single shared catalyst width if `kick_form` is active (exact choose_b2r).
-    let (coherent, body, iqft, raw_parts, kick_meta, kick_carries, kick_catalyst, kick_b, kick_w, kick_g) =
-        match cfg.kick_form {
-            KickForm::None => {
-                let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
-                (coherent, body, iqft, raw_parts, Value::Null, 0u32, 0u32, 0u64, 0u64, 0u64)
-            }
-            KickForm::B2u => {
-                let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
-                let b = kick_b2_width(coherent.kick_sites, cfg.delta)?;
-                let slots = (b - 3) as u32;
-                let meta = json!({
-                    "form": "b2u", "W": b, "catalyst": slots, "carries": slots,
-                    "sites": coherent.kick_sites, "kick_ands": coherent.kick_ands
-                });
-                (coherent, body, iqft, raw_parts, meta, slots, slots, b, 0, 0)
-            }
-            KickForm::B2r(declared) => {
-                // Full-board B2r share: 9/2000 (pool 1/200 minus prep 1/2000) when 0 RS rotations remain;
-                // use conservative 1/400 (pool / 2) matching `choose_b2r`!
-                let (w, g, ms, coherent, (body, iqft, raw_parts)) =
-                    choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
-                        eval_full(NodeCfg {
-                            kick_form: KickForm::B2r(ms),
-                            ..cfg
-                        })
-                    })?;
-                let carries = (w - 2) as u32;
-                let reg_kicks: u128 = coherent.kick_regs.values().map(|&v| u128::from(v)).sum();
-                let meta = json!({
-                    "form": "b2r", "mstar": ms, "W": w, "g": g,
-                    "catalyst": w, "carries": carries,
-                    "sites": coherent.kick_sites,
-                    "reg_kicks": reg_kicks.to_string(),
-                    "distinct_reg_shapes": coherent.kick_regs.len()
-                });
-                (coherent, body, iqft, raw_parts, meta, carries, w as u32, 0, w, g)
-            }
-            KickForm::B3 => {
-                // Adaptive B3: each kick site measures one probe qubit and resets it.
-                // Its certified per-site loss bounds the run's sites (`B3_MAX_SITES`).
-                let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
-                let sites = coherent.kick_sites;
-                let max_sites = b3_max_sites(cfg.delta);
-                if u128::from(sites) > max_sites {
-                    return Err(format!(
-                        "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-                         (1/225000000000 each, total within delta/2); required_ppb={}",
-                        sites.div_ceil(225)
-                    ));
-                }
-                let meta = json!({
-                    "form": "b3", "sites": sites, "probe_qubits": 1,
-                    "per_site_expected_T": format!("{B3_SITE_T_NUM}/{B3_SITE_T_DEN}"),
-                    "t_kind": "expected_adaptive", "atlas_max_sites": max_sites.to_string(),
-                    "site_allowance_ppb": sites.div_ceil(225)
-                });
-                (coherent, body, iqft, raw_parts, meta, 1, 0, 0, 0, 0)
-            }
-        };
+    // One shared catalyst for the whole design: the walk's own kick sites
+    // and those of every arithmeticCT component it builds (`ext`) pick one
+    // gradient together, so their rounding losses share the one delta/4.
+    let ext_census = |run_cfg: NodeCfg| -> Result<OptCounts> {
+        let mut total = OptCounts::default();
+        for &term in ext {
+            let part = ct_census(&bands, run_cfg, leaf, term.width, term.t)?;
+            total.include(&part, term.calls)?;
+        }
+        Ok(total)
+    };
+    let width = shared_width(cfg, leaf, shares, |run_cfg| {
+        let (mut total, _) = eval_full(run_cfg)?;
+        total.include(&ext_census(run_cfg)?, 1)?;
+        Ok(total)
+    })?;
+    let run_cfg = match width {
+        KickWidth::B2r { mstar, .. } => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
+        _ => cfg,
+    };
+    let (coherent, (body, iqft, raw_parts)) = eval_full(run_cfg)?;
+    let ext_sites = ext_census(run_cfg)?.kick_sites;
+    let (kick_catalyst, kick_carries) = width.resident();
+    let kick_prep_t = width.prep_t(shares)?;
+    let kick_meta = match width {
+        KickWidth::None => Value::Null,
+        KickWidth::B2u { b } => json!({
+            "form": "b2u", "W": b, "catalyst": kick_catalyst, "carries": kick_carries,
+            "sites": coherent.kick_sites, "kick_ands": coherent.kick_ands,
+            "external_sites": ext_sites, "prep_T": kick_prep_t,
+            "rounding_share": share_text(&shares.rounding), "prep_share": share_text(&shares.prep)
+        }),
+        KickWidth::B2r { w, g, mstar } => {
+            let reg_kicks: u128 = coherent.kick_regs.values().map(|&v| u128::from(v)).sum();
+            let (cn, cd) = b2r_claim(leaf, shares);
+            json!({
+                "form": "b2r", "mstar": mstar, "W": w, "g": g,
+                "catalyst": kick_catalyst, "carries": kick_carries,
+                "sites": coherent.kick_sites,
+                "reg_kicks": reg_kicks.to_string(),
+                "distinct_reg_shapes": coherent.kick_regs.len(),
+                "external_sites": ext_sites, "prep_T": kick_prep_t,
+                "rounding_share": format!("{cn}/{cd}"), "prep_share": share_text(&shares.prep)
+            })
+        }
+        KickWidth::B3 => {
+            let sites = coherent.kick_sites + ext_sites;
+            json!({
+                "form": "b3", "sites": coherent.kick_sites, "external_sites": ext_sites,
+                "probe_qubits": 1,
+                "per_site_expected_T": format!("{B3_SITE_T_NUM}/{B3_SITE_T_DEN}"),
+                "t_kind": "expected_adaptive",
+                "atlas_max_sites": b3_max_sites(cfg.delta).to_string(),
+                "site_allowance_ppb": sites.div_ceil(225)
+            })
+        }
+    };
 
-    let mut parts = Vec::with_capacity(9);
+    let mut parts = Vec::with_capacity(10);
     for (site, x, z, count, part) in &raw_parts {
-        let (base, rotations) = match cfg.kick_form {
-            KickForm::None => part.charge()?,
-            KickForm::B2u => (part.kick_charge_b2u(kick_b)?, 0),
-            KickForm::B2r(_) => (part.kick_charge_b2r(kick_w, kick_g)?, 0),
-            KickForm::B3 => (part.kick_charge_b3()?, 0),
-        };
+        let (base, rotations) = charge_shared(part, width)?;
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
     let (own, own_peak) = template(cfg.gidney);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
+    // The shared catalyst is prepared once per run; charge its gradient
+    // rotations' Ross-Selinger T, as the product boards do.
+    if kick_prep_t > 0 {
+        parts.push(json!({"site":"kick_prep","xw":null,"zw":null,"count":1,
+                          "base":kick_prep_t,"rotations":0}));
+    }
 
     let dirty = u32::from(cfg.external_borrow);
     // A Gidney adder's carries are live only while it runs; each product or
@@ -1037,7 +1360,12 @@ mod tests {
         assert!(b_big > 64 && b_big <= 256, "expected 64 < b <= 256, got b={b_big}");
         let mut big_counts = OptCounts::default();
         big_counts.kick_sites = 1u64 << 50;
-        let (w_big, _, _, _, _) = choose_b2r(8, 1, 1_000_000_000_000, |_| Ok((big_counts.clone(), ())))
+        let (w_big, _, _, _, _) = choose_b2r(
+            8,
+            num_bigint::BigUint::from(1u32),
+            num_bigint::BigUint::from(1_000_000_000_000u64),
+            |_| Ok((big_counts.clone(), ())),
+        )
             .expect("choose_b2r > 64");
         assert!(w_big > 64 && w_big <= 256, "expected 64 < w <= 256, got w={w_big}");
 

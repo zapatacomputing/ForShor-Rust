@@ -925,26 +925,167 @@ pub struct Census {
     components: Value,
 }
 
+/// The run's delta as a reduced `(num, den)` pair, or `None` at the
+/// default 1e-2.
+fn kick_delta_of(delta: &DeltaSpec) -> Option<(u128, u128)> {
+    if delta.is_default_one_percent() {
+        None
+    } else {
+        forshor_product::delta_u128(&delta.num, &delta.den)
+    }
+}
+
+/// The arithmeticCT driver components a full-board design builds beside the
+/// walk itself: each one kicks too, so its sites belong in the one shared
+/// catalyst the walk's gradient is chosen for.
+fn ct_terms(choices: &Value, request: &Value) -> Vec<native_borrow::CtTerm> {
+    if request["overflow"] != "shave" {
+        return Vec::new();
+    }
+    let drivers = &choices["submitted_aqft_driver"];
+    let mut terms = Vec::new();
+    for (role, width, calls) in [
+        ("work", 2347u64, 8190u32),
+        ("dataCarry", 2049, 8190),
+        ("scratch", 4398, 16380),
+    ] {
+        if drivers[role]["choice"] != "arithmeticCT" {
+            continue;
+        }
+        if let Some(t) = drivers[role]["t"].as_u64().filter(|t| *t > 0) {
+            terms.push(native_borrow::CtTerm { width, t, calls });
+        }
+    }
+    terms
+}
+
+/// The shares of the run's rotation pool (delta/2) the design's one kick
+/// catalyst may spend: what is left after every loss the design has already
+/// declared (approximate families, catalytic steps, driver tails), split in
+/// half between the gradient's rounding and its preparation. A design that
+/// declares nothing keeps the product boards' delta/4 and delta/4.
+fn kick_shares(binding: &Value, delta: &DeltaSpec) -> Result<native_borrow::KickShares> {
+    let kick_delta = kick_delta_of(delta);
+    let quarters = native_borrow::KickShares::quarters(kick_delta);
+    if binding["board"] != "full" || binding["request"]["overflow"] != "shave" {
+        return Ok(quarters);
+    }
+    let (claim, unit) = crate::transforms::declared_claim(binding).unwrap_or_else(|_| {
+        (BigUint::zero(), BigUint::one())
+    });
+    if claim.is_zero() {
+        return Ok(quarters);
+    }
+    // pool = delta / 2; remaining = pool - claim/unit.
+    let (dn, dd) = kick_delta.unwrap_or((1, 100));
+    let (pool_n, pool_d) = (BigUint::from(dn), BigUint::from(dd) * 2u32);
+    let left_n = &pool_n * &unit;
+    let right_n = &claim * &pool_d;
+    if left_n <= right_n {
+        // Nothing is left for the catalyst: the walk refuses with figures.
+        return Ok(native_borrow::KickShares {
+            rounding: (BigUint::zero(), BigUint::one()),
+            prep: (BigUint::zero(), BigUint::one()),
+        });
+    }
+    let rem_n = left_n - right_n;
+    let rem_d = pool_d * unit;
+    // Round the surviving share down to 62 decimal places, so the figure the
+    // receipt carries is exact, readable and never larger than what is left.
+    let places = BigUint::from(10u32).pow(62);
+    let half = reduce_pair(rem_n * &places / (rem_d * 2u32), places);
+    if half.0.is_zero() {
+        return Ok(native_borrow::KickShares {
+            rounding: (BigUint::zero(), BigUint::one()),
+            prep: (BigUint::zero(), BigUint::one()),
+        });
+    }
+    Ok(native_borrow::KickShares { rounding: half.clone(), prep: half })
+}
+
+/// The two shares of the run's budget the ledger's shared kick catalyst
+/// reserves: its gradient's rounding, and its preparation's rotations.
+fn kick_claim(row: &Value) -> Option<(BigUint, BigUint)> {
+    let kick = &row["kick"];
+    let read = |key: &str| -> Option<(BigUint, BigUint)> {
+        let text = kick[key].as_str()?;
+        let (n, d) = text.split_once('/')?;
+        Some((n.parse().ok()?, d.parse().ok()?))
+    };
+    match (read("rounding_share"), read("prep_share")) {
+        (Some((rn, rd)), Some((pn, pd))) => {
+            // rn/rd + pn/pd
+            Some((&rn * &pd + &pn * &rd, rd * pd))
+        }
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => None,
+    }
+}
+
+/// The design's shared kick catalyst, as the ledger row records it.
+fn ledger_kick_width(row: &Value) -> native_borrow::KickWidth {
+    let kick = &row["kick"];
+    match kick["form"].as_str() {
+        Some("b2u") => kick["W"]
+            .as_u64()
+            .map(|b| native_borrow::KickWidth::B2u { b })
+            .unwrap_or_default(),
+        Some("b2r") => match (kick["W"].as_u64(), kick["g"].as_u64(), kick["mstar"].as_u64()) {
+            (Some(w), Some(g), Some(m)) => native_borrow::KickWidth::B2r {
+                w,
+                g,
+                mstar: m as u32,
+            },
+            _ => native_borrow::KickWidth::None,
+        },
+        Some("b3") => native_borrow::KickWidth::B3,
+        _ => native_borrow::KickWidth::None,
+    }
+}
+
 impl Census {
     fn ledger(&mut self, request: &Value, product: &Value) -> Result<&Value> {
-        self.ledger_at(request, product, &DeltaSpec::default_one_percent())
+        self.ledger_at(
+            request,
+            product,
+            &DeltaSpec::default_one_percent(),
+            &[],
+            &native_borrow::KickShares::quarters(None),
+        )
     }
 
     /// The census at the run's delta: the ancilla-free walk's kick forms size
-    /// their catalyst and B3 sites against it.
-    fn ledger_at(&mut self, request: &Value, product: &Value, delta: &DeltaSpec) -> Result<&Value> {
-        let kick_delta = if delta.is_default_one_percent() {
-            None
-        } else {
-            forshor_product::delta_u128(&delta.num, &delta.den)
-        };
+    /// their catalyst and B3 sites against it, together with the design's
+    /// other kicking parts (`ext`).
+    fn ledger_at(
+        &mut self,
+        request: &Value,
+        product: &Value,
+        delta: &DeltaSpec,
+        ext: &[native_borrow::CtTerm],
+        shares: &native_borrow::KickShares,
+    ) -> Result<&Value> {
+        let kick_delta = kick_delta_of(delta);
         let mut key = bytes(request);
         if let Some((n, d)) = kick_delta {
             key.extend_from_slice(format!("\0delta={n}/{d}").as_bytes());
         }
+        for term in ext {
+            key.extend_from_slice(
+                format!("\0ct={}:{}:{}", term.width, term.t, term.calls).as_bytes(),
+            );
+        }
+        key.extend_from_slice(
+            format!(
+                "\0shares={}/{}:{}/{}",
+                shares.rounding.0, shares.rounding.1, shares.prep.0, shares.prep.1
+            )
+            .as_bytes(),
+        );
         if !method_rules::same(&key, &self.policy) {
             let row = if request["overflow"] == "shave" {
-                native_borrow::ledger_at(request, product, kick_delta).map_err(shave_refusal)?
+                native_borrow::ledger_shared_at(request, product, kick_delta, ext, shares)
+                    .map_err(shave_refusal)?
             } else {
                 native_census::derive(request).map_err(|_| "no_component_ledger")?
             };
@@ -975,6 +1116,10 @@ fn shave_refusal(error: String) -> &'static str {
     }
     if error == "phase leaf beside kick_form" {
         return "phase_leaf_beside_kick_form";
+    }
+    // The design's other declared losses leave the kick catalyst no share.
+    if error.starts_with("B2 rounding exceeds") || error.starts_with("B2r rounding exceeds") {
+        return "transform_pool_exhausted";
     }
     "shave_scope"
 }
@@ -1314,7 +1459,9 @@ pub fn calculate_with_delta(
         bill["component_source"] = json!("computed");
         return Ok(("native_sliced", bill));
     }
-    let row = census.ledger_at(&binding["request"], product, delta)?;
+    let ext = ct_terms(choices, &binding["request"]);
+    let shares = kick_shares(binding, delta)?;
+    let row = census.ledger_at(&binding["request"], product, delta, &ext, &shares)?;
     let reference = reference(row, choices, delta)?;
     let measured = choices["submitted_readout"] == "semiclassical";
     let explicit_iqft = choices["submitted_full_run"]["design"]["qft"]
@@ -1343,11 +1490,19 @@ pub fn calculate_with_delta(
     ) {
         return Err("readout_contract");
     }
-    if row["borrow"] == "internal" && choices["submitted_comparator"] == "HRS-PP-hybrid" {
+    // The ancilla-free walk, with or without one borrowed outside qubit.
+    let ancilla_free = matches!(row["borrow"].as_str(), Some("internal" | "external"));
+    if ancilla_free && choices["submitted_comparator"] == "HRS-PP-hybrid" {
         let mut bill =
-            native_j5hybrid::derive(binding, row).map_err(|reason| match reason.as_str() {
-                "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
-                _ => "j5_hybrid_overlay",
+            native_j5hybrid::derive_at(binding, row, kick_delta_of(delta)).map_err(|reason| {
+                if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
+                    eprintln!("forshor: j5 hybrid refused: {reason}");
+                }
+                match reason.as_str() {
+                    "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
+                    "AF hybrid kick form" => "j5_hybrid_kick_form",
+                    _ => "j5_hybrid_overlay",
+                }
             })?;
         if non_default_delta {
             bill = rescale_bill_for_delta(bill, binding, delta)?;
@@ -1372,9 +1527,14 @@ pub fn calculate_with_delta(
             bill = rescale_bill_for_delta(bill, binding, delta)?;
         }
     }
-    if row["borrow"] == "internal" {
+    if ancilla_free {
         bill["circuit"] = json!("j5");
-        bill["borrow"] = json!("internal");
+        bill["borrow"] = row["borrow"].clone();
+        // The walk's one shared kick catalyst, with the shares of the run's
+        // budget its rounding and its preparation each reserve.
+        if !row["kick"].is_null() {
+            bill["kick"] = row["kick"].clone();
+        }
         bill["pre_overlay_phase_peaks"] = row["phasePeaks"].clone();
         bill["currency"] = row["currency"].clone();
         bill["pre_overlay_readout_ledger"] = reference["readout_ledger"].clone();
@@ -1461,7 +1621,14 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         let t = number(&drivers[role]["t"])?;
         let request = &binding["request"];
         let (base, rotations, workspace) = if request["overflow"] == "shave" {
-            native_borrow::arithmetic_ct(request, width, t).map_err(|_| "shave_ct_range")?
+            native_borrow::arithmetic_ct_shared(
+                request,
+                width,
+                t,
+                kick_delta_of(delta),
+                ledger_kick_width(row),
+            )
+            .map_err(|_| "shave_ct_range")?
         } else {
             let (b, r, w, _, _) =
                 native_census::arithmetic_ct(request, width, t).map_err(|_| "ct_range")?;
@@ -1555,7 +1722,14 @@ fn compose(
             )?,
         )
     } else {
-        match crate::transforms::price(&reference, binding, plan) {
+        match crate::transforms::price_at(
+            &reference,
+            binding,
+            plan,
+            kick_delta_of(delta),
+            ledger_kick_width(row),
+            kick_claim(row),
+        ) {
             Ok(bill) => ("native_transform", bill),
             Err("transform_pool_exhausted") => return Err("transform_pool_exhausted"),
             Err(

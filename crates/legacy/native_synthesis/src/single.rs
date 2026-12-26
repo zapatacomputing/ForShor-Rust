@@ -8,6 +8,9 @@ pub(super) type Shapes = BTreeMap<u64, u64>;
 pub(super) struct Layout {
     table_peak: u64,
     offsets: BTreeMap<u64, u64>,
+    /// The product's operand registers: one root-width register per side
+    /// (x and y for PP, three for PTP).
+    pub(super) registers: u64,
 }
 impl Layout {
     pub(super) fn peak(&self, hold: impl Fn(u64) -> u64) -> u64 {
@@ -17,7 +20,7 @@ impl Layout {
             .fold(self.table_peak, u64::max)
     }
     fn read(req: &V, p: &V, triple: bool, shapes: &Shapes) -> Result<Self> {
-        let sides = if triple { 3 } else { 2 };
+        let sides: u64 = if triple { 3 } else { 2 };
         let sliced = req["sliced_add"] == true;
         let scratch_neg = req["scratch_negation"] == true;
         let graph = p["graph"].as_array().ok_or("graph")?;
@@ -27,6 +30,9 @@ impl Layout {
         if order.first() != Some(&0) {
             return Err("root".into());
         }
+        let registers = sides
+            .checked_mul(nat(&graph[0]["width"])?)
+            .ok_or("root width")?;
         let mut live = vec![None; graph.len()];
         live[0] = Some(0u64);
         let mut offsets = BTreeMap::new();
@@ -83,6 +89,7 @@ impl Layout {
         Ok(Self {
             table_peak,
             offsets,
+            registers,
         })
     }
 }
@@ -371,7 +378,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         // excess of the gradient add over the leaf.
         q + slots + peak(slots).saturating_sub(peak(0))
     } else {
-        4096 + slots + peak(slots)
+        layout.registers + slots + peak(slots)
     };
     let prep_allow = prep_t_in(cfg, bits, &half, RS)?;
     if let Some(prep) = data::pinned_b2_prep(&cfg.delta_num, &cfg.delta_den, bits) {
