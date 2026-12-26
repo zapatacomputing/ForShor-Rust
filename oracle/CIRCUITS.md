@@ -420,7 +420,9 @@ the weight register (checked on the component probe).
 |---|---|
 | `shave` / grid leaf (3·wx·wz rotations, no register) | no product register exists in that circuit; formula-consistent, not re-simulated |
 | `cma` | charges product register `n` + shift `n+W−2`; formula-consistent, not simulated |
-| `uniform`, catalytic-B2 | gradient width grows with δ; not simulated (needs the synthesis tables) |
+| `uniform`, catalytic-B2 | gradient width grows with δ; not simulated (needs the synthesis tables). On an ancilla-free walk the primitive kicks each of a controlled phase's three rotations (`3·CP` sites), while `kick_form: b2u` kicks each pair parity and each qubit's merged phase once (`CP + LIN` sites): two circuits |
+| ancilla-free kick forms (`b2u`, `b2r`) | catalyst sized at the run's δ: rounding `π·sites/2^W ≤ δ/4`, preparation rotations sharing δ/4 (`1/400` each at δ = 1e-2) |
+| adaptive B3 | one repeat-until-success probe per phase site against the pinned word atlas: expected T `114001/100` per site (rounded up once), one probe qubit measured and reset, certified loss `1/225000000000` per site. Grow trees probe every signed-product leaf rotation; ancilla-free walks every kick site. The sites' union bound must fit δ/2, so at most `⌊225000000000·δ/2⌋` sites; above it no circuit from this atlas meets the budget and the refusal states the sites and the bound |
 | AF route parts (`shave_quotient`) | the W1 census is the construction verified in §5 |
 | `split_step_compare`'s final compare | `4(split_hi+2)` T on the template's `own` row; its `split_hi+1` Gidney ANDs fall under the board's `Q_live`, the maximum over rows (n = 16: 19 against 41) |
 | `mlowgate` AddScaled | the adder law's Cuccaro circuit: `2e−3` Toffoli, 1 scratch qubit (`e = W − s` when sliced) |

@@ -1,0 +1,252 @@
+"""Adaptive B3 on every board, and kick forms sized at the run's delta.
+
+* Adaptive B3 replaces each phase site with one repeat-until-success probe
+  against the pinned word atlas: expected T 114001/100 per site (rounded up
+  once), one probe qubit that is measured and reset, and a certified loss of
+  1/225000000000 per site. On a grow tree the sites are the signed-product
+  leaf rotations (the same sites catalytic B2 kicks); on an ancilla-free walk
+  they are the walk's kick sites (``kick_form: b3``).
+* The sites' union bound must fit delta/2, so a run may have at most
+  floor(225000000000 * delta / 2) sites. Above that no circuit built from the
+  atlas meets the error budget; the refusal states the sites and the bound.
+* Kick forms size the catalyst at the run's delta: B2 rounding
+  pi * sites / 2^W <= delta/4, its preparation's rotations sharing delta/4.
+* Catalytic B2 and ``kick_form: b2u`` on a PP walk are different circuits:
+  the primitive kicks each of the three rotations of every controlled phase,
+  the kick form kicks each pair parity and each qubit's merged phase once.
+
+Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_b3_sites_and_kick_budget.py -q
+"""
+import copy
+import json
+import math
+import os
+import subprocess
+from fractions import Fraction
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIX = os.path.join(os.path.dirname(HERE), "fixtures")
+PI_UP = Fraction(314159265358979323846264338328, 10 ** 29)
+B3_T = Fraction(114001, 100)
+B3_ALLOWANCE = 225_000_000_000
+
+
+def _bin():
+    path = os.environ.get("FORSHOR_BIN")
+    if not path or not os.access(path, os.X_OK):
+        pytest.skip("set FORSHOR_BIN to a forshor binary")
+    return path
+
+
+def _run(req):
+    p = subprocess.run([_bin(), "--clean"], input=json.dumps(req).encode(),
+                       capture_output=True, timeout=900)
+    assert p.returncode == 0, p.stderr.decode()[-400:]
+    return json.loads(p.stdout.decode().strip().splitlines()[-1])
+
+
+def _module(overflow):
+    with open(os.path.join(FIX, "af_n2048.json")) as f:
+        req = json.load(f)
+    return dict(copy.deepcopy(req["modules"][req["use"]["default"]]), overflow=overflow)
+
+
+def _ptp(overflow):
+    band = {"threshold": 14, "k": 2, "points": [[False, 0], [True, 0], [False, 1], [False, -1]],
+            "ops": [[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0], [3, 0, 1, 1, 0],
+                    [4, 0], [3, 0, 1, 0, 0]]}
+    return {"mode": "PhaseTripleProduct", "bands": [band], "exact_widths": True,
+            "overflow": overflow, "scratch_negation": False, "sliced_add": False}
+
+
+def _prim(backend, scope):
+    return {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": scope,
+                                    "backend": backend}}
+
+
+def _req(board, request, submitted=None, delta=None):
+    req = {"board": board, "request": request}
+    if board == "full":
+        req["experiment"] = True
+    if submitted:
+        req["submitted"] = submitted
+    if delta:
+        req["delta"] = delta
+    return req
+
+
+def _bill(reply):
+    assert reply.get("ok") is True, (reply.get("reason"), reply.get("detail"))
+    return reply["bill"]
+
+
+def _b3_t(sites):
+    return math.ceil(B3_T * sites)
+
+
+def _max_sites(delta):
+    return math.floor(B3_ALLOWANCE * Fraction(delta) / 2)
+
+
+def _b2_width(sites, delta):
+    return next(w for w in range(4, 257) if PI_UP * sites / 2 ** w <= Fraction(delta) / 4)
+
+
+# ----------------------------------------------------------------- grow trees
+
+@pytest.mark.parametrize("board,request_fn,scope", [
+    ("pp", lambda: _module("grow"), "pp"),
+    ("ptp", lambda: _ptp("grow"), "ptp"),
+])
+@pytest.mark.parametrize("delta", [None, "3e-4", "1e-6"])
+def test_grow_b3_probes_every_leaf_rotation(board, request_fn, scope, delta):
+    request = request_fn()
+    plain = _bill(_run(_req(board, request, delta=delta)))
+    b2 = _bill(_run(_req(board, request, _prim("catalytic-b2", scope), delta)))["attribution"]
+    reply = _run(_req(board, request, _prim("adaptive-b3", scope), delta))
+    if b2["sites"] > _max_sites(delta or "1e-2"):
+        assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
+        assert int(reply["kick_sites"]) == b2["sites"]
+        assert int(reply["atlas_max_sites"]) == _max_sites(delta)
+        return
+    b3 = _bill(reply)
+    attr = b3["attribution"]
+    # The same leaf sites catalytic B2 kicks; the same arithmetic beside them.
+    assert attr["sites"] == b2["sites"] > 0
+    assert attr["arithmetic_T"] == b2["arithmetic_T"]
+    assert attr["phase_T"] == _b3_t(attr["sites"])
+    assert b3["T"] == attr["arithmetic_T"] + attr["phase_T"]
+    assert b3["T_kind"] == "expected"
+    # The probe is measured and reset: no resident catalyst, no extra peak
+    # beside the product leaf.
+    assert b3["Q"] == plain["Q"]
+    assert _fraction(b3["error_budget"]["reserved_before_rotations"]) >= Fraction(attr["sites"], B3_ALLOWANCE)
+
+
+def _fraction(text):
+    if "/" in text:
+        n, d = text.split("/")
+        return Fraction(int(n), int(d))
+    digits, exp = text.split("e-")
+    return Fraction(int(digits), 10 ** int(exp))
+
+
+def test_grow_b3_reserves_its_certified_loss():
+    b3 = _bill(_run(_req("pp", _module("grow"), _prim("adaptive-b3", "pp"))))
+    sites = b3["attribution"]["sites"]
+    reserved = _fraction(b3["error_budget"]["reserved_before_rotations"])
+    exact = Fraction(sites, B3_ALLOWANCE)
+    assert exact <= reserved < exact + Fraction(1, 10 ** 61)
+
+
+def test_full_grow_b3_is_bounded_by_its_certified_sites():
+    request = _module("grow")
+    b2 = _bill(_run(_req("full", request, _prim("catalytic-b2", "pp"))))["attribution"]["B2"]
+    sites = b2["sites"]
+    assert sites > _max_sites("1e-2")
+    reply = _run(_req("full", request, _prim("adaptive-b3", "pp")))
+    assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
+    assert int(reply["kick_sites"]) == sites
+    assert int(reply["required_ppb"]) == -(-sites // 225)
+    assert "no circuit built from this atlas" in reply["detail"]
+    # A budget that holds the sites' union bound prices the same circuit.
+    plain = _bill(_run(_req("full", request, delta="2e-1")))
+    b3 = _bill(_run(_req("full", request, _prim("adaptive-b3", "pp"), "2e-1")))
+    assert b3["attribution"]["B3"]["sites"] == sites
+    assert b3["attribution"]["B3"]["phase_T"] == _b3_t(sites)
+    assert b3["Q"] == plain["Q"] + 1          # the probe beside the leaf
+    assert b3["T_kind"] == "expected"
+
+
+# ----------------------------------------------------------------- ancilla-free walks
+
+def test_ptp_shave_b3_primitive_is_the_b3_kick_walk():
+    request = _ptp("shave")
+    prim = _bill(_run(_req("ptp", request, _prim("adaptive-b3", "ptp"))))
+    kick = _bill(_run(_req("ptp", dict(request, kick_form="b3"))))
+    assert (prim["Q"], prim["T"]) == (kick["Q"], kick["T"])
+
+
+def test_shave_b3_expected_t_is_exact():
+    kick = _bill(_run(_req("pp", dict(_module("shave"), kick_form="b3"))))
+    sites = kick["kick"]["sites"]
+    assert kick["T"] == int(kick["base"]) + _b3_t(sites)
+    assert kick["kick"]["atlas_max_sites"] == _max_sites("1e-2") == 1_125_000_000
+
+
+@pytest.mark.parametrize("delta", ["3e-4", "1e-6"])
+def test_shave_b3_sites_are_bounded_at_the_runs_delta(delta):
+    request = dict(_module("shave"), kick_form="b3")
+    sites = _bill(_run(_req("pp", request)))["kick"]["sites"]
+    reply = _run(_req("pp", request, delta=delta))
+    if sites <= _max_sites(delta):
+        assert _bill(reply)["kick"]["atlas_max_sites"] == _max_sites(delta)
+    else:
+        assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
+        assert int(reply["kick_sites"]) == sites
+        assert int(reply["atlas_max_sites"]) == _max_sites(delta)
+
+
+@pytest.mark.parametrize("board,request_fn", [
+    ("pp", lambda: _module("shave")),
+    ("ptp", lambda: _ptp("shave")),
+])
+@pytest.mark.parametrize("delta", ["1e-2", "3e-4", "1e-6", "2e-1"])
+def test_b2u_catalyst_is_sized_at_the_runs_delta(board, request_fn, delta):
+    request = dict(request_fn(), kick_form="b2u")
+    bill = _bill(_run(_req(board, request, delta=delta)))
+    kick = bill["kick"]
+    sites, w = kick["sites"], kick["W"]
+    assert w == _b2_width(sites, delta)
+    slots = w - 3
+    assert kick["phase_T"] == sites * (4 * slots + 1)
+    share = float(Fraction(delta) / 4)
+    prep = slots * max(1.0, 3.075 * math.log2(slots / share) + 0.86) + 1
+    assert kick["prep_T"] == pytest.approx(prep, rel=1e-12)
+    default = _bill(_run(_req(board, request)))
+    assert bill["Q"] - default["Q"] == 2 * (w - default["kick"]["W"])
+
+
+def test_b2r_claim_tightens_with_delta():
+    request = dict(_module("shave"), kick_form="b2r")
+    loose = _bill(_run(_req("pp", request)))["kick"]
+    tight = _bill(_run(_req("pp", request, delta="1e-6")))["kick"]
+    assert tight["W"] > loose["W"] and int(tight["phase_T"]) > int(loose["phase_T"])
+
+
+def test_full_shave_kick_catalyst_is_sized_at_the_runs_delta():
+    module = _module("shave")
+    sites = int(_run(_req("full", dict(module, kick_form="b3")))["kick_sites"])
+    loose = _bill(_run(_req("full", dict(module, kick_form="b2u"))))
+    tight = _bill(_run(_req("full", dict(module, kick_form="b2u"), delta="1e-6")))
+    widen = _b2_width(sites, "1e-6") - _b2_width(sites, "1e-2")
+    assert widen > 0
+    # b - 3 resident slots plus b - 3 live carries.
+    assert tight["Q"] - loose["Q"] == 2 * widen
+    assert tight["T"] > loose["T"]
+
+
+def test_full_shave_b3_exceeds_its_certified_sites_at_every_delta():
+    reply = _run(_req("full", dict(_module("shave"), kick_form="b3"), delta="9e-1"))
+    assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
+    assert int(reply["kick_sites"]) > _max_sites("9e-1") == int(reply["atlas_max_sites"])
+
+
+# ----------------------------------------------------------------- two B2 circuits on a PP walk
+
+def test_catalytic_b2_and_b2u_kick_different_site_sets():
+    module = _module("shave")
+    plain = _bill(_run(_req("pp", module)))
+    census = plain["primitive_census"]
+    prim = _bill(_run(_req("pp", module, _prim("catalytic-b2", "pp"))))["attribution"]
+    kick = _bill(_run(_req("pp", dict(module, kick_form="b2u"))))["kick"]
+    # The primitive kicks each of a controlled phase's three rotations.
+    assert census["CCP"] == 0
+    assert prim["sites"] == plain["counts"]["rotation"] == 3 * census["CP"]
+    assert prim["phase_T"] == prim["sites"] * (4 * (prim["bits"] - 3) + 1)
+    # The kick form kicks each pair parity and each qubit's merged phase once.
+    assert kick["sites"] == census["CP"] + census["LIN"]
+    assert kick["phase_T"] == kick["sites"] * (4 * (kick["W"] - 3) + 1)
+    assert kick["sites"] < prim["sites"]
