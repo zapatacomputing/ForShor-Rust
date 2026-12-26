@@ -170,3 +170,20 @@ def test_top_level_leaf_on_a_signed_module_saves_once():
     assert int(signed["charges"]["base_T"]) >= int(plain["charges"]["base_T"])
     assert signed["charges"]["rotations"] == plain["charges"]["rotations"]
 
+
+@pytest.mark.parametrize("max_error", ["1e-6", "1e-9", "1e-12"])
+def test_all_catalytic_cma_full_board_is_one_circuit(max_error):
+    # Every leaf catalytic: no synthesised rotation is left to absorb a
+    # difference, so the circuit record must carry the net (shell-saved) count.
+    req = _fixture("af_n2048.json")
+    module = req["modules"][req["use"]["default"]]
+    request = dict(copy.deepcopy(module), overflow="grow")
+    request["bands"][1]["threshold"] = 14
+    reply = _run({"board": "full", "experiment": True, "request": request,
+                  "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1",
+                                                         "form": "cma", "max_error": max_error}}})
+    assert reply["ok"] is True, reply.get("reason")
+    check = reply["circuit_ir_check"]
+    assert check["ok"] is True
+    rotations = int(reply["bill"].get("rotations", 0))
+    assert check["bill_T"] <= check["ir_T"] <= check["bill_T"] + max(rotations, 4)

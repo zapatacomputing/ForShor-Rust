@@ -1410,11 +1410,23 @@ fn build_bill_circuit_ir(
         .or_else(|| bill.get("counts").and_then(|c| c.get("rotation")))
         .and_then(parse_u128_field)?;
     let attribution = &bill["attribution"];
-    let base_t = bill
+    // The record's Toffoli+AND field is the circuit's: a leaf's row adds
+    // (`row_T`) are added and the shell's removed Toffolis (`shell_saving_T`)
+    // are taken out, exactly as the bill's own T formula does.
+    let net = |gross: u128| -> Option<u128> {
+        let row = attribution.get("row_T").and_then(parse_u128_field).unwrap_or(0);
+        let saving = attribution.get("shell_saving_T").and_then(parse_u128_field).unwrap_or(0);
+        gross.checked_add(row)?.checked_sub(saving)
+    };
+    let gross = bill
         .get("base_T")
         .or_else(|| bill.get("base"))
         .or_else(|| attribution.get("base_T"))
-        .and_then(parse_u128_field)
+        .and_then(parse_u128_field);
+    let base_t = match gross {
+        Some(gross) => Some(net(gross)?),
+        None => None,
+    }
         .or_else(|| {
             // Catalytic leaves itemize a deterministic integer T.
             let parts: Option<Vec<u128>> = ["arithmetic_T", "phase_T", "prep_T"]
