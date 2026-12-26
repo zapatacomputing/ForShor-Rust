@@ -668,6 +668,7 @@ version = "0.1.0"
 dependencies = [
  "legacy_shared",
  "method_rules",
+ "native_borrow",
  "native_controlled",
  "native_grow",
  "native_rounds",

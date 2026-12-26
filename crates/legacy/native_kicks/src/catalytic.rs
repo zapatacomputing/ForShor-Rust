@@ -5,7 +5,6 @@
 
 use legacy_shared::census_product::{Cost as CensusCost, Engine, Route};
 use legacy_shared::census_table as table;
-use legacy_shared::unsigned::{Band as ShaveBand, Counts as ShaveCounts, Walk as ShaveWalk};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::Zero;
 use serde::Deserialize;
@@ -621,7 +620,10 @@ pub fn arithmetic_ct_grow(
     ))
 }
 
-/// Exact parity with `native_borrow::arithmetic_ct` for shave requests.
+/// Arithmetic CT at an ancilla-free (shave) data, work or scratch site: the
+/// same circuit `native_borrow::arithmetic_ct` builds for the full board, so
+/// the request's node options (`tap_merge`, `cnot_taps`, `external_borrow`,
+/// `kick_form`) and its `adder` are priced here exactly as there.
 pub fn arithmetic_ct_shave(
     request: &Value,
     width: u64,
@@ -630,35 +632,7 @@ pub fn arithmetic_ct_shave(
     if request["overflow"] != "shave" || !(2..=4398).contains(&width) || t == 0 {
         return Err("kick_accounting");
     }
-    let bands = request["bands"]
-        .as_array()
-        .ok_or("kick_accounting")?
-        .iter()
-        .map(ShaveBand::parse)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| "kick_accounting")?;
-    let mut walk = ShaveWalk::new(bands);
-    let mut levels = BTreeMap::from([(width as u32, 1u32)]);
-    let mut total = ShaveCounts::default();
-    let cutoff = t.min(width) as u32;
-    while let Some((size, multiplicity)) = levels.pop_last() {
-        if size < 2 {
-            continue;
-        }
-        let (l, r) = (size / 2, size - size / 2);
-        for child in [l, r] {
-            *levels.entry(child).or_default() += multiplicity;
-        }
-        total
-            .include(
-                walk.product(l.min(cutoff) + 1, r.min(cutoff) + 1)
-                    .map_err(|_| "kick_accounting")?,
-                multiplicity,
-            )
-            .map_err(|_| "kick_accounting")?;
-    }
-    let (base, rotations) = total.charge().map_err(|_| "kick_accounting")?;
-    Ok((base, rotations, 2))
+    native_borrow::arithmetic_ct(request, width, t).map_err(|_| "kick_accounting")
 }
 
 /// Exact parity with `native_census::hybrid`, plus per-slot placement flags
@@ -778,4 +752,45 @@ pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'stati
         "signed": signed,
         "placements": placements
     }))
+}
+
+#[cfg(test)]
+mod shave_ct_tests {
+    use super::arithmetic_ct_shave;
+    use serde_json::json;
+
+    fn shave_k2() -> serde_json::Value {
+        json!({
+            "mode": "PhaseProduct",
+            "bands": [{
+                "threshold": 14,
+                "k": 2,
+                "points": [[false, 0], [false, -1], [false, 1]],
+                "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0],
+                        [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]]
+            }],
+            "exact_widths": true,
+            "overflow": "shave",
+            "scratch_negation": false
+        })
+    }
+
+    #[test]
+    fn shave_ct_prices_the_requested_node_options() {
+        let plain = arithmetic_ct_shave(&shave_k2(), 2347, 40).unwrap();
+        // cnot_taps leaves this CT's census unchanged; the others change it.
+        for (key, value, changes) in [
+            ("cnot_taps", json!(true), false),
+            ("tap_merge", json!(true), true),
+            ("external_borrow", json!(true), true),
+            ("kick_form", json!("b2u"), true),
+            ("adder", json!("gidney"), true),
+        ] {
+            let mut request = shave_k2();
+            request[key] = value;
+            let got = arithmetic_ct_shave(&request, 2347, 40).unwrap();
+            assert_eq!(Ok(got), native_borrow::arithmetic_ct(&request, 2347, 40), "{key}");
+            assert_eq!(got != plain, changes, "{key}");
+        }
+    }
 }
