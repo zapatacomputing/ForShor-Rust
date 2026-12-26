@@ -1368,13 +1368,19 @@ fn overlay_leaf_bill(
     apply_delta_rescaling(bill, binding, delta)
 }
 
+/// A choice whose own construction divides the run's pool (a primitive, the
+/// uniform leaf, the catalytic `cma` leaf with its gradient preparation): it
+/// is derived at the run's delta, never priced at 1e-2 and rescaled, because a
+/// rescale keeps the 1e-2 preparation share and its T.
 fn is_uniform_or_primitive(choices: &Value) -> bool {
     choices.get("submitted_primitive").is_some()
-        || choices
-            .get("submitted_phase_leaf")
-            .and_then(|v| v.get("form"))
-            .and_then(Value::as_str)
-            == Some("uniform")
+        || matches!(
+            choices
+                .get("submitted_phase_leaf")
+                .and_then(|v| v.get("form"))
+                .and_then(Value::as_str),
+            Some("uniform" | "cma")
+        )
 }
 
 pub fn calculate_with_delta(

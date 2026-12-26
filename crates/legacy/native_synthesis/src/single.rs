@@ -294,13 +294,13 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                 r,
             );
         }
-        return cma::price_shave(req, leaf);
+        return cma::price_shave(req, p, leaf, cfg);
     }
 
     let shapes = census(p, triple, r)?;
     let layout = Layout::read(req, p, triple, &shapes)?;
     if m == "cma" {
-        return cma::price(base, shapes, layout, leaf);
+        return cma::price(base, shapes, layout, leaf, cfg);
     }
     let saved = saving(&shapes, triple);
     let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;

@@ -471,15 +471,6 @@ impl PoolCfg {
     }
 }
 
-fn amount(n: &N) -> String {
-    PoolCfg::default_1e2().amount(n)
-}
-fn ceiling(v: &V) -> Result<N> {
-    PoolCfg::default_1e2().ceiling(v)
-}
-fn preparation(available: &N) -> N {
-    (pool() / 10u32).min(available / 2u32)
-}
 fn rs(eps: f64) -> f64 {
     (3.075 * (1.0 / eps).log2() + 0.86).max(1.0)
 }
@@ -572,9 +563,6 @@ impl Rates {
         }
     }
 }
-fn prep_t(bits: u64, share: &N, m: &str) -> Result<f64> {
-    prep_t_in(&PoolCfg::default_1e2(), bits, share, m)
-}
 fn prep_t_in(cfg: &PoolCfg, bits: u64, share: &N, m: &str) -> Result<f64> {
     let count = bits
         .checked_sub(3)
@@ -586,9 +574,6 @@ fn prep_t_in(cfg: &PoolCfg, bits: u64, share: &N, m: &str) -> Result<f64> {
         Rates::new_in(cfg, share, count, Precision::Allocated)?.rate(m)?
     };
     Ok(count as f64 * rate + 1.0)
-}
-fn prep_precision(bits: u64, share: &N, method: &str) -> Result<V> {
-    prep_precision_in(&PoolCfg::default_1e2(), bits, share, method)
 }
 fn prep_precision_in(cfg: &PoolCfg, bits: u64, share: &N, method: &str) -> Result<V> {
     if bits == 0 {
@@ -604,9 +589,6 @@ fn prep_precision_in(cfg: &PoolCfg, bits: u64, share: &N, method: &str) -> Resul
     Ok(json!({"share":cfg.amount(share),"count":count,"per_use_down":rates.downward,"model_input":fit}))
 }
 
-fn answer(q: u64, t: f64, expected: bool, attribution: V, share: &N, rotations: u64) -> Result<V> {
-    answer_in(&PoolCfg::default_1e2(), q, t, expected, attribution, share, rotations)
-}
 fn answer_in(
     cfg: &PoolCfg,
     q: u64,

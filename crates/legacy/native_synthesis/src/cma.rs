@@ -318,13 +318,20 @@ fn choose(shapes: &Shapes, per_shape: bool, claim: &N) -> Result<(Plan, u64)> {
     choose_by_total_bits(&by_n, per_shape, claim)
 }
 
-pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Result<V> {
+/// `cfg` is the run's rotation pool (delta / 2): the claim is an absolute
+/// error, so the window `(W, G)` it fixes does not depend on delta, but the
+/// catalyst's preparation and the remaining rotations share what the claim
+/// leaves of this run's pool, not of the 1e-2 pool.
+pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V, cfg: &PoolCfg) -> Result<V> {
     let cutoff = leaf.get("max_leaf_bits").map(nat).transpose()?;
     let rest = leaf.get("rest").map(method).transpose()?.unwrap_or(RS);
     if cutoff == Some(0) || leaf.get("rest").is_some() && (cutoff.is_none() || rest == RS) {
         return Err("invalid CMA cutoff/rest".into());
     }
-    let claim = ceiling(&leaf["max_error"])?;
+    // The window is chosen in the 1e-2 units its search compares against;
+    // the pool division below is in the run's own units.
+    let run_claim = cfg.ceiling(&leaf["max_error"])?;
+    let claim = &run_claim / &cfg.s_factor;
     let (cat, wide): (Shapes, Shapes) = shapes
         .into_iter()
         .partition(|(bits, _)| 2 * bits <= cutoff.unwrap_or(u64::MAX));
@@ -333,7 +340,7 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
             return Err("no_catalytic_shape".into());
         }
         // Cutoff below smallest leaf width: 0 catalytic leaves, all leaves priced via `rest`.
-        let share = pool() - claim;
+        let share = &cfg.pool - &run_claim;
         let r = wide
             .iter()
             .map(|(&bits, &count)| 2 * bits * count)
@@ -341,12 +348,13 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
         let rate = if r == 0 {
             0.0
         } else {
-            Rates::new(&share, r, Precision::Cma)?.rate(rest)?
+            Rates::new_in(cfg, &share, r, Precision::Cma)?.rate(rest)?
         };
         let t = base as f64 + r as f64 * rate;
         let peak = layout.peak(|w| 4 * w + 1);
         let q = layout.registers + peak + u64::from(r > 0 && channel(rest));
-        return answer(
+        return answer_in(
+            cfg,
             q,
             t,
             rest != RS,
@@ -367,8 +375,8 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
         return Err("CMA census limit".into());
     }
     let (plan, shift) = choose(&cat, cutoff.is_some(), &claim)?;
-    let available = pool() - claim;
-    let prep = preparation(&available);
+    let available = &cfg.pool - &run_claim;
+    let prep = cfg.preparation(&available);
     let share = available - &prep;
     let r = wide
         .iter()
@@ -377,9 +385,9 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
     let rate = if r == 0 {
         0.0
     } else {
-        Rates::new(&share, r, Precision::Cma)?.rate(rest)?
+        Rates::new_in(cfg, &share, r, Precision::Cma)?.rate(rest)?
     };
-    let prep_cost = prep_t(plan.width, &prep, RS)?;
+    let prep_cost = prep_t_in(cfg, plan.width, &prep, RS)?;
     let saved = single::saving(&cat, false);
     let cost = base.checked_sub(saved).ok_or("CMA shell savings")? + 4 * plan.ands;
     let t = cost as f64 + r as f64 * rate + prep_cost;
@@ -391,7 +399,8 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
         }
     });
     let q = layout.registers + plan.width + peak + u64::from(r > 0 && channel(rest));
-    answer(
+    answer_in(
+        cfg,
         q,
         t,
         rest != RS,
@@ -399,8 +408,8 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
             "method": "cma", "catalytic": cat, "wide": wide, "gradient": plan.width,
             "guards": plan.guards, "base_T": base, "shell_saving_T": saved,
             "row_T": 4*plan.ands, "prep_T": prep_cost, "rest": rest, "rate": rate,
-            "rest_rotations": r, "claim": leaf["max_error"], "prep_budget": amount(&prep),
-            "prep_precision":prep_precision(plan.width,&prep,RS)?,
+            "rest_rotations": r, "claim": leaf["max_error"], "prep_budget": cfg.amount(&prep),
+            "prep_precision":prep_precision_in(cfg,plan.width,&prep,RS)?,
             "worst_turns_numerator": plan.units.to_string(),
             "worst_turns_denominator_bits": shift+plan.width
         }),
@@ -411,15 +420,25 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V) -> Resu
 
 /// Internal-borrow (`shave`) standalone PP CMA pricing via exact AF-B2r kick form
 /// (exact AF-B2r pricing with `mstar=cutoff` and `ceiling=claim`).
-pub(super) fn price_shave(req: &V, leaf: &V) -> Result<V> {
+/// The operand width is the product's (`widths`), and the pool is the run's
+/// (`cfg`): the claim fixes the gradient, the preparation shares what the claim
+/// leaves of delta / 2.
+pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Result<V> {
     let cutoff = leaf.get("max_leaf_bits").map(nat).transpose()?;
     let rest = leaf.get("rest").map(method).transpose()?.unwrap_or(RS);
     if cutoff == Some(0) || leaf.get("rest").is_some() && (cutoff.is_none() || rest == RS) {
         return Err("invalid CMA cutoff/rest".into());
     }
-    let claim = ceiling(&leaf["max_error"])?;
-    let available = pool() - &claim;
-    let prep = preparation(&available);
+    let width = product["width"]
+        .as_u64()
+        .and_then(|w| u32::try_from(w).ok())
+        .filter(|w| (1..=2048).contains(w))
+        .ok_or("shave CMA width")?;
+    // The window search compares in 1e-2 units; the budget is the run's.
+    let run_claim = cfg.ceiling(&leaf["max_error"])?;
+    let claim = &run_claim / &cfg.s_factor;
+    let available = &cfg.pool - &run_claim;
+    let prep = cfg.preparation(&available);
     let share = available - &prep;
 
     let external_borrow = match req.get("external_borrow") {
@@ -871,7 +890,7 @@ pub(super) fn price_shave(req: &V, leaf: &V) -> Result<V> {
                         pp: BTreeMap::new(),
                         ch: BTreeMap::new(),
                     };
-                    ev.pp(2048, 2048, true, true, root_route)
+                    ev.pp(width, width, true, true, root_route)
                 });
                 let mut twice_units = N::from(cen.sites);
                 for (&(m, signed), &cnt) in &cen.regs {
@@ -914,11 +933,14 @@ pub(super) fn price_shave(req: &V, leaf: &V) -> Result<V> {
         reg_kicks += cnt;
     }
     let arith_t = 4 * cen.tof;
-    let prep_cost = prep_t(w, &prep, RS)?;
+    let prep_cost = prep_t_in(cfg, w, &prep, RS)?;
     let t = (arith_t + phase_t) as f64 + prep_cost;
     let carries = if cen.regs.is_empty() { w - 3 } else { w - 2 };
-    let q = 4096 + u64::from(external_borrow) + w + carries;
-    answer(
+    // Two operand registers of the product's width, the borrowed outside
+    // qubit if any, the gradient and its add's carries.
+    let q = 2 * u64::from(width) + u64::from(external_borrow) + w + carries;
+    answer_in(
+        cfg,
         q,
         t,
         false,
@@ -943,8 +965,8 @@ pub(super) fn price_shave(req: &V, leaf: &V) -> Result<V> {
             "rest": rest,
             "rest_rotations": 0,
             "claim": leaf["max_error"],
-            "prep_budget": amount(&prep),
-            "prep_precision": prep_precision(w, &prep, RS)?
+            "prep_budget": cfg.amount(&prep),
+            "prep_precision": prep_precision_in(cfg, w, &prep, RS)?
         }),
         &share,
         0,
