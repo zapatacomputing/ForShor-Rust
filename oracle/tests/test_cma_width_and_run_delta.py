@@ -125,3 +125,37 @@ def test_cma_preparation_is_a_share_of_the_runs_pool(board, overflow, delta):
 def test_cma_claim_beyond_the_runs_pool_is_refused():
     reply = _run(_req("pp", _module("grow"), _cma("1e-3"), "3e-4"))
     assert reply["ok"] is False and reply["reason"] == "error_pool_exhausted"
+
+
+# ----------------------------------------------------------------- the grow HRS-PP-hybrid's leaves
+
+def _hybrid(submitted, delta=None):
+    return _run(_req("full", _module("grow"), dict(submitted, submitted_comparator="HRS-PP-hybrid"), delta))
+
+
+@pytest.mark.parametrize("delta", ["3e-4", "1e-6"])
+@pytest.mark.parametrize("leaf", ["b2", "cma"])
+def test_hybrid_leaf_preparation_is_a_share_of_the_runs_pool(leaf, delta):
+    """The grow hybrid's catalytic-b2 primitive and cma leaf size their gradient
+    preparation from the run's own pool, as on the other boards: a small delta
+    prices them (their 1e-2 shares, carried to a smaller pool, would exhaust
+    it), and the preparation is min(pool/10, (pool - claimed)/2)."""
+    sub = ({"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp",
+                                    "backend": "catalytic-b2"}} if leaf == "b2" else _cma("1e-9"))
+    bill = _bill(_hybrid(sub, delta))
+    budget = bill["budget"]
+    den = int(budget["denominator"])
+    pool = _fraction(delta) / 2
+    stated = budget["pool"]
+    assert (Fraction(int(stated), den) if stated.isdigit() else _fraction(stated)) == pool
+    claimed = sum(Fraction(int(budget[k]), den) for k in ("cut_units", "family_units", "phase_units")
+                  if k in budget)
+    if leaf == "cma":
+        claimed += _fraction("1e-9")
+    prep = Fraction(int(budget["prep_units"]), den)
+    assert prep == min(pool / 10, (pool - claimed) / 2) or prep == 0
+    total = sum(Fraction(int(budget[k]), den) for k in ("cut_units", "family_units", "phase_units", "prep_units",
+                                                        "synthesis_units") if k in budget)
+    assert total <= pool
+    default = _bill(_hybrid(sub))
+    assert bill["T"] > default["T"]

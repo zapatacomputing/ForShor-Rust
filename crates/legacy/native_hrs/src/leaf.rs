@@ -128,6 +128,20 @@ thread_local! {
     static LAST_B3: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The rotation pool delta/2 at the run's failure budget (`None`: 1e-2), in `scale`'s units, and its label.
+fn delta_label(dn: u128, dd: u128) -> String {
+    if (dn, dd) == (1, 100) {
+        "1e-2".to_owned()
+    } else {
+        format!("{dn}/{dd}")
+    }
+}
+
+fn run_pool(scale: &Scale, delta: Option<(u128, u128)>) -> (BigUint, u128, u128) {
+    let (dn, dd) = delta.unwrap_or((1, 100));
+    (&scale.unit * BigUint::from(dn) / (BigUint::from(dd) * 2u32), dn, dd)
+}
+
 /// The figures behind this thread's last `kick_b3_atlas` refusal on the hybrid.
 pub fn last_b3_refusal() -> Option<String> {
     LAST_B3.with(|c| c.borrow_mut().take())
@@ -152,8 +166,7 @@ pub(crate) fn settle_b3<'a>(
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
-    let (dn, dd) = delta.unwrap_or((1, 100));
-    let pool = &scale.unit * BigUint::from(dn) / (BigUint::from(dd) * 2u32);
+    let (pool, dn, dd) = run_pool(scale, delta);
     let claimed = &run.cuts + &family_units + &step_units;
     if claimed >= pool {
         return Err("hybrid synthesis pool exhausted");
@@ -278,7 +291,7 @@ pub(crate) fn settle_b3<'a>(
         ("per_site", None)
     };
     let budget = json!({
-        "delta": format!("{dn}/{dd}"),
+        "delta": delta_label(dn, dd),
         "reserved": format!("{dn}/{}", dd * 2),
         "pool": format!("{dn}/{}", dd * 2),
         "direct_file_sha256": synth_data::TABLE,
@@ -321,14 +334,18 @@ pub(crate) fn settle_b3<'a>(
 }
 
 /// Settle `submitted_primitive = catalytic-b2` on a grow HRS-PP-hybrid run.
+///
+/// The gradient's preparation and B2's rounding share are sized from the run's own pool
+/// (`delta`; `None`: 1e-2), not from 1e-2's and rescaled.
 pub(crate) fn settle_b2<'a>(
     run: &mut Run,
     options: &'a Selection<'a>,
     scale: &Scale,
+    delta: Option<(u128, u128)>,
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
-    let pool = &scale.unit / 200u32;
+    let (pool, dn, dd) = run_pool(scale, delta);
     let claimed = &run.cuts + &family_units + &step_units;
     if claimed >= pool {
         return Err("hybrid synthesis pool exhausted");
@@ -484,9 +501,9 @@ pub(crate) fn settle_b2<'a>(
     };
     let phase_units = &step_units + &b2_share;
     let budget = json!({
-        "delta": "1e-2",
-        "reserved": "1/200",
-        "pool": "1/200",
+        "delta": delta_label(dn, dd),
+        "reserved": format!("{dn}/{}", dd * 2),
+        "pool": format!("{dn}/{}", dd * 2),
         "direct_file_sha256": synth_data::TABLE,
         "denominator": scale.unit.to_string(),
         "cut_units": run.cuts.to_string(),
@@ -903,16 +920,20 @@ fn choose_cma(
 }
 
 /// Settle `submitted_phase_leaf = cma` on a grow HRS-PP-hybrid run.
+///
+/// The leaf's preparation and the rest of the pool are sized from the run's own pool
+/// (`delta`; `None`: 1e-2), not from 1e-2's and rescaled.
 pub(crate) fn settle_cma<'a>(
     request: &Value,
     run: &mut Run,
     options: &'a Selection<'a>,
     cma: &CmaSpec<'a>,
     scale: &Scale,
+    delta: Option<(u128, u128)>,
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
-    let pool = &scale.unit / 200u32;
+    let (pool, dn, dd) = run_pool(scale, delta);
     let claimed = &run.cuts + &family_units + &step_units + &cma.allowance;
     if claimed >= pool {
         return Err("hybrid synthesis pool exhausted");
@@ -1170,9 +1191,9 @@ pub(crate) fn settle_cma<'a>(
     };
     let phase_units = &step_units + &cma.allowance;
     let budget = json!({
-        "delta": "1e-2",
-        "reserved": "1/200",
-        "pool": "1/200",
+        "delta": delta_label(dn, dd),
+        "reserved": format!("{dn}/{}", dd * 2),
+        "pool": format!("{dn}/{}", dd * 2),
         "direct_file_sha256": synth_data::TABLE,
         "denominator": scale.unit.to_string(),
         "cut_units": run.cuts.to_string(),

@@ -416,11 +416,11 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     // joint catalytic steps and arithmeticCT drivers).
     if hybrid_opts.b2 || hybrid_opts.b3 || hybrid_opts.cma.is_some() {
         let settled = if hybrid_opts.b2 {
-            leaf::settle_b2(&mut run, options, &scale)?
+            leaf::settle_b2(&mut run, options, &scale, delta)?
         } else if hybrid_opts.b3 {
             leaf::settle_b3(&mut run, options, &scale, delta)?
         } else {
-            leaf::settle_cma(request, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale)?
+            leaf::settle_cma(request, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale, delta)?
         };
         let measured_ancilla = u64::from(settled.channel);
         let kind = if settled.channel || settled.direct || hybrid_opts.b3 {
