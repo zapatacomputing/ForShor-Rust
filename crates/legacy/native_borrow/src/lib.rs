@@ -1260,18 +1260,29 @@ fn ledger_with_ext(
         .map(|p| p.4.adder_need.max(p.4.leaf_need))
         .max()
         .unwrap_or(0);
+    // The kick's carries are live only inside a kick (ForShor
+    // `AF.KickLower.inWindow`), so a phase holds them only when one of its
+    // scopes is kicked (`SF17p.j5_semiclassical_partial`): the step phases
+    // when a step part is, the Fourier phases when a data, work or scratch
+    // QFT is (or an arithmeticCT component replacing one kicks), the
+    // exponent transform when it is. Parts: steps 1, 5, 2, 4; QFTs data,
+    // work, exponent, scratch.
+    let kicked = |indices: &[usize]| indices.iter().any(|&i| raw_parts.get(i).is_some_and(|p| p.5));
+    let step_car = if kicked(&[0, 1, 2, 3]) { kick_carries } else { 0 };
+    let qft_car = if kicked(&[4, 5, 7]) || ext_sites > 0 { kick_carries } else { 0 };
+    let iqft_car = if kicked(&[6]) { kick_carries } else { 0 };
     let peaks = [
-        kick_carries + dirty + adder,
-        2 + kick_carries + dirty + adder,
-        2 + kick_carries + dirty + adder,
-        kick_carries + dirty + adder,
+        step_car + dirty + adder,
+        2 + qft_car + dirty + adder,
+        2 + qft_car + dirty + adder,
+        step_car + dirty + adder,
         own_peak,
-        2 + kick_carries + dirty + adder,
-        kick_carries + dirty + adder,
-        kick_carries + dirty + adder,
+        2 + qft_car + dirty + adder,
+        step_car + dirty + adder,
+        step_car + dirty + adder,
     ];
     let extra = *peaks.iter().max().unwrap();
-    let iqft_extra = 2 + kick_carries + dirty + iqft.adder_need.max(iqft.leaf_need);
+    let iqft_extra = 2 + iqft_car + dirty + iqft.adder_need.max(iqft.leaf_need);
     let counters = |c: &OptCounts| {
         json!({
             "TOF": c.tof, "CNOT": c.cnot, "CP": c.cp, "CCP": c.ccp,
