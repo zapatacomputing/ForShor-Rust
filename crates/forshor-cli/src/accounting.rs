@@ -959,6 +959,32 @@ fn ct_terms(choices: &Value, request: &Value) -> Vec<native_borrow::CtTerm> {
     terms
 }
 
+/// The catalytic phase steps of a full-board design on the plain
+/// ancilla-free walk, as the walk's `phase_steps`: `{"stepN": {"max_error",
+/// "max_leaf_bits"?}}`. None when there are none, or when another route
+/// (the hybrid) builds the run.
+fn shave_phase_steps(binding: &Value) -> Option<Value> {
+    if binding["board"] != "full"
+        || binding["request"]["overflow"] != "shave"
+        || binding["submitted"]["submitted_comparator"] == "HRS-PP-hybrid"
+    {
+        return None;
+    }
+    let steps = binding["submitted"]["submitted_full_run"]["design"]["phase_product"].as_object()?;
+    let mut out = serde_json::Map::new();
+    for (key, step) in steps {
+        if step["backend"] != "catalytic" {
+            continue;
+        }
+        let mut entry = json!({"max_error": step["max_error"]});
+        if let Some(bits) = step.get("max_leaf_bits") {
+            entry["max_leaf_bits"] = bits.clone();
+        }
+        out.insert(key.clone(), entry);
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 /// The shares of the run's rotation pool (delta/2) the design's one kick
 /// catalyst may spend: what is left after every loss the design has already
 /// declared (approximate families, catalytic steps, driver tails), split in
@@ -974,10 +1000,16 @@ fn kick_shares(binding: &Value, delta: &DeltaSpec) -> Result<native_borrow::Kick
     // rotations are synthesised out of the same pool. The catalyst then takes half of what the
     // design's declared losses leave, not all of it, so the run's ledger closes.
     let feedback = binding["submitted"]["submitted_readout"] == "semiclassical";
+    // Catalytic steps beside no run-wide form leave the other parts'
+    // rotations to synthesise from the same pool, as the feedback does.
+    let survive = feedback
+        || (binding["request"].get("phase_steps").is_some()
+            && native_borrow::resolve_cfg(&binding["request"])
+                .is_ok_and(|(cfg, _)| cfg.kick_form == native_borrow::KickForm::None));
     let (claim, unit) = crate::transforms::declared_claim(binding).unwrap_or_else(|_| {
         (BigUint::zero(), BigUint::one())
     });
-    if claim.is_zero() && !feedback {
+    if claim.is_zero() && !survive {
         return Ok(quarters);
     }
     // pool = delta / 2; remaining = pool - claim/unit.
@@ -998,7 +1030,7 @@ fn kick_shares(binding: &Value, delta: &DeltaSpec) -> Result<native_borrow::Kick
     // receipt carries is exact, readable and never larger than what is left.
     // Two shares without surviving rotations (rounding, preparation); four with them,
     // so that the feedback rotations keep half of what is left.
-    let parts = if feedback { 4u32 } else { 2u32 };
+    let parts = if survive { 4u32 } else { 2u32 };
     let places = BigUint::from(10u32).pow(62);
     let half = reduce_pair(rem_n * &places / (rem_d * parts), places);
     if half.0.is_zero() {
@@ -1527,6 +1559,19 @@ pub fn calculate_with_delta(
         bill["component_source"] = json!("computed");
         return Ok(("native_sliced", bill));
     }
+    // A catalytic phase step on the ancilla-free walk is an AF-B2r kick of
+    // its own step's sites on the run's one gradient (ForShor
+    // `KScopes.ofDecl`'s `stepForm`); the walk builds it (`phase_steps`).
+    let stepped;
+    let binding = match shave_phase_steps(binding) {
+        Some(steps) => {
+            let mut b = binding.clone();
+            b["request"]["phase_steps"] = steps;
+            stepped = b;
+            &stepped
+        }
+        None => binding,
+    };
     let ext = ct_terms(choices, &binding["request"]);
     let shares = kick_shares(binding, delta)?;
     let row = census.ledger_at(&binding["request"], product, delta, &ext, &shares)?;

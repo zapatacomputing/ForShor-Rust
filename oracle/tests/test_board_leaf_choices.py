@@ -166,8 +166,10 @@ def test_adaptive_b3_primitive_is_the_b3_kick_walk():
     leaf = _priced(_run({"board": "pp", "request": _module(), "submitted": prim}))
     kick = _priced(_run({"board": "pp", "request": dict(_module(), kick_form="b3")}))
     assert (leaf["Q"], leaf["T"]) == (kick["Q"], kick["T"])
-    full = _full(_module(), prim)
-    assert full["ok"] is False and full["reason"] == "kick_b3_atlas", full.get("reason")
+    # On the full board the primitive kicks no scope: the run is the plain walk.
+    full = _priced(_full(_module(), prim))
+    plain = _priced(_full(_module()))
+    assert (full["Q"], full["T"]) == (plain["Q"], plain["T"])
 
 
 def test_full_shave_b2_primitive_kicks_every_walk_rotation():

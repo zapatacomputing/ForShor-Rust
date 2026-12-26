@@ -2123,19 +2123,38 @@ impl Session {
         if historical && price.is_none() {
             return Err("no_archived_board");
         }
-        // The adaptive B3 primitive on an ancilla-free (shave) walk is the
-        // walk's B3 kick at every tap site: price that circuit.
+        // A primitive on an ancilla-free (shave) walk is a kick form over the
+        // walk's scopes (ForShor `AF.KickLower.KScopes.ofDecl`):
+        //  * on a product board adaptive B3 is the walk's B3 kick at every
+        //    tap site;
+        //  * on the full board adaptive B3 is a product-board primitive and
+        //    kicks no scope (`ofDecl false`): the run is the plain
+        //    ancilla-free lowering, with the design's own step and family
+        //    forms;
+        //  * on the full board's hybrid comparator catalytic B2 is the B2u
+        //    kick form (`formOf .catalyticB2`), the circuit a uniform leaf
+        //    selects there.
         let mut request = request;
         let b3_scope = if kind == 1 { "ptp" } else { "pp" };
-        let b3_kick = !historical
-            && request["overflow"] == "shave"
-            && choices["submitted_primitive"]["backend"] == "adaptive-b3"
-            && choices["submitted_primitive"]["scope"] == b3_scope;
-        if b3_kick {
+        let shave_primitive = |backend: &str| {
+            !historical
+                && request["overflow"] == "shave"
+                && choices["submitted_primitive"]["backend"] == backend
+                && choices["submitted_primitive"]["scope"] == b3_scope
+        };
+        let b3_kick = shave_primitive("adaptive-b3") && kind != 2;
+        let b3_unkicked = shave_primitive("adaptive-b3") && kind == 2;
+        let b2_hybrid_kick = shave_primitive("catalytic-b2")
+            && kind == 2
+            && choices["submitted_comparator"] == "HRS-PP-hybrid";
+        if b3_kick || b2_hybrid_kick {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
             }
-            request["kick_form"] = json!("b3");
+            request["kick_form"] = json!(if b3_kick { "b3" } else { "b2u" });
+        }
+        let declared_primitive = choices["submitted_primitive"].clone();
+        if b3_kick || b3_unkicked || b2_hybrid_kick {
             if let Some(map) = choices.as_object_mut() {
                 map.remove("submitted_primitive");
             }
@@ -2295,9 +2314,26 @@ impl Session {
                 Err(_) => return Err(UNPRICED_RESULT),
             }
         };
-        if b3_kick && bill.is_object() {
-            bill["primitive"] = json!({"backend": "adaptive-b3", "scope": b3_scope,
-                "realized_as": "adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)"});
+        if bill.is_object() {
+            let realized = if b3_kick {
+                Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
+            } else if b3_unkicked {
+                Some("no site of the full run: on the full board adaptive B3 kicks no scope of the \
+                      ancilla-free run (a PhaseProduct-board primitive), so the run is the plain \
+                      ancilla-free lowering with the design's own step and family forms")
+            } else if b2_hybrid_kick {
+                Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
+            } else {
+                None
+            };
+            if let Some(text) = realized {
+                let mut record = json!({"backend": declared_primitive["backend"],
+                    "scope": b3_scope, "realized_as": text});
+                if b3_unkicked {
+                    record["kick_sites"] = json!(0);
+                }
+                bill["primitive"] = record;
+            }
         }
         if matches!(
             state,

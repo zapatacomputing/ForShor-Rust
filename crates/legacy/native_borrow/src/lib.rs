@@ -339,11 +339,16 @@ pub struct LeafCfg {
     pub signed: bool,
     /// B2r rounding claim `num/den`.
     pub claim: (u64, u64),
+    /// Catalytic phase steps of the design (`phase_steps`), in the walk's
+    /// part order (Step 1, Step 5, Step 2, Step 4): each one's products are
+    /// AF-B2r register kicks at its `max_leaf_bits` (0: the automatic
+    /// threshold `mstar_for(W, g)`), on the run's one gradient.
+    pub steps: [Option<u32>; 4],
 }
 
 impl Default for LeafCfg {
     fn default() -> Self {
-        Self { signed: false, claim: (1, 400) }
+        Self { signed: false, claim: (1, 400), steps: [None; 4] }
     }
 }
 
@@ -383,9 +388,66 @@ fn decimal_fraction(text: &str) -> Result<(u64, u64)> {
 /// Node options plus the design's phase leaf. A leaf that rewrites the taps'
 /// rotations (`uniform`, `cma`) is a kick form, so it cannot sit beside an
 /// explicit `kick_form`: the two would be two different circuits.
+/// The form a part no catalytic step sets keeps beside one: no form stays
+/// plain, B2u is B2r with its cutoff above every register (the same sites
+/// on the run's one B2r gradient), and an automatic B2r cutoff is the
+/// gradient's (`auto`).
+fn form_beside_steps(declared: KickForm, auto: u32) -> KickForm {
+    match declared {
+        KickForm::B2u => KickForm::B2r(u32::MAX),
+        KickForm::B2r(0) => KickForm::B2r(auto),
+        other => other,
+    }
+}
+
+/// The walk parts a catalytic phase step sets, in `LeafCfg::steps` order.
+pub const STEP_PARTS: [&str; 4] = ["step1", "step5", "step2", "step4"];
+
+/// Read the design's catalytic phase steps (`phase_steps`: `{"stepN":
+/// {"max_error", "max_leaf_bits"?}}`) into `leaf`: each step's register
+/// cutoff, and its ceiling as a bound on the one B2r rounding claim.
+fn resolve_steps(request: &Value, leaf: &mut LeafCfg) -> Result<()> {
+    let Some(steps) = request.get("phase_steps") else {
+        return Ok(());
+    };
+    let steps = steps.as_object().filter(|m| !m.is_empty()).ok_or("phase_steps")?;
+    for (key, step) in steps {
+        let index = STEP_PARTS
+            .iter()
+            .position(|s| s == key)
+            .ok_or_else(|| format!("unknown phase step {key}"))?;
+        if step
+            .as_object()
+            .is_none_or(|m| m.keys().any(|k| k != "max_error" && k != "max_leaf_bits"))
+        {
+            return Err(format!("phase step {key} fields"));
+        }
+        let mstar = match step.get("max_leaf_bits") {
+            None => 0,
+            Some(v) => v
+                .as_u64()
+                .filter(|&m| m > 0)
+                .and_then(|m| u32::try_from(m).ok())
+                .ok_or("phase step max_leaf_bits")?,
+        };
+        let text = step["max_error"].as_str().ok_or("phase step max_error")?;
+        let (num, den) = decimal_fraction(text)?;
+        if num == 0 {
+            return Err("phase step max_error".into());
+        }
+        // The smaller of the declared ceilings bounds the rounding claim.
+        if u128::from(num) * u128::from(leaf.claim.1) < u128::from(leaf.claim.0) * u128::from(den) {
+            leaf.claim = (num, den);
+        }
+        leaf.steps[index] = Some(mstar);
+    }
+    Ok(())
+}
+
 pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
     let mut cfg = parse_node_cfg(request)?;
     let mut leaf = LeafCfg::default();
+    resolve_steps(request, &mut leaf)?;
     let Some(choice) = request.get("phase_leaf") else {
         return Ok((cfg, leaf));
     };
@@ -410,7 +472,7 @@ pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
             let (num, den) = decimal_fraction(text)?;
             // The walk's B2r accounting reserves 1/400 for rounding; a smaller
             // claim tightens it, a larger one is honoured by the 1/400 bound.
-            if u128::from(num) * 400 < u128::from(den) {
+            if u128::from(num) * u128::from(leaf.claim.1) < u128::from(leaf.claim.0) * u128::from(den) {
                 leaf.claim = (num, den);
             }
             cfg.kick_form = KickForm::B2r(mstar);
@@ -709,8 +771,24 @@ pub fn arithmetic_ct_shared(
     delta: Option<(u128, u128)>,
     shared: KickWidth,
 ) -> Result<(u64, u64, u64)> {
-    let (mut cfg, leaf) = resolve_cfg(request)?;
+    let (mut cfg, mut leaf) = resolve_cfg(request)?;
     cfg.delta = delta;
+    // A driver is no catalytic step: beside steps it keeps the run's form
+    // (`ledger_with_ext` counts its sites into the gradient the same way).
+    let mut shared = shared;
+    let beside_steps = leaf.steps.iter().any(Option::is_some);
+    if beside_steps {
+        let auto = match shared {
+            KickWidth::B2r { mstar, .. } => mstar,
+            _ => 0,
+        };
+        cfg.kick_form = form_beside_steps(cfg.kick_form, auto);
+        leaf.steps = [None; 4];
+        if cfg.kick_form == KickForm::None {
+            leaf.claim = LeafCfg::default().claim;
+            shared = KickWidth::None;
+        }
+    }
     if cfg.is_default() && leaf.is_default() {
         return arithmetic_ct_default(request, width, t);
     }
@@ -722,7 +800,7 @@ pub fn arithmetic_ct_shared(
     }
     let bands = opt_bands(request)?;
     let run_cfg = match shared {
-        KickWidth::B2r { mstar, .. } => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
+        KickWidth::B2r { mstar, .. } if !beside_steps => NodeCfg { kick_form: KickForm::B2r(mstar), ..cfg },
         _ => cfg,
     };
     let total = ct_census(&bands, run_cfg, leaf, width, t)?;
@@ -859,9 +937,11 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
         return Err("requires J5 exact internal-borrow PP bands".into());
     }
     let mut evidence = request.clone();
-    // The phase leaf is the design's selection, not part of the checked tables.
+    // The phase leaf and the catalytic phase steps are the design's
+    // selections, not part of the checked tables.
     if let Some(obj) = evidence.as_object_mut() {
         obj.remove("phase_leaf");
+        obj.remove("phase_steps");
     }
     if product["overflow"] == "grow"
         && request["bands"].as_array().is_some_and(|bands| {
@@ -980,13 +1060,34 @@ fn ledger_with_ext(
         .map(OptBand::parse)
         .collect::<Result<Vec<_>>>()?;
 
-    type FullParts = Vec<(&'static str, u32, u32, u32, OptCounts)>;
+    type FullParts = Vec<(&'static str, u32, u32, u32, OptCounts, bool)>;
+    // Catalytic phase steps kick their own parts (AF-B2r at their cutoff);
+    // every other part keeps the run's form. Under a step the run's form is
+    // read on the same B2r gradient: a uniform (B2u) part is a B2r part
+    // whose cutoff is above every register, and no form leaves the part
+    // plain (`KScopes.ofDecl`'s `stepForm` / default).
+    let has_steps = leaf.steps.iter().any(Option::is_some);
+    let part_cfg = |index: usize, run_cfg: NodeCfg| -> NodeCfg {
+        if !has_steps {
+            return run_cfg;
+        }
+        let auto = match run_cfg.kick_form {
+            KickForm::B2r(ms) => ms,
+            _ => 0,
+        };
+        let form = match leaf.steps.get(index).copied().flatten() {
+            Some(0) => KickForm::B2r(auto),
+            Some(m) => KickForm::B2r(m),
+            None => form_beside_steps(cfg.kick_form, auto),
+        };
+        NodeCfg { kick_form: form, ..run_cfg }
+    };
     let eval_full = |run_cfg: NodeCfg| -> Result<(OptCounts, (OptCounts, OptCounts, FullParts))> {
-        let mut walk = CfgWalk::new(bands.clone(), run_cfg).with_signed_leaf(leaf.signed);
+        let mut walks: Vec<(NodeCfg, CfgWalk)> = Vec::with_capacity(2);
         let mut body = OptCounts::default();
         let mut iqft = OptCounts::default();
         let mut raw_parts: FullParts = Vec::with_capacity(8);
-        for (x, z, count, controlled) in [
+        for (index, (x, z, count, controlled)) in [
             (DATA + 1, WORK + 1, X, true),
             (DATA + 2, WORK + 1, X, true),
             (WORK + 1, DATA + 2, X, false),
@@ -995,7 +1096,19 @@ fn ledger_with_ext(
             (WORK, 0, 2 * X, false),
             (X, 0, 1, false),
             (SCRATCH, 0, 4 * X, false),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let this_cfg = part_cfg(index, run_cfg);
+            let slot = match walks.iter().position(|(c, _)| *c == this_cfg) {
+                Some(i) => i,
+                None => {
+                    walks.push((this_cfg, CfgWalk::new(bands.clone(), this_cfg).with_signed_leaf(leaf.signed)));
+                    walks.len() - 1
+                }
+            };
+            let walk = &mut walks[slot].1;
             let (site, cost) = if z == 0 {
                 ("qft", walk.qft(x)?)
             } else {
@@ -1013,7 +1126,7 @@ fn ledger_with_ext(
             } else {
                 body.include(&part, 1)?;
             }
-            raw_parts.push((site, x, z, count, part));
+            raw_parts.push((site, x, z, count, part, this_cfg.kick_form != KickForm::None));
         }
         let mut coherent = body.clone();
         coherent.include(&iqft, 1)?;
@@ -1025,13 +1138,47 @@ fn ledger_with_ext(
     // gradient together, so their rounding losses share the one delta/4.
     let ext_census = |run_cfg: NodeCfg| -> Result<OptCounts> {
         let mut total = OptCounts::default();
+        let run_cfg = part_cfg(usize::MAX, run_cfg);
         for &term in ext {
             let part = ct_census(&bands, run_cfg, leaf, term.width, term.t)?;
             total.include(&part, term.calls)?;
         }
         Ok(total)
     };
-    let width = shared_width(cfg, leaf, shares, |run_cfg| {
+    // B3 on every scope but the steps': the B3 sites alone must fit the
+    // atlas. At the boards' deltas they never do (the run's other parts hold
+    // far more sites than the atlas certifies); where they would, the mixed
+    // B3 + B2r ledger is not built here.
+    if has_steps && cfg.kick_form == KickForm::B3 {
+        let (_, (_, _, raw)) = eval_full(NodeCfg { kick_form: KickForm::B2r(14), ..cfg })?;
+        let mut sites: u64 = ext_census(cfg)?.kick_sites;
+        for (index, part) in raw.iter().enumerate() {
+            if leaf.steps.get(index).copied().flatten().is_none() {
+                sites = sites.checked_add(part.4.kick_sites).ok_or("kick site overflow")?;
+            }
+        }
+        let max_sites = b3_max_sites(cfg.delta);
+        if u128::from(sites) > max_sites {
+            return Err(format!(
+                "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+                 (1/225000000000 each, total within delta/2); required_ppb={}",
+                sites.div_ceil(225)
+            ));
+        }
+        return Err("catalytic phase step beside the B3 kick form".into());
+    }
+    // With a catalytic step the run's gradient is B2r (the automatic
+    // threshold unless the run's own form declares one).
+    let gradient_cfg = if has_steps {
+        let declared = match cfg.kick_form {
+            KickForm::B2r(m) => m,
+            _ => 0,
+        };
+        NodeCfg { kick_form: KickForm::B2r(declared), ..cfg }
+    } else {
+        cfg
+    };
+    let width = shared_width(gradient_cfg, leaf, shares, |run_cfg| {
         let (mut total, _) = eval_full(run_cfg)?;
         total.include(&ext_census(run_cfg)?, 1)?;
         Ok(total)
@@ -1078,9 +1225,21 @@ fn ledger_with_ext(
         }
     };
 
+    let mut kick_meta = kick_meta;
+    if has_steps && kick_meta.is_object() {
+        let mut steps = serde_json::Map::new();
+        for (name, step) in STEP_PARTS.iter().zip(leaf.steps) {
+            if let Some(m) = step {
+                steps.insert((*name).into(), if m == 0 { json!("auto") } else { json!(m) });
+            }
+        }
+        kick_meta["phase_steps"] = Value::Object(steps);
+        kick_meta["unkicked_parts_keep_rotations"] = json!(cfg.kick_form == KickForm::None);
+    }
+
     let mut parts = Vec::with_capacity(10);
-    for (site, x, z, count, part) in &raw_parts {
-        let (base, rotations) = charge_shared(part, width)?;
+    for (site, x, z, count, part, kicked) in &raw_parts {
+        let (base, rotations) = if *kicked { charge_shared(part, width)? } else { part.charge()? };
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
     let (own, own_peak) = template(cfg.gidney);
@@ -1210,6 +1369,42 @@ mod tests {
             "overflow": "shave",
             "scratch_negation": false
         })
+    }
+
+    #[test]
+    fn a_catalytic_step_kicks_only_its_own_part() {
+        // Gidney adders keep the plain run off the default ledger, so both
+        // ledgers come from the same configurable walk.
+        let mut plain_req = pp_k2_request();
+        plain_req["adder"] = json!("gidney");
+        let prod = forshor_product::Session::default().check(&serde_json::to_vec(&plain_req).unwrap());
+        assert_eq!(prod["ok"], true);
+        let plain = ledger(&plain_req, &prod).expect("plain ledger");
+        let mut req = plain_req.clone();
+        req["phase_steps"] = json!({"step2": {"max_error": "1e-4"}});
+        let stepped = ledger(&req, &prod).expect("stepped ledger");
+        let parts = |l: &Value| l["parts"].as_array().unwrap().clone();
+        let (p, s) = (parts(&plain), parts(&stepped));
+        // Step 2 is the third part; every other phase part is unchanged.
+        for i in [0usize, 1, 3, 4, 5, 6, 7] {
+            assert_eq!(p[i], s[i], "part {i} changed");
+        }
+        assert_eq!(s[2]["rotations"], 0);
+        assert!(p[2]["rotations"].as_u64().unwrap() > 0);
+        assert_eq!(stepped["kick"]["form"], "b2r");
+        assert_eq!(stepped["kick"]["phase_steps"], json!({"step2": "auto"}));
+        assert_eq!(stepped["kick"]["rounding_share"], "1/10000");
+        // B3 on every other scope: its sites alone exceed the atlas.
+        let mut b3 = plain_req.clone();
+        b3["kick_form"] = json!("b3");
+        let b3_prod = forshor_product::Session::default().check(&serde_json::to_vec(&b3).unwrap());
+        b3["phase_steps"] = req["phase_steps"].clone();
+        let refusal = ledger(&b3, &b3_prod).unwrap_err();
+        assert!(refusal.starts_with("kick_b3_atlas: "), "{refusal}");
+        // A step with an unknown field is refused, not ignored.
+        let mut bad = plain_req.clone();
+        bad["phase_steps"] = json!({"step2": {"max_error": "1e-4", "target": "exact"}});
+        assert!(ledger(&bad, &prod).is_err());
     }
 
     #[test]

@@ -126,16 +126,16 @@ def test_sliced_b3_is_priced_where_its_atlas_fits():
 @pytest.mark.parametrize("delta", ["1e-2", "1e-6"])
 def test_full_shave_b3_refusal_names_the_runs_sites(delta):
     full = _run(_req("full", _module("shave", kick_form="b3"), delta=delta))
-    prim = _run(_req("full", _module("shave"), _prim("adaptive-b3"), delta))
     product = _run(_req("pp", _module("shave", kick_form="b3"), delta="1e-2"))
     pp_sites = _bill(product)["kick"]["sites"]
-    for reply in (full, prim):
-        assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
-        sites = int(reply["kick_sites"])
-        assert sites > pp_sites                       # the run holds many products
-        assert int(reply["atlas_max_sites"]) == _max_sites(delta)
-        assert int(reply["required_ppb"]) == -(-sites // 225)
-    assert int(full["kick_sites"]) == int(prim["kick_sites"])
+    assert full["ok"] is False and full["reason"] == "kick_b3_atlas"
+    sites = int(full["kick_sites"])
+    assert sites > pp_sites                       # the run holds many products
+    assert int(full["atlas_max_sites"]) == _max_sites(delta)
+    assert int(full["required_ppb"]) == -(-sites // 225)
+    # The primitive is not the kick form there: it kicks no full-board scope.
+    prim = _bill(_run(_req("full", _module("shave"), _prim("adaptive-b3"), delta)))
+    assert prim["primitive"]["kick_sites"] == 0
     # the same run's sites at every delta
     other = _run(_req("full", _module("shave", kick_form="b3"), delta="9e-1"))
     assert int(other["kick_sites"]) == int(full["kick_sites"])

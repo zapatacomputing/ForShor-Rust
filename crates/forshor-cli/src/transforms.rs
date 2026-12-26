@@ -148,7 +148,13 @@ pub fn declared_claim(binding: &Value) -> Result<(BigUint, BigUint)> {
             }
         }
     }
-    if let Some(steps) = design["phase_product"].as_object() {
+    // On an ancilla-free walk a catalytic step is a kick of the walk's one
+    // gradient: its ceiling bounds that gradient's rounding claim instead
+    // of being reserved beside it.
+    if let Some(steps) = design["phase_product"]
+        .as_object()
+        .filter(|_| binding["request"]["overflow"] != "shave")
+    {
         for step in steps.values() {
             if let Some(text) = step["max_error"].as_str() {
                 total += scale.allowance(text)?;
@@ -411,6 +417,20 @@ pub fn price_at(
         if !steps.values().all(|v| v["backend"] == "catalytic") {
             return Err("different_phase_overlay");
         }
+        // On an ancilla-free walk the steps are already the walk's own
+        // AF-B2r kicks (`phase_steps`), on its one gradient; the kick's claim
+        // below covers their rounding.
+        if binding["request"]["overflow"] == "shave" {
+            if binding["request"]["phase_steps"].as_object().map(|m| m.len()) != Some(steps.len()) {
+                return Err("phase_requires_grow");
+            }
+            for (key, step) in steps {
+                changes[key] = json!({"kind": "af_b2r_kick", "realized_as":
+                    "AF-B2r register kicks at this step's sites, on the walk's one gradient",
+                    "max_error": step["max_error"], "max_leaf_bits": step.get("max_leaf_bits"),
+                    "workspace": 0});
+            }
+        }
         for (key, change) in step_changes(binding, reference)?
             .as_object()
             .ok_or("step_changes")?
@@ -505,6 +525,9 @@ pub fn step_changes(binding: &Value, reference: &Value) -> Result<Value> {
     let steps = binding["submitted"]["submitted_full_run"]["design"]["phase_product"]
         .as_object()
         .ok_or("steps")?;
+    if binding["request"]["overflow"] == "shave" && binding["request"].get("phase_steps").is_some() {
+        return Ok(json!({}));
+    }
     if binding["request"]["overflow"] != "grow" {
         return Err("phase_requires_grow");
     }
