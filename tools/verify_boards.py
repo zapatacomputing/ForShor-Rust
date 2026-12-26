@@ -69,7 +69,7 @@ def run_battery(binary: Path, cold_binary: Path | None) -> dict:
     assert p_ver.stdout == p_prov.stdout
     prov = json.loads(p_prov.stdout.decode("utf-8"))
     assert prov["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
-    assert prov["version"] == "1.0.2"
+    assert prov["version"] == "1.0.3"
     assert prov["verus_crates"] == 16
     assert prov["s5_kernels"] == 6
     assert prov["boards"] == 15

@@ -2,7 +2,7 @@
 
 **Formally Verified Zero-Lean Rust/Verus Backend for [ForShor.ai](https://forshor.ai)**  
 Repository: [`https://github.com/zapatacomputing/ForShor-Rust`](https://github.com/zapatacomputing/ForShor-Rust)  
-License: `Apache-2.0` · Version: `1.0.2`
+License: `Apache-2.0` · Version: `1.0.3`
 
 `ForShor-Rust` verifies and prices submissions for the three [ForShor.ai](https://forshor.ai) quantum circuit challenges: order finding in $(\mathbb{Z}/N\mathbb{Z})^\times$, PhaseProduct, and PhaseTripleProduct. The binary runs with zero Lean runtime dependencies. All workspace crates enforce `#![forbid(unsafe_code)]`.
 

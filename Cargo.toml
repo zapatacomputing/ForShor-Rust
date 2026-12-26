@@ -79,7 +79,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "1.0.2"
+version = "1.0.3"
 license = "Apache-2.0"
 repository = "https://github.com/zapatacomputing/ForShor-Rust"
 homepage = "https://forshor.ai"
