@@ -193,7 +193,9 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     ];
     let mut parts = Vec::with_capacity(9);
     let mut total = Cost::default();
+    // The template step holds its widest adder's ancillas (Gidney: e - 1).
     let mut measured = 3u64
+        .max(product::template_adders(n, scratch, census.engine.gidney).1)
         .max(data_qft.peak)
         .max(work_qft.peak)
         .max(scratch_qft.peak);
@@ -330,7 +332,12 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
     ];
     let mut parts = Vec::with_capacity(8 + exponents.len());
     let mut total = Cost::default();
-    let mut measured = 3u64.max(data_qft.peak).max(work_qft.peak).max(scratch_qft.peak);
+    // The template step holds its widest adder's ancillas (Gidney: e - 1).
+    let mut measured = 3u64
+        .max(product::template_adders(n, scratch, census.engine.gidney).1)
+        .max(data_qft.peak)
+        .max(work_qft.peak)
+        .max(scratch_qft.peak);
     for (description, (x, z), plain, caps, controlled, count) in calls {
         let p = placement::select(&mut census, x, z, plain, caps)?;
         let phase_extra = p.nominal.max(p.selected);

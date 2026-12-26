@@ -142,7 +142,12 @@ impl Kernel {
                 // Includes the B1.5 matrix, restoration and column checks.
                 native_j5param::validate(request)?;
                 let bands = request["bands"].as_array().ok_or("bands")?;
-                Ok(Self::Internal(Walk::new(bands)?))
+                let gidney = match request.get("adder").map(Value::as_str) {
+                    None | Some(Some("cuccaro")) => false,
+                    Some(Some("gidney")) => true,
+                    _ => return Err("adder".into()),
+                };
+                Ok(Self::Internal(Walk::new(bands)?.with_gidney(gidney)))
             }
             _ => Err("expected grow or shave".into()),
         }
@@ -196,15 +201,13 @@ impl Products {
             Kernel::Grow(census) => census.pp(x, z)?,
             Kernel::Terminal { .. } => Summary::leaf(x, z),
             Kernel::Internal(walk) => {
-                let (base, rotations) = walk
-                    .signed(x as u32, z as u32)?
-                    .control(control)?
-                    .charge()?;
+                let counts = walk.signed(x as u32, z as u32)?.control(control)?;
+                let (base, rotations) = counts.charge()?;
                 return Ok(ProductCost {
                     base,
                     rotations,
                     reserve: [0, 0],
-                    peak: 0,
+                    peak: counts.workspace(),
                 });
             }
         };
@@ -393,7 +396,8 @@ fn transform(kernel: &mut Kernel, width: u64) -> Result<(Unit, u64)> {
             let (t, r) = counts.charge()?;
             unit.base = t.into();
             unit.rotations = r.into();
-            unit.peak = split;
+            // A Gidney adder's carries are transient workspace, never a reserve.
+            unit.peak = split + counts.workspace();
             unit.reference = json!({"kernel":"internal_borrow", "counters":counts});
             split
         }
@@ -443,7 +447,7 @@ impl Product {
                 Ok(Unit {
                     base: base.into(),
                     rotations: rotations.into(),
-                    peak: 0,
+                    peak: counters.workspace(),
                     reference: json!({"kernel":"internal_borrow", "unsigned_strip":[x-1,z-1],
                         "ratio":1,"counters":counters}),
                     ..Unit::default()

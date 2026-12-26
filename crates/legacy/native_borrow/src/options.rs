@@ -1,7 +1,7 @@
 //! Ancilla-free node options (`tap_merge`, `cnot_taps`, `external_borrow`, `kick_form`)
 //! implementing node-level tap merging, CNOT controlled taps, external dirty borrow,
 //! and AF-B2u / AF-B2r / AF-B3 CNOT kick forms for `native_borrow`.
-use borrow_primitive::{split, term};
+use borrow_primitive::{split, term, term_adders};
 use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
@@ -72,6 +72,10 @@ impl OptBand {
 #[derive(Clone, Default)]
 pub struct OptCounts {
     pub tof: u64,
+    /// Gidney adder ANDs (Toffoli-class, 4 T each).
+    pub ands: u64,
+    /// Clean qubits the widest Gidney adder holds while it runs (a maximum).
+    pub adder_need: u32,
     pub cnot: u64,
     pub cp: u64,
     pub ccp: u64,
@@ -90,6 +94,10 @@ impl OptCounts {
                 .ok_or_else(|| "shave census overflow".into())
         };
         self.tof = add(self.tof, other.tof)?;
+        self.ands = add(self.ands, other.ands)?;
+        if copies != 0 {
+            self.adder_need = self.adder_need.max(other.adder_need);
+        }
         self.cnot = add(self.cnot, other.cnot)?;
         self.cp = add(self.cp, other.cp)?;
         self.ccp = add(self.ccp, other.ccp)?;
@@ -105,7 +113,7 @@ impl OptCounts {
     }
 
     pub fn charge(&self) -> Result<(u64, u64)> {
-        let base = 4 * (u128::from(self.tof) + 2 * u128::from(self.ccp));
+        let base = 4 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.ccp));
         let rotations = 3 * u128::from(self.cp) + 5 * u128::from(self.ccp);
         Ok((
             base.try_into().map_err(|_| "shave base overflow")?,
@@ -117,7 +125,7 @@ impl OptCounts {
 
     pub fn kick_charge_b2u(&self, b: u64) -> Result<u64> {
         let slots = b.checked_sub(3).ok_or("invalid B2 width")?;
-        let base = 4u128 * (u128::from(self.tof) + 2 * u128::from(self.kick_ands));
+        let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
         let kicks = u128::from(self.kick_sites) * u128::from(4 * slots + 1);
         (base + kicks)
             .try_into()
@@ -126,7 +134,7 @@ impl OptCounts {
 
     /// Exact AF-B2r deterministic T charge using per-register `G_of(m, signed, g)`.
     pub fn kick_charge_b2r(&self, w: u64, g: u64) -> Result<u64> {
-        let base = 4u128 * (u128::from(self.tof) + 2 * u128::from(self.kick_ands));
+        let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
         let site_total = u128::from(self.kick_sites) * u128::from(site_t(w));
         let mut reg_total = 0u128;
         for (&(m, signed), &cnt) in &self.kick_regs {
@@ -260,6 +268,8 @@ struct SideEval {
     nblocks: u32,
     adders: u32,
     tof: u64,
+    ands: u64,
+    peak: u32,
     cnot: u64,
     stat: BTreeSet<StaticBit>,
 }
@@ -324,7 +334,7 @@ fn plan_row(row: &[BigUint], fl: &[bool]) -> (usize, Vec<(usize, u32)>) {
     (d, terms)
 }
 
-fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool) -> SideEval {
+fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, gidney: bool) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();
@@ -338,9 +348,12 @@ fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external
     }
     let mut nadd = 0u32;
     let mut tof = 0u64;
+    let mut ands = 0u64;
+    let mut peak = 0u32;
     let mut cnot = 0u64;
     for &(j, h) in terms {
-        let (active, suffix, t_tof, t_cnot) = term(wl[j], fl[j], md, h);
+        let (active, suffix, _, t_cnot) = term(wl[j], fl[j], md, h);
+        let (t_tof, t_ands, t_peak) = term_adders(active, gidney);
         // Suffix covers the high `suffix` bits (or the top sign bit when active == wl[j] && fl[j]).
         if active < wl[j] {
             for bit in active..wl[j] {
@@ -352,6 +365,8 @@ fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external
         if active > 0 {
             nadd += 1;
             tof += t_tof;
+            ands += t_ands;
+            peak = peak.max(t_peak);
             cnot += t_cnot;
         }
     }
@@ -361,6 +376,8 @@ fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external
         nblocks: stat_len + nadd,
         adders: nadd,
         tof,
+        ands,
+        peak,
         cnot,
         stat,
     }
@@ -601,7 +618,7 @@ impl CfgWalk {
                     continue;
                 }
                 let (d, terms) = plan_row(&r, &fx);
-                let sx_ev = eval_side(&xl, &fx, d, &terms, self.cfg.external_borrow);
+                let sx_ev = eval_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.gidney);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..zl[j] {
@@ -648,9 +665,11 @@ impl CfgWalk {
                 continue;
             }
             let (dx, tx) = plan_row(&r, &fx);
-            let sx_ev = eval_side(&xl, &fx, dx, &tx, self.cfg.external_borrow);
+            let sx_ev = eval_side(&xl, &fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
             let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
             c.tof = c.tof.checked_add(sx_ev.tof).ok_or("shave TOF overflow")?;
+            c.ands = c.ands.checked_add(sx_ev.ands).ok_or("shave AND overflow")?;
+            c.adder_need = c.adder_need.max(sx_ev.peak);
             c.cnot = c.cnot.checked_add(sx_ev.cnot).ok_or("shave CNOT overflow")?;
             if self.cfg.kick_form != KickForm::None {
                 let mstar = mstar_of(self.cfg.kick_form);
@@ -682,8 +701,10 @@ impl CfgWalk {
                 }
             }
             let (dz, tz) = plan_row(&r, &fz);
-            let sz_ev = eval_side(&zl, &fz, dz, &tz, self.cfg.external_borrow);
+            let sz_ev = eval_side(&zl, &fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
             c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
+            c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
+            c.adder_need = c.adder_need.max(sz_ev.peak);
             c.cnot = c.cnot.checked_add(sz_ev.cnot).ok_or("shave CNOT overflow")?;
             if self.cfg.kick_form != KickForm::None {
                 let mstar = mstar_of(self.cfg.kick_form);
@@ -745,6 +766,7 @@ pub fn node_cfg_json(cfg: NodeCfg) -> Value {
         "tap_merge": cfg.tap_merge,
         "cnot_taps": cfg.cnot_taps,
         "external_borrow": cfg.external_borrow,
-        "kick_form": kick
+        "kick_form": kick,
+        "adder": if cfg.gidney { "gidney" } else { "cuccaro" }
     })
 }

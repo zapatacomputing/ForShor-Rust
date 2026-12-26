@@ -13,6 +13,8 @@ pub fn integer(n: &BigUint) -> Value {
 #[derive(Default)]
 pub struct Census {
     tof: BigUint,
+    ands: BigUint,
+    peak: u32,
     cnot: BigUint,
     phase: BigUint,
     linear: BigUint,
@@ -27,6 +29,8 @@ pub struct Census {
 impl Census {
     pub fn departure_return(&mut self, side: &Side, calls: &BigUint) {
         self.tof += calls * side.tof;
+        self.ands += calls * side.ands;
+        self.peak = self.peak.max(side.peak);
         self.cnot += calls * side.cnot;
         self.borrowed += calls * side.borrowed;
         self.masked += calls * side.masked;
@@ -65,29 +69,34 @@ impl Census {
 }
 
 pub fn receipt(primary: Census, slices: Census, per_axis: BigUint, roots: Value,
-               triple: bool, tree: bool) -> Result<Value, String> {
+               triple: bool, tree: bool, gidney: bool) -> Result<Value, String> {
     let tof = &primary.tof + &slices.tof;
+    let ands = &primary.ands + &slices.ands;
+    // Adders run one at a time; a Gidney adder's carries are the only clean qubits.
+    let adder_peak = primary.peak.max(slices.peak);
     let cnot = &primary.cnot + &slices.cnot;
     let cp = &primary.phase;
     let ccp = &slices.phase;
     let toffoli = &tof + ccp * 2u32;
     let clifford = &cnot + (cp + ccp) * 2u32;
     let rotations = cp * 3u32 + ccp * 5u32;
-    let base = &toffoli * 4u32;
+    let base = (&toffoli + &ands) * 4u32;
     let r = rotations.to_f64().ok_or("rotation count outside FIT range")?;
     let eps = 0.005 / r.max(1.0);
     let rate = (3.075 * (1.0 / eps).log2() + 0.86).max(1.0);
     let t = base.to_f64().ok_or("base outside FIT range")? + r * rate;
     let mut result = json!({
-        "Q": if triple { 6144 } else { 4096 },
+        "Q": (if triple { 6144 } else { 4096 }) + u64::from(adder_peak),
+        "adder": if gidney { "gidney" } else { "cuccaro" },
+        "adder_peak": adder_peak,
         "T": t, "T_kind": if t.is_finite() { "FIT" } else { "FIT_OVERFLOW" },
         "base": integer(&base), "rotation_eps": eps, "ts_per_rotation": rate,
-        "counts": {"and":0, "toffoli":integer(&toffoli), "cswap":0, "t":0,
+        "counts": {"and":integer(&ands), "toffoli":integer(&toffoli), "cswap":0, "t":0,
                    "rotation":integer(&rotations), "clifford":integer(&clifford),
                    "measurement":0, "cnot":integer(&clifford)},
         "leaf_calls": integer(&primary.leaves),
         "primitive_census": {
-            "TOF":integer(&tof), "CNOT":integer(&cnot), "CP":integer(cp), "CCP":integer(ccp),
+            "TOF":integer(&tof), "AND":integer(&ands), "CNOT":integer(&cnot), "CP":integer(cp), "CCP":integer(ccp),
             "LIN":integer(&(&primary.linear + &slices.linear)),
             "NL":integer(&(&primary.leaves + &slices.leaves))
         },
@@ -115,7 +124,7 @@ pub fn receipt(primary: Census, slices: Census, per_axis: BigUint, roots: Value,
             "canonicalDigest":"3c279a910de9d88efc81354c0f58cbb47c32d8eec18fb7e95b27c3de19766090",
             "overflow_calls_per_axis":integer(&per_axis),
             "signed_pp_roots_by_width":roots,
-            "primitive_census": {"TOF":integer(&slices.tof), "CNOT":integer(&slices.cnot),
+            "primitive_census": {"TOF":integer(&slices.tof), "AND":integer(&slices.ands), "CNOT":integer(&slices.cnot),
                 "CP":0, "CCP":integer(ccp), "LIN":integer(&slices.linear), "NL":integer(&slices.leaves)}
         });
     }

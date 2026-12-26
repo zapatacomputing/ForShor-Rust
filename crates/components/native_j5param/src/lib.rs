@@ -61,7 +61,12 @@ fn checked_walk(request: &Value) -> Result<Walk> {
     if evidence["table_evidence"] != "verified_matrix_and_columns" {
         return Err("B1.5 matrix and column evidence required".into());
     }
-    Walk::new(bands)
+    let gidney = match request.get("adder").map(Value::as_str) {
+        None | Some(Some("cuccaro")) => false,
+        Some(Some("gidney")) => true,
+        _ => return Err("adder".into()),
+    };
+    Ok(Walk::new(bands)?.with_gidney(gidney))
 }
 
 /// A single signed rectangular product, not the unsigned macro-site strip.
@@ -71,7 +76,7 @@ pub fn product(request: &Value, x: u64, z: u64, controlled: bool) -> Result<Valu
     let counts = checked_walk(request)?.signed(x, z)?.control(controlled)?;
     let (base, rotations) = counts.charge()?;
     Ok(json!({"xw":x,"zw":z,"controlled":controlled,"base_T":base,
-        "rotations":rotations,"peak_extra":0,"reserve_x":0,"reserve_z":0,
+        "rotations":rotations,"peak_extra":counts.workspace(),"reserve_x":0,"reserve_z":0,
         "counters":counts}))
 }
 
@@ -116,6 +121,29 @@ fn shell(n: u32, scratch: u32, rounds: u32, gidney: bool) -> u64 {
     4 * u64::from(rounds) * (adders + 6 * negate)
 }
 
+/// The template step's peak: Cuccaro's adds fit under `unit + max(2, negation)`;
+/// Gidney's widest add holds `e - 1` clean carries (n for the data add, s - 1
+/// for the scratch adds) while it runs.
+fn own_peak(n: u32, scratch: u32, request: &Value) -> u32 {
+    if request["adder"] == "gidney" {
+        3.max(n).max(scratch - 1)
+    } else {
+        3
+    }
+}
+
+/// Each product or Fourier phase also holds the widest Gidney adder of the
+/// shave walk while that adder runs (0 for Cuccaro, whose carries live in the
+/// source register); the template phase (index 4) holds its own adders.
+fn phase_peaks(base: [u32; 8], adder: u64, own: u32) -> [u32; 8] {
+    let adder = adder as u32;
+    let mut out = base;
+    for (i, p) in out.iter_mut().enumerate() {
+        *p = if i == 4 { own } else { *p + adder };
+    }
+    out
+}
+
 /// Raw coherent G1 parts; `iqft` is an index even when widths coincide.
 /// Independent positive round count (one is valid for unit-template algebra).
 /// `base` and `rotations` already include `count`. AF counters exclude `own`.
@@ -148,6 +176,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
         (scratch, 0, 4 * rounds, false),
     ];
     const IQFT: usize = 6;
+    let mut adder = 0u64;
     for (index, (x, z, count, controlled)) in sites.into_iter().enumerate() {
         let (site, unit) = if z == 0 {
             ("qft", walk.qft(x)?)
@@ -159,6 +188,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
             };
             (kind, walk.strip(x - 1, z - 1)?.control(controlled)?)
         };
+        adder = adder.max(unit.workspace());
         let mut part = Counts::default();
         part.include(unit, count)?;
         if index == IQFT {
@@ -180,10 +210,11 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     base_t.checked_add(own).ok_or("J5 total T overflow")?;
 
     // #102 modMulPhasePeaksWithLAF; step3Peak = unit + max(2, one-qubit negation).
-    let peaks = [
-        0, qft_extra(work), qft_extra(n + 1), 0,
-        1 + 2, qft_extra(scratch), 0, 0,
-    ];
+    let peaks = phase_peaks(
+        [0, qft_extra(work), qft_extra(n + 1), 0, 1 + 2, qft_extra(scratch), 0, 0],
+        adder,
+        own_peak(n, scratch, request),
+    );
     let measured = *peaks.iter().max().unwrap();
     let iqft_extra = qft_extra(rounds);
     // #102 reference reserve minima, before extension. The data carry is
@@ -197,7 +228,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     Ok(json!({
         "base_registers": rounds + n + 1 + work + scratch + 1,
         "phasePeaks": peaks, "iqft": IQFT, "iqft_extra": iqft_extra,
-        "measured_extra": measured, "coherent_extra": measured.max(iqft_extra),
+        "measured_extra": measured, "coherent_extra": measured.max(iqft_extra + adder as u32),
         "widths": {"xW": rounds, "yW": n, "workW": work, "scratchW": scratch},
         "circuit": "j5", "borrow": "internal", "currency": "lean", "parts": parts,
         "body_counts": body, "coherent_counts": coherent, "iqft_counts": iqft,
@@ -240,6 +271,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         (work, 0, 2 * rounds, false),
         (scratch, 0, 4 * rounds, false),
     ];
+    let mut adder = 0u64;
     for (x, z, count, controlled) in sites {
         let (site, unit) = if z == 0 {
             ("qft", walk.qft(x)?)
@@ -247,6 +279,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
             let kind = if controlled { "balanced_cphase_product" } else { "balanced_phase_product" };
             (kind, walk.strip(x - 1, z - 1)?.control(controlled)?)
         };
+        adder = adder.max(unit.workspace());
         let mut part = Counts::default();
         part.include(unit, count)?;
         body.include(part, 1)?;
@@ -266,7 +299,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         iqft_total.include(unit, 1)?;
         let (base, rotations) = unit.charge()?;
         let ex = qft_extra(m_j);
-        iqft_peak = iqft_peak.max(ex);
+        iqft_peak = iqft_peak.max(ex + unit.workspace() as u32);
         exp_reserves.push(ex);
         exp_reserve_sum += ex;
         iqft_indices.push(parts.len());
@@ -277,7 +310,11 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
     let (base_t, _) = coherent.charge()?;
     base_t.checked_add(own).ok_or("J5 total T overflow")?;
 
-    let peaks = [0, qft_extra(work), qft_extra(n + 1), 0, 1 + 2, qft_extra(scratch), 0, 0];
+    let peaks = phase_peaks(
+        [0, qft_extra(work), qft_extra(n + 1), 0, 1 + 2, qft_extra(scratch), 0, 0],
+        adder,
+        own_peak(n, scratch, request),
+    );
     let measured = *peaks.iter().max().unwrap();
     let data = 2.max(1 + qft_extra(n + 1));
     let auxiliary = 1.max(qft_extra(work));

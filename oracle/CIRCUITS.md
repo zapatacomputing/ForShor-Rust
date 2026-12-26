@@ -25,6 +25,8 @@ ancilla peak in a row all belong to that circuit, and the binary charges that ro
 | adder, Cuccaro (default) | Cuccaro 2004 mod-2^e (`cuccaro2004-modadd`) | `4(2e−3)` | 0 | **1** |
 | adder, Gidney | Gidney 2018 (`gidney2018-add`) | `4(e−1)` | 0 | **e−1** |
 | sliced add `dst += ±(src<<s)` | either adder on bits `[s,W)` | as above with `e = W−s` | 0 | as above |
+| ancilla-free (shave) term, Cuccaro (default) | MAJ/UMA on a borrowed carry bit, carry out tapped, undone after the child (`shave-term/cuccaro`) | `4(4a−2)` | 1 tap | **0** |
+| ancilla-free (shave) term, Gidney | temporary ANDs from the borrowed carry bit, carry out tapped, undone after the child (`shave-term/gidney`) | `4(2a−1)` | 1 tap | **a** (while the term runs) |
 | negation `scratch` | complement + Cuccaro vs a const-1 register (`complement+cuccaro2004-const1`) | `4(2w−3)` | 0 | **w+1** |
 | negation `oneQubit` | complement + Gidney 2015 one-borrowed-bit increment (`complement+gidney2015-increment`) | `4(12w−28)` (w even) / `4(10w−18)` (w odd) from w = 7; `4·{0,0,1,9,11,23}` at w = 1..6 | 0 | **1** from w = 4, 0 below |
 | PP leaf `product`, Gidney rows | unsigned schoolbook product + 2 sign folds + inverse (`product-leaf/gidney-rows-min`) | `4[2(2·wx·wz − mx) + 4(wx+wz) − 4]` | `wx+wz` | **(wx+wz) + 2·mx** |
@@ -101,6 +103,27 @@ exactly one of them per request.
 `W−s`, so `W−s−1` ANDs / `2(W−s)−3` Toffoli.  Subtraction is `~(~dst + src)` — identical
 Toffoli/AND count, only X gates added.  Checked on every input for W = 3..6, every shift,
 both signs, both adders.
+
+### (e) The ancilla-free (shave) term
+
+An ancilla-free PhaseProduct node adds an `a`-bit source window `A` into an `a`-bit
+destination window `B`, carrying in a **borrowed** bit `cin` of the destination limb
+(dirty: any value), taps the carry out while it is live, and undoes the add after the
+child with no carry out:
+
+* departure `B += A + cin (mod 2^a)`, phase on the carry out of `A + B + cin`;
+* return `B −= A + cin (mod 2^a)`, as `~(~B + A + cin)`.
+
+| adder | departure | return | term total | clean qubits |
+|---|---|---|---|---|
+| Cuccaro (default) | `2a` Toffoli: every MAJ/UMA pair, the first on the borrowed bit (it is not a known 0, so the clean-carry `2e−3` saving is not available) | `2(a−1)` Toffoli (top pair collapses to CNOTs) | `4a−2` Toffoli | **0**: the carries ride in `A` |
+| Gidney | `a` ANDs from `c₀ = cin`; the last AND is the tapped carry out; measured uncompute | `a−1` ANDs | `2a−1` ANDs | **a**, live only while the term runs |
+
+`oracle/sim/shave.py` builds both; `test_circuits_shave.py` checks them on every input and
+both borrowed-bit values for `a = 1..5`, counts them by walking the op list, and checks
+that the binary's `pp`, `full` and composed ancilla-free routes charge each term by its
+adder: Cuccaro's Toffolis are exactly twice Gidney's ANDs on the same design, and the
+board's qubit count grows by the widest Gidney term.
 
 ---
 

@@ -99,6 +99,9 @@ GUARD_MUTANTS = [
 BORROW_PRIMITIVE_MUTANTS = [
     ("borrow-residue-carry", "else { (width - 1, false, 1) }", "else { (width, false, 0) }"),
     ("borrow-triple-grid", "(sq*w + 2*sq, 2*sq)", "(sq*w + sq, 2*sq)"),
+    ("borrow-gidney-peak", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, 2*(a as u64) - 1, a - 1) }"),
+    ("borrow-gidney-return", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, a as u64, a) }"),
+    ("borrow-cuccaro-adders", "else { (4*(a as u64) - 2, 0, 0) }", "else { (4*(a as u64) - 4, 0, 1) }"),
 ]
 
 NATIVE_GUARDS_MUTANTS = [

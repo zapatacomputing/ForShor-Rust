@@ -123,11 +123,17 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
             }
         }
     };
+    let gidney = match obj.get("adder").map(Value::as_str) {
+        None | Some(Some("cuccaro")) => false,
+        Some(Some("gidney")) => true,
+        _ => return Err("invalid adder".into()),
+    };
     Ok(NodeCfg {
         tap_merge,
         cnot_taps,
         external_borrow,
         kick_form,
+        gidney,
     })
 }
 
@@ -207,6 +213,33 @@ pub fn unsigned_with_cfg(
                 .collect()
         }
     }
+}
+
+/// Clean qubits the widest adder of these unextended AF rectangles holds while
+/// it runs: 0 for Cuccaro (the carry chain lives in the borrowed source bit),
+/// the widest term's carries for Gidney (`borrow_primitive::term_adders`).
+pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64> {
+    let cfg = parse_node_cfg(request)?;
+    if !cfg.gidney {
+        return Ok(0);
+    }
+    let bands = request["bands"]
+        .as_array()
+        .filter(|b| (1..=4096).contains(&b.len()))
+        .ok_or("invalid band count")?
+        .iter()
+        .map(OptBand::parse)
+        .collect::<Result<Vec<_>>>()?;
+    // The adders do not depend on how the taps are kicked.
+    let mut walk = CfgWalk::new(bands, NodeCfg { kick_form: KickForm::None, ..cfg });
+    let mut need = 0u32;
+    for &(x, z, controlled) in calls {
+        if x.min(z) == 0 || x.max(z) > WORK {
+            return Err("unsigned hybrid rectangle out of range".into());
+        }
+        need = need.max(walk.call_child(x, z, false, false, controlled, None)?.adder_need);
+    }
+    Ok(u64::from(need))
 }
 
 /// Arithmetic CT at a data, work or scratch site. Retain only the high t
@@ -295,12 +328,13 @@ pub fn arithmetic_ct_with_cfg(
         KickForm::None => {
             let total = eval_ct(cfg)?;
             let (base, rotations) = total.charge()?;
-            Ok((base, rotations, workspace))
+            Ok((base, rotations, workspace + u64::from(total.adder_need)))
         }
         KickForm::B2u => {
             let total = eval_ct(cfg)?;
             let b = kick_b2_width(total.kick_sites)?;
-            Ok((total.kick_charge_b2u(b)?, 0, workspace.max(b - 3)))
+            let adder = u64::from(total.adder_need);
+            Ok((total.kick_charge_b2u(b)?, 0, (workspace + adder).max(b - 3)))
         }
         KickForm::B2r(declared) => {
             let (w, g, _, total, _) = choose_b2r(declared, 1, 400, |ms| {
@@ -312,10 +346,24 @@ pub fn arithmetic_ct_with_cfg(
                     (),
                 ))
             })?;
-            Ok((total.kick_charge_b2r(w, g)?, 0, workspace.max(w - 2)))
+            let adder = u64::from(total.adder_need);
+            Ok((total.kick_charge_b2r(w, g)?, 0, (workspace + adder).max(w - 2)))
         }
         KickForm::B3 => unreachable!(),
     }
+}
+
+/// The template's own arithmetic per exponent bit, by the adder law: one
+/// (n+1)-bit and four scratch-width adds plus six scratch-width one-qubit
+/// negations. Returns (base T over all rounds, the step's peak): Cuccaro's adds
+/// fit under `unit + max(2, negation)` = 3; Gidney's widest add holds e-1 carries.
+fn template(gidney: bool) -> (u64, u32) {
+    use legacy_shared::census_product::{add_circuit, negate};
+    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, gidney);
+    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), gidney);
+    let units = data + 4 * scratch + 6 * negate(u64::from(SCRATCH));
+    let peak = if gidney { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
+    (4 * u64::from(X) * units, peak)
 }
 
 /// Generate components before choosing a readout or any rotation methods.
@@ -411,7 +459,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     }
     // Step 3/4 template arithmetic, as in 11D census: a data adder, four
     // scratch adders and six even-width one-qubit negations per exponent bit.
-    let own = 4 * u64::from(X) * u64::from(DATA + 4 * (SCRATCH - 1) + 6 * (12 * SCRATCH - 28));
+    let (own, _) = template(false);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
     let extra = *peaks.iter().max().unwrap();
@@ -536,22 +584,25 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
         };
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
-    let own = 4 * u64::from(X) * u64::from(DATA + 4 * (SCRATCH - 1) + 6 * (12 * SCRATCH - 28));
+    let (own, own_peak) = template(cfg.gidney);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
 
     let dirty = u32::from(cfg.external_borrow);
+    // A Gidney adder's carries are live only while it runs; each product or
+    // Fourier phase holds at most the widest one (0 for Cuccaro).
+    let adder = raw_parts.iter().map(|p| p.4.adder_need).max().unwrap_or(0);
     let peaks = [
-        kick_carries + dirty,
-        2 + kick_carries + dirty,
-        2 + kick_carries + dirty,
-        kick_carries + dirty,
-        3,
-        2 + kick_carries + dirty,
-        kick_carries + dirty,
-        kick_carries + dirty,
+        kick_carries + dirty + adder,
+        2 + kick_carries + dirty + adder,
+        2 + kick_carries + dirty + adder,
+        kick_carries + dirty + adder,
+        own_peak,
+        2 + kick_carries + dirty + adder,
+        kick_carries + dirty + adder,
+        kick_carries + dirty + adder,
     ];
     let extra = *peaks.iter().max().unwrap();
-    let iqft_extra = 2 + kick_carries + dirty;
+    let iqft_extra = 2 + kick_carries + dirty + iqft.adder_need;
     let counters = |c: &OptCounts| {
         json!({
             "TOF": c.tof, "CNOT": c.cnot, "CP": c.cp, "CCP": c.ccp,
@@ -612,6 +663,9 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
         KickForm::B3 => {
             obj.insert("kick_form".into(), json!("b3"));
         }
+    }
+    if cfg.gidney {
+        obj.insert("adder".into(), json!("gidney"));
     }
     let bytes = serde_json::to_vec(&patched).map_err(|e| e.to_string())?;
     let reply = forshor_product::Session::default().check(&bytes);

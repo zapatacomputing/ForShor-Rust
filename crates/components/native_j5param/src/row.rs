@@ -1,6 +1,6 @@
 //! Adapted from 11B.5 borrow/src/row.rs. Signed twiddles can have unequal
 //! operands: use a common low width but keep each register's own top limb.
-use borrow_primitive::{residue, split, term};
+use borrow_primitive::{residue, split, term, term_adders};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
 use serde_json::Value;
@@ -64,15 +64,15 @@ impl Band {
         })
     }
 
-    pub fn rows(&self, x: u32, z: u32) -> impl Iterator<Item = (Side, Side)> + '_ {
+    pub fn rows(&self, x: u32, z: u32, gidney: bool) -> impl Iterator<Item = (Side, Side)> + '_ {
         let (low, _) = split(x.min(z), self.k);
         let prefix = (self.k - 1) * low;
         self.points.iter().map(move |point| {
-            let left = point.side(self.k, low, x - prefix);
+            let left = point.side(self.k, low, x - prefix, gidney);
             let right = if x == z {
                 left
             } else {
-                point.side(self.k, low, z - prefix)
+                point.side(self.k, low, z - prefix, gidney)
             };
             (left, right)
         })
@@ -87,11 +87,14 @@ pub struct Side {
     masked: u32,
     adders: u32,
     pub tof: u64,
+    pub ands: u64,
+    /// Clean qubits the widest adder of this side holds while it runs.
+    pub peak: u32,
     pub cnot: u64,
 }
 
 impl Point {
-    fn side(&self, k: u32, low: u32, top: u32) -> Side {
+    fn side(&self, k: u32, low: u32, top: u32, gidney: bool) -> Side {
         // Integer rows have a unit at 0; reciprocals at k-1. For ±1 every
         // entry is a unit, so the first unsigned candidate is always 0.
         let dest_top = self.reciprocal && !self.magnitude.is_one();
@@ -114,7 +117,7 @@ impl Point {
             value *= &self.magnitude;
             let source_top = !dest_top && exponent == k - 1;
             let width = if source_top { top } else { low };
-            side.source(&value, width, source_top);
+            side.source(&value, width, source_top, gidney);
         }
         side
     }
@@ -125,7 +128,7 @@ impl Side {
         self.borrowed + self.masked + self.adders
     }
 
-    fn source(&mut self, value: &BigUint, width: u32, signed: bool) {
+    fn source(&mut self, value: &BigUint, width: u32, signed: bool, gidney: bool) {
         // NAF of positive v: for an odd low digit choose -1 if the next
         // bit is set, else +1. For an even digit the carry is unchanged.
         // Any digit at shift >= md masks the whole limb, without an adder.
@@ -140,10 +143,13 @@ impl Side {
         for shift in 0..=last {
             if value.bit(u64::from(shift)) != carry {
                 carry = value.bit(u64::from(shift) + 1);
-                let (active, suffix, tof, cnot) = term(width, signed, self.child, shift);
+                let (active, suffix, _, cnot) = term(width, signed, self.child, shift);
+                let (tof, ands, peak) = term_adders(active, gidney);
                 mask = mask.max(suffix);
                 self.adders += u32::from(active != 0);
                 self.tof += tof;
+                self.ands += ands;
+                self.peak = self.peak.max(peak);
                 self.cnot += cnot;
             }
         }

@@ -399,6 +399,12 @@ fn lower(
             let (base, rot) = costs.next().ok_or("missing rectangle")?;
             row.cost.add(Cost { base, rot }, copies)?;
         }
+        // Each rectangle's Gidney adders hold their carries while they run.
+        if !row.terms.is_empty() {
+            let calls: Vec<_> = row.terms.keys().copied().collect();
+            row.workspace += native_borrow::unsigned_need(request, &calls)
+                .map_err(|_| "unsigned AF census")?;
+        }
     }
 
     let mut tof = Member::new("toffoli", "rest", 2 * ROUNDS, json!("skeleton"));

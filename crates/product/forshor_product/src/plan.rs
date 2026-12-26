@@ -186,14 +186,21 @@ fn check_borrow(graph: &[Node], order: &[usize], bill: &Value, triple: bool) -> 
         BigUint::zero()
     };
     let digits = |n: &Value| natural(n).map(|n| n.to_u32_digits());
+    // A Gidney adder's ANDs are Toffoli-class units: the bill's base counts both.
+    let units = |a: &Value, b: &Value| -> Outcome<Vec<u32>> {
+        Ok((natural(a)? + natural(b)?).to_u32_digits())
+    };
+    let board_q = if triple { 6144u64 } else { 4096 };
+    let adder_peak = bill["adder_peak"].as_u64().ok_or(Error::Disagreement)?;
     if counts["cnot"] != counts["clifford"]
-        || bill["Q"] != if triple { 6144 } else { 4096 }
+        || bill["Q"].as_u64() != board_q.checked_add(adder_peak)
+        || (bill["adder"] == "cuccaro" && adder_peak != 0)
         || !guard::borrow_bill(
-            &digits(&primitives["TOF"])?,
+            &units(&primitives["TOF"], &primitives["AND"])?,
             &digits(&primitives["CNOT"])?,
             &digits(&primitives["CP"])?,
             &digits(&primitives["CCP"])?,
-            &digits(&counts["toffoli"])?,
+            &units(&counts["toffoli"], &counts["and"])?,
             &digits(&counts["clifford"])?,
             &digits(&counts["rotation"])?,
             &digits(&bill["base"])?,

@@ -256,11 +256,17 @@ pub struct AfNodeCfg {
     pub cnot_taps: bool,
     pub external_borrow: bool,
     pub kick_form: KickForm,
+    /// Every shave term's adders are Gidney 2018 adders (`borrow_primitive::term_adders`).
+    pub gidney: bool,
 }
 
 impl AfNodeCfg {
     pub fn is_default(self) -> bool {
-        !self.tap_merge && !self.cnot_taps && !self.external_borrow && self.kick_form == KickForm::None
+        !self.tap_merge
+            && !self.cnot_taps
+            && !self.external_borrow
+            && self.kick_form == KickForm::None
+            && !self.gidney
     }
 }
 
@@ -498,6 +504,7 @@ impl Request {
             cnot_taps,
             external_borrow,
             kick_form,
+            gidney: self.adder.gidney(),
         })
     }
 

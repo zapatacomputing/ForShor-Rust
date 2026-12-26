@@ -737,6 +737,10 @@ pub struct ShaveCounts {
     pub borrowed: BigUint,
     pub masked: BigUint,
     pub adders: BigUint,
+    /// Gidney adder ANDs (Toffoli-class, 4 T each).
+    pub ands: BigUint,
+    /// Clean qubits the widest Gidney adder holds while it runs (a maximum).
+    pub adder_peak: u32,
     // Kick-form counters
     pub kick_sites: BigUint,
     pub kick_ands: BigUint,
@@ -761,6 +765,8 @@ impl ShaveCounts {
         self.borrowed += &other.borrowed * scale;
         self.masked += &other.masked * scale;
         self.adders += &other.adders * scale;
+        self.ands += &other.ands * scale;
+        self.adder_peak = self.adder_peak.max(other.adder_peak);
         self.kick_sites += &other.kick_sites * scale;
         self.kick_ands += &other.kick_ands * scale;
         for (&k, v) in &other.kick_regs {
@@ -851,12 +857,15 @@ struct SideEval {
     masked: u32,
     adders: u32,
     tof: u64,
+    ands: u64,
+    peak: u32,
     cnot: u64,
     stat: BTreeSet<StaticBit>,
 }
 
 /// Exact per-side internal-borrow accounting (`side(wl, fl, d, terms, borrow, want_static=true)`).
-fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool) -> SideEval {
+/// Each term's adder pair follows the adder law (`borrow_cost::term_adders`).
+fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, gidney: bool) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();
@@ -871,6 +880,8 @@ fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], externa
     let borrowed = u32::from(!external_borrow && wd > 0);
     let mut nadd = 0u32;
     let mut tof = 0u64;
+    let mut ands = 0u64;
+    let mut peak = 0u32;
     let mut cnot = 0u64;
     for &(j, h) in terms {
         let a = md.saturating_sub(h).min(wl[j]);
@@ -883,7 +894,10 @@ fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], externa
             }
             nadd += 1;
             let a64 = u64::from(a);
-            tof += 4 * a64 - 2;
+            let (t, n, q) = borrow_cost::term_adders(a, gidney);
+            tof += t;
+            ands += n;
+            peak = peak.max(q);
             cnot += 8 * a64 - 2;
         }
     }
@@ -896,6 +910,8 @@ fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], externa
         masked,
         adders: nadd,
         tof,
+        ands,
+        peak,
         cnot,
         stat,
     }
@@ -1158,7 +1174,7 @@ impl<'a> PpShaveMemo<'a> {
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &fx);
-                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow);
+                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.gidney);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..zl[j] {
@@ -1221,9 +1237,11 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dx, tx) = shave_plan(r, fx);
-        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow);
+        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
         let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
         c.tof += sx.tof;
+        c.ands += sx.ands;
+        c.adder_peak = c.adder_peak.max(sx.peak);
         c.cnot += sx.cnot;
         c.borrowed += sx.borrowed;
         c.masked += sx.masked;
@@ -1252,8 +1270,10 @@ impl<'a> PpShaveMemo<'a> {
             }
         }
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
         c.tof += sz.tof;
+        c.ands += sz.ands;
+        c.adder_peak = c.adder_peak.max(sz.peak);
         c.cnot += sz.cnot;
         c.borrowed += sz.borrowed;
         c.masked += sz.masked;
@@ -1285,8 +1305,10 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
         c.tof += sz.tof;
+        c.ands += sz.ands;
+        c.adder_peak = c.adder_peak.max(sz.peak);
         c.cnot += sz.cnot;
         c.borrowed += sz.borrowed;
         c.masked += sz.masked;
@@ -1431,7 +1453,8 @@ fn choose_b2r<T>(
             if rounding_b2r_fits(&sites, &regs, w, g, claim_num, claim_den) {
                 let tof = &entry.0.tof + &entry.1.tof;
                 let ands = &entry.0.kick_ands + &entry.1.kick_ands;
-                let base_t = (&tof + &ands * 2u32) * 4u32;
+                let adds = &entry.0.ands + &entry.1.ands;
+                let base_t = (&tof + &adds + &ands * 2u32) * 4u32;
                 let obj = phase_t_b2r(&sites, &regs, w, g) + base_t;
                 if best.as_ref().is_none_or(|(old, ..)| obj < *old) {
                     best = Some((obj, w, g, ms));
@@ -1458,7 +1481,11 @@ fn finalize_shave_receipt(
     widths: &[u32],
     slice_meta: Option<Value>,
 ) -> Outcome<Value> {
-    let dirty_q = u64::from(cfg.external_borrow);
+    // A Gidney adder's carries are clean qubits live only while it runs, so the
+    // widest one adds to the board's live peak (0 for Cuccaro adders).
+    let dirty_q = u64::from(cfg.external_borrow)
+        + u64::from(primary.adder_peak.max(slices.adder_peak));
+    let adder_ands = &primary.ands + &slices.ands;
     let ctrl_q = if control_wires > 0 {
         u64::from(control_wires) + u64::from(control_wires.saturating_sub(1)) + if masked {
             u64::from(widths.iter().copied().min().unwrap_or(0))
@@ -1475,7 +1502,7 @@ fn finalize_shave_receipt(
         let kick_ands = &primary.kick_ands + &slices.kick_ands;
         let total_sites = &primary.kick_sites + &slices.kick_sites;
         let base_tof = &tof + &kick_ands * 2u32;
-        let base_t = &base_tof * 4u32;
+        let base_t = (&base_tof + &adder_ands) * 4u32;
         let (q_total, t_total, t_kind, kick_block) = match cfg.kick_form {
             KickForm::B2u => {
                 let b = if total_sites.is_zero() {
@@ -1567,7 +1594,7 @@ fn finalize_shave_receipt(
             "masked": masked,
             "leaf_calls": big_to_json(&primary.leaves),
             "counts": {
-                "and": big_to_json(&kick_ands),
+                "and": big_to_json(&(&kick_ands + &adder_ands)),
                 "toffoli": big_to_json(&base_tof),
                 "cswap": 0, "t": 0, "rotation": 0,
                 "clifford": big_to_json(&cnot),
@@ -1603,7 +1630,7 @@ fn finalize_shave_receipt(
     let toffoli = &tof + &ccp * 2u32;
     let clifford = &cnot + (&cp + &ccp) * 2u32;
     let rotations = &cp * 3u32 + &ccp * 5u32;
-    let base = &toffoli * 4u32;
+    let base = (&toffoli + &adder_ands) * 4u32;
     let r = rotations.to_f64().ok_or(Error::Limit("fit_range"))?;
     let eps = 0.005 / r.max(1.0);
     let rate = (3.075 * (1.0 / eps).log2() + 0.86).max(1.0);
@@ -1623,7 +1650,7 @@ fn finalize_shave_receipt(
         "control_wires": control_wires,
         "masked": masked,
         "counts": {
-            "and": 0,
+            "and": big_to_json(&adder_ands),
             "toffoli": big_to_json(&toffoli),
             "cswap": 0, "t": 0,
             "rotation": big_to_json(&rotations),
@@ -1634,6 +1661,7 @@ fn finalize_shave_receipt(
         "leaf_calls": big_to_json(&primary.leaves),
         "primitive_census": {
             "TOF": big_to_json(&tof),
+            "AND": big_to_json(&adder_ands),
             "CNOT": big_to_json(&cnot),
             "CP": big_to_json(&cp),
             "CCP": big_to_json(&ccp),
@@ -1930,13 +1958,15 @@ fn build_shave_extended(
                     continue;
                 }
                 let (dx, tx) = shave_plan(&r, &gx);
-                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow);
+                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.gidney);
                 let (dy, ty) = shave_plan(&r, &gy);
-                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow);
+                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.gidney);
                 let (dz, tz) = shave_plan(&r, &gz);
-                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow);
+                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.gidney);
 
                 primary.tof += &calls * (sx.tof + sy.tof + sz.tof);
+                primary.ands += &calls * (sx.ands + sy.ands + sz.ands);
+                primary.adder_peak = primary.adder_peak.max(sx.peak).max(sy.peak).max(sz.peak);
                 primary.cnot += &calls * (sx.cnot + sy.cnot + sz.cnot);
                 primary.borrowed += &calls * u64::from(sx.borrowed + sy.borrowed + sz.borrowed);
                 primary.masked += &calls * u64::from(sx.masked + sy.masked + sz.masked);
@@ -2358,7 +2388,7 @@ fn eval_mixed_overflow(
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &flag_vecs[0]);
-                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow);
+                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.gidney);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..limb_vecs[1][j] {
@@ -2423,8 +2453,10 @@ fn eval_mixed_overflow(
             let mut nadds = Vec::with_capacity(widths.len());
             for s in 0..widths.len() {
                 let (d, t) = shave_plan(&r, &flag_vecs[s]);
-                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow);
+                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.gidney);
                 local.tof += ev.tof;
+                local.ands += ev.ands;
+                local.adder_peak = local.adder_peak.max(ev.peak);
                 local.cnot += ev.cnot;
                 mds.push(ev.md);
                 nbs.push(ev.nblocks);
@@ -2453,6 +2485,8 @@ fn eval_mixed_overflow(
                 local.add_assign_scaled(&pz, &BigUint::from(nbs[2]));
             }
             agg.toffoli += &local.tof + &local.ccp * 2u32;
+            agg.ands += &local.ands;
+            child_peak = child_peak.max(u64::from(local.adder_peak));
             agg.rotations += &local.cp * 3u32 + &local.ccp * 5u32;
             if mds.iter().all(|&w| w > 0) {
                 let next_signed = if !triple {

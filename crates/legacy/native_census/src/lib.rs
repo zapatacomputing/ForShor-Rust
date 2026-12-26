@@ -1,7 +1,7 @@
 //! Integer component census for the #397 reference order-finding template at 2048.
 #![forbid(unsafe_code)]
 
-use legacy_shared::census_product::{negate, Cost, Engine, Route};
+use legacy_shared::census_product::{add_circuit, negate, Cost, Engine, Route};
 use legacy_shared::census_table as table;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -193,6 +193,15 @@ pub fn hybrid(request: &Value) -> Result<Value> {
 
 /// Input must already have passed B1.5, including table and point validation.
 /// Returns the six component fields of a reference ledger.
+/// The template's own adders per round, one (DATA+1)-bit and four
+/// SCRATCH-bit adds, by the adder law (`census_product::add_circuit`).
+/// Returns (Toffoli-class units, ancillas of the widest add).
+fn template_adders(gidney: bool) -> (u64, u64) {
+    let (data, data_anc) = add_circuit(DATA + 1, gidney);
+    let (scratch, scratch_anc) = add_circuit(SCRATCH, gidney);
+    (data + 4 * scratch, data_anc.max(scratch_anc))
+}
+
 pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     let (tables, root) = policy(request)?;
     let mut engine = Engine::with_adder(gidney(request)?);
@@ -259,7 +268,13 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     let mut parts = Vec::with_capacity(9);
     // Check the aggregate fits too, even though this interface emits only parts.
     let mut total = Cost::default();
-    let mut measured_extra = 3u64.max(data.peak).max(work.peak).max(scratch.peak);
+    // The template step holds its widest adder's ancillas (Gidney: e - 1).
+    let (template_units, template_anc) = template_adders(engine.gidney);
+    let mut measured_extra = 3u64
+        .max(template_anc)
+        .max(data.peak)
+        .max(work.peak)
+        .max(scratch.peak);
     for (description, x, z, plain, xc, zc, controlled) in calls {
         // Specialize Balanced.defaultPlan to these four calls. The first three
         // pad one side. Step 4 splits off 2347 bits; the 2052-bit top block
@@ -321,7 +336,8 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         );
     }
     // core.add_scaled = [(2049,X),(4398,4X)]; core.negate = [(4398,6X)].
-    let own = 4 * X * (DATA + 4 * (SCRATCH - 1) + 6 * negate(SCRATCH));
+    // Each add is priced by the request's adder law, like every other add.
+    let own = 4 * X * (template_units + 6 * negate(SCRATCH));
     total.add(
         Cost {
             base: own,

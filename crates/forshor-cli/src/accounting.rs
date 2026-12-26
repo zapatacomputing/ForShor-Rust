@@ -1306,7 +1306,9 @@ pub fn calculate_with_delta(
                 number(&row["iqft_extra"])?
             };
             active["active_iqft_extra"] = json!(iqft);
-            let mut body = 3u64;
+            // The body's own peak: the template step's `unit + max(2, negation)`,
+            // or the row's widest phase when its adders hold more (Gidney).
+            let mut body = 3u64.max(number(&row["measured_extra"]).unwrap_or(0));
             for name in [
                 "data", "work", "scratch", "step1", "step2", "step4", "step5", "feedback",
             ] {

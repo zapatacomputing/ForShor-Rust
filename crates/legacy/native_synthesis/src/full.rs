@@ -385,7 +385,9 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     let mut cma_width = 0u64;
     let layout_opt = if leaf.is_some() && req["overflow"] != "shave" {
         let layout = walk::layout(req, row)?;
-        let mut native_peak = 3;
+        // The template step: unit + max(2, negation), or its widest Gidney add
+        // (one 2049-bit and four 4398-bit adds hold e - 1 carries each).
+        let mut native_peak = if req["adder"] == "gidney" { 3u64.max(2049 - 1).max(4398 - 1) } else { 3 };
         for site in &sites {
             if let Some(p) = layout.sites.get(site.name) {
                 native_peak = native_peak.max(p.peak);

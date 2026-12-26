@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "UPPERCASE")]
 pub struct Counts {
     tof: u64,
+    /// Gidney adder ANDs (Toffoli-class, 4 T each).
+    #[serde(skip_serializing_if = "is_zero")]
+    and: u64,
     cnot: u64,
     cp: u64,
     ccp: u64,
@@ -24,6 +27,9 @@ pub struct Counts {
     crz: u64,
     #[serde(skip_serializing_if = "is_zero")]
     need: u64,
+    /// Clean qubits the widest Gidney adder holds while it runs.
+    #[serde(skip_serializing_if = "is_zero")]
+    adder_need: u64,
 }
 
 fn is_zero(v: &u64) -> bool {
@@ -38,6 +44,7 @@ impl Counts {
                 .ok_or("J5 census overflow")
         };
         self.tof = add(self.tof, other.tof)?;
+        self.and = add(self.and, other.and)?;
         self.cnot = add(self.cnot, other.cnot)?;
         self.cp = add(self.cp, other.cp)?;
         self.ccp = add(self.ccp, other.ccp)?;
@@ -48,6 +55,7 @@ impl Counts {
         // Leaves run one at a time: workspace is a maximum, never a sum.
         if copies != 0 {
             self.need = self.need.max(other.need);
+            self.adder_need = self.adder_need.max(other.adder_need);
         }
         Ok(())
     }
@@ -83,8 +91,15 @@ impl Counts {
         self.need
     }
 
+    /// Clean qubits beyond the operands at this call's peak: the largest leaf
+    /// workspace or the widest Gidney adder, whichever is larger (they never
+    /// run at the same time).
+    pub fn workspace(&self) -> u64 {
+        self.need.max(self.adder_need)
+    }
+
     pub fn charge(self) -> Result<(u64, u64)> {
-        let base = 4 * (u128::from(self.tof) + 2 * u128::from(self.ccp));
+        let base = 4 * (u128::from(self.tof) + u128::from(self.and) + 2 * u128::from(self.ccp));
         let rotations = 3 * u128::from(self.cp)
             + 5 * u128::from(self.ccp)
             + u128::from(self.rz)
@@ -98,6 +113,7 @@ impl Counts {
 
 pub struct Walk {
     signed_leaf: bool,
+    gidney: bool,
     bands: Vec<Band>,
     products: BTreeMap<(u32, u32), Counts>,
     transforms: BTreeMap<u32, Counts>,
@@ -107,6 +123,7 @@ impl Walk {
     pub fn new(bands: &[Value]) -> Result<Self> {
         Ok(Self {
             signed_leaf: false,
+            gidney: false,
             bands: bands.iter().map(Band::parse).collect::<Result<_>>()?,
             products: BTreeMap::new(),
             transforms: BTreeMap::new(),
@@ -119,6 +136,13 @@ impl Walk {
     /// the signed product of its operands, which is what the shell computes.
     pub fn with_signed_leaf(mut self) -> Self {
         self.signed_leaf = true;
+        self
+    }
+
+    /// Price every shave term's adders as Gidney 2018 adders (`term_adders`):
+    /// a + (a-1) ANDs and a clean carries live during the departure.
+    pub fn with_gidney(mut self, gidney: bool) -> Self {
+        self.gidney = gidney;
         self
     }
 
@@ -150,7 +174,7 @@ impl Walk {
         // A non-fitting first match is a leaf, not a later band. Otherwise
         // both operands strictly shrink: the common low width is positive.
         if let Some(band) = band.filter(|b| b.k <= x.min(z)) {
-            let rows: Vec<_> = band.rows(x, z).collect();
+            let rows: Vec<_> = band.rows(x, z, self.gidney).collect();
             for (left, right) in rows {
                 if left.signed != right.signed {
                     return Err("nonuniform AF row sign".into());
@@ -161,7 +185,9 @@ impl Walk {
                 counts.phase(taps(right.blocks(), left.child))?;
                 let arithmetic = Counts {
                     tof: left.tof + right.tof,
+                    and: left.ands + right.ands,
                     cnot: left.cnot + right.cnot,
+                    adder_need: u64::from(left.peak.max(right.peak)),
                     ..Counts::default()
                 };
                 counts.include(arithmetic, 1)?;
