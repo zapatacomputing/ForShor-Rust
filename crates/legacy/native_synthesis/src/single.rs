@@ -261,17 +261,23 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                     0,
                 );
             }
-            let base_phase = base.checked_add(phase).ok_or("B2 range")?;
-            let total_f = base_phase as f64 + prep_allow;
+            // No pinned words at this delta: the preparation is charged at its
+            // Ross-Selinger allowance, rounded up once to a whole T count.
+            let prep = whole_prep_t(prep_allow)?;
+            let total = base
+                .checked_add(phase)
+                .and_then(|v| v.checked_add(prep))
+                .filter(|v| *v <= 1 << 53)
+                .ok_or("B2 total beyond exact integer range")?;
             return answer_in(
                 cfg,
                 qubits,
-                total_f,
+                total as f64,
                 false,
                 json!({
                     "method": B2, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
-                    "sites": r, "prep_T": prep_allow, "bits": bits, "resident": slots, "carries": slots,
-                    "preparation": "Ross-Selinger preparation allowance, resolutions 4 through b",
+                    "sites": r, "prep_T": prep, "bits": bits, "resident": slots, "carries": slots,
+                    "preparation": "Ross-Selinger preparation allowance rounded up, resolutions 4 through b",
                     "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str
                 }),
                 &N::zero(),
@@ -408,21 +414,36 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
             0,
         );
     }
-    let arith_phase = arithmetic.checked_add(phase).ok_or("B2 range")?;
-    let total_f = arith_phase as f64 + prep_allow;
+    // No pinned words at this delta: the preparation is charged at its
+    // Ross-Selinger allowance, rounded up once to a whole T count.
+    let prep = whole_prep_t(prep_allow)?;
+    let total = arithmetic
+        .checked_add(phase)
+        .and_then(|v| v.checked_add(prep))
+        .filter(|v| *v <= 1 << 53)
+        .ok_or("B2 total beyond exact integer range")?;
     answer_in(
         cfg,
         qubits,
-        total_f,
+        total as f64,
         false,
         json!({
             "method": B2, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
-            "prep_T": prep_allow, "bits": bits, "resident": slots,
-            "preparation": "Ross-Selinger preparation allowance, resolutions 4 through b",
+            "prep_T": prep, "bits": bits, "resident": slots,
+            "preparation": "Ross-Selinger preparation allowance rounded up, resolutions 4 through b",
             "prep_budget": cfg.half_pool_str, "rounding_share": cfg.half_pool_str,
             "sliced_add": sliced, "scratch_negation": scratch_neg
         }),
         &N::zero(),
         0,
     )
+}
+
+/// A preparation allowance (a Ross-Selinger fit, in T) as the whole T count a
+/// circuit record carries: rounded up once, never down.
+fn whole_prep_t(allowance: f64) -> Result<u64> {
+    if !(allowance.is_finite() && allowance >= 0.0 && allowance < (1u64 << 53) as f64) {
+        return Err("B2 preparation range".into());
+    }
+    Ok(allowance.ceil() as u64)
 }
