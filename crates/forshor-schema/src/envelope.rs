@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const ENVELOPE_V2_SCHEMA: &str = "forshor.envelope/v2";
-pub const PROFILE_V2: &str = "ForShor-Rust/v1.0.0";
+pub const PROFILE_V2: &str = "ForShor-Rust/v1.1.0";
 pub const GADGET_DAG_SCHEMA: &str = "forshor.gadget_dag/v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

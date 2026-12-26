@@ -804,6 +804,7 @@ impl Selection {
         roles: &Value,
         ledger: &mut Value,
         pool_ppb: u64,
+        reservable_ppb: u64,
     ) -> Result<(Value, u64)> {
         let (mut receipt, mut loss) = self.phase(roles, ledger)?;
         if let Some(details) = ledger.get("fourier_effects").cloned() {
@@ -836,6 +837,7 @@ impl Selection {
             pool_ppb,
             loss,
             resident_before,
+            reservable_ppb,
         )?;
         if let Some(ev) = prim_ev {
             if receipt.is_null() {
@@ -865,12 +867,18 @@ impl Selection {
         } else {
             0
         };
+        let hrs_units60 = if self.hrs() {
+            ledger["evidence"].get("error_units60").cloned().unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
         let Some(modulus) = &self.modulus else {
             if self.hrs() {
                 return Ok((
                     json!({
                         "hrs": {
                             "charged_ppb": hrs_loss,
+                            "charged_units60": hrs_units60,
                             "assumption": "odd modulus; comparator bundle replaces scratch"
                         }
                     }),
@@ -894,6 +902,7 @@ impl Selection {
         if self.hrs() {
             receipt["hrs"] = json!({
                 "charged_ppb": hrs_loss,
+                "charged_units60": hrs_units60,
                 "assumption": "odd modulus; comparator bundle replaces scratch"
             });
         }

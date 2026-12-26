@@ -102,7 +102,7 @@ pub fn price(
         "evidence": {}
     });
     let (evidence, reserved_ppb) =
-        apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0)?;
+        apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0, u64::MAX)?;
     let evidence = evidence.ok_or("leaf_not_offered")?;
     // On a fixed board the leaf's rounding loss is reserved from the rotation share itself.
     if reserved_ppb > pool_ppb {

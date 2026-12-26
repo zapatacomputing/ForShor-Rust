@@ -231,7 +231,7 @@ pub fn apply(roles: &Value, ledger: &Value, choices: &Value) -> Result<Value, St
     let extra = add(disjoint - original, catalyst)?;
     add(number(ledger, "Q_disjoint")?, extra)?;
     Ok(json!({"parts":parts, "extra_q":extra, "total_live_extra":add(peak,catalyst)?,
-        "evidence":{"error_ppb_ceil":scale.ppb(&omitted)?, "reserved_ppb_ceil":scale.ppb(&reserved)?,
+        "evidence":{"error_ppb_ceil":scale.ppb(&omitted)?, "reserved_ppb_ceil":scale.ppb(&reserved)?, "reserved_units60":scale.units60(&reserved),
             "scope":"one run; omission only; price all rotations including catalyst preparation by role",
             "changes":changes, "required_synthesis":required_synthesis,
             "catalyst":catalyst, "owner_increment":owner_growth,

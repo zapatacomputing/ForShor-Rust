@@ -21,6 +21,9 @@ fn selector(key: &str, sites: &[&str]) -> Result<()> {
     }
 }
 
+/// The default rotation pool, delta / 2 at delta = 1e-2 (the board's budget).
+pub(super) const DEFAULT_POOL_PPB: u64 = 5_000_000;
+
 pub struct Budget {
     strict: bool,
     pool: u64,
@@ -55,7 +58,7 @@ impl Budget {
             .get("pool_ppb")
             .map(ppb)
             .transpose()?
-            .unwrap_or(5_000_000);
+            .unwrap_or(DEFAULT_POOL_PPB);
         if pool == 0 || pool == BILLION {
             return Err("pool_range");
         }
@@ -209,6 +212,17 @@ impl Budget {
 
     pub(super) fn pool(&self) -> u64 {
         self.pool
+    }
+
+    /// The most the transform reservations may total and keep the run's
+    /// combined ceiling (rotation pool + reservations + IQFT + preparations)
+    /// within `limit_ppb`, or strictly below the default delta / 2. Only an
+    /// engine-chosen width (the B2 gradient) is sized against it.
+    pub(super) fn reservable(&self, outside_ppb: u64) -> u64 {
+        self.limit
+            .unwrap_or(DEFAULT_POOL_PPB - 1)
+            .saturating_sub(self.pool)
+            .saturating_sub(outside_ppb)
     }
 
     pub(super) fn method(&self, role: &str) -> &str {

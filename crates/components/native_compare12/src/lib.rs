@@ -314,7 +314,7 @@ fn truncate(
     pools: [u64; 2],
     cuts: &BTreeMap<&str, u64>,
     rounds: u64,
-) -> Result<u64> {
+) -> Result<(u64, String)> {
     let bits = sites
         .iter()
         .filter(|s| cuts.contains_key(s.slot))
@@ -342,8 +342,12 @@ fn truncate(
         }
         site.cut = Some(t);
     }
-    let ppb = (allowance * rounds * 1_000_000_000u32 + &denominator - 1u32) / denominator;
-    u64::try_from(ppb).map_err(|_| "HRS omission allowance overflow".into())
+    let total = allowance * rounds;
+    // The same bound in units of 10^-60, rounded up once (exact when it divides).
+    let units60 = ((&total * BigUint::from(10u32).pow(60) + &denominator - 1u32) / &denominator).to_string();
+    let ppb = (total * 1_000_000_000u32 + &denominator - 1u32) / denominator;
+    let ppb = u64::try_from(ppb).map_err(|_| "HRS omission allowance overflow".to_string())?;
+    Ok((ppb, units60))
 }
 
 fn part(role: &str, count: u64, unit: Unit, reference: Value) -> Value {
@@ -507,12 +511,13 @@ pub fn assemble(
         "placement":"Grow roots and P4ab use exact core X/Z pool guards. P3, CT, leaf and unsigned AF are unbalanced.",
         "allocation":"Data includes carry; separate flag and helper. Static pool floors (2,1), isolated exponent reserve, >=1 serial temporary; live includes nominal and selected peaks.",
         "sites":rows,"rounds":rounds,"measured":measured,"external_iqft":tail==Tail::External});
-    if let Some(ppb) = omission {
+    if let Some((ppb, units60)) = omission {
         let evidence = &mut result["evidence"];
         evidence["scope"] = json!("Truncated comparator CT only; scaled -M exact route A. Serial restored kernels; conditional logical census only. No synthesis ancilla or success theorem.");
         evidence["cuts"] = choices["cuts"].clone();
         evidence["error_role"] = json!("scratch");
         evidence["error_ppb_ceil"] = json!(ppb);
+        evidence["error_units60"] = json!(units60);
         evidence["omission"] = json!({
             "reference":"#397 comparator_overlay.ct_bound/cmp_allowance",
             "metric":"Operator norm: ceil(1e9 * rounds * sum(per_round * min(2, 44/7 * ctTail(width,t))))",
@@ -618,12 +623,13 @@ pub fn assemble_multi(
         "external_iqft": tail == Tail::External,
         "exponent_spec": spec.to_manifest(),
     });
-    if let Some(ppb) = omission {
+    if let Some((ppb, units60)) = omission {
         let evidence = &mut result["evidence"];
         evidence["scope"] = json!("Truncated comparator CT only; scaled -M exact route A (multi-register). Serial restored kernels; conditional logical census only.");
         evidence["cuts"] = choices["cuts"].clone();
         evidence["error_role"] = json!("scratch");
         evidence["error_ppb_ceil"] = json!(ppb);
+        evidence["error_units60"] = json!(units60);
         evidence["omission"] = json!({
             "reference": "#397 comparator_overlay.ct_bound/cmp_allowance",
             "metric": "Operator norm: ceil(1e9 * total_rounds * sum(per_round * min(2, 44/7 * ctTail(width,t))))",

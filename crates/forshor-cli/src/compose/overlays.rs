@@ -50,6 +50,11 @@ fn pi_up_den() -> Nat {
     Nat::from(10u32).pow(29)
 }
 
+/// 10^60: error bounds are also reported in units of 10^-60 (rounded up once).
+fn units60_scale() -> Nat {
+    Nat::from(10u32).pow(60)
+}
+
 fn gcd_nat(mut a: Nat, mut b: Nat) -> Nat {
     while !b.is_zero() {
         let r = a % &b;
@@ -1747,7 +1752,8 @@ pub fn apply_kick_ext(
             "kick_T": sum.charge,
             "shell_credit_T": sum.saving,
             "deviation": sum.deviation,
-            "deviation_ppb_ceil": ppb as u64
+            "deviation_ppb_ceil": ppb as u64,
+            "distance_upper_units_2neg96": sum.upper.to_string()
         }
     }))
 }
@@ -2446,6 +2452,7 @@ fn commit_workspace(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_primitive_and_leaf(
     roles: &Value,
     ledger: &mut Value,
@@ -2454,6 +2461,7 @@ pub fn apply_primitive_and_leaf(
     pool_ppb: u64,
     used_fixed_ppb: u64,
     resident_before: u64,
+    reservable_ppb: u64,
 ) -> Result<(Option<Value>, u64)> {
     let (mod_b2, mod_cma) = detect_module_overlays(roles);
     if primitive.is_none() && leaf.is_none() && !mod_b2 && mod_cma.is_empty() {
@@ -2507,8 +2515,16 @@ pub fn apply_primitive_and_leaf(
             b2_ev = Some(json!({"kind": "catalytic_b2", "sites": "0", "b": 0}));
         } else {
             let avail_ppb = pool_ppb.saturating_sub(used_fixed_ppb).max(2);
-            let rounding_cap = (avail_ppb / 2).max(1);
+            // The rounding is charged outside the rotation pool, beside the
+            // fixed reservations. The width is the engine's choice, so never
+            // pick one whose rounding alone takes the run past the budget
+            // when a wider gradient keeps it inside.
+            let headroom_ppb = reservable_ppb.saturating_sub(used_fixed_ppb).max(1);
+            let rounding_cap = (avail_ppb / 2).max(1).min(headroom_ppb);
             let (b, rounding_ppb) = b2_width(&total_sites, rounding_cap)?;
+            // The same pi_up * sites / 2^b bound in units of 10^-60, rounded up once.
+            let b2_den = pi_up_den() << (b as usize);
+            let rounding_units60 = (pi_up_num() * &total_sites * units60_scale() + &b2_den - 1u32) / &b2_den;
             let carries = b - 3;
             let per_site_t = 4 * carries + 1;
             let mut phase_t_sum = Nat::zero();
@@ -2563,6 +2579,7 @@ pub fn apply_primitive_and_leaf(
                 "sites": total_sites.to_string(),
                 "phase_T": phase_t_sum.to_string(),
                 "rounding_ppb_ceil": rounding_ppb,
+                "rounding_units60": rounding_units60.to_string(),
                 "preparation_owner": "primitive_prep"
             }));
         }
@@ -2618,6 +2635,7 @@ pub fn apply_primitive_and_leaf(
         let mut total_cma_ands = 0u64;
         let mut total_wide_rot = Nat::zero();
         let mut total_cma_ppb = 0u64;
+        let mut total_cma_units60 = Nat::zero();
         let mut group_reports = Vec::with_capacity(groups.len());
 
         for ((cma_err, cma_cutoff, cma_rest), indices) in groups {
@@ -2745,6 +2763,8 @@ pub fn apply_primitive_and_leaf(
             }
             let claim_scaled =
                 native_catalytic::reserve(&cma_err).map_err(|_| "leaf_selector")?;
+            let claim_units60 = (&claim_scaled * units60_scale() + &claim_den - 1u32) / &claim_den;
+            total_cma_units60 += &claim_units60;
             let claim_ppb =
                 small(&((claim_scaled * BILLION + &claim_den - 1u32) / &claim_den))?;
             total_cma_ands += grp_ands;
@@ -2762,6 +2782,7 @@ pub fn apply_primitive_and_leaf(
                 "rest": cma_rest,
                 "wide_rotations": grp_wide.to_string(),
                 "claimed_ppb": claim_ppb,
+                "claimed_units60": claim_units60.to_string(),
                 "worst_turns_numerator": plan.units.to_string(),
                 "worst_turns_denominator_bits": shift + w_bits
             }));
@@ -2804,6 +2825,7 @@ pub fn apply_primitive_and_leaf(
                 "row_T": 4u128 * u128::from(total_cma_ands),
                 "wide_rotations": total_wide_rot.to_string(),
                 "claimed_ppb": total_cma_ppb,
+                "claimed_units60": total_cma_units60.to_string(),
                 "preparation_owner": "cma_prep",
                 "groups": group_reports
             }))
@@ -3114,6 +3136,16 @@ fn apply_design_wide_leaf(
             }
         }
         // Exact integer rounding error bound (linear pi/2^b deterministic; quadratic 5/2^(2b) mixed)!
+        // The same bound in units of 10^-60, rounded up once.
+        let rounding_units60 = if total_sites.is_zero() {
+            Nat::zero()
+        } else if *mixed_rounding {
+            let den = Nat::one() << ((2 * b) as usize);
+            (&total_sites * 5u32 * units60_scale() + &den - 1u32) / &den
+        } else {
+            let den = pi_up_den() << (b as usize);
+            (pi_up_num() * &total_sites * units60_scale() + &den - 1u32) / &den
+        };
         let rounding_ppb = if total_sites.is_zero() {
             0u64
         } else if *mixed_rounding {
@@ -3189,6 +3221,7 @@ fn apply_design_wide_leaf(
                 "sites": total_sites.to_string(),
                 "phase_T": total_phase_t.to_string(),
                 "rounding_ppb_ceil": rounding_ppb,
+                "rounding_units60": rounding_units60.to_string(),
                 "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
                 "cost_basis": cost_basis
             })),
@@ -3253,6 +3286,7 @@ fn apply_design_wide_leaf(
                 "phase_expected_T": total_phase_t.to_string(),
                 "resident_catalyst": 0,
                 "site_allowance_ppb": allowance_ppb,
+                "site_allowance_units60": ((&total_sites * units60_scale() + 224_999_999_999u64) / 225_000_000_000u64).to_string(),
                 "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
             })),
             allowance_ppb,

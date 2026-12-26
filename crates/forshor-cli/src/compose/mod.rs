@@ -2,6 +2,7 @@
 //! and price are separate passes over the same ordered, size-bound ledger.
 mod budget;
 pub mod contract;
+mod exact_ledger;
 mod extended;
 pub mod fourier;
 pub mod mlowgate;
@@ -190,9 +191,23 @@ struct Instance {
     charge: Charge,
     peak: Nat,
     loss_ppb: u64,
+    loss_units60: Nat,
 }
 
 impl<'a> Program<'a> {
+    /// See `Budget::reservable`: the IQFT tail and preparation ceilings are
+    /// charged outside the transform reservations, so they come off first.
+    fn reservable(&self, certified: &Nat) -> Result<u64> {
+        let scale = Nat::one() << 128usize;
+        let tail_ppb = ((certified * 1_000_000_000u64 + &scale - 1u32) / &scale)
+            .to_u64()
+            .ok_or("error_range")?;
+        let prep_ppb = small(&crate::certify::settle::ppb(&self.preparations.error()))?;
+        Ok(self
+            .budget
+            .reservable(tail_ppb.checked_add(prep_ppb).ok_or("error_range")?))
+    }
+
     fn parse(
         msg: &'a Object,
         validator: &mut forshor_product::Session,
@@ -385,9 +400,11 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        let reservable = self.reservable(&certified)?;
         self.preparations.assign(&mut ledger, true)?;
         let (mut receipt, transform_ppb) =
-            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+            self.transforms
+                .apply(&self.roles, &mut ledger, self.budget.pool(), reservable)?;
         self.preparations.assign(&mut ledger, false)?;
         if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
             receipt["selective_kick"]["inventory_scope"]=json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
@@ -429,6 +446,13 @@ impl<'a> Program<'a> {
             .allowance
             .checked_add(specific_ppb)
             .ok_or("error_range")?;
+        // The same ledger with each item's own bound (triangle inequality, exact sum).
+        let mut exact = exact_ledger::Ledger::default();
+        exact.push_exact("rotation_pool", settlement.allowance, exact_ledger::from_ppb(settlement.allowance));
+        exact.push_exact("iqft_tail", tail_ppb, exact_ledger::from_2neg128(&certified));
+        exact.push_exact("preparations", prep_ppb, exact_ledger::from_2neg128(&prep_error));
+        exact.push_transforms(&receipt, transform_ppb)?;
+        let loss_units60 = exact.total();
         let fits = self.budget.limit.map(|limit| {
             native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
         });
@@ -446,6 +470,7 @@ impl<'a> Program<'a> {
                 "conditional_residual_ppb":settlement.allowance,"combined_ceiling_ppb":loss_ppb,
                 "limit_ppb":self.budget.limit,"within_limit":fits,
                 "scope":"additional synthesis and Fourier loss only; assumes residual site contracts and common reference, excludes algorithmic precision loss"}});
+        output["error"]["exact"] = exact.evidence();
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -469,6 +494,7 @@ impl<'a> Program<'a> {
             charge: settlement.charge,
             peak: peak.into(),
             loss_ppb,
+            loss_units60,
         })
     }
 
@@ -566,9 +592,11 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        let reservable = self.reservable(&certified)?;
         self.preparations.assign(&mut ledger, true)?;
         let (mut receipt, transform_ppb) =
-            self.transforms.apply(&self.roles, &mut ledger, self.budget.pool())?;
+            self.transforms
+                .apply(&self.roles, &mut ledger, self.budget.pool(), reservable)?;
         self.preparations.assign(&mut ledger, false)?;
         if self.plan.get("preparations").is_some() && receipt.get("selective_kick").is_some() {
             receipt["selective_kick"]["inventory_scope"] = json!("historical RS eligibility screen only: pre-phase rotation inventory and isolated kick projection, not settled prices or preparation charges; use charges and price.role_prices");
@@ -610,6 +638,13 @@ impl<'a> Program<'a> {
             .allowance
             .checked_add(specific_ppb)
             .ok_or("error_range")?;
+        // The same ledger with each item's own bound (triangle inequality, exact sum).
+        let mut exact = exact_ledger::Ledger::default();
+        exact.push_exact("rotation_pool", settlement.allowance, exact_ledger::from_ppb(settlement.allowance));
+        exact.push_exact("iqft_tail", tail_ppb, exact_ledger::from_2neg128(&certified));
+        exact.push_exact("preparations", prep_ppb, exact_ledger::from_2neg128(&prep_error));
+        exact.push_transforms(&receipt, transform_ppb)?;
+        let loss_units60 = exact.total();
         let fits = self.budget.limit.map(|limit| {
             native_guards::error_fits(settlement.allowance, specific_ppb, limit).is_some()
         });
@@ -642,6 +677,7 @@ impl<'a> Program<'a> {
                 "scope": "multi-register additional synthesis and Fourier loss only; algorithmic precision loss separate"
             }
         });
+        output["error"]["exact"] = exact.evidence();
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -671,6 +707,7 @@ impl<'a> Program<'a> {
             charge: settlement.charge,
             peak: peak.into(),
             loss_ppb,
+            loss_units60,
         })
     }
 
@@ -688,17 +725,24 @@ impl<'a> Program<'a> {
         let mut instances = Vec::new();
         let mut costs = Vec::new();
         let mut ceiling = 0;
+        let mut exact_ceiling = Nat::zero();
         for args in dimensions {
             let result = self.specialize(args, input["h"].as_u64().map(|v| v as u32))?;
             ceiling = ceiling.max(result.loss_ppb);
+            exact_ceiling = exact_ceiling.max(result.loss_units60.clone());
             costs.push((result.charge, result.peak));
             instances.push(result.output);
         }
         // Every board's delta is at most 1e-2, so the whole additional-loss
         // ledger (rotation pool, transforms, preparations, IQFT) must stay
         // strictly below delta/2 = 5,000,000 ppb, whatever `limit_ppb` says.
-        let fits = ceiling < HALF_DELTA_PPB
-            && self.budget.limit.is_none_or(|limit| ceiling <= limit);
+        // The test is on the exact ledger: each item's own bound, summed by
+        // the triangle inequality (not the sum of whole-ppb ceilings).
+        let fits = exact_ledger::strictly_below_half_delta(&exact_ceiling)
+            && self
+                .budget
+                .limit
+                .is_none_or(|limit| exact_ceiling <= exact_ledger::from_ppb(limit));
         let success = if fits && !self.transforms.active() {
             scenario
                 .map(|s| s.with_event_loss(&costs, ceiling))
@@ -707,6 +751,7 @@ impl<'a> Program<'a> {
             None
         };
         let mut item = json!({"input":input,"instances":instances,"additional_loss_ceiling_ppb":ceiling,
+            "additional_loss_exact_units60":exact_ceiling.to_string(),
             "verified_factor_bound":success});
         if self.transforms.active() {
             item["success_scope"] =
@@ -866,7 +911,16 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
         // take beyond delta/2, so the ledger fits instead of being refused.
         if let Ok((value, false)) = &bound {
             let ceiling = value["additional_loss_ceiling_ppb"].as_u64().unwrap_or(u64::MAX);
-            if !msg.contains_key("pool_ppb") && ceiling >= HALF_DELTA_PPB && ceiling < u64::MAX {
+            // Only a ledger whose exact total misses delta/2 is re-fitted.
+            let exact_fits = value["additional_loss_exact_units60"]
+                .as_str()
+                .and_then(|u| u.parse::<Nat>().ok())
+                .is_some_and(|u| exact_ledger::strictly_below_half_delta(&u));
+            if !msg.contains_key("pool_ppb")
+                && !exact_fits
+                && ceiling >= HALF_DELTA_PPB
+                && ceiling < u64::MAX
+            {
                 let pool = HALF_DELTA_PPB
                     .checked_sub(ceiling - HALF_DELTA_PPB + 1)
                     .filter(|p| *p >= 1);

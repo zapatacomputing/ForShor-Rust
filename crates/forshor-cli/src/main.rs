@@ -31,7 +31,7 @@ const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
     None => "1.1.0",
 };
-const PROFILE: &str = "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2";
+const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
 const MAX_CATALOG_OVERLAY_BYTES: u64 = 64 * 1024 * 1024;
 const CATALOG: &[u8] = include_bytes!("../catalog.json");
