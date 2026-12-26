@@ -2464,405 +2464,9 @@ pub fn apply_primitive_and_leaf(
     let mut transient = integer(&ledger["live_extra"])?.saturating_sub(resident_before);
     let hrs_sites_owned = ledger["evidence"]["sites"].as_array().cloned();
 
-    // 1. Top-level leaf = signed_product
-    if let Some(LeafSpec::SignedProduct) = leaf {
-        let mut total_saved = Nat::zero();
-        let mut max_extra = 0u64;
-        if let Some(parts) = ledger["parts"].as_array_mut() {
-            for part in parts.iter_mut() {
-                if !is_native_product_or_qft_part(part) {
-                    continue;
-                }
-                if part["reference"]["leaf_method"] == "signed" {
-                    continue;
-                }
-                let role = part["role"].as_str().unwrap_or("");
-                let req = roles.get(role).unwrap_or(&Value::Null);
-                // Shave modules take the shell inside their walk (`sign_module`); their
-                // census keys are phase taps, which have no product register to replace.
-                if strip_leaf_overlay(req)["overflow"] == "shave" {
-                    continue;
-                }
-                let shapes = collect_part_leaf_shapes(req, part, hrs_sites_owned.as_deref())?;
-                if shapes.is_empty() {
-                    continue;
-                }
-                let mut save_call = Nat::zero();
-                let mut extra_ws = 0u64;
-                for (&(lx, lz, _ctrl), &c) in &shapes {
-                    let (s, ws) = signed_leaf_delta(lx, lz)?;
-                    save_call += s * c;
-                    extra_ws = extra_ws.max(ws);
-                }
-                let calls = nat(&part["count"])?;
-                let old_base = nat(&part["base_T"])?;
-                let total_s = take_nat(&save_call * &calls, &old_base)?;
-                let new_base = &old_base - &total_s;
-                part["base_T"] = json!(new_base.to_string());
-                let old_unit = nat(&part["per_call"]["base_T"])?;
-                let unit_s = take_nat(save_call.clone(), &old_unit)?;
-                part["per_call"]["base_T"] = json!((old_unit - unit_s).to_string());
-                let new_peak = integer(&part["phase_extra"])? + extra_ws;
-                part["phase_extra"] = json!(new_peak);
-                transient = transient.max(new_peak);
-                part["reference"]["leaf_method"] = json!("signed");
-                total_saved += total_s;
-                max_extra = max_extra.max(extra_ws);
-            }
-        }
-        commit_workspace(ledger, transient, resident, None, "signed_workspace")?;
-        return Ok((
-            Some(json!({
-                "kind": "signed_product_leaf",
-                "shell_saving_T": total_saved.to_string(),
-                "extra_workspace": max_extra
-            })),
-            0,
-        ));
-    }
-
-    // 2. Top-level leaf = rotations
-    if let Some(LeafSpec::Rotations(method)) = leaf {
-        if let Some(parts) = ledger["parts"].as_array_mut() {
-            for part in parts.iter_mut() {
-                if is_native_product_or_qft_part(part) && !nat(&part["rotations"])?.is_zero() {
-                    part["reference"]["leaf_rotation_method"] = json!(method);
-                }
-            }
-        }
-        return Ok((
-            Some(json!({"kind": "rotations_leaf", "method": method})),
-            0,
-        ));
-    }
-
-    // 2b. Top-level leaf = hwp (Hamming-weight phasing leaf, 100% float-free)
-    if let Some(LeafSpec::Hwp {
-        r_cap,
-        measured_uncompute,
-    }) = leaf
-    {
-        let mut total_cell_ands = Nat::zero();
-        let mut total_hw_tof = Nat::zero();
-        let mut total_hwp_rot = Nat::zero();
-        let mut total_replaced_rot = Nat::zero();
-        let mut max_hwp_scratch = 0u64;
-        let hw_t_per_tof = if *measured_uncompute { 4u64 } else { 8u64 };
-
-        if let Some(parts) = ledger["parts"].as_array_mut() {
-            for part in parts.iter_mut() {
-                if !is_native_product_or_qft_part(part) {
-                    continue;
-                }
-                let part_controlled = part["reference"]["controlled"] == true;
-                if *measured_uncompute && part_controlled {
-                    return Err("measure_under_control");
-                }
-                let role = part["role"].as_str().unwrap_or("");
-                let req = roles.get(role).unwrap_or(&Value::Null);
-                let shapes = collect_part_leaf_shapes(req, part, hrs_sites_owned.as_deref())?;
-                if shapes.is_empty() {
-                    continue;
-                }
-                let mut cell_ands_call = Nat::zero();
-                let mut hw_tof_call = Nat::zero();
-                let mut hwp_rot_call = Nat::zero();
-                let mut hwp_ctrl_rot_call = Nat::zero();
-                let mut orig_leaf_rot_call = Nat::zero();
-                let mut orig_leaf_base_call = Nat::zero();
-                let mut leaf_sc = 0u64;
-                for (&(lx, lz, sub_ctrl), &c) in &shapes {
-                    let eff_ctrl = sub_ctrl || part_controlled;
-                    // Enforce measurement-under-control prohibition per sub-site (catches folded HRS scratch).
-                    if *measured_uncompute && eff_ctrl {
-                        return Err("measure_under_control");
-                    }
-                    let (ca, ht, hr, sc) = hwp_leaf_cost(lx, lz, *r_cap);
-                    cell_ands_call += Nat::from(ca) * c;
-                    hw_tof_call += Nat::from(ht) * c;
-                    let hr_c = Nat::from(hr) * c;
-                    hwp_rot_call += &hr_c;
-                    if eff_ctrl {
-                        hwp_ctrl_rot_call += &hr_c;
-                    }
-                    let (orig_b, orig_r) = charged_leaf_cost(req, part, lx, lz, eff_ctrl)?;
-                    orig_leaf_rot_call += orig_r * c;
-                    orig_leaf_base_call += orig_b * c;
-                    leaf_sc = leaf_sc.max(sc);
-                }
-                let calls = nat(&part["count"])?;
-                let old_base = nat(&part["base_T"])?;
-                let old_rot = nat(&part["rotations"])?;
-                let old_unit_b = nat(&part["per_call"]["base_T"])?;
-                let old_unit_r = nat(&part["per_call"]["rotations"])?;
-
-                let hwp_base_call =
-                    &cell_ands_call * 4u32 + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
-                let base_without_leaves_unit =
-                    &old_unit_b - take_nat(orig_leaf_base_call.clone(), &old_unit_b)?;
-                let new_unit_b = base_without_leaves_unit + &hwp_base_call;
-                let base_without_leaves_tot =
-                    &old_base - take_nat(&orig_leaf_base_call * &calls, &old_base)?;
-                let new_base = base_without_leaves_tot + &hwp_base_call * &calls;
-
-                let rot_rem_unit = take_nat(orig_leaf_rot_call.clone(), &old_unit_r)?;
-                let new_unit_r = (&old_unit_r - &rot_rem_unit) + &hwp_rot_call;
-                let rot_rem_tot = take_nat(&orig_leaf_rot_call * &calls, &old_rot)?;
-                let new_rot = (&old_rot - &rot_rem_tot) + &hwp_rot_call * &calls;
-
-                part["base_T"] = json!(new_base.to_string());
-                part["rotations"] = json!(new_rot.to_string());
-                part["per_call"] = json!({
-                    "base_T": new_unit_b.to_string(),
-                    "rotations": new_unit_r.to_string()
-                });
-                let p_extra = integer(&part["phase_extra"])?
-                    .checked_add(leaf_sc)
-                    .ok_or("transform_workspace")?;
-                part["phase_extra"] = json!(p_extra);
-                transient = transient.max(p_extra);
-                part["reference"]["leaf_method"] = json!("hwp");
-                part["reference"]["hwp"] = json!({
-                    "r_cap": r_cap,
-                    "measured_uncompute": measured_uncompute,
-                    "hw_toffolis_per_call": hw_tof_call.to_string(),
-                    "hwp_rotations_per_call": hwp_rot_call.to_string(),
-                    "peak_scratch": leaf_sc
-                });
-
-                total_cell_ands += cell_ands_call * &calls;
-                total_hw_tof += hw_tof_call * &calls;
-                total_hwp_rot += hwp_rot_call * &calls;
-                total_replaced_rot += rot_rem_tot;
-                max_hwp_scratch = max_hwp_scratch.max(leaf_sc);
-            }
-        }
-        commit_workspace(ledger, transient, resident, None, "hwp_workspace")?;
-        return Ok((
-            Some(json!({
-                "kind": "hwp_leaf",
-                "schema": "forshor.hwp-leaf/v1",
-                "r_cap": r_cap,
-                "measured_uncompute": measured_uncompute,
-                "t_per_hw_toffoli": hw_t_per_tof,
-                "cell_ands": total_cell_ands.to_string(),
-                "hw_toffolis": total_hw_tof.to_string(),
-                "replaced_rotations": total_replaced_rot.to_string(),
-                "hwp_rotations": total_hwp_rot.to_string(),
-                "peak_scratch": max_hwp_scratch,
-                "cost_basis": "BOUND"
-            })),
-            0,
-        ));
-    }
-
-    // 2c. Top-level leaf = load_free_leaf_p (merged/load-free B1 ConstKickback, 100% float-free)
-    if let Some(LeafSpec::LoadFreeLeafP {
-        catalyst_bits,
-        mixed_rounding,
-        fresh_rng,
-        rng_stream_id,
-    }) = leaf
-    {
-        if *mixed_rounding && !*fresh_rng {
-            return Err("seed_not_fresh");
-        }
-        let b = *catalyst_bits;
-        // Align conservative B1 ConstKickback T-cost for `mixed_rounding` to `4 * b`
-        // (matching `rotation_pricing.rs::MixedRoundingB1` and `native_synthesis::price_mixed_rounding_b1_exact`;
-        // deterministic rounding keeps `4 * (b - 2)` where bottom 2 bits are exact Clifford Z/S, and catalyst
-        // preparation `(b - 3)` rotations are charged separately in `load_free_prep`).
-        let kick_ands_per_site = if *mixed_rounding {
-            b
-        } else {
-            b.saturating_sub(2).max(1)
-        };
-        let t_per_site = 4 * kick_ands_per_site;
-        // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
-        // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
-        // or an explicit non-empty `rng_stream_id`).
-        let cost_basis = if *mixed_rounding && rng_stream_id.is_none() {
-            "MODEL"
-        } else {
-            "BOUND"
-        };
-        let ancillas_eliminated = 2 * b - 1;
-        let mut total_sites = Nat::zero();
-        let mut total_phase_t = Nat::zero();
-        let mut target_indices = Vec::new();
-        if let Some(parts) = ledger["parts"].as_array() {
-            for (idx, part) in parts.iter().enumerate() {
-                if !is_native_product_or_qft_part(part) {
-                    continue;
-                }
-                let r = nat(&part["rotations"])?;
-                if !r.is_zero() {
-                    total_sites += r;
-                    target_indices.push(idx);
-                }
-            }
-        }
-        // Exact integer rounding error bound (linear pi/2^b deterministic; quadratic 5/2^(2b) mixed)!
-        let rounding_ppb = if total_sites.is_zero() {
-            0u64
-        } else if *mixed_rounding {
-            let num = &total_sites * 5u32 * BILLION;
-            let den = Nat::one() << ((2 * b) as usize);
-            ((num + &den - 1u32) / &den)
-                .to_u64()
-                .ok_or("error_limit")?
-        } else {
-            let pi_n = pi_up_num();
-            let pi_d = pi_up_den();
-            let num = &pi_n * &total_sites * BILLION;
-            let den = &pi_d << (b as usize);
-            ((num + &den - 1u32) / &den)
-                .to_u64()
-                .ok_or("error_limit")?
-        };
-        if used_fixed_ppb
-            .checked_add(rounding_ppb)
-            .is_none_or(|tot| tot > pool_ppb)
-        {
-            return Err("error_limit");
-        }
-        if let Some(parts) = ledger["parts"].as_array_mut() {
-            for idx in target_indices {
-                let part = &mut parts[idx];
-                let r = nat(&part["rotations"])?;
-                let unit_r = nat(&part["per_call"]["rotations"])?;
-                let unit_b = nat(&part["per_call"]["base_T"])?;
-                let old_b = nat(&part["base_T"])?;
-                let add_t = &r * t_per_site;
-                let add_u = &unit_r * t_per_site;
-                part["base_T"] = json!((&old_b + &add_t).to_string());
-                part["rotations"] = json!("0");
-                part["per_call"] = json!({
-                    "base_T": (unit_b + add_u).to_string(),
-                    "rotations": "0"
-                });
-                let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);
-                part["phase_extra"] = json!(p_extra);
-                transient = transient.max(p_extra);
-                part["reference"]["leaf_method"] = json!("load_free_leaf_p");
-                total_phase_t += add_t;
-            }
-            if !total_sites.is_zero() {
-                let prep_rots = b.saturating_sub(3);
-                parts.push(json!({
-                    "role": "load_free_prep",
-                    "count": 1,
-                    "base_T": "1",
-                    "rotations": prep_rots.to_string(),
-                    "per_call": {"base_T": "1", "rotations": prep_rots.to_string()},
-                    "phase_extra": 0,
-                    "reference": {"kernel": "load_free_gradient_prep", "b": b}
-                }));
-            }
-        }
-        if !total_sites.is_zero() {
-            resident = resident.checked_add(b).ok_or("transform_workspace")?;
-            commit_workspace(
-                ledger,
-                transient,
-                resident,
-                Some(("load_free_catalyst", b)),
-                "load_free_workspace",
-            )?;
-        }
-        return Ok((
-            Some(json!({
-                "kind": "load_free_leaf_p",
-                "schema": "forshor.load-free-leaf-p/v1",
-                "catalyst_bits": b,
-                "mixed_rounding": mixed_rounding,
-                "fresh_rng": fresh_rng,
-                "rng_stream_id": rng_stream_id,
-                "kick_ands_per_site": kick_ands_per_site,
-                "t_per_site": t_per_site,
-                "loaded_ancillas_eliminated": ancillas_eliminated,
-                "sites": total_sites.to_string(),
-                "phase_T": total_phase_t.to_string(),
-                "rounding_ppb_ceil": rounding_ppb,
-                "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
-                "cost_basis": cost_basis
-            })),
-            rounding_ppb,
-        ));
-    }
-
-    // 3. Top-level primitive = adaptive-b3 (enforce strict atlas cap & pool cap)
-    if primitive == Some(PrimitiveSpec::AdaptiveB3) {
-        let mut total_sites = Nat::zero();
-        let mut total_phase_t = Nat::zero();
-        if let Some(parts) = ledger["parts"].as_array() {
-            for part in parts {
-                if is_native_product_or_qft_part(part) {
-                    total_sites += nat(&part["rotations"])?;
-                }
-            }
-        }
-        // siteAllowance = 1 / 225_000_000_000 -> ceil(sites / 225) ppb.
-        // Must strictly satisfy allowance_ppb < BILLION AND used_fixed_ppb + allowance_ppb <= pool_ppb!
-        let allowance_big = (&total_sites + 224u64) / 225u64;
-        let allowance_ppb = allowance_big.to_u64().ok_or("error_limit")?;
-        if allowance_ppb >= BILLION
-            || used_fixed_ppb
-                .checked_add(allowance_ppb)
-                .is_none_or(|tot| tot > pool_ppb)
-        {
-            return Err("error_limit");
-        }
-        if let Some(parts) = ledger["parts"].as_array_mut() {
-            for part in parts.iter_mut() {
-                if !is_native_product_or_qft_part(part) {
-                    continue;
-                }
-                let r = nat(&part["rotations"])?;
-                if r.is_zero() {
-                    continue;
-                }
-                let calls = nat(&part["count"])?;
-                let unit_r = nat(&part["per_call"]["rotations"])?;
-                let unit_b = nat(&part["per_call"]["base_T"])?;
-                let old_b = nat(&part["base_T"])?;
-                let phase_t = (&r * 114_001u64 + 99u64) / 100u64;
-                let unit_pt = (&unit_r * 114_001u64 + 99u64) / 100u64;
-                let new_b = &old_b + &phase_t;
-                part["base_T"] = json!(new_b.to_string());
-                part["rotations"] = json!("0");
-                if (&unit_b + &unit_pt) * &calls == new_b {
-                    part["per_call"] = json!({
-                        "base_T": (unit_b + unit_pt).to_string(),
-                        "rotations": "0"
-                    });
-                } else {
-                    part["count"] = json!(1);
-                    part["per_call"] = json!({"base_T": new_b.to_string(), "rotations": "0"});
-                }
-                part["reference"]["primitive"] = json!("adaptive-b3");
-                total_phase_t += phase_t;
-            }
-        }
-        return Ok((
-            Some(json!({
-                "kind": "adaptive_b3",
-                "backend": "adaptive-b3",
-                "rule": "standalone-b3-certified-digits/v1",
-                "atlas_sha256": B3_ATLAS_SHA256,
-                "t_kind": "expected_adaptive",
-                "phase_expected_t_per_site": "114001/100",
-                "sites": total_sites.to_string(),
-                "phase_expected_T": total_phase_t.to_string(),
-                "resident_catalyst": 0,
-                "site_allowance_ppb": allowance_ppb,
-                "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
-            })),
-            allowance_ppb,
-        ));
-    }
-
-    // 4. Run both Pass A (B2/uniform) and Pass B (CMA, per distinct config) cleanly.
+    // Pass order: each module's own catalytic leaf first, then the design-wide
+    // choice on the parts no module claimed.
+    // 1. Run both Pass A (B2/uniform) and Pass B (CMA, per distinct config) cleanly.
     let is_b2 = primitive == Some(PrimitiveSpec::CatalyticB2)
         || matches!(leaf, Some(LeafSpec::Uniform))
         || mod_b2;
@@ -2884,11 +2488,11 @@ pub fn apply_primitive_and_leaf(
                     continue;
                 }
                 let role = part["role"].as_str().unwrap_or("");
-                let role_b2 = global_b2
-                    || roles
-                        .get(role)
-                        .and_then(module_leaf_overlay)
-                        .is_some_and(|ov| ov != "cma");
+                // A module's own leaf choice wins; the design-wide choice covers the rest.
+                let role_b2 = match roles.get(role).and_then(module_leaf_overlay) {
+                    Some(ov) => ov != "cma",
+                    None => global_b2,
+                };
                 if !role_b2 {
                     continue;
                 }
@@ -2987,9 +2591,7 @@ pub fn apply_primitive_and_leaf(
                 }
                 let role = part["role"].as_str().unwrap_or("");
                 let req = roles.get(role).unwrap_or(&Value::Null);
-                let cfg_opt = if let Some(ref gcfg) = global_cfg {
-                    Some(gcfg.clone())
-                } else if module_leaf_overlay(req) == Some("cma") {
+                let cfg_opt = if module_leaf_overlay(req) == Some("cma") {
                     let e = req["max_error"].as_str().ok_or("leaf_selector")?.to_owned();
                     let c = req.get("max_leaf_bits").and_then(Value::as_u64);
                     let r = req
@@ -2998,8 +2600,10 @@ pub fn apply_primitive_and_leaf(
                         .unwrap_or("ross_selinger")
                         .to_owned();
                     Some((e, c, r))
-                } else {
+                } else if module_leaf_overlay(req).is_some() {
                     None
+                } else {
+                    global_cfg.clone()
                 };
                 if let Some(cfg) = cfg_opt {
                     groups.entry(cfg).or_default().push(idx);
@@ -3206,13 +2810,455 @@ pub fn apply_primitive_and_leaf(
         };
     }
 
-    let final_ev = match (b2_ev, cma_ev) {
+    let catalytic_ev = match (b2_ev, cma_ev) {
         (Some(b), Some(c)) => Some(json!({"kind": "mixed_b2_cma", "catalytic_b2": b, "cma": c})),
         (Some(b), None) => Some(b),
         (None, Some(c)) => Some(c),
         (None, None) => None,
     };
+
+    // 2. The design-wide leaf or primitive, on every part whose module chose none.
+    let (design_ev, design_ppb) = apply_design_wide_leaf(
+        roles,
+        ledger,
+        primitive,
+        leaf,
+        &mut transient,
+        &mut resident,
+        hrs_sites_owned.as_deref(),
+    )?;
+    total_added_ppb = total_added_ppb
+        .checked_add(design_ppb)
+        .ok_or("error_range")?;
+    let final_ev = match (design_ev, catalytic_ev) {
+        (Some(mut d), Some(c)) => {
+            d["module_leaves"] = c;
+            Some(d)
+        }
+        (Some(d), None) => Some(d),
+        (None, c) => c,
+    };
     Ok((final_ev, total_added_ppb))
+}
+
+/// Largest loss a reservation reports, in ppb (10^9 times a probability of one).
+/// A ceiling above one is already vacuous; the cap keeps ledger sums in range
+/// while the whole-run check still refuses it and reports the requirement.
+const LOSS_CAP_PPB: u64 = 1_000_000_000_000_000_000;
+
+fn loss_ppb(ceiling: Nat) -> u64 {
+    ceiling.to_u64().map_or(LOSS_CAP_PPB, |v| v.min(LOSS_CAP_PPB))
+}
+
+/// Whether a design-wide leaf or primitive applies to `part`: a priced product
+/// or QFT part whose module did not choose its own leaf (`uniform`/`cma`).
+/// Composed designs mix PhaseProduct kinds by step, so each module's choice is
+/// priced as made and the design-wide choice covers only the others.
+fn design_wide_target(roles: &Value, part: &Value) -> bool {
+    if !is_native_product_or_qft_part(part) {
+        return false;
+    }
+    let role = part["role"].as_str().unwrap_or("");
+    roles.get(role).and_then(module_leaf_overlay).is_none()
+}
+
+/// The design-wide non-catalytic leaf (`signed_product`, `rotations`, `hwp`,
+/// `load_free_leaf_p`) or primitive (`adaptive-b3`). Returns its evidence and
+/// the error it adds; `(None, 0)` when the design chose none of them.
+fn apply_design_wide_leaf(
+    roles: &Value,
+    ledger: &mut Value,
+    primitive: Option<PrimitiveSpec>,
+    leaf: Option<&LeafSpec>,
+    transient: &mut u64,
+    resident: &mut u64,
+    hrs_sites_owned: Option<&[Value]>,
+) -> Result<(Option<Value>, u64)> {
+
+    // 1. Top-level leaf = signed_product
+    if let Some(LeafSpec::SignedProduct) = leaf {
+        let mut total_saved = Nat::zero();
+        let mut max_extra = 0u64;
+        if let Some(parts) = ledger["parts"].as_array_mut() {
+            for part in parts.iter_mut() {
+                if !design_wide_target(roles, part) {
+                    continue;
+                }
+                if part["reference"]["leaf_method"] == "signed" {
+                    continue;
+                }
+                let role = part["role"].as_str().unwrap_or("");
+                let req = roles.get(role).unwrap_or(&Value::Null);
+                // Shave modules take the shell inside their walk (`sign_module`); their
+                // census keys are phase taps, which have no product register to replace.
+                if strip_leaf_overlay(req)["overflow"] == "shave" {
+                    continue;
+                }
+                let shapes = collect_part_leaf_shapes(req, part, hrs_sites_owned)?;
+                if shapes.is_empty() {
+                    continue;
+                }
+                let mut save_call = Nat::zero();
+                let mut extra_ws = 0u64;
+                for (&(lx, lz, _ctrl), &c) in &shapes {
+                    let (s, ws) = signed_leaf_delta(lx, lz)?;
+                    save_call += s * c;
+                    extra_ws = extra_ws.max(ws);
+                }
+                let calls = nat(&part["count"])?;
+                let old_base = nat(&part["base_T"])?;
+                let total_s = take_nat(&save_call * &calls, &old_base)?;
+                let new_base = &old_base - &total_s;
+                part["base_T"] = json!(new_base.to_string());
+                let old_unit = nat(&part["per_call"]["base_T"])?;
+                let unit_s = take_nat(save_call.clone(), &old_unit)?;
+                part["per_call"]["base_T"] = json!((old_unit - unit_s).to_string());
+                let new_peak = integer(&part["phase_extra"])? + extra_ws;
+                part["phase_extra"] = json!(new_peak);
+                *transient = (*transient).max(new_peak);
+                part["reference"]["leaf_method"] = json!("signed");
+                total_saved += total_s;
+                max_extra = max_extra.max(extra_ws);
+            }
+        }
+        commit_workspace(ledger, *transient, *resident, None, "signed_workspace")?;
+        return Ok((
+            Some(json!({
+                "kind": "signed_product_leaf",
+                "shell_saving_T": total_saved.to_string(),
+                "extra_workspace": max_extra
+            })),
+            0,
+        ));
+    }
+
+    // 2. Top-level leaf = rotations
+    if let Some(LeafSpec::Rotations(method)) = leaf {
+        if let Some(parts) = ledger["parts"].as_array_mut() {
+            for part in parts.iter_mut() {
+                if design_wide_target(roles, part) && !nat(&part["rotations"])?.is_zero() {
+                    part["reference"]["leaf_rotation_method"] = json!(method);
+                }
+            }
+        }
+        return Ok((
+            Some(json!({"kind": "rotations_leaf", "method": method})),
+            0,
+        ));
+    }
+
+    // 2b. Top-level leaf = hwp (Hamming-weight phasing leaf, 100% float-free)
+    if let Some(LeafSpec::Hwp {
+        r_cap,
+        measured_uncompute,
+    }) = leaf
+    {
+        let mut total_cell_ands = Nat::zero();
+        let mut total_hw_tof = Nat::zero();
+        let mut total_hwp_rot = Nat::zero();
+        let mut total_replaced_rot = Nat::zero();
+        let mut max_hwp_scratch = 0u64;
+        let hw_t_per_tof = if *measured_uncompute { 4u64 } else { 8u64 };
+
+        if let Some(parts) = ledger["parts"].as_array_mut() {
+            for part in parts.iter_mut() {
+                if !design_wide_target(roles, part) {
+                    continue;
+                }
+                let part_controlled = part["reference"]["controlled"] == true;
+                if *measured_uncompute && part_controlled {
+                    return Err("measure_under_control");
+                }
+                let role = part["role"].as_str().unwrap_or("");
+                let req = roles.get(role).unwrap_or(&Value::Null);
+                let shapes = collect_part_leaf_shapes(req, part, hrs_sites_owned)?;
+                if shapes.is_empty() {
+                    continue;
+                }
+                let mut cell_ands_call = Nat::zero();
+                let mut hw_tof_call = Nat::zero();
+                let mut hwp_rot_call = Nat::zero();
+                let mut hwp_ctrl_rot_call = Nat::zero();
+                let mut orig_leaf_rot_call = Nat::zero();
+                let mut orig_leaf_base_call = Nat::zero();
+                let mut leaf_sc = 0u64;
+                for (&(lx, lz, sub_ctrl), &c) in &shapes {
+                    let eff_ctrl = sub_ctrl || part_controlled;
+                    // Enforce measurement-under-control prohibition per sub-site (catches folded HRS scratch).
+                    if *measured_uncompute && eff_ctrl {
+                        return Err("measure_under_control");
+                    }
+                    let (ca, ht, hr, sc) = hwp_leaf_cost(lx, lz, *r_cap);
+                    cell_ands_call += Nat::from(ca) * c;
+                    hw_tof_call += Nat::from(ht) * c;
+                    let hr_c = Nat::from(hr) * c;
+                    hwp_rot_call += &hr_c;
+                    if eff_ctrl {
+                        hwp_ctrl_rot_call += &hr_c;
+                    }
+                    let (orig_b, orig_r) = charged_leaf_cost(req, part, lx, lz, eff_ctrl)?;
+                    orig_leaf_rot_call += orig_r * c;
+                    orig_leaf_base_call += orig_b * c;
+                    leaf_sc = leaf_sc.max(sc);
+                }
+                let calls = nat(&part["count"])?;
+                let old_base = nat(&part["base_T"])?;
+                let old_rot = nat(&part["rotations"])?;
+                let old_unit_b = nat(&part["per_call"]["base_T"])?;
+                let old_unit_r = nat(&part["per_call"]["rotations"])?;
+
+                let hwp_base_call =
+                    &cell_ands_call * 4u32 + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
+                let base_without_leaves_unit =
+                    &old_unit_b - take_nat(orig_leaf_base_call.clone(), &old_unit_b)?;
+                let new_unit_b = base_without_leaves_unit + &hwp_base_call;
+                let base_without_leaves_tot =
+                    &old_base - take_nat(&orig_leaf_base_call * &calls, &old_base)?;
+                let new_base = base_without_leaves_tot + &hwp_base_call * &calls;
+
+                let rot_rem_unit = take_nat(orig_leaf_rot_call.clone(), &old_unit_r)?;
+                let new_unit_r = (&old_unit_r - &rot_rem_unit) + &hwp_rot_call;
+                let rot_rem_tot = take_nat(&orig_leaf_rot_call * &calls, &old_rot)?;
+                let new_rot = (&old_rot - &rot_rem_tot) + &hwp_rot_call * &calls;
+
+                part["base_T"] = json!(new_base.to_string());
+                part["rotations"] = json!(new_rot.to_string());
+                part["per_call"] = json!({
+                    "base_T": new_unit_b.to_string(),
+                    "rotations": new_unit_r.to_string()
+                });
+                let p_extra = integer(&part["phase_extra"])?
+                    .checked_add(leaf_sc)
+                    .ok_or("transform_workspace")?;
+                part["phase_extra"] = json!(p_extra);
+                *transient = (*transient).max(p_extra);
+                part["reference"]["leaf_method"] = json!("hwp");
+                part["reference"]["hwp"] = json!({
+                    "r_cap": r_cap,
+                    "measured_uncompute": measured_uncompute,
+                    "hw_toffolis_per_call": hw_tof_call.to_string(),
+                    "hwp_rotations_per_call": hwp_rot_call.to_string(),
+                    "peak_scratch": leaf_sc
+                });
+
+                total_cell_ands += cell_ands_call * &calls;
+                total_hw_tof += hw_tof_call * &calls;
+                total_hwp_rot += hwp_rot_call * &calls;
+                total_replaced_rot += rot_rem_tot;
+                max_hwp_scratch = max_hwp_scratch.max(leaf_sc);
+            }
+        }
+        commit_workspace(ledger, *transient, *resident, None, "hwp_workspace")?;
+        return Ok((
+            Some(json!({
+                "kind": "hwp_leaf",
+                "schema": "forshor.hwp-leaf/v1",
+                "r_cap": r_cap,
+                "measured_uncompute": measured_uncompute,
+                "t_per_hw_toffoli": hw_t_per_tof,
+                "cell_ands": total_cell_ands.to_string(),
+                "hw_toffolis": total_hw_tof.to_string(),
+                "replaced_rotations": total_replaced_rot.to_string(),
+                "hwp_rotations": total_hwp_rot.to_string(),
+                "peak_scratch": max_hwp_scratch,
+                "cost_basis": "BOUND"
+            })),
+            0,
+        ));
+    }
+
+    // 2c. Top-level leaf = load_free_leaf_p (merged/load-free B1 ConstKickback, 100% float-free)
+    if let Some(LeafSpec::LoadFreeLeafP {
+        catalyst_bits,
+        mixed_rounding,
+        fresh_rng,
+        rng_stream_id,
+    }) = leaf
+    {
+        if *mixed_rounding && !*fresh_rng {
+            return Err("seed_not_fresh");
+        }
+        let b = *catalyst_bits;
+        // Align conservative B1 ConstKickback T-cost for `mixed_rounding` to `4 * b`
+        // (matching `rotation_pricing.rs::MixedRoundingB1` and `native_synthesis::price_mixed_rounding_b1_exact`;
+        // deterministic rounding keeps `4 * (b - 2)` where bottom 2 bits are exact Clifford Z/S, and catalyst
+        // preparation `(b - 3)` rotations are charged separately in `load_free_prep`).
+        let kick_ands_per_site = if *mixed_rounding {
+            b
+        } else {
+            b.saturating_sub(2).max(1)
+        };
+        let t_per_site = 4 * kick_ands_per_site;
+        // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
+        // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
+        // or an explicit non-empty `rng_stream_id`).
+        let cost_basis = if *mixed_rounding && rng_stream_id.is_none() {
+            "MODEL"
+        } else {
+            "BOUND"
+        };
+        let ancillas_eliminated = 2 * b - 1;
+        let mut total_sites = Nat::zero();
+        let mut total_phase_t = Nat::zero();
+        let mut target_indices = Vec::new();
+        if let Some(parts) = ledger["parts"].as_array() {
+            for (idx, part) in parts.iter().enumerate() {
+                if !design_wide_target(roles, part) {
+                    continue;
+                }
+                let r = nat(&part["rotations"])?;
+                if !r.is_zero() {
+                    total_sites += r;
+                    target_indices.push(idx);
+                }
+            }
+        }
+        // Exact integer rounding error bound (linear pi/2^b deterministic; quadratic 5/2^(2b) mixed)!
+        let rounding_ppb = if total_sites.is_zero() {
+            0u64
+        } else if *mixed_rounding {
+            let num = &total_sites * 5u32 * BILLION;
+            let den = Nat::one() << ((2 * b) as usize);
+            loss_ppb((num + &den - 1u32) / &den)
+        } else {
+            let pi_n = pi_up_num();
+            let pi_d = pi_up_den();
+            let num = &pi_n * &total_sites * BILLION;
+            let den = &pi_d << (b as usize);
+            loss_ppb((num + &den - 1u32) / &den)
+        };
+        // The rounding loss sits outside the rotation pool, beside the other
+        // transform reservations: the run's whole ledger is checked against
+        // delta/2 once every charge is known (a derived pool absorbs it when the
+        // design declared none; a refusal reports the required total).
+        if let Some(parts) = ledger["parts"].as_array_mut() {
+            for idx in target_indices {
+                let part = &mut parts[idx];
+                let r = nat(&part["rotations"])?;
+                let unit_r = nat(&part["per_call"]["rotations"])?;
+                let unit_b = nat(&part["per_call"]["base_T"])?;
+                let old_b = nat(&part["base_T"])?;
+                let add_t = &r * t_per_site;
+                let add_u = &unit_r * t_per_site;
+                part["base_T"] = json!((&old_b + &add_t).to_string());
+                part["rotations"] = json!("0");
+                part["per_call"] = json!({
+                    "base_T": (unit_b + add_u).to_string(),
+                    "rotations": "0"
+                });
+                let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);
+                part["phase_extra"] = json!(p_extra);
+                *transient = (*transient).max(p_extra);
+                part["reference"]["leaf_method"] = json!("load_free_leaf_p");
+                total_phase_t += add_t;
+            }
+            if !total_sites.is_zero() {
+                let prep_rots = b.saturating_sub(3);
+                parts.push(json!({
+                    "role": "load_free_prep",
+                    "count": 1,
+                    "base_T": "1",
+                    "rotations": prep_rots.to_string(),
+                    "per_call": {"base_T": "1", "rotations": prep_rots.to_string()},
+                    "phase_extra": 0,
+                    "reference": {"kernel": "load_free_gradient_prep", "b": b}
+                }));
+            }
+        }
+        if !total_sites.is_zero() {
+            *resident = resident.checked_add(b).ok_or("transform_workspace")?;
+            commit_workspace(
+                ledger,
+                *transient,
+                *resident,
+                Some(("load_free_catalyst", b)),
+                "load_free_workspace",
+            )?;
+        }
+        return Ok((
+            Some(json!({
+                "kind": "load_free_leaf_p",
+                "schema": "forshor.load-free-leaf-p/v1",
+                "catalyst_bits": b,
+                "mixed_rounding": mixed_rounding,
+                "fresh_rng": fresh_rng,
+                "rng_stream_id": rng_stream_id,
+                "kick_ands_per_site": kick_ands_per_site,
+                "t_per_site": t_per_site,
+                "loaded_ancillas_eliminated": ancillas_eliminated,
+                "sites": total_sites.to_string(),
+                "phase_T": total_phase_t.to_string(),
+                "rounding_ppb_ceil": rounding_ppb,
+                "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
+                "cost_basis": cost_basis
+            })),
+            rounding_ppb,
+        ));
+    }
+
+    // 3. Top-level primitive = adaptive-b3 (enforce strict atlas cap & pool cap)
+    if primitive == Some(PrimitiveSpec::AdaptiveB3) {
+        let mut total_sites = Nat::zero();
+        let mut total_phase_t = Nat::zero();
+        if let Some(parts) = ledger["parts"].as_array() {
+            for part in parts {
+                if design_wide_target(roles, part) {
+                    total_sites += nat(&part["rotations"])?;
+                }
+            }
+        }
+        // siteAllowance = 1 / 225_000_000_000 -> ceil(sites / 225) ppb, outside the
+        // rotation pool like every transform reservation (checked with the whole ledger).
+        let allowance_ppb = loss_ppb((&total_sites + 224u64) / 225u64);
+        if let Some(parts) = ledger["parts"].as_array_mut() {
+            for part in parts.iter_mut() {
+                if !design_wide_target(roles, part) {
+                    continue;
+                }
+                let r = nat(&part["rotations"])?;
+                if r.is_zero() {
+                    continue;
+                }
+                let calls = nat(&part["count"])?;
+                let unit_r = nat(&part["per_call"]["rotations"])?;
+                let unit_b = nat(&part["per_call"]["base_T"])?;
+                let old_b = nat(&part["base_T"])?;
+                let phase_t = (&r * 114_001u64 + 99u64) / 100u64;
+                let unit_pt = (&unit_r * 114_001u64 + 99u64) / 100u64;
+                let new_b = &old_b + &phase_t;
+                part["base_T"] = json!(new_b.to_string());
+                part["rotations"] = json!("0");
+                if (&unit_b + &unit_pt) * &calls == new_b {
+                    part["per_call"] = json!({
+                        "base_T": (unit_b + unit_pt).to_string(),
+                        "rotations": "0"
+                    });
+                } else {
+                    part["count"] = json!(1);
+                    part["per_call"] = json!({"base_T": new_b.to_string(), "rotations": "0"});
+                }
+                part["reference"]["primitive"] = json!("adaptive-b3");
+                total_phase_t += phase_t;
+            }
+        }
+        return Ok((
+            Some(json!({
+                "kind": "adaptive_b3",
+                "backend": "adaptive-b3",
+                "rule": "standalone-b3-certified-digits/v1",
+                "atlas_sha256": B3_ATLAS_SHA256,
+                "t_kind": "expected_adaptive",
+                "phase_expected_t_per_site": "114001/100",
+                "sites": total_sites.to_string(),
+                "phase_expected_T": total_phase_t.to_string(),
+                "resident_catalyst": 0,
+                "site_allowance_ppb": allowance_ppb,
+                "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
+            })),
+            allowance_ppb,
+        ));
+    }
+    Ok((None, 0))
 }
 
 // ============================================================================

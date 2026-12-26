@@ -104,6 +104,10 @@ pub fn price(
     let (evidence, reserved_ppb) =
         apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0)?;
     let evidence = evidence.ok_or("leaf_not_offered")?;
+    // On a fixed board the leaf's rounding loss is reserved from the rotation share itself.
+    if reserved_ppb > pool_ppb {
+        return Err("error_limit");
+    }
     let mut base_t = Nat::zero();
     let mut rot = Nat::zero();
     for p in ledger["parts"].as_array().ok_or("leaf_product_bill")? {
