@@ -81,17 +81,31 @@ def _max_sites(delta):
 
 # ----------------------------------------------------------------- the uniform leaf off the pinned deltas
 
-@pytest.mark.parametrize("overflow", ["grow", "shave"])
 @pytest.mark.parametrize("delta", ["5e-2", "2e-1"])
-def test_uniform_leaf_without_pinned_words_is_a_whole_count(overflow, delta):
-    reply = _run(_req("pp", _module(overflow), UNIFORM, delta))
+def test_uniform_leaf_without_pinned_words_is_a_whole_count(delta):
+    """On a grow tree the leaf's preparation has no pinned words at these deltas: its allowance is
+    charged as a whole count. (On an ancilla-free walk the leaf is the B2u kick form, whose
+    preparation is the walk's own; see `test_uniform_leaf_on_a_shave_walk_is_its_b2u_kick`.)"""
+    reply = _run(_req("pp", _module("grow"), UNIFORM, delta))
     bill = _bill(reply)
     attr = bill["attribution"]
     assert isinstance(attr["prep_T"], int) and "rounded up" in attr["preparation"]
     assert bill["T"] == attr["arithmetic_T"] + attr["phase_T"] + attr["prep_T"]
     assert reply["circuit_ir_check"]["ok"] is True
     # a larger budget never costs more
-    assert bill["T"] <= _bill(_run(_req("pp", _module(overflow), UNIFORM, "1e-2")))["T"]
+    assert bill["T"] <= _bill(_run(_req("pp", _module("grow"), UNIFORM, "1e-2")))["T"]
+
+
+@pytest.mark.parametrize("delta", ["5e-2", "2e-1", "1e-6"])
+def test_uniform_leaf_on_a_shave_walk_is_its_b2u_kick(delta):
+    """The leaf spelling of catalytic B2 selects the same B2u kick walk, at any delta."""
+    leafed = _bill(_run(_req("pp", _module("shave"), UNIFORM, delta)))
+    kicked = _bill(_run(_req("pp", _module("shave", kick_form="b2u"), None, delta)))
+    assert (leafed["Q"], leafed["T"]) == (kicked["Q"], kicked["T"])
+    assert leafed["kick"]["form"] == "b2u"
+    at_default = _bill(_run(_req("pp", _module("shave"), UNIFORM, "1e-2")))["T"]
+    # A looser budget never costs more; a tighter one never costs less.
+    assert (leafed["T"] <= at_default) == (Fraction(delta) >= Fraction("1e-2"))
 
 
 # ----------------------------------------------------------------- the sliced adder beside a full-board primitive

@@ -11,9 +11,10 @@
   atlas meets the error budget; the refusal states the sites and the bound.
 * Kick forms size the catalyst at the run's delta: B2 rounding
   pi * sites / 2^W <= delta/4, its preparation's rotations sharing delta/4.
-* Catalytic B2 and ``kick_form: b2u`` on a PP walk are different circuits:
-  the primitive kicks each of the three rotations of every controlled phase,
-  the kick form kicks each pair parity and each qubit's merged phase once.
+* Catalytic B2 on an ancilla-free PP walk IS that walk's ``kick_form: b2u``
+  (ForShor ``KickForm.formOf .catalyticB2 = .b2u``): the plain walk spends
+  three rotations on every controlled phase, the kick form the same phases
+  with one kick per pair parity and one per qubit's merged phase.
 
 Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_b3_sites_and_kick_budget.py -q
 """
@@ -236,20 +237,26 @@ def test_full_shave_b3_exceeds_its_certified_sites_at_every_delta():
 
 # ----------------------------------------------------------------- two B2 circuits on a PP walk
 
-def test_catalytic_b2_and_b2u_kick_different_site_sets():
+def test_catalytic_b2_on_an_ancilla_free_walk_is_its_b2u_kick():
+    """The primitive, its leaf spelling and the declared kick form are one circuit, and that
+    circuit is the plain walk's phases merged: one kick per pair parity (CP) and one per
+    qubit's merged phase (LIN), against the plain walk's three rotations per controlled phase."""
     module = _module("shave")
     plain = _bill(_run(_req("pp", module)))
     census = plain["primitive_census"]
-    prim = _bill(_run(_req("pp", module, _prim("catalytic-b2", "pp"))))["attribution"]
-    kick = _bill(_run(_req("pp", dict(module, kick_form="b2u"))))["kick"]
-    # The primitive kicks each of a controlled phase's three rotations.
+    prim = _bill(_run(_req("pp", module, _prim("catalytic-b2", "pp"))))
+    leafed = _bill(_run(_req("pp", module, {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1",
+                                                                     "form": "uniform"}})))
+    kicked = _bill(_run(_req("pp", dict(module, kick_form="b2u"))))
+    assert (prim["Q"], prim["T"]) == (leafed["Q"], leafed["T"]) == (kicked["Q"], kicked["T"])
+    assert prim["primitive"]["backend"] == "catalytic-b2" and prim["kick"]["form"] == "b2u"
+    assert "primitive" not in leafed
+    k = prim["kick"]
     assert census["CCP"] == 0
-    assert prim["sites"] == plain["counts"]["rotation"] == 3 * census["CP"]
-    assert prim["phase_T"] == prim["sites"] * (4 * (prim["bits"] - 3) + 1)
-    # The kick form kicks each pair parity and each qubit's merged phase once.
-    assert kick["sites"] == census["CP"] + census["LIN"]
-    assert kick["phase_T"] == kick["sites"] * (4 * (kick["W"] - 3) + 1)
-    assert kick["sites"] < prim["sites"]
+    assert plain["counts"]["rotation"] == 3 * census["CP"]
+    assert k["sites"] == census["CP"] + census["LIN"] < plain["counts"]["rotation"]
+    assert k["phase_T"] == k["sites"] * (4 * (k["W"] - 3) + 1)
+    assert prim["Q"] == 2 * 2048 + 2 * k["catalyst"] and k["catalyst"] == k["carries"] == k["W"] - 3
 
 
 # ----------------------------------------------------------------- the grow HRS-PP-hybrid

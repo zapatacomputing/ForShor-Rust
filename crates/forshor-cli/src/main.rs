@@ -2131,10 +2131,13 @@ impl Session {
         //    kicks no scope (`ofDecl false`): the run is the plain
         //    ancilla-free lowering, with the design's own step and family
         //    forms;
-        //  * on the full board catalytic B2 is the B2u kick form
-        //    (`formOf .catalyticB2 = formOf .rossSelinger .uniform`): on the
-        //    hybrid comparator its `kick_form`, on J5 the uniform leaf's walk,
-        //    so on either circuit it is exactly what a uniform leaf selects.
+        //  * catalytic B2 is the B2u kick form everywhere an ancilla-free walk
+        //    carries it (`formOf .catalyticB2 = formOf .rossSelinger .uniform`):
+        //    on the PhaseProduct board the walk's own B2u kick, on the full
+        //    board's hybrid comparator its `kick_form`, on J5 the uniform
+        //    leaf's walk. It is the plain walk's tap phases with the three
+        //    rotations of each pair merged into one kick per pair and one per
+        //    wire: the same phase function, fewer sites.
         let mut request = request;
         let b3_scope = if kind == 1 { "ptp" } else { "pp" };
         let shave_primitive = |backend: &str| {
@@ -2149,16 +2152,26 @@ impl Session {
             && kind == 2
             && choices["submitted_comparator"] == "HRS-PP-hybrid";
         let b2_j5_kick = shave_primitive("catalytic-b2") && kind == 2 && !b2_hybrid_kick;
-        if b3_kick || b2_hybrid_kick {
+        // The same declaration in its leaf spelling (`PhaseLeaf.effectivePrimitive .uniform
+        // = .catalyticB2`): one submission, one circuit.
+        let uniform_leaf = !historical
+            && request["overflow"] == "shave"
+            && choices["submitted_phase_leaf"]
+                == json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"});
+        let b2_product_kick = kind == 0 && (shave_primitive("catalytic-b2") || uniform_leaf);
+        if b3_kick || b2_hybrid_kick || b2_product_kick {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
             }
             request["kick_form"] = json!(if b3_kick { "b3" } else { "b2u" });
         }
         let declared_primitive = choices["submitted_primitive"].clone();
-        if b3_kick || b3_unkicked || b2_hybrid_kick || b2_j5_kick {
+        if b3_kick || b3_unkicked || b2_hybrid_kick || b2_j5_kick || b2_product_kick {
             if let Some(map) = choices.as_object_mut() {
                 map.remove("submitted_primitive");
+                if b2_product_kick {
+                    map.remove("submitted_phase_leaf");
+                }
                 if b2_j5_kick {
                     map.insert(
                         "submitted_phase_leaf".into(),
@@ -2325,6 +2338,8 @@ impl Session {
         if bill.is_object() {
             let realized = if b3_kick {
                 Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
+            } else if b2_product_kick && !declared_primitive.is_null() {
+                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
             } else if b3_unkicked {
                 Some("no site of the full run: on the full board adaptive B3 kicks no scope of the \
                       ancilla-free run (a PhaseProduct-board primitive), so the run is the plain \
