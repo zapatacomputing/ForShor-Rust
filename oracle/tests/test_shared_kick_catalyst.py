@@ -260,7 +260,8 @@ def test_hybrid_with_a_kick_form_settles_one_pool_three_ways(request_extra, subm
     prep = _fraction(kick["prep_share"])
     assert rounding == prep and left / 4 - Fraction(1, int(budget["denominator"])) < rounding <= left / 4
     assert _units(budget, "phase_units") == rounding
-    assert _units(budget, "prep_units") == prep + _units(budget, "route_prep_units")
+    assert _units(budget, "prep_units") == prep + _fraction(budget["route_prep"])
+    assert _fraction(budget["kick_rounding"]) == rounding and _fraction(budget["kick_prep"]) == prep
     total = sum(_units(budget, k) for k in ("cut_units", "family_units", "phase_units", "prep_units",
                                             "synthesis_units"))
     assert total == pool

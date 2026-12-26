@@ -1755,7 +1755,7 @@ fn compose(
     } else if choices["submitted_comparator"] == "HRS-PP-hybrid" {
         (
             "native_hybrid",
-            native_hrs::derive(binding, row, &plan["order_finding"]).map_err(
+            native_hrs::derive_at(binding, row, &plan["order_finding"], kick_delta_of(delta)).map_err(
                 |reason| match reason.as_str() {
                     "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
                     "stacked approximate family" => "stacked_driver",
@@ -1766,6 +1766,10 @@ fn compose(
                     "component_timeout" => "component_timeout",
                     "component_worker_error" => "component_worker_error",
                     "hybrid_phase_placement" => "hybrid_phase_placement",
+                    "kick_b3_atlas" => match native_hrs::last_b3_refusal() {
+                        Some(text) => shave_refusal(text),
+                        None => "kick_b3_atlas",
+                    },
                     _ => "hybrid_overlay",
                 },
             )?,

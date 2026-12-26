@@ -272,7 +272,7 @@ fn substitute_shells(run: &mut Run, sites: &Value) -> Result<u64> {
     Ok(before - run.cost.base)
 }
 
-fn compose(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value> {
+fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
     if binding["board"] != "full" {
         return Err("full board required");
     }
@@ -414,14 +414,16 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value> {
 
     // Hybrid beside catalytic-b2 primitive or CMA phase leaf (including
     // joint catalytic steps and arithmeticCT drivers).
-    if hybrid_opts.b2 || hybrid_opts.cma.is_some() {
+    if hybrid_opts.b2 || hybrid_opts.b3 || hybrid_opts.cma.is_some() {
         let settled = if hybrid_opts.b2 {
             leaf::settle_b2(&mut run, options, &scale)?
+        } else if hybrid_opts.b3 {
+            leaf::settle_b3(&mut run, options, &scale, delta)?
         } else {
             leaf::settle_cma(request, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale)?
         };
         let measured_ancilla = u64::from(settled.channel);
-        let kind = if settled.channel || settled.direct {
+        let kind = if settled.channel || settled.direct || hybrid_opts.b3 {
             "expected"
         } else {
             "deterministic"
@@ -463,7 +465,7 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value> {
             "synthesis": settled.synthesis,
             "method_counts": settled.counts,
             "measured_ancilla": measured_ancilla,
-            "leaf": if hybrid_opts.b2 { submitted["submitted_primitive"].clone() } else { submitted["submitted_phase_leaf"].clone() },
+            "leaf": if hybrid_opts.b2 || hybrid_opts.b3 { submitted["submitted_primitive"].clone() } else { submitted["submitted_phase_leaf"].clone() },
             "leaf_overlay": settled.detail,
             "signed_shell_saving": 0,
             "attribution": run.attribution,
@@ -617,8 +619,22 @@ fn attribute<'a>(
     Ok(counts)
 }
 
+pub use leaf::last_b3_refusal;
+
 pub fn derive(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value, String> {
-    compose(binding, ledger, plan).map_err(str::to_owned)
+    compose(binding, ledger, plan, None).map_err(str::to_owned)
+}
+
+/// `derive` at the run's failure budget (`None`: 1e-2). Only a settlement
+/// whose bound is a statement about the run's own pool (adaptive B3's atlas)
+/// reads it; every other settlement is the 1e-2 one, rescaled by the caller.
+pub fn derive_at(
+    binding: &Value,
+    ledger: &Value,
+    plan: &Value,
+    delta: Option<(u128, u128)>,
+) -> Result<Value, String> {
+    compose(binding, ledger, plan, delta).map_err(str::to_owned)
 }
 
 #[cfg(test)]

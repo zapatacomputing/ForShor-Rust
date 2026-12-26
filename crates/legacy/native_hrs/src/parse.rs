@@ -20,6 +20,8 @@ pub(crate) struct CmaSpec<'a> {
 pub(crate) struct HybridOptions<'a> {
     pub sel: Selection<'a>,
     pub b2: bool,
+    /// `submitted_primitive` is adaptive B3 (the same sites as B2).
+    pub b3: bool,
     pub cma: Option<CmaSpec<'a>>,
 }
 
@@ -154,15 +156,17 @@ pub(crate) fn parse_hybrid<'a>(s: &'a Value, scale: &Scale) -> Result<HybridOpti
         families: BTreeMap::new(),
     };
     let mut b2 = false;
+    let mut b3 = false;
     if let Some(prim) = s.get("submitted_primitive") {
         if prim["schema"] != "forshor.primitive-selection/v1"
             || prim["scope"] != "pp"
-            || prim["backend"] != "catalytic-b2"
+            || !matches!(prim["backend"].as_str(), Some("catalytic-b2" | "adaptive-b3"))
             || fields(prim)?.len() != 3
         {
             return Err("unsupported hybrid primitive");
         }
-        b2 = true;
+        b2 = prim["backend"] == "catalytic-b2";
+        b3 = !b2;
     }
     let mut cma = None;
     if let Some(leaf) = s.get("submitted_phase_leaf") {
@@ -214,13 +218,13 @@ pub(crate) fn parse_hybrid<'a>(s: &'a Value, scale: &Scale) -> Result<HybridOpti
     }
 
     let Some(run) = s.get("submitted_full_run") else {
-        return Ok(HybridOptions { sel, b2, cma });
+        return Ok(HybridOptions { sel, b2, b3, cma });
     };
     if run["schema"] != "forshor.full-run-selection/v1" || fields(run)?.len() != 2 {
         return Err("hybrid full run");
     }
     if run["profile"] == "reference" {
-        return Ok(HybridOptions { sel, b2, cma });
+        return Ok(HybridOptions { sel, b2, b3, cma });
     }
     let body = &run["design"];
     if body["schema"] != "forshor.design-local/v1"
@@ -273,7 +277,7 @@ pub(crate) fn parse_hybrid<'a>(s: &'a Value, scale: &Scale) -> Result<HybridOpti
         }
     }
     if body.get("qft").is_none() && !sel.phases.is_empty() {
-        return Ok(HybridOptions { sel, b2, cma });
+        return Ok(HybridOptions { sel, b2, b3, cma });
     }
     let qft = fields(&body["qft"])?;
     if measured && qft.contains_key("exponent") {
@@ -313,5 +317,5 @@ pub(crate) fn parse_hybrid<'a>(s: &'a Value, scale: &Scale) -> Result<HybridOpti
             );
         }
     }
-    Ok(HybridOptions { sel, b2, cma })
+    Ok(HybridOptions { sel, b2, b3, cma })
 }

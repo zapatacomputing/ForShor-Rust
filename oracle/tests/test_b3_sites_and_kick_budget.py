@@ -250,3 +250,41 @@ def test_catalytic_b2_and_b2u_kick_different_site_sets():
     assert kick["sites"] == census["CP"] + census["LIN"]
     assert kick["phase_T"] == kick["sites"] * (4 * (kick["W"] - 3) + 1)
     assert kick["sites"] < prim["sites"]
+
+
+# ----------------------------------------------------------------- the grow HRS-PP-hybrid
+
+def _hybrid_grow(primitive=None, delta=None):
+    sub = {"submitted_comparator": "HRS-PP-hybrid"}
+    if primitive:
+        sub.update(_prim(primitive, "pp"))
+    return _run(_req("full", _module("grow"), sub, delta))
+
+
+def test_hybrid_grow_b3_probes_the_sites_b2_kicks():
+    """On the grow hybrid the probe replaces each rotation catalytic B2 kicks;
+    at the board's delta those sites exceed what the atlas certifies, and a
+    budget that holds their union bound prices the same circuit."""
+    b2 = _bill(_hybrid_grow("catalytic-b2"))
+    sites = b2["leaf_overlay"]["sites"]
+    refused = _hybrid_grow("adaptive-b3")
+    assert refused["ok"] is False and refused["reason"] == "kick_b3_atlas"
+    assert int(refused["kick_sites"]) == sites
+    assert int(refused["atlas_max_sites"]) == _max_sites("1e-2")
+    plain = _bill(_hybrid_grow(delta="2e-1"))
+    b3 = _bill(_hybrid_grow("adaptive-b3", "2e-1"))
+    over = b3["leaf_overlay"]
+    assert over["sites"] == sites and over["phase_T"] == _b3_t(sites)
+    assert b3["T_kind"] == "expected"
+    # The arithmetic beside the sites is B2's: only the phase charge differs.
+    assert int(b3["base_T"]) - over["phase_T"] == int(b2["base_T"]) - b2["leaf_overlay"]["phase_T"]
+    # One probe qubit, live only at a site; no resident gradient of its own.
+    assert plain["Q"] <= b3["Q"] <= plain["Q"] + 1
+    budget = b3["budget"]
+    den = int(budget["denominator"])
+    total = sum(Fraction(int(budget[k]), den) for k in ("cut_units", "family_units", "phase_units", "prep_units",
+                                                        "synthesis_units"))
+    assert total == Fraction(1, 10)
+    allowance = Fraction(*map(int, budget["b3_allowance"].split("/")))
+    assert Fraction(sites, B3_ALLOWANCE) <= allowance < Fraction(sites, B3_ALLOWANCE) + Fraction(1, 10 ** 60)
+    assert Fraction(int(budget["phase_units"]), den) == allowance

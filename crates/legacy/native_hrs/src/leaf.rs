@@ -124,6 +124,202 @@ pub(crate) struct LeafSettlement<'a> {
     pub detail: Value,
 }
 
+thread_local! {
+    static LAST_B3: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The figures behind this thread's last `kick_b3_atlas` refusal on the hybrid.
+pub fn last_b3_refusal() -> Option<String> {
+    LAST_B3.with(|c| c.borrow_mut().take())
+}
+
+/// Settle `submitted_primitive = adaptive-b3` on a grow HRS-PP-hybrid run.
+///
+/// The probe replaces every rotation catalytic B2 would kick (the same
+/// sites, `settle_b2`'s rule): expected T 114001/100 per site, rounded up once
+/// over the census; one probe qubit measured and reset, live only while its
+/// site runs; and the atlas's certified loss, 1/225000000000 per site, claimed
+/// from the pool after the declared losses. No gradient of its own: a scaled
+/// route's catalyst is prepared from the pool as without the primitive.
+///
+/// The atlas bound is a statement about the run's own pool, so B3 is settled
+/// at `delta` (`None`: 1e-2) directly rather than at 1e-2 and rescaled.
+pub(crate) fn settle_b3<'a>(
+    run: &mut Run,
+    options: &'a Selection<'a>,
+    scale: &Scale,
+    delta: Option<(u128, u128)>,
+) -> Result<LeafSettlement<'a>> {
+    let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
+    let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
+    let (dn, dd) = delta.unwrap_or((1, 100));
+    let pool = &scale.unit * BigUint::from(dn) / (BigUint::from(dd) * 2u32);
+    let claimed = &run.cuts + &family_units + &step_units;
+    if claimed >= pool {
+        return Err("hybrid synthesis pool exhausted");
+    }
+    let mut b3_indices = Vec::new();
+    let mut sites = 0u64;
+    for (idx, entry) in run.attribution.iter().enumerate() {
+        let slot = entry["slot"].as_str().ok_or("slot")?;
+        let site = site_of_slot(slot)?;
+        let rots = int(&entry["calls"])? * int(&entry["per_call_rotations"])?;
+        if rots == 0 {
+            continue;
+        }
+        let src = &entry["source"];
+        if src.get("catalytic_step").is_some() || !is_product(slot, src) {
+            continue;
+        }
+        let overridden = if let Some(&m) = options.methods.get(site) {
+            site.starts_with("step") || m != "ross_selinger"
+        } else {
+            false
+        };
+        if !overridden {
+            b3_indices.push(idx);
+            sites = sites.checked_add(rots).ok_or("hybrid count overflow")?;
+        }
+    }
+    if sites == 0 {
+        return Err("hybrid B3 has no active product site");
+    }
+    let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
+    let den = BigUint::from(225_000_000_000u64);
+    let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+    let left = &pool - &claimed;
+    if allowance >= left {
+        let max_sites = &left * &den / &scale.unit;
+        let text = format!(
+            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+             (1/225000000000 each, total within delta/2); required_ppb={}",
+            sites.div_ceil(225)
+        );
+        LAST_B3.with(|c| *c.borrow_mut() = Some(text));
+        return Err("kick_b3_atlas");
+    }
+    let avail = &left - &allowance;
+    let b_res = run.catalyst;
+    let global = options.global.unwrap_or("ross_selinger");
+    let (prep, prep_t, prep_precision) = if b_res > 0 {
+        let prep = (&pool / 10u32).min(&avail / 2u32);
+        let (t, p) = prep_charge(b_res, &prep, &scale.unit, global)?;
+        (prep, t, p)
+    } else {
+        (BigUint::zero(), 0.0, Value::Null)
+    };
+    let synth_units = &avail - &prep;
+    if rs_rotations > 0 && synth_units.is_zero() {
+        return Err("hybrid synthesis pool exhausted");
+    }
+    let phase_t = u64::try_from((u128::from(sites) * 114_001).div_ceil(100))
+        .map_err(|_| "hybrid count overflow")?;
+    run.cost.base = run.cost.base.checked_add(phase_t).ok_or("hybrid count overflow")?;
+    run.cost.rot = rs_rotations;
+
+    let (eps_down, nearest, direct_opt) = if rs_rotations > 0 {
+        let d = &scale.unit * rs_rotations;
+        (Some(binary64(&synth_units, &d, false)?), binary64(&synth_units, &d, true)?, direct_rate(&synth_units, &d))
+    } else {
+        (None, 0.0, None)
+    };
+    let mut counts: BTreeMap<&'a str, u64> = BTreeMap::new();
+    let mut rot_t = 0.0f64;
+    for (idx, entry) in run.attribution.iter_mut().enumerate() {
+        let slot = entry["slot"].as_str().ok_or("slot")?;
+        let site = site_of_slot(slot)?;
+        let rots = int(&entry["calls"])? * int(&entry["per_call_rotations"])?;
+        entry["role"] = json!(site);
+        entry["rotations"] = json!(rots);
+        if b3_indices.contains(&idx) {
+            // The probe beside the product register while its site runs.
+            let ws = int(&entry["workspace"])? + 1;
+            entry["workspace"] = json!(ws);
+            run.peak = run.peak.max(ws);
+            entry["owner"] = json!("B3");
+            entry["method"] = json!("adaptive-b3");
+            entry["b3_sites"] = json!(rots);
+            continue;
+        }
+        if rots == 0 {
+            continue;
+        }
+        let (m, owner) = if let Some(&site_m) = options.methods.get(site) {
+            (site_m, if site.starts_with("step") { "step" } else { "site" })
+        } else if let Some(g) = options.global {
+            (g, "global")
+        } else {
+            ("ross_selinger", "reference")
+        };
+        let (rate, input) = price_rate(m, eps_down.ok_or("hybrid tolerance")?, nearest, direct_opt)?;
+        *counts.entry(m).or_default() += rots;
+        rot_t += rots as f64 * rate;
+        entry["owner"] = json!(owner);
+        entry["method"] = json!(m);
+        entry["rate"] = json!(rate);
+        entry["model_input"] = json!(input);
+    }
+    if counts.values().sum::<u64>() != rs_rotations {
+        return Err("unattributed rotations");
+    }
+    let total_t = run.cost.base as f64 + rot_t + prep_t;
+    if !total_t.is_finite() || total_t <= 0.0 {
+        return Err("hybrid price outside range");
+    }
+    let mixed = counts.contains_key("mixed_fallback") || global == "mixed_fallback";
+    let channel = mixed || counts.contains_key("fallback") || global == "fallback";
+    let direct = counts.contains_key("direct") || global == "direct";
+    let (synthesis, single_rate) = if counts.len() == 1 {
+        let (&m, _) = counts.iter().next().ok_or("hybrid counts")?;
+        (m, Some(price_rate(m, eps_down.ok_or("hybrid tolerance")?, nearest, direct_opt)?.0))
+    } else if counts.is_empty() {
+        ("adaptive-b3", None)
+    } else {
+        ("per_site", None)
+    };
+    let budget = json!({
+        "delta": format!("{dn}/{dd}"),
+        "reserved": format!("{dn}/{}", dd * 2),
+        "pool": format!("{dn}/{}", dd * 2),
+        "direct_file_sha256": synth_data::TABLE,
+        "denominator": scale.unit.to_string(),
+        "cut_units": run.cuts.to_string(),
+        "family_units": family_units.to_string(),
+        "phase_units": (&step_units + &allowance).to_string(),
+        "catalytic_step_units": step_units.to_string(),
+        "b3_allowance": format!("{allowance}/{}", scale.unit),
+        "prep_units": prep.to_string(),
+        "synthesis_units": synth_units.to_string(),
+        "per_use_down": eps_down,
+        "prep_precision": prep_precision
+    });
+    let detail = json!({
+        "method": "adaptive-b3",
+        "sites": sites,
+        "per_site_expected_T": "114001/100",
+        "phase_T": phase_t,
+        "probe_qubits": 1,
+        "site_allowance": "1/225000000000",
+        "resident": b_res,
+        "t_kind": "expected_adaptive"
+    });
+    Ok(LeafSettlement {
+        total_t,
+        prep_t,
+        resident: b_res,
+        counts,
+        eps_down,
+        rs_input: eps_down.unwrap_or(0.0),
+        single_rate,
+        synthesis,
+        channel,
+        mixed,
+        direct,
+        budget,
+        detail,
+    })
+}
+
 /// Settle `submitted_primitive = catalytic-b2` on a grow HRS-PP-hybrid run.
 pub(crate) fn settle_b2<'a>(
     run: &mut Run,

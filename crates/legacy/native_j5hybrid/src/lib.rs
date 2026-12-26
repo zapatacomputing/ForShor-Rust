@@ -1070,9 +1070,12 @@ fn compose(
         let route_prep = num(&budget["prep_units"]);
         budget["phase_units"] = json!(plan.rounding_units.to_string());
         budget["prep_units"] = json!((&route_prep + &plan.prep_units).to_string());
-        budget["route_prep_units"] = json!(route_prep.to_string());
-        budget["kick_rounding_units"] = json!(plan.rounding_units.to_string());
-        budget["kick_prep_units"] = json!(plan.prep_units.to_string());
+        // Self-contained fractions of the whole budget (a delta rescale keeps
+        // them exact without restating them in its own denominator).
+        let frac = |u: &BigUint| format!("{u}/{}", scale.unit);
+        budget["route_prep"] = json!(frac(&route_prep));
+        budget["kick_rounding"] = json!(frac(&plan.rounding_units));
+        budget["kick_prep"] = json!(frac(&plan.prep_units));
         if let Some((dn, dd)) = delta {
             budget["delta"] = json!(format!("{dn}/{dd}"));
             budget["pool"] = json!(format!("{dn}/{}", dd * 2));
