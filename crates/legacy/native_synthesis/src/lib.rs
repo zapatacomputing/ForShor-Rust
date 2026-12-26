@@ -13,7 +13,41 @@ use serde_json::{json, Value as V};
 type Result<T> = std::result::Result<T, String>;
 const RS: &str = "ross_selinger";
 const B2: &str = "catalytic-b2";
+const B3: &str = "adaptive-b3";
 const SIGNED: &str = "signed_product";
+
+/// Adaptive B3 (`standalone-b3-certified-digits/v1`): each phase site is one
+/// repeat-until-success probe against the pinned word atlas, expected T
+/// 114001/100, certified to a loss of 1/B3_ALLOWANCE_DEN; the probe is
+/// measured and reset, so no catalyst stays resident.
+const B3_T_NUM: u64 = 114_001;
+const B3_T_DEN: u64 = 100;
+const B3_ALLOWANCE_DEN: u64 = 225_000_000_000;
+
+/// The B3 sites' certified loss in pool units, rounded up, or the
+/// `kick_b3_atlas` refusal when the union bound over `sites` exceeds `share`.
+fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N) -> Result<N> {
+    // In pool units (scale = 10^62 * driver_factor), rounded up to 62
+    // decimal places so the reservation prints as an exact decimal.
+    let places = N::from(10u8).pow(62);
+    let allowance = (places * sites + (B3_ALLOWANCE_DEN - 1)) / B3_ALLOWANCE_DEN * &cfg.driver_factor;
+    if allowance > *share {
+        // sites * 1/225e9 > share: the most sites that fit, from the share.
+        let max_sites = share * B3_ALLOWANCE_DEN / &cfg.scale;
+        return Err(format!(
+            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+             (1/225000000000 each, total within delta/2); required_ppb={}",
+            sites.div_ceil(225)
+        ));
+    }
+    Ok(allowance)
+}
+
+/// Expected T of `sites` B3 probes, rounded up once.
+fn b3_phase_t(sites: u64) -> Result<u64> {
+    let t = (u128::from(sites) * u128::from(B3_T_NUM)).div_ceil(u128::from(B3_T_DEN));
+    u64::try_from(t).map_err(|_| "B3 range".into())
+}
 
 /// Accepted numeric parameter ranges for synthesis, CMA, B2, QFT, and AQFT overlays.
 pub fn parameter_ranges() -> V {
@@ -621,12 +655,13 @@ fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
         if sub.get("submitted_phase_leaf").is_some() {
             return Err("R:leaf-twice".into());
         }
-        if *p
-            != json!({"schema":"forshor.primitive-selection/v1","scope":if triple{"ptp"}else{"pp"},"backend":B2})
-        {
-            return Err("unsupported primitive or scope".into());
+        let scope = if triple { "ptp" } else { "pp" };
+        for backend in [B2, B3] {
+            if *p == json!({"schema":"forshor.primitive-selection/v1","scope":scope,"backend":backend}) {
+                return Ok(Some(backend));
+            }
         }
-        return Ok(Some(B2));
+        return Err("unsupported primitive or scope".into());
     }
     let Some(leaf) = sub.get("submitted_phase_leaf") else {
         return Ok(None);
@@ -735,7 +770,7 @@ pub fn derive_with_delta(
             // A B2 kick replaces each synthesised rotation of the walk, as on
             // the product board; signed and cma leaves change the walk's
             // own shells and are priced inside it (`phase_leaf`).
-            || internal && matches!(leaf, Some(SIGNED | "cma"))
+            || internal && matches!(leaf, Some(SIGNED | "cma" | B3))
         {
             return Err("different product shell required for J5".into());
         }
@@ -784,6 +819,19 @@ mod tests {
                 [3, 0, 1, 1, 0]
             ]
         })
+    }
+
+    #[test]
+    fn b3_allowance_is_the_union_bound_rounded_up() {
+        let cfg = PoolCfg::default_1e2();
+        let a = b3_allowance(&cfg, 63_750, &cfg.pool).unwrap();
+        // 63750 / 225e9 = 2.8333...e-7, up to 62 places.
+        assert_eq!(cfg.amount(&a), "28333333333333333333333333333333333333333333333333333334e-62");
+        assert!(b3_allowance(&cfg, 1_125_000_000, &cfg.pool).is_ok());
+        let e = b3_allowance(&cfg, 1_125_000_001, &cfg.pool).unwrap_err();
+        assert!(e.starts_with("kick_b3_atlas: 1125000001 kick sites; the B3 atlas certifies at most 1125000000"), "{e}");
+        assert_eq!(b3_phase_t(63_750).unwrap(), 72_675_638);
+        assert_eq!(b3_phase_t(100).unwrap(), 114_001);
     }
 
     fn ptp_k2_band() -> V {

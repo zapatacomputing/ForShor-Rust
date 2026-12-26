@@ -134,6 +134,7 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
         external_borrow,
         kick_form,
         gidney,
+        delta: None,
     })
 }
 
@@ -141,8 +142,33 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
 pub const B3_SITE_T_NUM: u64 = 114_001;
 pub const B3_SITE_T_DEN: u64 = 100;
 /// The B3 atlas certifies 1/225_000_000_000 per site, so a run's sites must
-/// stay at or below 1_125_000_000 for its allowance to fit delta/2 = 0.005.
+/// stay at or below 1_125_000_000 for its allowance to fit delta/2 = 0.005
+/// (at delta = 1e-2; `b3_max_sites` gives the bound at any delta).
 pub const B3_MAX_SITES: u64 = 1_125_000_000;
+
+/// The most adaptive-B3 kick sites whose certified losses fit delta/2.
+pub fn b3_max_sites(delta: Option<(u128, u128)>) -> u128 {
+    let (dn, dd) = delta.unwrap_or((1, 100));
+    forshor_product::b3_max_sites(&dn.into(), &dd.into())
+        .try_into()
+        .unwrap_or(u128::MAX)
+}
+
+/// The B2r rounding claim: the leaf's own claim, tightened to delta/4 when
+/// that is smaller (1/400 at delta = 1e-2).
+fn b2r_claim(leaf: LeafCfg, cfg: NodeCfg) -> (u128, u128) {
+    let (dn, dd) = cfg.delta.unwrap_or((1, 100));
+    let quarter = (dn, dd.saturating_mul(4));
+    let (ln, ld) = (u128::from(leaf.claim.0), u128::from(leaf.claim.1));
+    // ln/ld <= dn/(4 dd)  <=>  ln * 4dd <= dn * ld (exact in 256 bits)
+    let lhs = num_bigint::BigUint::from(ln) * num_bigint::BigUint::from(quarter.1);
+    let rhs = num_bigint::BigUint::from(quarter.0) * num_bigint::BigUint::from(ld);
+    if lhs <= rhs {
+        (ln, ld)
+    } else {
+        quarter
+    }
+}
 
 /// The phase leaf a full-board design selects for its ancilla-free walk
 /// (`submitted_phase_leaf`, carried on the request as `phase_leaf`):
@@ -289,7 +315,7 @@ fn unsigned_with_leaf(
                 if x.min(z) == 0 || x.max(z) > WORK {
                     return Err("unsigned hybrid rectangle out of range".into());
                 }
-                let (w, g, _, counts, _) = choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
+                let (w, g, _, counts, _) = choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
                     let mut wlk = CfgWalk::new(
                         bands.clone(),
                         NodeCfg {
@@ -315,7 +341,7 @@ fn unsigned_with_leaf(
                     match cfg.kick_form {
                         KickForm::None => counts.charge(),
                         KickForm::B2u => {
-                            let b = kick_b2_width(counts.kick_sites)?;
+                            let b = kick_b2_width(counts.kick_sites, cfg.delta)?;
                             Ok((counts.kick_charge_b2u(b)?, 0))
                         }
                         KickForm::B2r(_) | KickForm::B3 => unreachable!(),
@@ -456,12 +482,12 @@ fn arithmetic_ct_with_leaf(
         }
         KickForm::B2u => {
             let total = eval_ct(cfg)?;
-            let b = kick_b2_width(total.kick_sites)?;
+            let b = kick_b2_width(total.kick_sites, cfg.delta)?;
             let adder = u64::from(total.adder_need.max(total.leaf_need));
             Ok((total.kick_charge_b2u(b)?, 0, (workspace + adder).max(b - 3)))
         }
         KickForm::B2r(declared) => {
-            let (w, g, _, total, _) = choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
+            let (w, g, _, total, _) = choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
                 Ok((
                     eval_ct(NodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -494,10 +520,17 @@ fn template(gidney: bool) -> (u64, u32) {
 /// `product` is the trusted B1.5 response bound to these exact request bytes.
 /// Automatically applies any ancilla-free node options declared on `request`.
 pub fn ledger(request: &Value, product: &Value) -> Result<Value> {
-    let (cfg, leaf) = resolve_cfg(request)?;
+    ledger_at(request, product, None)
+}
+
+/// `ledger` at an explicit failure budget `delta = num/den` (`None` = 1e-2):
+/// kick forms size their catalyst and B3 sites against it.
+pub fn ledger_at(request: &Value, product: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
+    let (mut cfg, leaf) = resolve_cfg(request)?;
     if cfg.is_default() && leaf.is_default() {
         return ledger_default(request, product);
     }
+    cfg.delta = delta;
     ledger_with_leaf(request, product, cfg, leaf)
 }
 
@@ -671,7 +704,7 @@ fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCf
             }
             KickForm::B2u => {
                 let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
-                let b = kick_b2_width(coherent.kick_sites)?;
+                let b = kick_b2_width(coherent.kick_sites, cfg.delta)?;
                 let slots = (b - 3) as u32;
                 let meta = json!({
                     "form": "b2u", "W": b, "catalyst": slots, "carries": slots,
@@ -683,7 +716,7 @@ fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCf
                 // Full-board B2r share: 9/2000 (pool 1/200 minus prep 1/2000) when 0 RS rotations remain;
                 // use conservative 1/400 (pool / 2) matching `choose_b2r`!
                 let (w, g, ms, coherent, (body, iqft, raw_parts)) =
-                    choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
+                    choose_b2r(declared, b2r_claim(leaf, cfg).0, b2r_claim(leaf, cfg).1, |ms| {
                         eval_full(NodeCfg {
                             kick_form: KickForm::B2r(ms),
                             ..cfg
@@ -705,9 +738,10 @@ fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCf
                 // Its certified per-site loss bounds the run's sites (`B3_MAX_SITES`).
                 let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
                 let sites = coherent.kick_sites;
-                if sites > B3_MAX_SITES {
+                let max_sites = b3_max_sites(cfg.delta);
+                if u128::from(sites) > max_sites {
                     return Err(format!(
-                        "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {B3_MAX_SITES} per run \
+                        "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
                          (1/225000000000 each, total within delta/2); required_ppb={}",
                         sites.div_ceil(225)
                     ));
@@ -715,7 +749,7 @@ fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCf
                 let meta = json!({
                     "form": "b3", "sites": sites, "probe_qubits": 1,
                     "per_site_expected_T": format!("{B3_SITE_T_NUM}/{B3_SITE_T_DEN}"),
-                    "t_kind": "expected_adaptive", "atlas_max_sites": B3_MAX_SITES,
+                    "t_kind": "expected_adaptive", "atlas_max_sites": max_sites.to_string(),
                     "site_allowance_ppb": sites.div_ceil(225)
                 });
                 (coherent, body, iqft, raw_parts, meta, 1, 0, 0, 0, 0)
@@ -999,7 +1033,7 @@ mod tests {
         assert_eq!(uns.len(), 2);
 
         // Verify kick_b2_width and choose_b2r lift cleanly beyond 64 bits (to <= 256) with zero shift overflow.
-        let b_big = kick_b2_width(u64::MAX).expect("kick_b2_width > 64");
+        let b_big = kick_b2_width(u64::MAX, None).expect("kick_b2_width > 64");
         assert!(b_big > 64 && b_big <= 256, "expected 64 < b <= 256, got b={b_big}");
         let mut big_counts = OptCounts::default();
         big_counts.kick_sites = 1u64 << 50;

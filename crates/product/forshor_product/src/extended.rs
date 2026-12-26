@@ -1333,16 +1333,55 @@ impl<'a> PpShaveMemo<'a> {
     }
 }
 
-const B3_MAX_SITES: u64 = 1_125_000_000;
+/// Each adaptive-B3 kick site is certified to 1/B3_SITE_ALLOWANCE_DEN, and a
+/// run's sites share delta/2 (the union bound is the only certified bound).
+pub const B3_SITE_ALLOWANCE_DEN: u64 = 225_000_000_000;
+/// Expected T of one adaptive-B3 kick site: 114001/100.
+const B3_SITE_T_NUM: u64 = 114_001;
+const B3_SITE_T_DEN: u64 = 100;
 
-fn kick_b2_width(sites: &BigUint) -> Outcome<u64> {
-    // pi_up * sites / 2^b <= 1/400  <=>  400 * pi_up_num * sites <= 10^29 * 2^b
+thread_local! {
+    static REFUSAL_FACTS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The figures behind the last `kick_b3_atlas` refusal on this thread.
+pub fn take_refusal_facts() -> Option<Value> {
+    REFUSAL_FACTS.with(|cell| cell.borrow_mut().take())
+}
+
+/// The run's delta as `(num, den)`; the default is 1e-2.
+fn delta_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
+    let (n, d) = cfg.delta.unwrap_or((1, 100));
+    (BigUint::from(n), BigUint::from(d))
+}
+
+/// The most adaptive-B3 sites whose certified losses fit delta/2:
+/// floor(B3_SITE_ALLOWANCE_DEN * delta / 2) (1_125_000_000 at delta = 1e-2).
+pub fn b3_max_sites(delta_num: &BigUint, delta_den: &BigUint) -> BigUint {
+    BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num / (delta_den * 2u32)
+}
+
+fn kick_b2_width(sites: &BigUint, cfg: AfNodeCfg) -> Outcome<u64> {
+    // pi_up * sites / 2^b <= delta/4
+    //   <=>  4 * delta_den * pi_up_num * sites <= 10^29 * delta_num * 2^b
+    // (400 * pi_up_num * sites <= 10^29 * 2^b at delta = 1e-2).
+    let (dn, dd) = delta_of(cfg);
     let pi_num = BigUint::from(314159265358979323846264338328u128);
-    let den = BigUint::from(10u32).pow(29);
-    let lhs = &pi_num * 400u32 * sites;
+    let den = BigUint::from(10u32).pow(29) * dn;
+    let lhs = &pi_num * (dd * 4u32) * sites;
     (4..=256u64)
         .find(|&b| lhs <= (&den << (b as usize)))
         .ok_or(Error::Limit("kick_b2_width"))
+}
+
+/// Ross-Selinger T per rotation of the catalyst preparation, whose `slots`
+/// rotations share delta/4 (0.0025 at delta = 1e-2).
+fn kick_prep_rate(slots: u64, cfg: AfNodeCfg) -> f64 {
+    let share = match cfg.delta {
+        None => 0.0025,
+        Some((n, d)) => n as f64 / (4.0 * d as f64),
+    };
+    (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0)
 }
 
 /// Exact AF-B2r gadget functions (`site_T`, `ands_star`, `G_of`, `units_star`, `mstar_for`).
@@ -1508,11 +1547,11 @@ fn finalize_shave_receipt(
                 let b = if total_sites.is_zero() {
                     4
                 } else {
-                    kick_b2_width(&total_sites)?
+                    kick_b2_width(&total_sites, cfg)?
                 };
                 let slots = b - 3;
                 let phase_t = &total_sites * site_t(b);
-                let prep_rate = (3.075 * ((slots as f64) / 0.0025).log2() + 0.86).max(1.0);
+                let prep_rate = kick_prep_rate(slots, cfg);
                 let prep_t = (slots as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
                 let q = base_q + dirty_q + ctrl_q + 2 * slots;
@@ -1539,7 +1578,7 @@ fn finalize_shave_receipt(
                 let site_t_total = &total_sites * site_t(w);
                 let reg_t = &phase_t - &site_t_total;
                 let reg_kicks: BigUint = reg_map.values().sum();
-                let prep_rate = (3.075 * (((w - 3) as f64) / 0.0025).log2() + 0.86).max(1.0);
+                let prep_rate = kick_prep_rate(w - 3, cfg);
                 let prep_t = ((w - 3) as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
                 let carries = if reg_map.is_empty() { w - 3 } else { w - 2 };
@@ -1560,13 +1599,24 @@ fn finalize_shave_receipt(
                 )
             }
             KickForm::B3 => {
-                // Enforce B3 atlas error limit: SITE * (1 / 225_000_000_000) <= 0.005.
-                if total_sites > BigUint::from(B3_MAX_SITES) {
+                // Each site's certified loss is 1/225_000_000_000; the sites'
+                // union bound must fit delta/2.
+                let (dn, dd) = delta_of(cfg);
+                let max_sites = b3_max_sites(&dn, &dd);
+                if total_sites > max_sites {
+                    let required_ppb = (&total_sites + 224u32) / 225u32;
+                    REFUSAL_FACTS.with(|cell| {
+                        *cell.borrow_mut() = Some(json!({
+                            "kick_sites": big_to_json(&total_sites),
+                            "atlas_max_sites": big_to_json(&max_sites),
+                            "required_ppb": big_to_json(&required_ppb)
+                        }))
+                    });
                     return Err(Error::Refused("kick_b3_atlas"));
                 }
-                // B3 expected T = base_T + SITE * 1140.01.
-                let t = base_t.to_f64().unwrap_or(f64::INFINITY)
-                    + total_sites.to_f64().unwrap_or(f64::INFINITY) * 1140.01;
+                // Expected T = base_T + SITE * 114001/100, rounded up once.
+                let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
+                let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
                 let q = base_q + dirty_q + ctrl_q + 1;
                 (
                     q,
@@ -1574,8 +1624,9 @@ fn finalize_shave_receipt(
                     if t.is_finite() { "EXPECTED" } else { "FIT_OVERFLOW" },
                     json!({
                         "form": "b3", "sites": big_to_json(&total_sites),
-                        "per_site_expected_T": 1140.01, "probe_qubits": 1,
-                        "atlas_max_sites": B3_MAX_SITES
+                        "per_site_expected_T": 1140.01, "per_site_expected_T_exact": "114001/100", "phase_T": big_to_json(&phase_t),
+                        "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
+                        "site_allowance": "1/225000000000"
                     }),
                 )
             }
@@ -1751,8 +1802,8 @@ fn build_shave_extended(
             KickForm::B2r(declared) => {
                 let (ch, p, s, _) = choose_b2r(
                     declared,
-                    &BigUint::one(),
-                    &BigUint::from(400u32),
+                    &delta_of(cfg).0,
+                    &(delta_of(cfg).1 * 4u32),
                     |ms| {
                         eval_pp_once(AfNodeCfg {
                             kick_form: KickForm::B2r(ms),
@@ -2055,8 +2106,8 @@ fn build_shave_extended(
         KickForm::B2r(declared) => {
             let (ch, p, s, ex) = choose_b2r(
                 declared,
-                &BigUint::one(),
-                &BigUint::from(400u32),
+                &delta_of(cfg).0,
+                &(delta_of(cfg).1 * 4u32),
                 |ms| {
                     eval_ptp_once(AfNodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -2857,6 +2908,7 @@ pub fn evaluate(
     thresholds: &[u64],
     built: usize,
     total: &Budget,
+    delta: Option<(u128, u128)>,
 ) -> Outcome<Value> {
     if req.pp_modmul_score && req.triple() {
         return Err(Error::Refused("pp_modmul_requires_pp"));
@@ -2881,7 +2933,8 @@ pub fn evaluate(
     if any_shave && (req.scratch_negation || req.sliced_add || !req.exact_widths) {
         return Err(Error::Refused("shave_options"));
     }
-    let cfg = req.resolve_af_cfg().map_err(Error::Refused)?;
+    let mut cfg = req.resolve_af_cfg().map_err(Error::Refused)?;
+    cfg.delta = delta;
     if all_grow && !cfg.is_default() {
         return Err(Error::Refused("shave_node_options"));
     }

@@ -184,7 +184,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
     }
     let rates = Rates::new_in(cfg, &cfg.pool, r, Precision::Reference)?;
     let t = base as f64 + r as f64 * rates.fit;
-    if !matches!(m, SIGNED | B2 | "cma") {
+    if !matches!(m, SIGNED | B2 | B3 | "cma") {
         let rate = rates.rate(m)?;
         let delta = r as f64 * (rate - rates.fit);
         return answer_in(
@@ -199,6 +199,27 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
     }
     // Combined internal-borrow (`shave`) product shells.
     if internal {
+        if m == B3 {
+            // One B3 probe replaces each synthesised rotation; the probe is
+            // measured and reset, one qubit live while it runs.
+            let allowance = b3_allowance(cfg, r, &cfg.pool)?;
+            let phase = b3_phase_t(r)?;
+            let total = base.checked_add(phase).ok_or("B3 range")?;
+            return answer_in(
+                cfg,
+                q + 1,
+                total as f64,
+                true,
+                json!({
+                    "method": B3, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
+                    "sites": r, "per_site_expected_T": "114001/100", "probe_qubits": 1,
+                    "site_allowance": "1/225000000000", "allowance": cfg.amount(&allowance),
+                    "t_kind": "expected_adaptive"
+                }),
+                &(&cfg.pool - &allowance),
+                0,
+            );
+        }
         if m == B2 {
             let half = &cfg.pool / 2u32;
             let bits = cfg.b2_width(r, &half)?;
@@ -294,6 +315,40 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
             }),
             &cfg.pool,
             r,
+        );
+    }
+    if m == B3 {
+        // Every signed-product leaf rotation (2w per PP leaf, 3w-2 per PTP
+        // leaf) is one B3 probe. The probe holds one qubit beside the leaf's
+        // product register while it runs and is reset after; nothing stays
+        // resident.
+        let allowance = b3_allowance(cfg, r, &cfg.pool)?;
+        let phase = b3_phase_t(r)?;
+        let peak = |s| {
+            layout.peak(|w| {
+                if triple {
+                    triple_need(w).max(5 * w + s)
+                } else {
+                    product_need(w, w).max(2 * w + s)
+                }
+            })
+        };
+        let qubits = q + peak(1).saturating_sub(peak(0));
+        let total = arithmetic.checked_add(phase).ok_or("B3 range")?;
+        return answer_in(
+            cfg,
+            qubits,
+            total as f64,
+            true,
+            json!({
+                "method": B3, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
+                "per_site_expected_T": "114001/100", "probe_qubits": 1,
+                "site_allowance": "1/225000000000", "allowance": cfg.amount(&allowance),
+                "leaf_saving_T": saved, "t_kind": "expected_adaptive",
+                "sliced_add": sliced, "scratch_negation": scratch_neg
+            }),
+            &(&cfg.pool - &allowance),
+            0,
         );
     }
     let half = &cfg.pool / 2u32;

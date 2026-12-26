@@ -7,6 +7,7 @@ mod plan;
 mod table;
 mod wire;
 
+pub use extended::{b3_max_sites, take_refusal_facts, B3_SITE_ALLOWANCE_DEN};
 pub use extended::{build_product_tree, leaf_need_rect, leaf_tariff_rect, tree_valid_for_mode, ProductTree};
 pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
@@ -24,6 +25,8 @@ pub fn negation_toffoli(w: u64) -> u64 {
 
 pub use wire::{AdderChoice, AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
+use num_bigint::BigUint;
+use num_traits::{One, Zero};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -52,6 +55,35 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// `num/den` reduced into 128 bits, rounding delta down when it does not fit
+/// (num down, den up: the run is priced against a smaller budget).
+pub fn delta_u128(num: &BigUint, den: &BigUint) -> Option<(u128, u128)> {
+    if num.is_zero() || num >= den {
+        return None;
+    }
+    let mut n = num.clone();
+    let mut d = den.clone();
+    let shift = d.bits().saturating_sub(127);
+    if shift > 0 {
+        n >>= shift as usize;
+        d = (d + ((BigUint::one() << shift as usize) - 1u32)) >> shift as usize;
+    }
+    if n.is_zero() {
+        // delta below 2^-127: no kick budget is representable here.
+        d = BigUint::one();
+    }
+    let to = |x: &BigUint| -> Option<u128> {
+        let digits = x.to_u64_digits();
+        match digits.len() {
+            0 => Some(0),
+            1 => Some(u128::from(digits[0])),
+            2 => Some(u128::from(digits[0]) | (u128::from(digits[1]) << 64)),
+            _ => None,
+        }
+    };
+    Some((to(&n)?, to(&d)?))
+}
+
 pub fn limited(reason: &str) -> Value {
     json!({"ok":false,"profile":PROFILE,"state":"resource_limit","reason":reason})
 }
@@ -61,6 +93,7 @@ pub fn limited(reason: &str) -> Value {
 #[derive(Default)]
 pub struct Session {
     cache: BTreeMap<Vec<u8>, Rc<CheckedTable>>,
+    delta: Option<(u128, u128)>,
 }
 
 struct CheckedTable {
@@ -142,6 +175,17 @@ pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
 }
 
 impl Session {
+    /// `check` at an explicit failure budget `delta = num/den`: kick forms
+    /// size their catalyst and B3 site count against it. A fraction wider
+    /// than 128 bits is rounded down to one that fits (a smaller delta, so
+    /// a wider catalyst: never a cheaper circuit).
+    pub fn check_at(&mut self, input: &[u8], num: &BigUint, den: &BigUint) -> Value {
+        self.delta = delta_u128(num, den);
+        let reply = self.check(input);
+        self.delta = None;
+        reply
+    }
+
     pub fn check(&mut self, input: &[u8]) -> Value {
         if input.len() > MAX_RECORD {
             return limited("record_bytes");
@@ -270,7 +314,7 @@ impl Session {
             next_cache.insert(key, entry);
         }
         if !standard {
-            let reply = extended::evaluate(&req, &tables, &thresholds, built, &total)?;
+            let reply = extended::evaluate(&req, &tables, &thresholds, built, &total, self.delta)?;
             self.cache = next_cache;
             return Ok(reply);
         }
@@ -353,6 +397,28 @@ pub fn replay_bytes(input: &[u8], candidate: Option<&[u8]>) -> std::io::Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delta_fraction_rounds_down_into_128_bits() {
+        let d = |n: u128, den: u128| delta_u128(&BigUint::from(n), &BigUint::from(den));
+        assert_eq!(d(1, 100), Some((1, 100)));
+        assert_eq!(d(3, 10_000), Some((3, 10_000)));
+        assert_eq!(d(0, 1), None);
+        assert_eq!(d(2, 1), None);
+        // 10^-60 does not fit: the stored fraction is never above it.
+        let den = BigUint::from(10u8).pow(60);
+        let (n, dd) = delta_u128(&BigUint::from(7u8), &den).unwrap();
+        assert!(BigUint::from(n) * &den <= BigUint::from(7u8) * BigUint::from(dd));
+        assert!(dd < (1u128 << 127) + 1);
+    }
+
+    #[test]
+    fn b3_site_bound_is_half_delta_over_the_site_allowance() {
+        let m = |n: u32, d: u32| b3_max_sites(&BigUint::from(n), &BigUint::from(d));
+        assert_eq!(m(1, 100), BigUint::from(1_125_000_000u64));
+        assert_eq!(m(1, 1_000_000), BigUint::from(112_500u64));
+        assert_eq!(m(3, 10_000), BigUint::from(33_750_000u64));
+    }
 
     fn pp_k2_band() -> Value {
         json!({

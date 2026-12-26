@@ -218,8 +218,8 @@ pub fn rounding_b2r_fits(
     counts: &OptCounts,
     w: u64,
     g: u64,
-    claim_num: u64,
-    claim_den: u64,
+    claim_num: u128,
+    claim_den: u128,
 ) -> bool {
     let mut twice_units = BigUint::from(counts.kick_sites);
     for (&(m, signed), &cnt) in &counts.kick_regs {
@@ -241,8 +241,8 @@ pub fn rounding_b2r_fits(
 /// Exact AF-B2r gradient width selector (`choose_b2r`).
 pub fn choose_b2r<T>(
     declared: u32,
-    claim_num: u64,
-    claim_den: u64,
+    claim_num: u128,
+    claim_den: u128,
     mut eval: impl FnMut(u32) -> Result<(OptCounts, T)>,
 ) -> Result<(u64, u64, u32, OptCounts, T)> {
     let mut cache: BTreeMap<u32, (OptCounts, T)> = BTreeMap::new();
@@ -273,10 +273,13 @@ pub fn choose_b2r<T>(
     Ok((w, g, ms, counts, extra))
 }
 
-pub fn kick_b2_width(sites: u64) -> Result<u64> {
+/// The narrowest B2 gradient whose rounding over `sites` kicks fits delta/4:
+/// pi_up * sites / 2^b <= delta/4 (1/400 at the default delta = 1e-2).
+pub fn kick_b2_width(sites: u64, delta: Option<(u128, u128)>) -> Result<u64> {
+    let (dn, dd) = delta.unwrap_or((1, 100));
     let pi_num = BigUint::from(314159265358979323846264338328u128);
-    let den = BigUint::from(10u32).pow(29);
-    let lhs = &pi_num * 400u32 * BigUint::from(sites.max(1));
+    let den = BigUint::from(10u32).pow(29) * BigUint::from(dn);
+    let lhs = &pi_num * (BigUint::from(dd) * 4u32) * BigUint::from(sites.max(1));
     (4..=256u64)
         .find(|&b| lhs <= (&den << (b as usize)))
         .ok_or_else(|| "B2 rounding exceeds allowance".into())

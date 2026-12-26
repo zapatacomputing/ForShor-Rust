@@ -927,10 +927,24 @@ pub struct Census {
 
 impl Census {
     fn ledger(&mut self, request: &Value, product: &Value) -> Result<&Value> {
-        let key = bytes(request);
+        self.ledger_at(request, product, &DeltaSpec::default_one_percent())
+    }
+
+    /// The census at the run's delta: the ancilla-free walk's kick forms size
+    /// their catalyst and B3 sites against it.
+    fn ledger_at(&mut self, request: &Value, product: &Value, delta: &DeltaSpec) -> Result<&Value> {
+        let kick_delta = if delta.is_default_one_percent() {
+            None
+        } else {
+            forshor_product::delta_u128(&delta.num, &delta.den)
+        };
+        let mut key = bytes(request);
+        if let Some((n, d)) = kick_delta {
+            key.extend_from_slice(format!("\0delta={n}/{d}").as_bytes());
+        }
         if !method_rules::same(&key, &self.policy) {
             let row = if request["overflow"] == "shave" {
-                native_borrow::ledger(request, product).map_err(shave_refusal)?
+                native_borrow::ledger_at(request, product, kick_delta).map_err(shave_refusal)?
             } else {
                 native_census::derive(request).map_err(|_| "no_component_ledger")?
             };
@@ -948,9 +962,13 @@ fn shave_refusal(error: String) -> &'static str {
         let required = rest
             .rsplit_once("required_ppb=")
             .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+        let max_sites = rest
+            .split_once("at most ")
+            .and_then(|(_, v)| v.split_whitespace().next())
+            .and_then(|v| v.parse::<u64>().ok());
         crate::json::record_refusal_facts(
             "kick_b3_atlas",
-            json!({"kick_sites": sites, "atlas_max_sites": native_borrow::B3_MAX_SITES,
+            json!({"kick_sites": sites, "atlas_max_sites": max_sites,
                    "required_ppb": required}),
         );
         return "kick_b3_atlas";
@@ -1218,7 +1236,9 @@ pub fn calculate_with_delta(
             if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
                 eprintln!("forshor: synthesis refused: {e}");
             }
-            if e == "error_pool_exhausted" || e == "B2 rounding exceeds share" {
+            if e.starts_with("kick_b3_atlas: ") {
+                shave_refusal(e)
+            } else if e == "error_pool_exhausted" || e == "B2 rounding exceeds share" {
                 "error_pool_exhausted"
             } else if e == "no_catalytic_shape" {
                 "no_catalytic_shape"
@@ -1294,7 +1314,7 @@ pub fn calculate_with_delta(
         bill["component_source"] = json!("computed");
         return Ok(("native_sliced", bill));
     }
-    let row = census.ledger(&binding["request"], product)?;
+    let row = census.ledger_at(&binding["request"], product, delta)?;
     let reference = reference(row, choices, delta)?;
     let measured = choices["submitted_readout"] == "semiclassical";
     let explicit_iqft = choices["submitted_full_run"]["design"]["qft"]
@@ -1471,6 +1491,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         {
             unreachable!()
         }
+        _ if e.starts_with("kick_b3_atlas: ") => shave_refusal(e.clone()),
         "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
         "R:leaf-no-site" => "no_active_leaf",
         "different product shell required for J5" => "j5_shell_not_derived",

@@ -258,6 +258,10 @@ pub struct AfNodeCfg {
     pub kick_form: KickForm,
     /// Every shave term's adders are Gidney 2018 adders (`borrow_primitive::term_adders`).
     pub gidney: bool,
+    /// The run's failure budget delta as a reduced fraction `num/den`; `None`
+    /// is the default 1e-2. Kick forms size their catalyst and B3 site count
+    /// against it (rounding delta/4, preparation delta/4, B3 sites delta/2).
+    pub delta: Option<(u128, u128)>,
 }
 
 impl AfNodeCfg {
@@ -505,6 +509,7 @@ impl Request {
             external_borrow,
             kick_form,
             gidney: self.adder.gidney(),
+            delta: None,
         })
     }
 

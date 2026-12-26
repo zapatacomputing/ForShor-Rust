@@ -259,7 +259,7 @@ fn owner<'a>(site: &Site, plan: &Design<'a>, leaf: Option<&'a str>) -> (&'static
         // twiddles, unlike a banded ladder, remain B2 kicks.
         if !(site.native
             && site.name != "exponent"
-            && leaf == Some(B2)
+            && matches!(leaf, Some(B2 | B3))
             && method == RS
             && FAMILIES.contains(&site.name))
         {
@@ -274,7 +274,7 @@ fn owner<'a>(site: &Site, plan: &Design<'a>, leaf: Option<&'a str>) -> (&'static
         }
     }
     if let Some(m) = leaf.filter(|m| {
-        *m != SIGNED && site.native && (site.name != "exponent" || matches!(*m, B2 | "cma"))
+        *m != SIGNED && site.native && (site.name != "exponent" || matches!(*m, B2 | B3 | "cma"))
     }) {
         return ("leaf", m);
     }
@@ -534,7 +534,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         }
     }
 
-    let claimed: N = plan
+    let mut claimed: N = plan
         .replacements
         .values()
         .map(|(_, claim)| claim)
@@ -543,6 +543,25 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         + &cma_claim;
     if claimed >= cfg.pool {
         return Err("error_pool_exhausted".into());
+    }
+    // Adaptive B3: one probe at every leaf-owned rotation, each certified to
+    // 1/225e9; their union bound is reserved before the remaining rotations.
+    let b3 = leaf == Some(B3);
+    let mut b3_block = V::Null;
+    if b3 {
+        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed))?;
+        let phase = b3_phase_t(leaf_count)?;
+        claimed += &allowance;
+        if claimed >= cfg.pool {
+            return Err("error_pool_exhausted".into());
+        }
+        rotations -= leaf_count;
+        base = base.checked_add(phase).ok_or("B3 range")?;
+        b3_block = json!({
+            "sites": leaf_count, "phase_T": phase, "per_site_expected_T": "114001/100",
+            "probe_qubits": 1, "site_allowance": "1/225000000000",
+            "allowance": cfg.amount(&allowance), "t_kind": "expected_adaptive"
+        });
     }
     let mut share = &cfg.pool - &claimed;
     let b2 = leaf == Some(B2);
@@ -589,6 +608,10 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
                     }
                     continue;
                 }
+                if b3 && site.native && owner(site, &plan, leaf).0 == "leaf" {
+                    // The probe beside the leaf's product register.
+                    peak = peak.max(p.peak + 1);
+                }
                 if !site.native || is_cma {
                     continue;
                 }
@@ -619,6 +642,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         // Only the plain coherent view carries the static layout as `qubits`.
         if !plan.measured
             && !b2
+            && !b3
             && !is_cma
             && leaf != Some(SIGNED)
             && plan.replacements.is_empty()
@@ -632,7 +656,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
             cfg,
             &share,
             rotations,
-            if !plan.replacements.is_empty() || b2 || is_cma || driver.is_some() {
+            if !plan.replacements.is_empty() || b2 || b3 || is_cma || driver.is_some() {
                 Precision::Allocated
             } else {
                 Precision::Reference
@@ -669,12 +693,13 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         } else {
             (site.rotations, m)
         };
-        let channel_here = site_rotations > 0 && eff_method != B2 && channel(eff_method);
+        let channel_here =
+            site_rotations > 0 && !matches!(eff_method, B2 | B3) && channel(eff_method);
         if internal {
             active_peak = active_peak.max(transient + u64::from(channel_here));
         }
         let mut rate = 0.0;
-        if site_rotations > 0 && eff_method != B2 {
+        if site_rotations > 0 && !matches!(eff_method, B2 | B3) {
             rate = rates
                 .as_ref()
                 .ok_or("rotation partition")?
@@ -763,7 +788,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         && driver.is_none()
         && req["overflow"] == "grow"
     {
-        if let Some(method) = leaf.filter(|m| !matches!(*m, B2 | SIGNED | "cma")) {
+        if let Some(method) = leaf.filter(|m| !matches!(*m, B2 | B3 | SIGNED | "cma")) {
             let exponent = sites
                 .iter()
                 .find(|s| s.name == "exponent")
@@ -785,7 +810,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
                 json!({"Q":historic_q,"T":historic_t,"basis":"D1 coherent rotations-leaf view"});
         }
     }
-    let expected = priced;
+    let expected = priced || b3;
     let mut attr_doc = json!({
         "sites": attribution, "base_T": base, "rotations": rotations, "RS_rate": rs_rate,
         "delta_terms": terms, "claimed": cfg.amount(&claimed), "driver_claim": cfg.amount(&driver_claim),
@@ -795,7 +820,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         "readout": if plan.measured {"semiclassical"} else {"coherent"},
         "registers": registers, "peak_extra": peak, "resident": resident,
         "peak_including_channel":charged_peak,"channel_increment":charged_peak-peak,
-        "measured_ancilla": channel_used, "B2": kicks, "shell_saving_T": shell_saving,
+        "measured_ancilla": channel_used, "B2": kicks, "B3": b3_block, "shell_saving_T": shell_saving,
         "static_Q": static_q, "static_with_channel_Q":static_q.map(|n|n+u64::from(channel_used)),
         "Q_basis":if internal {"J5_window_peak"}else{"grow_reference_peak_floor_plus_channel"}, "shell_sites":shell_sites, "leaf":leaf,
         "per_rotation_epsilon":rates.as_ref().map(|r|r.downward),

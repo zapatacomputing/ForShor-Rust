@@ -2126,11 +2126,11 @@ impl Session {
         // The adaptive B3 primitive on an ancilla-free (shave) walk is the
         // walk's B3 kick at every tap site: price that circuit.
         let mut request = request;
+        let b3_scope = if kind == 1 { "ptp" } else { "pp" };
         let b3_kick = !historical
             && request["overflow"] == "shave"
-            && kind != 1
             && choices["submitted_primitive"]["backend"] == "adaptive-b3"
-            && choices["submitted_primitive"]["scope"] == "pp";
+            && choices["submitted_primitive"]["scope"] == b3_scope;
         if b3_kick {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
@@ -2141,7 +2141,17 @@ impl Session {
             }
         }
         let request_data = bytes(&request);
-        let mut product = self.product.check(&request_data);
+        // Kick forms size their catalyst and B3 sites against the run's delta.
+        let mut product = if delta.is_default_one_percent() {
+            self.product.check(&request_data)
+        } else {
+            self.product.check_at(&request_data, &delta.num, &delta.den)
+        };
+        if product["reason"] == "kick_b3_atlas" {
+            if let Some(facts) = forshor_product::take_refusal_facts() {
+                json::record_refusal_facts("kick_b3_atlas", facts);
+            }
+        }
         // B1.5 requires a non-leaf standalone shave at width 2048. A full
         // order-finding template also contains other widths. Check every
         // unchanged table with the ordinary validator in this specific case;
@@ -2255,7 +2265,7 @@ impl Session {
             }
         };
         if b3_kick && bill.is_object() {
-            bill["primitive"] = json!({"backend": "adaptive-b3", "scope": "pp",
+            bill["primitive"] = json!({"backend": "adaptive-b3", "scope": b3_scope,
                 "realized_as": "adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)"});
         }
         if matches!(
@@ -2461,7 +2471,7 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
     ),
     (
         "kick_b3_atlas",
-        "The adaptive B3 kick is certified to 1/225000000000 per kick site, so a run may have at most 1125000000 sites for its loss to fit delta/2; this design has more (kick_sites, required_ppb), so its error bound exceeds the budget. Choose a kick form or phase leaf whose error fits.",
+        "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
     ),
     (
         "phase_leaf_beside_kick_form",
@@ -4237,7 +4247,8 @@ mod scoring_rules {
             assert_eq!(reply["ok"], false, "{reply}");
             assert_eq!(reply["state"], "refused", "{reply}");
         }
-        // An offered leaf with no price is refused, never accepted with an empty bill.
+        // The adaptive B3 primitive is priced on both product boards: one
+        // probe per leaf rotation, its T an expectation.
         for board in ["ptp", "pp"] {
             let request = if board == "ptp" {
                 ptp_request(json!({}))
@@ -4248,25 +4259,10 @@ mod scoring_rules {
                              "submitted": {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
                                                                    "scope": board, "backend": "adaptive-b3"}}});
             let reply = run(&req);
-            assert_eq!(reply["ok"], false, "{reply}");
-            if reply["reason"] != UNPRICED_LEAF {
-                // Refused earlier by the method menu on this board.
-                assert_eq!(reply["state"], "refused", "{reply}");
-                continue;
-            }
-            assert_rejected(&reply, UNPRICED_LEAF);
-            assert!(reply["detail"].as_str().is_some_and(|d| !d.is_empty()));
-            let env = envelope(&req);
-            assert_eq!(env["status"], "refused");
-            assert_eq!(env["refusal"]["code"], "E:unpriced_leaf");
-            assert_eq!(env["refusal"]["class"], "REJECTION");
+            assert_complete(&reply);
+            assert_eq!(reply["bill"]["T_kind"], "expected", "{reply}");
+            assert_eq!(reply["bill"]["attribution"]["method"], "adaptive-b3", "{reply}");
         }
-        assert_rejected(
-            &run(&json!({"board": "ptp", "request": ptp_request(json!({})),
-                         "submitted": {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
-                                                               "scope": "ptp", "backend": "adaptive-b3"}}})),
-            UNPRICED_LEAF,
-        );
         // Positive control: the priced `uniform` leaf on PhaseTripleProduct.
         let ok = run(&json!({"board": "ptp", "request": ptp_request(json!({})),
                              "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}}));
