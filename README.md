@@ -114,7 +114,7 @@ echo '{"board":"qft","width":32,"driver":"classic","m":16,"readout":"coherent"}'
 Configure toolchain paths if using non-default locations (`FORSHOR_VERUS_DIR`, `FORSHOR_RUSTUP_HOME`, `FORSHOR_CARGO_HOME`):
 
 ```bash
-# 1. Verified offline build (16/16 Verus --no-cheating + 153/153 mutant kills)
+# 1. Verified offline build (16/16 Verus --no-cheating + 158/158 mutant kills)
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/build_verified.py --adverse ./out_build
 
 # 2. Dual-run DAG cache & S5 kernel pin battery (15/15 boards)

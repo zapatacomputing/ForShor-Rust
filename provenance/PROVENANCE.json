@@ -48,17 +48,17 @@
       "--compile"
     ],
     "crates_verified": 16,
-    "total_checks": 637,
+    "total_checks": 639,
     "total_errors": 0,
-    "mutants_rejected": 153,
-    "mutants_total": 153,
+    "mutants_rejected": 158,
+    "mutants_total": 158,
     "mutant_kill_rate_pct": 100.0,
     "crates": {
       "borrow_primitive": {
         "path": "crates/kernel/borrow_primitive/src/lib.rs",
-        "sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
-        "verus_checks": 12,
-        "mutants_killed": 2,
+        "sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
+        "verus_checks": 13,
+        "mutants_killed": 5,
         "s5_aeneas_extracted": true
       },
       "column_check": {
@@ -154,9 +154,9 @@
       },
       "tariffs": {
         "path": "crates/kernel/tariffs/src/lib.rs",
-        "sha256": "e044be82bdf07f47efa43d6ccca5b049f41f3d885ed3a608917162006a44d3a3",
-        "verus_checks": 10,
-        "mutants_killed": 7,
+        "sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
+        "verus_checks": 11,
+        "mutants_killed": 9,
         "s5_aeneas_extracted": true
       },
       "wide_check": {
@@ -417,7 +417,7 @@
       },
       "tariffs": {
         "source_path": "crates/kernel/tariffs/src/lib.rs",
-        "source_sha256": "e044be82bdf07f47efa43d6ccca5b049f41f3d885ed3a608917162006a44d3a3",
+        "source_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
         "lean_bridge": "TariffsCore.lean + TariffsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
         "bridge_lean_sha256": {
@@ -438,11 +438,11 @@
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
         "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
-        "note": "v1.1.0 adds add_circuit, leaf_need and triple_leaf_need and makes leaf() partial. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new functions."
+        "note": "v1.1.0 adds add_circuit, leaf_need, triple_leaf_need and the one-qubit negation table (negation, negation_ancilla) and makes leaf() partial. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new functions."
       },
       "borrow_primitive": {
         "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
-        "source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+        "source_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
         "lean_bridge": "BorrowPrimCore.lean + BorrowPrimBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
         "bridge_lean_sha256": {
@@ -458,10 +458,12 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/borrow_primitive/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "SEALED_BYTE_PINNED"
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
+        "lean_proved_source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+        "note": "v1.1.0 adds term_adders (the adder law: Cuccaro or Gidney units per add) and its spec adder_units. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new function."
       },
       "native_guards": {
         "source_path": "crates/kernel/native_guards/src/lib.rs",
@@ -488,79 +490,83 @@
       }
     },
     "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
-    "byte_pinned_to_shipped_source": 12,
+    "byte_pinned_to_shipped_source": 11,
     "lean_evidence": "provenance/lean/",
     "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json"
   },
   "release_binaries": {
-    "status": "produced_at_release",
-    "note": "Release and cold binaries, tarballs and their hashes are recorded when v1.1.0 is built for release."
+    "status": "verified",
+    "targets": {
+      "aarch64-apple-darwin": {
+        "status": "verified",
+        "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
+        "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+        "d1_sources_sha256": "81decefbf71b046e82bc6664b8e31bd357d9b08c754a0b4393ebc9dda465b6e9",
+        "release_binary_sha256": "f9135fb05fb8fdcf24825ef08f5812f9bb7c82a587699fafb98334d85aeb963d",
+        "cold_binary_sha256": "f9135fb05fb8fdcf24825ef08f5812f9bb7c82a587699fafb98334d85aeb963d",
+        "release_tarball_sha256": "46871c80aa01b9ee3cabbacb1b4b1196134a227e9ddac0ce99a0f0291d4f3479",
+        "release_eq_cold_bit_identical": true,
+        "compiler_warnings": 0,
+        "forbid_unsafe_code": true,
+        "release_binary_bytes": 13255408,
+        "release_tarball_bytes": 4642864
+      },
+      "x86_64-unknown-linux-gnu": {
+        "status": "verified",
+        "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
+        "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+        "d1_sources_sha256": "81decefbf71b046e82bc6664b8e31bd357d9b08c754a0b4393ebc9dda465b6e9",
+        "release_binary_sha256": "757ea365c5e371869f4bf656120f88ef182691ddf9f9d5ea144de5ac46c05167",
+        "cold_binary_sha256": "757ea365c5e371869f4bf656120f88ef182691ddf9f9d5ea144de5ac46c05167",
+        "release_tarball_sha256": "69c0c7f2beb489bbb3880614475d697d1450777da8a70eec432dcbddfe9b16dd",
+        "release_eq_cold_bit_identical": true,
+        "compiler_warnings": 0,
+        "forbid_unsafe_code": true,
+        "release_binary_bytes": 15690544,
+        "release_tarball_bytes": 5230517
+      }
+    }
   },
   "verification_battery": {
-    "verus": "PASS (16/16 crates, 637 checks, 0 errors; 153/153 mutants rejected)",
+    "verus": "PASS (16/16 crates, 639 checks, 0 errors; 158/158 mutants rejected; identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu)",
     "compiler_warnings": "0",
-    "rust_unit_tests": "PASS (every workspace crate, tools/build_verified.py --unit-tests)",
-    "circuit_oracle": "PASS (oracle/tests, 324 checks: each priced component against its own gate-level circuit)",
-    "qualtran_ir_record_check": "PASS (pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0, record against bill)"
+    "rust_unit_tests": "PASS (166 passed, 0 failed across 39 crates on both targets, forshor-cli 46/46 incl. compose::exact_ledger: the exact error ledger, strictly below delta / 2)",
+    "boards_dual_run": "PASS (15/15 boards byte-identical across two runs on aarch64-apple-darwin and on x86_64-unknown-linux-gnu, and across the two targets; 6/6 S5 kernel pins; 100.0% SDK agreement)",
+    "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under the Darwin sandbox-exec zero-Lean profile; active probes all denied)",
+    "sdk_4way_parity": "PASS (100.0%, 79/79 cases, C == Rust == Python == ref_parser.py)",
+    "qualtran_ir_record_check": "PASS (pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0, record against bill)",
+    "circuit_oracle": "PASS (oracle/tests, 716 checks: each priced component against its own gate-level circuit)",
+    "rust_hygiene": "PASS (audit_rust_hygiene: 0 violations; no Verus escapes, stubs or unsafe; float-free verified kernels)"
   },
   "previous_release": {
-    "version": "1.0.2",
-    "verified_release_binary": {
-      "platform": "aarch64-apple-darwin",
-      "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-      "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-      "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-      "catalog_entries": 207,
-      "catalog_sha256": "01840ec2976e03fe8649b870a3fab7122998e3b8717ea6e8bb1acda7ee04f24d",
-      "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-      "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-      "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
-      "release_eq_cold_bit_identical": true,
-      "compiler_warnings": 0,
-      "forbid_unsafe_code": true,
-      "release_binary_bytes": 12949392,
-      "release_tarball_bytes": 4490254
-    },
+    "version": "1.0.3",
     "verified_release_binaries": {
       "aarch64-apple-darwin": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-        "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-        "release_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-        "cold_binary_sha256": "ae9feb4b42071f9bbf382cc6f6ece45457643d9a921f1a946f9ad5e64110a972",
-        "release_tarball_sha256": "6692a7abb99e7dc588567a95c817641078b88d70eb30427ca42262e7431507af",
+        "edition": "ae9352af4a3f44fdaa09196c050ee58f6959900b7811289ccc439b5bfdeb8b47",
+        "d1_sources_sha256": "2c5df404862c1f22733bcf364308c19f90310209a25a9576b827aac784679df3",
+        "release_binary_sha256": "7345552cd8a80a8332b498b6a57775d2c3a85bc559b64885b5aa198efe08c9c1",
+        "cold_binary_sha256": "7345552cd8a80a8332b498b6a57775d2c3a85bc559b64885b5aa198efe08c9c1",
+        "release_tarball_sha256": "cee78d5d82eb80cde9893fedf37b4e17073781ac181ea9193f24646df36d334d",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
-        "release_binary_bytes": 12949392,
-        "release_tarball_bytes": 4490254
+        "release_binary_bytes": 12963056,
+        "release_tarball_bytes": 4507969
       },
       "x86_64-unknown-linux-gnu": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "38cd635fed632ee2b06bbac18c4614a8ef08c1d5afa417dfa8ad37f0fe4badb6",
-        "d1_sources_sha256": "a5e0a761c04a84da0637f504474b28576019c75754d4bc7903710fd56393e4bc",
-        "release_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
-        "cold_binary_sha256": "54b0a5d69311455b1e1077be7cf598a5597d7d9ee29cc7b559b65cc1a685471f",
-        "release_tarball_sha256": "c81bdec64e8d694fe22f3f3ce28297e8b62032d356ea55a05ef22077e3aca3bb",
+        "edition": "ae9352af4a3f44fdaa09196c050ee58f6959900b7811289ccc439b5bfdeb8b47",
+        "d1_sources_sha256": "2c5df404862c1f22733bcf364308c19f90310209a25a9576b827aac784679df3",
+        "release_binary_sha256": "86bf83fe5d1788a4da27711e34c8d2dcc16b47968465039839555973ae394608",
+        "cold_binary_sha256": "86bf83fe5d1788a4da27711e34c8d2dcc16b47968465039839555973ae394608",
+        "release_tarball_sha256": "1892ff758e134b9fb3d7e94f02f5bb0a3452130f649eaf842685d8642db1533e",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
-        "release_binary_bytes": 15282968,
-        "release_tarball_bytes": 5058852
+        "release_binary_bytes": 15326960,
+        "release_tarball_bytes": 5075156
       }
-    },
-    "verification_battery": {
-      "acyclic_dag_check": "PASS (65 crates, 175 edges, 0 source escapes, 0 violations, 0 sibling edges)",
-      "rust_unit_tests_macos_arm64": "PASS (41/41 forshor-cli unit tests incl. quotient_census Lean numerals at n=2048 and simulator bounds at n=4,6,8,12; 45 passed, 0 failed across 18 non-Verus cargo crates; 16/16 Verus crates verified with 634 checks and 147/147 mutant kills)",
-      "boards_dual_run": "PASS (15/15 boards byte-identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu, 6/6 S5 kernel pins verified, 100.0% SDK agreement)",
-      "darwin_sandbox_zero_lean": "PASS (15/15 boards byte-identical under Darwin sandbox-exec zero-Lean profile; active probes all denied)",
-      "sdk_4way_parity": "PASS (100.0%, 0 disagreements, C == Rust == Python == ref_parser.py)",
-      "qualtran_ir_compiler": "PASS (pp, ptp, full, compose: delta_q=0, delta_toffoli_and=0, delta_rot=0, delta_t=0; 3/3 SFCheck logs SHA-verified)",
-      "forshor_site_v2_contracts": "PASS (56/56 live forshor.publish/v2 requests, 218 PolicyPanels, BundleV2 6/6 JSON Schemas, 8/8 negative controls)",
-      "historical_archive_207_parity": "PASS (207/207 accepted, 338/338 omitted == explicit 1e-2 identical, 935/935 4-delta panels delta_Q=0 & max |delta_T|/T = 3.565e-16, 0 rank swaps)",
-      "cargo_trace_rebuild": "PASS (55 cold crates, 0 noop, Trace A=2, Trace B=7, warm == cold byte-identical)",
-      "rust_hygiene": "PASS (audit_rust_hygiene: 184 .rs files scanned, 0 violations)",
-      "compatible_release_parity_v1_0_1": "PASS (epoch ea4e888f79dda488: 223/223 ForShor-Rust-priced rows covered, 2093/2093 requests per target byte-identical to v1.0.1 on both targets; only pp/ptp hwp/load_free_leaf_p and compose quotient_stream requests change)"
     }
   }
 }
