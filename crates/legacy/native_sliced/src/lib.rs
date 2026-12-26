@@ -1079,6 +1079,19 @@ pub fn compose(
     reference: &Value,
     bill: &Value,
 ) -> std::result::Result<Value, String> {
+    compose_at(binding, reference, bill, None)
+}
+
+/// `compose` at a run's delta `(num, den, label)`: the unsliced `bill` and the
+/// sliced price are both priced at that delta, so a leaf or primitive sized
+/// against the pool (a B2 width, the B3 atlas) is sized for the run, not for
+/// 1e-2. `reference` stays the structural 1e-2 snapshot of the census.
+pub fn compose_at(
+    binding: &Value,
+    reference: &Value,
+    bill: &Value,
+    delta: Option<(&BigUint, &BigUint, &str)>,
+) -> std::result::Result<Value, String> {
     let sub = &binding["submitted"];
     let design = &sub["submitted_full_run"]["design"];
     if bill.get("slicedAdd").is_some() || bill.get("sliced_reconciliation").is_some() {
@@ -1146,7 +1159,12 @@ pub fn compose(
         row["phase_changes"] = bill["attribution"]["phase_changes"].clone();
     }
 
-    let price = |ledger: &Value| native_synthesis::derive(&original, &product, Some(ledger));
+    let price = |ledger: &Value| match delta {
+        Some((num, den, label)) => {
+            native_synthesis::derive_with_delta(&original, &product, Some(ledger), num, den, label)
+        }
+        None => native_synthesis::derive(&original, &product, Some(ledger)),
+    };
     let before = price(&row)?;
     let mut reconciliation = sliced["sliced_reconciliation"].clone();
     let coherent = &reconciliation["coherent_saved_T_by_part"];

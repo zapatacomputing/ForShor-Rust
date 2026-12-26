@@ -1478,6 +1478,29 @@ pub fn calculate_with_delta(
         // structural sliced ledger at the default 1e-2 snapshot, then rescale cleanly
         // to the requested delta below.
         let plain = reference(unsliced, choices, &DeltaSpec::default_one_percent())?;
+        // A primitive is sized against the run's pool (a B2 width, the B3
+        // atlas): price it at the run's delta on the sliced census rather
+        // than rescaling a 1e-2 sizing.
+        if non_default_delta && choices.get("submitted_primitive").is_some() && choices["submitted_comparator"] != "HRS-PP-hybrid" {
+            let mut base = binding.clone();
+            let mut validator = forshor_product::Session::default();
+            let checked = validator.check(&bytes(&original));
+            if checked["ok"] != true {
+                return Err("unsliced_policy");
+            }
+            base["request"] = original;
+            let at = reference(unsliced, choices, delta)?;
+            let (_, cost) = compose(&base, &checked, plan, unsliced, at, delta)?;
+            let mut bill = native_sliced::compose_at(
+                binding,
+                &plain,
+                &cost,
+                Some((&delta.num, &delta.den, &delta.label)),
+            )
+            .map_err(|_| "sliced_overlay")?;
+            bill["component_source"] = json!("computed");
+            return Ok(("native_sliced", bill));
+        }
         let mut bill = if let Ok(bill) = native_sliced::derive(binding, &plain) {
             bill
         } else {
