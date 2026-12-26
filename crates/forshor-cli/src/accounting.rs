@@ -930,7 +930,7 @@ impl Census {
         let key = bytes(request);
         if !method_rules::same(&key, &self.policy) {
             let row = if request["overflow"] == "shave" {
-                native_borrow::ledger(request, product).map_err(|_| "shave_scope")?
+                native_borrow::ledger(request, product).map_err(shave_refusal)?
             } else {
                 native_census::derive(request).map_err(|_| "no_component_ledger")?
             };
@@ -939,6 +939,58 @@ impl Census {
         }
         Ok(&self.components)
     }
+}
+
+/// The ancilla-free walk's refusal, typed where the walk says why.
+fn shave_refusal(error: String) -> &'static str {
+    if let Some(rest) = error.strip_prefix("kick_b3_atlas: ") {
+        let sites = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok());
+        let required = rest
+            .rsplit_once("required_ppb=")
+            .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+        crate::json::record_refusal_facts(
+            "kick_b3_atlas",
+            json!({"kick_sites": sites, "atlas_max_sites": native_borrow::B3_MAX_SITES,
+                   "required_ppb": required}),
+        );
+        return "kick_b3_atlas";
+    }
+    if error == "phase leaf beside kick_form" {
+        return "phase_leaf_beside_kick_form";
+    }
+    "shave_scope"
+}
+
+/// A full-board ancilla-free walk takes its phase leaf inside the walk:
+/// `uniform` and `cma` kick the taps' rotations (B2 sites; catalytic register
+/// kicks with the leaf's cutoff and a rounding claim of at most its
+/// `max_error`), `signed_product` makes every grid leaf the signed shell. The
+/// design is priced as that walk, by the same accounting as any other.
+fn fold_shave_leaf(binding: &Value, plan: &Value, product: &Value) -> Result<Option<(Value, Value)>> {
+    if binding["board"] != "full" || binding["request"]["overflow"] != "shave" {
+        return Ok(None);
+    }
+    let mut folded = binding.clone();
+    if let Some(leaf) = binding["submitted"]
+        .get("submitted_phase_leaf")
+        .filter(|l| matches!(l["form"].as_str(), Some("uniform" | "cma" | "signed_product")))
+    {
+        folded["request"]["phase_leaf"] = leaf.clone();
+        folded["submitted"]
+            .as_object_mut()
+            .ok_or("choices")?
+            .remove("submitted_phase_leaf");
+    } else {
+        return Ok(None);
+    }
+    let mut inner = crate::methods::resolve(&folded["submitted"], 2, product, true)?;
+    if let Some(schedule) = plan["order_finding"].get("schedule") {
+        inner["order_finding"]["schedule"] = schedule.clone();
+    }
+    if let Some(limits) = plan.get("admission_limits") {
+        inner["admission_limits"] = limits.clone();
+    }
+    Ok(Some((folded, inner)))
 }
 
 fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
@@ -1191,6 +1243,19 @@ pub fn calculate_with_delta(
             }
         }
         return Ok(("native_synthesis", bill));
+    }
+    if let Some((folded, inner)) = fold_shave_leaf(binding, plan, product)? {
+        let (state, mut bill) = calculate_with_delta(&folded, product, &inner, census, delta)?;
+        bill["phase_leaf"] = json!({
+            "selection": binding["submitted"]["submitted_phase_leaf"],
+            "realized_as": match binding["submitted"]["submitted_phase_leaf"]["form"].as_str() {
+                Some("uniform") => "B2 kick at every tap site of the ancilla-free walk",
+                Some("cma") => "catalytic register kicks (B2r) in the ancilla-free walk",
+                _ => "signed-product shell at every grid leaf of the ancilla-free walk",
+            },
+            "walk": census.components.get("phase_leaf").cloned().unwrap_or(Value::Null)
+        });
+        return Ok((state, bill));
     }
     if binding["request"]["sliced_add"] == true {
         let mut original = binding["request"].clone();

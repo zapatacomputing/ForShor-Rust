@@ -137,14 +137,115 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
     })
 }
 
+/// Expected T of one adaptive-B3 kick site (`standalone-b3-certified-digits/v1`): 114001/100.
+pub const B3_SITE_T_NUM: u64 = 114_001;
+pub const B3_SITE_T_DEN: u64 = 100;
+/// The B3 atlas certifies 1/225_000_000_000 per site, so a run's sites must
+/// stay at or below 1_125_000_000 for its allowance to fit delta/2 = 0.005.
+pub const B3_MAX_SITES: u64 = 1_125_000_000;
+
+/// The phase leaf a full-board design selects for its ancilla-free walk
+/// (`submitted_phase_leaf`, carried on the request as `phase_leaf`):
+///  * `uniform`: every tap rotation becomes a B2 kick site (`kick_form: b2u`);
+///  * `cma`: catalytic register kicks (`kick_form: b2r`), `max_leaf_bits`
+///    as the register cutoff, the rounding claim at most `max_error`;
+///  * `signed_product`: every grid leaf is the signed-product shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeafCfg {
+    pub signed: bool,
+    /// B2r rounding claim `num/den`.
+    pub claim: (u64, u64),
+}
+
+impl Default for LeafCfg {
+    fn default() -> Self {
+        Self { signed: false, claim: (1, 400) }
+    }
+}
+
+impl LeafCfg {
+    fn is_default(self) -> bool {
+        self == Self::default()
+    }
+}
+
+/// `max_error` as an exact decimal fraction `num/den` (`d.ddde-k` or `0.000d`).
+fn decimal_fraction(text: &str) -> Result<(u64, u64)> {
+    let (mantissa, exp) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().map_err(|_| "max_error exponent")?),
+        None => (text, 0),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if int.is_empty() && frac.is_empty()
+        || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit())
+    {
+        return Err("max_error decimal".into());
+    }
+    let digits: String = format!("{int}{frac}");
+    let num: u64 = digits.trim_start_matches('0').parse().unwrap_or(0);
+    let scale = i64::from(exp) - frac.len() as i64;
+    let (num, den) = if scale >= 0 {
+        let up = 10u64.checked_pow(scale as u32).ok_or("max_error range")?;
+        (num.checked_mul(up).ok_or("max_error range")?, 1)
+    } else {
+        (num, 10u64.checked_pow((-scale) as u32).ok_or("max_error range")?)
+    };
+    if num == 0 || num >= den {
+        return Err("max_error range".into());
+    }
+    Ok((num, den))
+}
+
+/// Node options plus the design's phase leaf. A leaf that rewrites the taps'
+/// rotations (`uniform`, `cma`) is a kick form, so it cannot sit beside an
+/// explicit `kick_form`: the two would be two different circuits.
+pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
+    let mut cfg = parse_node_cfg(request)?;
+    let mut leaf = LeafCfg::default();
+    let Some(choice) = request.get("phase_leaf") else {
+        return Ok((cfg, leaf));
+    };
+    let kicked = cfg.kick_form != KickForm::None;
+    match choice["form"].as_str() {
+        Some("uniform") if !kicked => cfg.kick_form = KickForm::B2u,
+        Some("cma") if !kicked => {
+            let mstar = match choice.get("max_leaf_bits") {
+                None => 0,
+                Some(v) => v
+                    .as_u64()
+                    .filter(|&m| m > 0)
+                    .and_then(|m| u32::try_from(m).ok())
+                    .ok_or("cma max_leaf_bits")?,
+            };
+            match choice.get("rest").and_then(Value::as_str) {
+                Some("ross_selinger") => return Err("cma rest without a distinct method".into()),
+                Some(_) if mstar == 0 => return Err("cma rest without a cutoff".into()),
+                _ => {}
+            }
+            let text = choice["max_error"].as_str().ok_or("cma max_error")?;
+            let (num, den) = decimal_fraction(text)?;
+            // The walk's B2r accounting reserves 1/400 for rounding; a smaller
+            // claim tightens it, a larger one is honoured by the 1/400 bound.
+            if u128::from(num) * 400 < u128::from(den) {
+                leaf.claim = (num, den);
+            }
+            cfg.kick_form = KickForm::B2r(mstar);
+        }
+        Some("signed_product") => leaf.signed = true,
+        Some("uniform" | "cma") => return Err("phase leaf beside kick_form".into()),
+        _ => return Err("unsupported full-board shave phase leaf".into()),
+    }
+    Ok((cfg, leaf))
+}
+
 /// For an already verified J5 request, cost unextended, unsigned AF rectangles
 /// without the J5 strip decomposition. Honors node options on `request`.
 pub fn unsigned(request: &Value, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64, u64)>> {
-    let cfg = parse_node_cfg(request)?;
-    if cfg.is_default() {
+    let (cfg, leaf) = resolve_cfg(request)?;
+    if cfg.is_default() && leaf.is_default() {
         return legacy_shared::unsigned::unsigned(request, calls);
     }
-    unsigned_with_cfg(request, calls, cfg)
+    unsigned_with_leaf(request, calls, cfg, leaf)
 }
 
 /// Cost unextended, unsigned AF rectangles under an explicit `NodeCfg`.
@@ -153,7 +254,16 @@ pub fn unsigned_with_cfg(
     calls: &[(u32, u32, bool)],
     cfg: NodeCfg,
 ) -> Result<Vec<(u64, u64)>> {
-    if cfg.is_default() {
+    unsigned_with_leaf(request, calls, cfg, LeafCfg::default())
+}
+
+fn unsigned_with_leaf(
+    request: &Value,
+    calls: &[(u32, u32, bool)],
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+) -> Result<Vec<(u64, u64)>> {
+    if cfg.is_default() && leaf.is_default() {
         return legacy_shared::unsigned::unsigned(request, calls);
     }
     if request["mode"] != "PhaseProduct"
@@ -179,21 +289,22 @@ pub fn unsigned_with_cfg(
                 if x.min(z) == 0 || x.max(z) > WORK {
                     return Err("unsigned hybrid rectangle out of range".into());
                 }
-                let (w, g, _, counts, _) = choose_b2r(declared, 1, 400, |ms| {
+                let (w, g, _, counts, _) = choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
                     let mut wlk = CfgWalk::new(
                         bands.clone(),
                         NodeCfg {
                             kick_form: KickForm::B2r(ms),
                             ..cfg
                         },
-                    );
+                    )
+                    .with_signed_leaf(leaf.signed);
                     Ok((wlk.call_child(x, z, false, false, controlled, None)?, ()))
                 })?;
                 Ok((counts.kick_charge_b2r(w, g)?, 0))
             })
             .collect(),
         _ => {
-            let mut walk = CfgWalk::new(bands, cfg);
+            let mut walk = CfgWalk::new(bands, cfg).with_signed_leaf(leaf.signed);
             calls
                 .iter()
                 .map(|&(x, z, controlled)| {
@@ -219,8 +330,8 @@ pub fn unsigned_with_cfg(
 /// it runs: 0 for Cuccaro (the carry chain lives in the borrowed source bit),
 /// the widest term's carries for Gidney (`borrow_primitive::term_adders`).
 pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64> {
-    let cfg = parse_node_cfg(request)?;
-    if !cfg.gidney {
+    let (cfg, leaf) = resolve_cfg(request)?;
+    if !cfg.gidney && !leaf.signed {
         return Ok(0);
     }
     let bands = request["bands"]
@@ -230,14 +341,16 @@ pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64>
         .iter()
         .map(OptBand::parse)
         .collect::<Result<Vec<_>>>()?;
-    // The adders do not depend on how the taps are kicked.
-    let mut walk = CfgWalk::new(bands, NodeCfg { kick_form: KickForm::None, ..cfg });
+    // The adders and leaf shells do not depend on how the taps are kicked.
+    let mut walk = CfgWalk::new(bands, NodeCfg { kick_form: KickForm::None, ..cfg })
+        .with_signed_leaf(leaf.signed);
     let mut need = 0u32;
     for &(x, z, controlled) in calls {
         if x.min(z) == 0 || x.max(z) > WORK {
             return Err("unsigned hybrid rectangle out of range".into());
         }
-        need = need.max(walk.call_child(x, z, false, false, controlled, None)?.adder_need);
+        let counts = walk.call_child(x, z, false, false, controlled, None)?;
+        need = need.max(counts.adder_need.max(counts.leaf_need));
     }
     Ok(u64::from(need))
 }
@@ -245,11 +358,11 @@ pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64>
 /// Arithmetic CT at a data, work or scratch site. Retain only the high t
 /// bits, then grow the sign limb exactly as in the uncut J5 transform.
 pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u64)> {
-    let cfg = parse_node_cfg(request)?;
-    if cfg.is_default() {
+    let (cfg, leaf) = resolve_cfg(request)?;
+    if cfg.is_default() && leaf.is_default() {
         return arithmetic_ct_default(request, width, t);
     }
-    arithmetic_ct_with_cfg(request, width, t, cfg)
+    arithmetic_ct_with_leaf(request, width, t, cfg, leaf)
 }
 
 fn arithmetic_ct_default(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u64)> {
@@ -290,7 +403,17 @@ pub fn arithmetic_ct_with_cfg(
     t: u64,
     cfg: NodeCfg,
 ) -> Result<(u64, u64, u64)> {
-    if cfg.is_default() {
+    arithmetic_ct_with_leaf(request, width, t, cfg, LeafCfg::default())
+}
+
+fn arithmetic_ct_with_leaf(
+    request: &Value,
+    width: u64,
+    t: u64,
+    cfg: NodeCfg,
+    leaf: LeafCfg,
+) -> Result<(u64, u64, u64)> {
+    if cfg.is_default() && leaf.is_default() {
         return arithmetic_ct_default(request, width, t);
     }
     if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
@@ -306,7 +429,7 @@ pub fn arithmetic_ct_with_cfg(
         .map(OptBand::parse)
         .collect::<Result<Vec<_>>>()?;
     let eval_ct = |run_cfg: NodeCfg| -> Result<OptCounts> {
-        let mut walk = CfgWalk::new(bands.clone(), run_cfg);
+        let mut walk = CfgWalk::new(bands.clone(), run_cfg).with_signed_leaf(leaf.signed);
         let mut levels = BTreeMap::from([(width as u32, 1u32)]);
         let mut total = OptCounts::default();
         let cutoff = t.min(width) as u32;
@@ -328,16 +451,17 @@ pub fn arithmetic_ct_with_cfg(
         KickForm::None => {
             let total = eval_ct(cfg)?;
             let (base, rotations) = total.charge()?;
-            Ok((base, rotations, workspace + u64::from(total.adder_need)))
+            let need = total.adder_need.max(total.leaf_need);
+            Ok((base, rotations, workspace + u64::from(need)))
         }
         KickForm::B2u => {
             let total = eval_ct(cfg)?;
             let b = kick_b2_width(total.kick_sites)?;
-            let adder = u64::from(total.adder_need);
+            let adder = u64::from(total.adder_need.max(total.leaf_need));
             Ok((total.kick_charge_b2u(b)?, 0, (workspace + adder).max(b - 3)))
         }
         KickForm::B2r(declared) => {
-            let (w, g, _, total, _) = choose_b2r(declared, 1, 400, |ms| {
+            let (w, g, _, total, _) = choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
                 Ok((
                     eval_ct(NodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -346,7 +470,7 @@ pub fn arithmetic_ct_with_cfg(
                     (),
                 ))
             })?;
-            let adder = u64::from(total.adder_need);
+            let adder = u64::from(total.adder_need.max(total.leaf_need));
             Ok((total.kick_charge_b2r(w, g)?, 0, (workspace + adder).max(w - 2)))
         }
         KickForm::B3 => unreachable!(),
@@ -370,11 +494,11 @@ fn template(gidney: bool) -> (u64, u32) {
 /// `product` is the trusted B1.5 response bound to these exact request bytes.
 /// Automatically applies any ancilla-free node options declared on `request`.
 pub fn ledger(request: &Value, product: &Value) -> Result<Value> {
-    let cfg = parse_node_cfg(request)?;
-    if cfg.is_default() {
+    let (cfg, leaf) = resolve_cfg(request)?;
+    if cfg.is_default() && leaf.is_default() {
         return ledger_default(request, product);
     }
-    ledger_with_cfg(request, product, cfg)
+    ledger_with_leaf(request, product, cfg, leaf)
 }
 
 fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
@@ -388,6 +512,10 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
         return Err("requires J5 exact internal-borrow PP bands".into());
     }
     let mut evidence = request.clone();
+    // The phase leaf is the design's selection, not part of the checked tables.
+    if let Some(obj) = evidence.as_object_mut() {
+        obj.remove("phase_leaf");
+    }
     if product["overflow"] == "grow"
         && request["bands"].as_array().is_some_and(|bands| {
             !bands.is_empty()
@@ -478,11 +606,12 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
 /// Generate a J5 component ledger with explicit ancilla-free node configuration:
 /// supports `tap_merge` (U-4), `cnot_taps`, `external_borrow`, and `kick_form` (`b2u`/`b2r`/`b3`).
 pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result<Value> {
-    if cfg.is_default() {
+    ledger_with_leaf(request, product, cfg, LeafCfg::default())
+}
+
+fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCfg) -> Result<Value> {
+    if cfg.is_default() && leaf.is_default() {
         return ledger_default(request, product);
-    }
-    if cfg.kick_form == KickForm::B3 {
-        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
     }
     verify_product_evidence(request, product)?;
     let bands = request["bands"]
@@ -495,7 +624,7 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
 
     type FullParts = Vec<(&'static str, u32, u32, u32, OptCounts)>;
     let eval_full = |run_cfg: NodeCfg| -> Result<(OptCounts, (OptCounts, OptCounts, FullParts))> {
-        let mut walk = CfgWalk::new(bands.clone(), run_cfg);
+        let mut walk = CfgWalk::new(bands.clone(), run_cfg).with_signed_leaf(leaf.signed);
         let mut body = OptCounts::default();
         let mut iqft = OptCounts::default();
         let mut raw_parts: FullParts = Vec::with_capacity(8);
@@ -554,7 +683,7 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
                 // Full-board B2r share: 9/2000 (pool 1/200 minus prep 1/2000) when 0 RS rotations remain;
                 // use conservative 1/400 (pool / 2) matching `choose_b2r`!
                 let (w, g, ms, coherent, (body, iqft, raw_parts)) =
-                    choose_b2r(declared, 1, 400, |ms| {
+                    choose_b2r(declared, leaf.claim.0, leaf.claim.1, |ms| {
                         eval_full(NodeCfg {
                             kick_form: KickForm::B2r(ms),
                             ..cfg
@@ -571,7 +700,26 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
                 });
                 (coherent, body, iqft, raw_parts, meta, carries, w as u32, 0, w, g)
             }
-            KickForm::B3 => unreachable!(),
+            KickForm::B3 => {
+                // Adaptive B3: each kick site measures one probe qubit and resets it.
+                // Its certified per-site loss bounds the run's sites (`B3_MAX_SITES`).
+                let (coherent, (body, iqft, raw_parts)) = eval_full(cfg)?;
+                let sites = coherent.kick_sites;
+                if sites > B3_MAX_SITES {
+                    return Err(format!(
+                        "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {B3_MAX_SITES} per run \
+                         (1/225000000000 each, total within delta/2); required_ppb={}",
+                        sites.div_ceil(225)
+                    ));
+                }
+                let meta = json!({
+                    "form": "b3", "sites": sites, "probe_qubits": 1,
+                    "per_site_expected_T": format!("{B3_SITE_T_NUM}/{B3_SITE_T_DEN}"),
+                    "t_kind": "expected_adaptive", "atlas_max_sites": B3_MAX_SITES,
+                    "site_allowance_ppb": sites.div_ceil(225)
+                });
+                (coherent, body, iqft, raw_parts, meta, 1, 0, 0, 0, 0)
+            }
         };
 
     let mut parts = Vec::with_capacity(9);
@@ -580,7 +728,7 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
             KickForm::None => part.charge()?,
             KickForm::B2u => (part.kick_charge_b2u(kick_b)?, 0),
             KickForm::B2r(_) => (part.kick_charge_b2r(kick_w, kick_g)?, 0),
-            KickForm::B3 => unreachable!(),
+            KickForm::B3 => (part.kick_charge_b3()?, 0),
         };
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
@@ -590,7 +738,12 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
     let dirty = u32::from(cfg.external_borrow);
     // A Gidney adder's carries are live only while it runs; each product or
     // Fourier phase holds at most the widest one (0 for Cuccaro).
-    let adder = raw_parts.iter().map(|p| p.4.adder_need).max().unwrap_or(0);
+    // A signed-product leaf shell holds its own clean ancillas while it runs.
+    let adder = raw_parts
+        .iter()
+        .map(|p| p.4.adder_need.max(p.4.leaf_need))
+        .max()
+        .unwrap_or(0);
     let peaks = [
         kick_carries + dirty + adder,
         2 + kick_carries + dirty + adder,
@@ -602,7 +755,7 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
         kick_carries + dirty + adder,
     ];
     let extra = *peaks.iter().max().unwrap();
-    let iqft_extra = 2 + kick_carries + dirty + iqft.adder_need;
+    let iqft_extra = 2 + kick_carries + dirty + iqft.adder_need.max(iqft.leaf_need);
     let counters = |c: &OptCounts| {
         json!({
             "TOF": c.tof, "CNOT": c.cnot, "CP": c.cp, "CCP": c.ccp,
@@ -629,6 +782,10 @@ pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result
     });
     if !kick_meta.is_null() {
         out["kick"] = kick_meta;
+    }
+    if let Some(choice) = request.get("phase_leaf") {
+        out["phase_leaf"] = json!({"selection": choice, "signed_leaf": leaf.signed,
+            "b2r_claim": format!("{}/{}", leaf.claim.0, leaf.claim.1)});
     }
     Ok(out)
 }

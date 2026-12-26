@@ -732,7 +732,10 @@ pub fn derive_with_delta(
     if binding["board"] == "full" {
         let row = ledger.ok_or("missing coherent component ledger")?;
         if internal != (row["borrow"] == "internal")
-            || internal && matches!(leaf, Some(B2 | SIGNED | "cma"))
+            // A B2 kick replaces each synthesised rotation of the walk, as on
+            // the product board; signed and cma leaves change the walk's
+            // own shells and are priced inside it (`phase_leaf`).
+            || internal && matches!(leaf, Some(SIGNED | "cma"))
         {
             return Err("different product shell required for J5".into());
         }

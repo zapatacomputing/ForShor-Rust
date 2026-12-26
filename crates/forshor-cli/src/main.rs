@@ -2123,6 +2123,23 @@ impl Session {
         if historical && price.is_none() {
             return Err("no_archived_board");
         }
+        // The adaptive B3 primitive on an ancilla-free (shave) walk is the
+        // walk's B3 kick at every tap site: price that circuit.
+        let mut request = request;
+        let b3_kick = !historical
+            && request["overflow"] == "shave"
+            && kind != 1
+            && choices["submitted_primitive"]["backend"] == "adaptive-b3"
+            && choices["submitted_primitive"]["scope"] == "pp";
+        if b3_kick {
+            if request.get("kick_form").is_some() {
+                return Err("phase_leaf_beside_kick_form");
+            }
+            request["kick_form"] = json!("b3");
+            if let Some(map) = choices.as_object_mut() {
+                map.remove("submitted_primitive");
+            }
+        }
         let request_data = bytes(&request);
         let mut product = self.product.check(&request_data);
         // B1.5 requires a non-leaf standalone shave at width 2048. A full
@@ -2217,6 +2234,7 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }
@@ -2236,6 +2254,10 @@ impl Session {
                 Err(_) => return Err(UNPRICED_RESULT),
             }
         };
+        if b3_kick && bill.is_object() {
+            bill["primitive"] = json!({"backend": "adaptive-b3", "scope": "pp",
+                "realized_as": "adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)"});
+        }
         if matches!(
             state,
             "native_shave" | "native_product" | "native_order_finding" | "native_sliced"
@@ -2437,15 +2459,29 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
         UNPRICED_RESULT,
         "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
     ),
+    (
+        "kick_b3_atlas",
+        "The adaptive B3 kick is certified to 1/225000000000 per kick site, so a run may have at most 1125000000 sites for its loss to fit delta/2; this design has more (kick_sites, required_ppb), so its error bound exceeds the budget. Choose a kick form or phase leaf whose error fits.",
+    ),
+    (
+        "phase_leaf_beside_kick_form",
+        "The selected phase leaf and the request's kick_form each choose how the ancilla-free walk's tap rotations are made, so together they name two different circuits; keep one of them.",
+    ),
 ];
 
 fn attach_refusal_detail(reply: &mut Value) {
     if reply["ok"] != false || reply.get("detail").is_some() {
         return;
     }
-    let Some(reason) = reply["reason"].as_str() else {
+    let Some(reason) = reply["reason"].as_str().map(str::to_owned) else {
         return;
     };
+    let reason = reason.as_str();
+    if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
+        for (key, value) in facts {
+            reply[key] = value;
+        }
+    }
     if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
         reply["detail"] = json!(text);
     }

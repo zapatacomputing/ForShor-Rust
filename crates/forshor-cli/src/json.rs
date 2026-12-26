@@ -19,6 +19,23 @@ thread_local! {
     static LAST_UNKNOWN_FIELD: RefCell<Option<UnknownFieldDiagnostic>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static REFUSAL_FACTS: RefCell<Option<(&'static str, Value)>> = const { RefCell::new(None) };
+}
+
+/// Machine-readable facts behind a typed refusal (for example the figures a
+/// budget refusal compares); attached to the reply only for that reason.
+pub fn record_refusal_facts(reason: &'static str, facts: Value) {
+    REFUSAL_FACTS.with(|cell| *cell.borrow_mut() = Some((reason, facts)));
+}
+
+pub fn take_refusal_facts(reason: &str) -> Option<Value> {
+    REFUSAL_FACTS.with(|cell| {
+        let taken = cell.borrow_mut().take();
+        taken.filter(|(r, _)| *r == reason).map(|(_, f)| f)
+    })
+}
+
 pub fn clear_last_unknown_field() {
     LAST_UNKNOWN_FIELD.with(|cell| {
         *cell.borrow_mut() = None;

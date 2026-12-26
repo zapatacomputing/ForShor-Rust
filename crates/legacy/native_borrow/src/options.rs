@@ -84,6 +84,12 @@ pub struct OptCounts {
     pub kick_sites: u64,
     pub kick_ands: u64,
     pub kick_regs: BTreeMap<(u32, bool), u64>,
+    /// Single-qubit rotations of signed-product leaf shells, and their
+    /// controlled form (two rotations each).
+    pub rz: u64,
+    pub crz: u64,
+    /// Clean qubits the widest signed-product leaf shell holds (a maximum).
+    pub leaf_need: u32,
 }
 
 impl OptCounts {
@@ -105,6 +111,11 @@ impl OptCounts {
         self.leaves = add(self.leaves, other.leaves)?;
         self.kick_sites = add(self.kick_sites, other.kick_sites)?;
         self.kick_ands = add(self.kick_ands, other.kick_ands)?;
+        self.rz = add(self.rz, other.rz)?;
+        self.crz = add(self.crz, other.crz)?;
+        if copies != 0 {
+            self.leaf_need = self.leaf_need.max(other.leaf_need);
+        }
         for (&k, &v) in &other.kick_regs {
             let entry = self.kick_regs.entry(k).or_insert(0);
             *entry = add(*entry, v)?;
@@ -114,7 +125,10 @@ impl OptCounts {
 
     pub fn charge(&self) -> Result<(u64, u64)> {
         let base = 4 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.ccp));
-        let rotations = 3 * u128::from(self.cp) + 5 * u128::from(self.ccp);
+        let rotations = 3 * u128::from(self.cp)
+            + 5 * u128::from(self.ccp)
+            + u128::from(self.rz)
+            + 2 * u128::from(self.crz);
         Ok((
             base.try_into().map_err(|_| "shave base overflow")?,
             rotations
@@ -130,6 +144,17 @@ impl OptCounts {
         (base + kicks)
             .try_into()
             .map_err(|_| "kick B2u charge overflow".into())
+    }
+
+    /// Adaptive-B3 charge: the walk's Toffoli-class base plus the kick sites'
+    /// expected T (114001/100 each), rounded up once over the part.
+    pub fn kick_charge_b3(&self) -> Result<u64> {
+        let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
+        let kicks = (u128::from(self.kick_sites) * u128::from(crate::B3_SITE_T_NUM))
+            .div_ceil(u128::from(crate::B3_SITE_T_DEN));
+        (base + kicks)
+            .try_into()
+            .map_err(|_| "kick B3 charge overflow".into())
     }
 
     /// Exact AF-B2r deterministic T charge using per-register `G_of(m, signed, g)`.
@@ -476,6 +501,7 @@ fn kick_inst(
 pub struct CfgWalk {
     bands: Vec<OptBand>,
     cfg: NodeCfg,
+    signed_leaf: bool,
     pp_cache: BTreeMap<(u32, u32, bool, bool, bool), OptCounts>,
     child_cache: BTreeMap<(u32, u32, bool, bool, bool, Option<u32>), OptCounts>,
     qft_cache: BTreeMap<u32, OptCounts>,
@@ -486,15 +512,48 @@ impl CfgWalk {
         Self {
             bands,
             cfg,
+            signed_leaf: false,
             pp_cache: BTreeMap::new(),
             child_cache: BTreeMap::new(),
             qft_cache: BTreeMap::new(),
         }
     }
 
+    /// Replace every grid leaf's phase taps by the `signed_product` shell, as
+    /// `native_j5param::walk::Walk::with_signed_leaf` does for composed designs:
+    /// 4·x·z Toffolis, x+z rotations (their controlled form when the leaf is
+    /// controlled: the product is computed uncontrolled and only the final Rz
+    /// layer is controlled) and min(x+3z, z+3x)+1 clean ancillas. Under a kick
+    /// form each shell rotation is one kick site.
+    pub fn with_signed_leaf(mut self, signed: bool) -> Self {
+        self.signed_leaf = signed;
+        self
+    }
+
     fn leaf(&self, wx: u32, wz: u32, sz: bool, ctrl: bool) -> Result<OptCounts> {
         let mut c = OptCounts::default();
         if wx == 0 || wz == 0 {
+            return Ok(c);
+        }
+        if self.signed_leaf {
+            let (x, z) = (u64::from(wx), u64::from(wz));
+            let rotations = x + z;
+            c.tof = 4u64
+                .checked_mul(x)
+                .and_then(|v| v.checked_mul(z))
+                .ok_or("signed leaf overflow")?;
+            c.leaf_need = u32::try_from((x + 3 * z).min(z + 3 * x) + 1).map_err(|_| "signed leaf need")?;
+            if self.cfg.kick_form != KickForm::None {
+                c.kick_sites = rotations;
+                if ctrl {
+                    c.kick_ands = rotations;
+                }
+            } else if ctrl {
+                c.crz = rotations;
+            } else {
+                c.rz = rotations;
+            }
+            c.leaves = 1;
             return Ok(c);
         }
         if self.cfg.kick_form != KickForm::None {

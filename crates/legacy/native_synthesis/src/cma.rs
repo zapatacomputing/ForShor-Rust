@@ -933,6 +933,9 @@ pub(super) fn price_shave(req: &V, leaf: &V) -> Result<V> {
             "carries": carries,
             "sites": cen.sites.to_string(),
             "reg_kicks": reg_kicks.to_string(),
+            // The circuit's Toffoli/AND T (arithmetic plus kicks); the gradient
+            // preparation's synthesised rotations are `prep_T`.
+            "base_T": (arith_t + phase_t).to_string(),
             "arithmetic_T": arith_t.to_string(),
             "phase_T": phase_t.to_string(),
             "reg_T": reg_t_total.to_string(),
