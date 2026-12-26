@@ -12,10 +12,12 @@
   design's sites, that bound and the budget the design would need.
 * Kick forms size the catalyst at the run's delta: B2 rounding
   pi * sites / 2^W <= delta/4, its preparation's rotations sharing delta/4.
-* Catalytic B2 on an ancilla-free PP walk IS that walk's ``kick_form: b2u``
-  (ForShor ``KickForm.formOf .catalyticB2 = .b2u``): the plain walk spends
-  three rotations on every controlled phase, the kick form the same phases
-  with one kick per pair parity and one per qubit's merged phase.
+* Catalytic B2 on an ancilla-free PP or PTP walk IS that walk's
+  ``kick_form: b2u`` (ForShor ``KickForm.formOf .catalyticB2 = .b2u``): the
+  plain walk spends three rotations on every controlled phase, the kick form
+  the same phases with one kick per pair parity and one per qubit's merged
+  phase. On the PTP walk the slices' controlled blocks hold one fresh
+  transient, under every kick form.
 
 Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_b3_sites_and_kick_budget.py -q
 """
@@ -284,6 +286,60 @@ def test_catalytic_b2_on_an_ancilla_free_walk_is_its_b2u_kick():
     assert k["sites"] == census["CP"] + census["LIN"] < plain["counts"]["rotation"]
     assert k["phase_T"] == k["sites"] * (4 * (k["W"] - 3) + 1)
     assert prim["Q"] == 2 * 2048 + 2 * k["catalyst"] and k["catalyst"] == k["carries"] == k["W"] - 3
+
+
+UNIFORM_LEAF = {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}
+
+
+@pytest.mark.parametrize("delta", [None, "3e-4", "1e-6"])
+def test_catalytic_b2_on_the_triple_product_walk_is_its_b2u_kick(delta):
+    """The same ruling on the PhaseTripleProduct walk (ForShor `PTPKick.ptpKick`, `formOf .catalyticB2 = .b2u`): the
+    primitive, its leaf spelling and the declared kick form are one circuit. Its sites are the kick form's census
+    (`tests/test_circuits_kick_form_triple.py`: the leaf's parity pairs and the slices' `and` blocks), fewer than the
+    plain walk's rotations; its qubits are the three operands, the slices' one fresh transient, and the catalyst with
+    its carries (`3n + 1 + |cat| + |car|`, ForShor `ptpKick_peak`)."""
+    request = _ptp("shave")
+    plain = _bill(_run(_req("ptp", request, delta=delta)))
+    prim = _bill(_run(_req("ptp", request, _prim("catalytic-b2", "ptp"), delta)))
+    leafed = _bill(_run(_req("ptp", request, UNIFORM_LEAF, delta)))
+    kicked = _bill(_run(_req("ptp", dict(request, kick_form="b2u"), delta=delta)))
+    assert (prim["Q"], prim["T"]) == (leafed["Q"], leafed["T"]) == (kicked["Q"], kicked["T"])
+    assert prim["primitive"]["backend"] == "catalytic-b2" and prim["kick"]["form"] == "b2u"
+    assert "primitive" not in leafed
+    k = prim["kick"]
+    census = plain["primitive_census"]
+    assert census["CCP"] > 0 and k["kick_ands"] > 0 and k["transient"] == 1
+    assert k["sites"] < plain["counts"]["rotation"] == 3 * census["CP"] + 5 * census["CCP"]
+    assert k["W"] == _b2_width(k["sites"], delta or "1e-2")
+    assert k["phase_T"] == k["sites"] * (4 * (k["W"] - 3) + 1)
+    assert k["catalyst"] == k["carries"] == k["W"] - 3
+    assert prim["Q"] == 3 * 2048 + 1 + 2 * k["catalyst"]
+    # The kicked walk's arithmetic: the plain walk's Toffolis outside its controlled phases, its adders, and two
+    # Toffolis per `and` block in place of two per controlled phase.
+    assert int(prim["base"]) == 4 * (census["TOF"] + census["AND"] + 2 * k["kick_ands"])
+    assert int(plain["base"]) == 4 * (census["TOF"] + census["AND"] + 2 * census["CCP"])
+    assert prim["T"] == pytest.approx(int(prim["base"]) + k["phase_T"] + k["prep_T"], rel=0, abs=1e-3)
+    assert prim["T"] < plain["T"]
+
+
+def test_the_triple_product_kick_census_at_the_board_is_forshors():
+    """ForShor's width-only census of the kick-form PTP (`PTPKick.ptpCensus`, evaluated at 2048 on this k = 2 band with
+    the AfPp2048 slices) and its board choice (`ptpKick`: W 39, Q 6217) for catalytic B2 and the uniform leaf."""
+    kick = _bill(_run(_req("ptp", _ptp("shave"), _prim("catalytic-b2", "ptp"))))
+    k = kick["kick"]
+    assert (k["sites"], k["kick_ands"], k["W"], kick["Q"]) == (224613504, 7820916, 39, 6217)
+    assert int(kick["counts"]["cnot"]) == 404508132
+    assert int(kick["base"]) == 4 * (33063000 + 2 * 7820916)
+
+
+@pytest.mark.parametrize("form", ["b2u", "b2r", "b3"])
+def test_every_kick_form_on_the_triple_product_holds_its_transient(form):
+    """The slices' `and` form needs one clean transient whatever the kick, a fresh qubit on the PTP board."""
+    bill = _bill(_run(_req("ptp", dict(_ptp("shave"), kick_form=form))))
+    k = bill["kick"]
+    assert k["transient"] == 1 and k["kick_ands"] > 0
+    own = {"b2u": 2 * (k.get("W", 0) - 3), "b2r": k.get("W", 0) + k.get("carries", 0), "b3": 1}[form]
+    assert bill["Q"] == 3 * 2048 + 1 + own
 
 
 # ----------------------------------------------------------------- the grow HRS-PP-hybrid

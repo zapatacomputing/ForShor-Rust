@@ -2133,11 +2133,12 @@ impl Session {
         //    forms;
         //  * catalytic B2 is the B2u kick form everywhere an ancilla-free walk
         //    carries it (`formOf .catalyticB2 = formOf .rossSelinger .uniform`):
-        //    on the PhaseProduct board the walk's own B2u kick, on the full
-        //    board's hybrid comparator its `kick_form`, on J5 the uniform
-        //    leaf's walk. It is the plain walk's tap phases with the three
-        //    rotations of each pair merged into one kick per pair and one per
-        //    wire: the same phase function, fewer sites.
+        //    on the PhaseProduct and PhaseTripleProduct boards the walk's own
+        //    B2u kick (`PTPKick.ptpKick` on the latter), on the full board's
+        //    hybrid comparator its `kick_form`, on J5 the uniform leaf's walk.
+        //    It is the plain walk's tap phases with the three rotations of each
+        //    pair merged into one kick per pair and one per wire: the same
+        //    phase function, fewer sites.
         let mut request = request;
         let b3_scope = if kind == 1 { "ptp" } else { "pp" };
         let shave_primitive = |backend: &str| {
@@ -2158,7 +2159,7 @@ impl Session {
             && request["overflow"] == "shave"
             && choices["submitted_phase_leaf"]
                 == json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"});
-        let b2_product_kick = kind == 0 && (shave_primitive("catalytic-b2") || uniform_leaf);
+        let b2_product_kick = kind != 2 && (shave_primitive("catalytic-b2") || uniform_leaf);
         if b3_kick || b2_hybrid_kick || b2_product_kick {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");

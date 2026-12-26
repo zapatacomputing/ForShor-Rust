@@ -1539,6 +1539,12 @@ fn finalize_shave_receipt(
         let tof = &primary.tof + &slices.tof;
         let cnot = &primary.cnot + &slices.cnot;
         let kick_ands = &primary.kick_ands + &slices.kick_ands;
+        // A controlled block's `and` form puts `t = c AND b` on one clean
+        // transient. With no control register the board has no idle qubit to
+        // host it, so it is a fresh qubit beside the catalyst and its carries
+        // (ForShor `PTPKick.layout`: Q = 3n + 1 + |cat| + |car|). A controlled
+        // run already counts it in `ctrl_q`.
+        let transient_q = u64::from(control_wires == 0 && !kick_ands.is_zero());
         let total_sites = &primary.kick_sites + &slices.kick_sites;
         let base_tof = &tof + &kick_ands * 2u32;
         let base_t = (&base_tof + &adder_ands) * 4u32;
@@ -1554,7 +1560,7 @@ fn finalize_shave_receipt(
                 let prep_rate = kick_prep_rate(slots, cfg);
                 let prep_t = (slots as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
-                let q = base_q + dirty_q + ctrl_q + 2 * slots;
+                let q = base_q + dirty_q + ctrl_q + transient_q + 2 * slots;
                 (
                     q,
                     t,
@@ -1562,7 +1568,7 @@ fn finalize_shave_receipt(
                     json!({
                         "form": "b2u", "W": b, "catalyst": slots, "carries": slots,
                         "sites": big_to_json(&total_sites), "phase_T": big_to_json(&phase_t),
-                        "prep_T": prep_t
+                        "prep_T": prep_t, "kick_ands": big_to_json(&kick_ands), "transient": transient_q
                     }),
                 )
             }
@@ -1582,7 +1588,7 @@ fn finalize_shave_receipt(
                 let prep_t = ((w - 3) as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
                 let carries = if reg_map.is_empty() { w - 3 } else { w - 2 };
-                let q = base_q + dirty_q + ctrl_q + w + carries;
+                let q = base_q + dirty_q + ctrl_q + transient_q + w + carries;
                 (
                     q,
                     t,
@@ -1594,7 +1600,7 @@ fn finalize_shave_receipt(
                         "reg_kicks": big_to_json(&reg_kicks),
                         "phase_T": big_to_json(&phase_t),
                         "reg_T": big_to_json(&reg_t),
-                        "prep_T": prep_t
+                        "prep_T": prep_t, "kick_ands": big_to_json(&kick_ands), "transient": transient_q
                     }),
                 )
             }
@@ -1617,13 +1623,14 @@ fn finalize_shave_receipt(
                 // Expected T = base_T + SITE * 114001/100, rounded up once.
                 let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
-                let q = base_q + dirty_q + ctrl_q + 1;
+                let q = base_q + dirty_q + ctrl_q + transient_q + 1;
                 (
                     q,
                     t,
                     if t.is_finite() { "EXPECTED" } else { "FIT_OVERFLOW" },
                     json!({
                         "form": "b3", "sites": big_to_json(&total_sites),
+                        "kick_ands": big_to_json(&kick_ands), "transient": transient_q,
                         "per_site_expected_T": 1140.01, "per_site_expected_T_exact": "114001/100", "phase_T": big_to_json(&phase_t),
                         "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
                         "site_allowance": "1/225000000000"

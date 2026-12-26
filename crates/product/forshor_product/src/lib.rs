@@ -691,6 +691,35 @@ mod tests {
     }
 
     #[test]
+    fn ptp_kick_forms_hold_the_slices_transient() {
+        // The PTP walk's slices are controlled products in the `and` form: one
+        // fresh transient beside the catalyst and its carries, under every kick
+        // form; an uncontrolled PP walk has no controlled block and none.
+        let mut s = Session::default();
+        for form in ["b2u", "b2r", "b3"] {
+            let res = s.check(&serde_json::to_vec(&json!({
+                "mode": "PhaseTripleProduct", "bands": [ptp_k2_band()], "overflow": "shave",
+                "widths": [64, 64, 64], "kick_form": form
+            })).unwrap());
+            assert_eq!(res["ok"], true, "{form}: {res}");
+            let k = &res["resources"]["kick"];
+            assert_eq!(k["transient"], 1, "{form}: {res}");
+            assert!(k["kick_ands"].as_u64().unwrap() > 0, "{form}: {res}");
+            let own = match form {
+                "b2u" => 2 * (k["W"].as_u64().unwrap() - 3),
+                "b2r" => k["W"].as_u64().unwrap() + k["carries"].as_u64().unwrap(),
+                _ => 1,
+            };
+            assert_eq!(res["resources"]["Q"], 3 * 64 + 1 + own, "{form}: {res}");
+        }
+        let pp = s.check(&serde_json::to_vec(&json!({
+            "mode": "PhaseProduct", "bands": [pp_k2_band()], "overflow": "shave", "kick_form": "b2u"
+        })).unwrap());
+        assert_eq!(pp["resources"]["kick"]["transient"], 0, "{pp}");
+        assert_eq!(pp["resources"]["kick"]["kick_ands"], 0, "{pp}");
+    }
+
+    #[test]
     fn regression_b3_atlas_limit_refused() {
         let mut s = Session::default();
         // Standalone PTP [8192, 8192, 8192] has > 1.125B sites (atlas err > 0.005) -> MUST refuse.
