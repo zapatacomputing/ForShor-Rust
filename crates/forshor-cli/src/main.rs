@@ -2152,6 +2152,25 @@ impl Session {
                 json::record_refusal_facts("kick_b3_atlas", facts);
             }
         }
+        // On the full board the B3 sites that must fit the atlas are the whole
+        // run's, not the product's: the product is then checked as a part,
+        // its B3 probe census sized against the widest budget (delta = 1; the
+        // census does not depend on delta), and the run's walk refuses at the
+        // run's delta with its own figures. Should it not, the product's
+        // refusal stands.
+        let mut product_b3_refusal = None;
+        if kind == 2 && product["reason"] == "kick_b3_atlas" && request.get("kick_form").is_some() {
+            let facts = json::take_refusal_facts("kick_b3_atlas");
+            let one = num_bigint::BigUint::from(1u8);
+            let part = self.product.check_at(&request_data, &one, &one);
+            forshor_product::take_refusal_facts();
+            if part["ok"] == true || part["reason"] == "uncovered_shave" {
+                product_b3_refusal = Some((product, facts));
+                product = part;
+            } else if let Some(facts) = facts {
+                json::record_refusal_facts("kick_b3_atlas", facts);
+            }
+        }
         // B1.5 requires a non-leaf standalone shave at width 2048. A full
         // order-finding template also contains other widths. Check every
         // unchanged table with the ordinary validator in this specific case;
@@ -2230,13 +2249,24 @@ impl Session {
         let (state, mut bill) = if let Some(archived) = price {
             ("archived_reference", archived.clone())
         } else {
-            match accounting::calculate_with_delta(
+            let priced = accounting::calculate_with_delta(
                 &binding,
                 &product,
                 &plan,
                 &mut self.census,
                 &delta,
-            ) {
+            );
+            if let Some((refused, facts)) = product_b3_refusal.take() {
+                if priced != Err("kick_b3_atlas") {
+                    json::take_refusal_facts("kick_b3_atlas");
+                    if let Some(facts) = facts {
+                        json::record_refusal_facts("kick_b3_atlas", facts);
+                    }
+                    return Ok(json!({"ok": false, "stage": "product", "state": refused["state"],
+                                     "reason": refused["reason"]}));
+                }
+            }
+            match priced {
                 Ok(native) => native,
                 Err("transform_pool_exhausted") => return Err("transform_pool_exhausted"),
                 Err("error_pool_exhausted") => return Err("error_pool_exhausted"),
