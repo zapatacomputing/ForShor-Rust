@@ -115,7 +115,7 @@ impl Run {
         );
     }
 
-    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value) -> Result<()> {
+    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, gidney: bool) -> Result<()> {
         let native = int(&sites["peak"]["cmpLowM"])?;
         if options.route == "A"
             && !options
@@ -131,14 +131,9 @@ impl Run {
                 json!("scaled_qft"),
             );
         } else {
-            // scaled_route_cost(2347): fixed subroutine counts, independent of the PP.
-            let (ands, workspace) = match options.route {
-                "A" => (8256747u64, 4692),
-                "B-Y" => (16551240, 7042),
-                "B-ext" => (16478094, 5866),
-                "B-pp" => (2157458627, 4694),
-                _ => return Err("unknown scaled member"),
-            };
+            // scaled_route_cost(2347) at the declared adder, independent of the PP.
+            let (ands, workspace) = legacy_shared::scaled_member::cost(options.route, WORK as u64, gidney)
+                .ok_or("unknown scaled member")?;
             let cost = Cost {
                 base: 4 * ands,
                 rot: 0,
@@ -150,7 +145,7 @@ impl Run {
                 2 * ROUNDS,
                 cost,
                 workspace,
-                json!({"scaled":options.route}),
+                json!({"scaled":options.route, "adder": if gidney {"gidney"} else {"cuccaro"}}),
             );
         }
         Ok(())
@@ -353,7 +348,8 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value> {
         0,
         json!("odd modulus"),
     );
-    run.scaled(options, sites, parts)?;
+    let gidney = legacy_shared::scaled_member::declared_gidney(request)?;
+    run.scaled(options, sites, parts, gidney)?;
 
     // #397 hybrid_census.expected_sites, grouped. The coherent exponent IQFT
     // occurs once, while measured feedback has one rotation per later round.

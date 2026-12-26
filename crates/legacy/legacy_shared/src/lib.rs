@@ -9,6 +9,7 @@ pub mod census_product;
 pub mod census_table;
 pub mod classify;
 pub mod precision;
+pub mod scaled_member;
 pub mod selection;
 pub mod synthesis_data;
 pub mod unsigned;

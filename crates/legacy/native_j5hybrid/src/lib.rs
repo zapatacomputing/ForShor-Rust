@@ -274,12 +274,18 @@ fn lower(
             } else {
                 // Scaled a = -M member (exact on shared gradient).
                 let (per_call_base, ws, cat_w, src) = match options.route {
-                    "A" => (
-                        4 * 8_256_747u64,
-                        4692u64,
-                        WORK as usize,
-                        json!({"scaled": "A", "width": width}),
-                    ),
+                    "A" | "B-ext" => {
+                        let gidney = legacy_shared::scaled_member::declared_gidney(request)?;
+                        let (tof, ws) = legacy_shared::scaled_member::cost(options.route, u64::from(WORK), gidney)
+                            .ok_or("unknown scaled member")?;
+                        (
+                            4 * tof,
+                            ws,
+                            WORK as usize,
+                            json!({"scaled": options.route, "width": width,
+                                   "adder": if gidney {"gidney"} else {"cuccaro"}}),
+                        )
+                    }
                     "B-Y" => {
                         let w = u64::from(WORK) + 1;
                         let sites = b_y_sites(WORK);
@@ -296,12 +302,6 @@ fn lower(
                             }),
                         )
                     }
-                    "B-ext" => (
-                        4 * 16_478_094u64,
-                        5866u64,
-                        WORK as usize,
-                        json!({"scaled": "B-ext", "width": width}),
-                    ),
                     "B-pp" => {
                         let pairs = b_pp_pairs(WORK);
                         (

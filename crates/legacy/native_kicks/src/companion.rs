@@ -1276,13 +1276,9 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             signed_done: false,
         });
     } else {
-        let (ands, ws) = match options.route {
-            "A" => (8_256_747u64, 4692u64),
-            "B-Y" => (16_551_240, 7042),
-            "B-ext" => (16_478_094, 5866),
-            "B-pp" => (2_157_458_627, 4694),
-            _ => return Err("kick companion construction"),
-        };
+        let gidney = legacy_shared::scaled_member::declared_gidney(request).map_err(|_| "kick companion construction")?;
+        let (ands, ws) = legacy_shared::scaled_member::cost(options.route, WORK as u64, gidney)
+            .ok_or("kick companion construction")?;
         hybrid_catalyst = hybrid_catalyst.max(WORK as u64);
         peak = peak.max(cmp_low_m_peak).max(ws);
         entries.push(SlotEntry {
@@ -1294,7 +1290,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             per_call_base: Some(4 * ands),
             per_call_rot: 0,
             workspace: ws,
-            source: json!({"scaled": options.route}),
+            source: json!({"scaled": options.route, "adder": if gidney {"gidney"} else {"cuccaro"}}),
             signed_done: true,
         });
     }
