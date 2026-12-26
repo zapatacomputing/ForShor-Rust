@@ -8,7 +8,8 @@
   they are the walk's kick sites (``kick_form: b3``).
 * The sites' union bound must fit delta/2, so a run may have at most
   floor(225000000000 * delta / 2) sites. Above that no circuit built from the
-  atlas meets the error budget; the refusal states the sites and the bound.
+  atlas meets the error budget; the refusal states, in its own sentence, this
+  design's sites, that bound and the budget the design would need.
 * Kick forms size the catalyst at the run's delta: B2 rounding
   pi * sites / 2^W <= delta/4, its preparation's rotations sharing delta/4.
 * Catalytic B2 on an ancilla-free PP walk IS that walk's ``kick_form: b2u``
@@ -22,6 +23,7 @@ import copy
 import json
 import math
 import os
+import re
 import subprocess
 from fractions import Fraction
 
@@ -76,6 +78,13 @@ def _req(board, request, submitted=None, delta=None):
     if delta:
         req["delta"] = delta
     return req
+
+
+def _envelope(req):
+    p = subprocess.run([_bin(), "--clean", "--envelope-v2"], input=json.dumps(req).encode(),
+                       capture_output=True, timeout=900)
+    assert p.returncode == 0, p.stderr.decode()[-400:]
+    return json.loads(p.stdout.decode().strip().splitlines()[-1])
 
 
 def _bill(reply):
@@ -233,6 +242,24 @@ def test_full_shave_b3_exceeds_its_certified_sites_at_every_delta():
     reply = _run(_req("full", dict(_module("shave"), kick_form="b3"), delta="9e-1"))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
     assert int(reply["kick_sites"]) > _max_sites("9e-1") == int(reply["atlas_max_sites"])
+
+
+def test_the_atlas_refusal_states_its_figures_in_its_own_sentence():
+    """The envelope keeps only the refusal's sentence, so the sentence states this design's
+    sites, the atlas's bound and the budget the design would need, machine-readably and
+    agreeing with the bare reply's fields."""
+    req = _req("full", dict(_module("shave"), kick_form="b3"), delta="9e-1")
+    reply = _run(req)
+    env = _envelope(req)
+    detail = reply["detail"]
+    assert env["refusal"]["reason"] == "kick_b3_atlas" and env["refusal"]["detail"] == detail
+    stated = re.findall(r"kick_sites=(\d+), atlas_max_sites=(\d+), required_ppb=(\d+)", detail)
+    assert len(stated) == 1
+    sites, bound, required = (int(x) for x in stated[0])
+    assert (sites, bound) == (int(reply["kick_sites"]), int(reply["atlas_max_sites"]))
+    assert bound == _max_sites("9e-1") < sites
+    # The budget it would need: the certified loss over those sites, in parts per billion.
+    assert required == int(reply["required_ppb"]) == math.ceil(Fraction(sites, B3_ALLOWANCE) * 10 ** 9)
 
 
 # ----------------------------------------------------------------- two B2 circuits on a PP walk

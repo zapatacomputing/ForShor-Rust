@@ -2591,6 +2591,21 @@ fn attach_refusal_detail(reply: &mut Value) {
     if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
         reply["detail"] = json!(text);
     }
+    // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
+    // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
+    if reason == "kick_b3_atlas" {
+        let figure = |key: &str| reply[key].as_u64();
+        if let (Some(sites), Some(max_sites), Some(required)) = (
+            figure("kick_sites"),
+            figure("atlas_max_sites"),
+            figure("required_ppb"),
+        ) {
+            let text = reply["detail"].as_str().unwrap_or_default();
+            reply["detail"] = json!(format!(
+                "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
+            ));
+        }
+    }
 }
 
 /// True when any object anywhere in the request sets `ptp_squarer_a2z: true`
