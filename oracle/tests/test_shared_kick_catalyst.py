@@ -158,6 +158,41 @@ def test_the_driver_is_charged_on_that_shared_catalyst(form):
     assert int(bill["rotations"]) == 0 and bill["rate"] == 0.0
 
 
+# ------------------------------------------- the rotations a kick does not remove
+
+def _semiclassical(request, submitted=None, delta=None):
+    sub = {"submitted_readout": "semiclassical"}
+    sub.update(submitted or {})
+    return _full(request, sub, delta)
+
+
+@pytest.mark.parametrize("form", ["b2u", "b2r"])
+def test_feedback_rotations_are_synthesised_in_what_the_catalyst_leaves(form):
+    """A semiclassical run keeps one rotation a round, and they are not free."""
+    plain = _priced(_semiclassical(_module()))
+    bill = _priced(_semiclassical(_module(kick_form=form)))
+    assert int(bill["rotations"]) == int(bill["readout_ledger"]["feedback"]) > 0
+    kick = bill["kick"]
+    pool = _fraction(bill.get("rotation_pool", "1/200"))
+    claim = _fraction(kick["rounding_share"]) + _fraction(kick["prep_share"])
+    # The catalyst takes half the pool at most, so the rotations keep a real budget,
+    # and they are priced against that remainder rather than against the whole pool.
+    assert claim <= pool / 2 and bill["rate"] > 0
+    # the kick removed every other rotation, so far fewer remain than on the plain run
+    assert int(bill["rotations"]) < int(plain["rotations"])
+    tight = _priced(_semiclassical(_module(kick_form=form), delta="1e-6"))
+    assert tight["rate"] > bill["rate"]
+
+
+def test_a_coherent_run_gives_the_catalyst_the_whole_pool():
+    """With no rotation left to synthesise, nothing competes with the catalyst."""
+    bill = _priced(_full(_module(kick_form="b2u")))
+    assert int(bill["rotations"]) == 0
+    kick = bill["kick"]
+    assert _fraction(kick["rounding_share"]) + _fraction(kick["prep_share"]) == _fraction(
+        bill.get("rotation_pool", "1/200"))
+
+
 # ----------------------------------------------------- the HRS-PP-hybrid board
 
 def _hybrid(request, submitted=None, delta=None):

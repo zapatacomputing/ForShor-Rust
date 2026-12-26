@@ -970,10 +970,14 @@ fn kick_shares(binding: &Value, delta: &DeltaSpec) -> Result<native_borrow::Kick
     if binding["board"] != "full" || binding["request"]["overflow"] != "shave" {
         return Ok(quarters);
     }
+    // A semiclassical readout keeps one feedback rotation per round after the kick, and those
+    // rotations are synthesised out of the same pool. The catalyst then takes half of what the
+    // design's declared losses leave, not all of it, so the run's ledger closes.
+    let feedback = binding["submitted"]["submitted_readout"] == "semiclassical";
     let (claim, unit) = crate::transforms::declared_claim(binding).unwrap_or_else(|_| {
         (BigUint::zero(), BigUint::one())
     });
-    if claim.is_zero() {
+    if claim.is_zero() && !feedback {
         return Ok(quarters);
     }
     // pool = delta / 2; remaining = pool - claim/unit.
@@ -992,8 +996,11 @@ fn kick_shares(binding: &Value, delta: &DeltaSpec) -> Result<native_borrow::Kick
     let rem_d = pool_d * unit;
     // Round the surviving share down to 62 decimal places, so the figure the
     // receipt carries is exact, readable and never larger than what is left.
+    // Two shares without surviving rotations (rounding, preparation); four with them,
+    // so that the feedback rotations keep half of what is left.
+    let parts = if feedback { 4u32 } else { 2u32 };
     let places = BigUint::from(10u32).pow(62);
-    let half = reduce_pair(rem_n * &places / (rem_d * 2u32), places);
+    let half = reduce_pair(rem_n * &places / (rem_d * parts), places);
     if half.0.is_zero() {
         return Ok(native_borrow::KickShares {
             rounding: (BigUint::zero(), BigUint::one()),
@@ -1156,7 +1163,20 @@ fn fold_shave_leaf(binding: &Value, plan: &Value, product: &Value) -> Result<Opt
     Ok(Some((folded, inner)))
 }
 
+/// Price the reference walk's own rotations. `reserved` is what a shared kick
+/// catalyst has already claimed of this run's rotation pool (its gradient's
+/// rounding and its preparation): the rotations that survive the kick are
+/// synthesised inside what is left, never inside the whole pool.
 fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
+    reference_reserving(row, choices, delta, kick_claim(row))
+}
+
+fn reference_reserving(
+    row: &Value,
+    choices: &Value,
+    delta: &DeltaSpec,
+    reserved: Option<(BigUint, BigUint)>,
+) -> Result<Value> {
     let parts = row["parts"].as_array().ok_or("missing_components")?;
     let index = number(&row["iqft"])? as usize;
     let rounds = number(&row["widths"]["xW"])?;
@@ -1200,11 +1220,30 @@ fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
         terms[index] =
             json!({"site":"feedback","xw":1,"zw":0,"count":rounds-1,"base":0,"rotations":rounds-1});
     }
+    // The pool the surviving rotations may spend: delta / 2, less the kick's claim.
+    let (pool_n, pool_d) = delta.half_delta();
+    let (left_n, left_d) = match &reserved {
+        None => (pool_n.clone(), pool_d.clone()),
+        Some((cn, cd)) => {
+            let num = &pool_n * cd;
+            let cut = cn * &pool_d;
+            if num <= cut && r > 0 {
+                return Err("transform_pool_exhausted");
+            }
+            (
+                if num > cut { num - cut } else { BigUint::zero() },
+                &pool_d * cd,
+            )
+        }
+    };
     if !delta.is_explicit {
+        let share = BigRat::from_biguints(left_n.clone(), left_d.clone())
+            .map(|r| rat_to_f64(&r))
+            .unwrap_or(0.005);
         let rate = if r == 0 {
             0.0
         } else {
-            (3.075 * (r as f64 / 0.005).log2() + 0.86).max(1.0)
+            (3.075 * (r as f64 / share).log2() + 0.86).max(1.0)
         };
         return Ok(
             json!({"Q":q,"T":base as f64+r as f64*rate,"base_T":base,"rotations":r,
@@ -1216,7 +1255,7 @@ fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
             "scope":"one reference order-finding run; single-run logical circuit cost only"}),
         );
     }
-    let (half_n, half_d) = delta.half_delta();
+    let (half_n, half_d) = (left_n, left_d);
     let (per_rot, total_t) = DeltaSpec::rs_price_with_pool(
         &BigUint::from(base),
         &BigUint::from(r),
@@ -1225,7 +1264,7 @@ fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
     )?;
     // At explicit `"delta": "1e-2"`, keep `(Q, T, rate)` 100% bit-identical to omitted
     // `delta` while still attaching exact rational `T_num`/`T_den`/`rate_num`/`rate_den`.
-    let (rate_f, total_f) = if delta.is_default_one_percent() {
+    let (rate_f, total_f) = if delta.is_default_one_percent() && reserved.is_none() {
         let rate = if r == 0 {
             0.0
         } else {
