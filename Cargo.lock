@@ -307,6 +307,7 @@ dependencies = [
  "column_check",
  "dispatch",
  "forshor-kernel-toomcook-fast",
+ "forshor-schema",
  "guard",
  "num-bigint",
  "num-traits",

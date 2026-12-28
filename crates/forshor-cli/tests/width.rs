@@ -112,3 +112,36 @@ fn aqft_tail_unchanged_at_or_below_4096() {
         assert_eq!(tail(w, "catalytic"), tail(w, "classic"), "catalytic w={w}");
     }
 }
+
+// ---- band dispatch keyed by the run's root width ----
+
+/// One k = 2 phase-product band at `threshold`.
+fn pp_band(threshold: u64) -> String {
+    format!(
+        r#"{{"threshold":{threshold},"k":2,"points":[[false,0],[false,-1],[false,1]],"ops":[[4,0],[2,1],[3,0,1,0,0],[4,0],[2,1],[3,0,1,0,0],[3,0,1,0,0],[4,0],[3,0,1,1,0]]}}"#
+    )
+}
+
+/// Price a phase-product request with the given band thresholds at root width `root`;
+/// returns the `calls` and `bill` fields of the reply.
+fn price_pp(thresholds: &[u64], root: u64) -> (String, String) {
+    let bands: Vec<String> = thresholds.iter().map(|&t| pp_band(t)).collect();
+    let req = format!(
+        r#"{{"board":"pp","request":{{"mode":"PhaseProduct","bands":[{}],"exact_widths":true,"widths":[{root},{root}]}}}}"#,
+        bands.join(",")
+    );
+    let reply = run(&req);
+    assert!(reply.contains(r#""ok":true"#), "refused: {reply}");
+    let v: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    (v["product"]["calls"].to_string(), v["bill"].to_string())
+}
+
+#[test]
+fn band_dispatch_above_2048_follows_the_root_width() {
+    // Each k = 2 call makes 3 child calls of about half the width. At root 4096 the 5000 band is
+    // out of reach, so the 3000 band takes the root and its children (about 2049) fall to the
+    // leaf: 1 + 3 = 4 calls. At root 8192 the 5000 band takes the root and its children (about
+    // 4097) take the 3000 band, whose children are leaves: 1 + 3 + 9 = 13 calls.
+    assert_eq!(price_pp(&[5000, 3000], 4096).0, "\"4\"");
+    assert_eq!(price_pp(&[5000, 3000], 8192).0, "\"13\"");
+}

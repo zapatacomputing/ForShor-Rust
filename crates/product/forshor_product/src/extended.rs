@@ -2703,7 +2703,7 @@ fn extract_forest(req: &Request) -> Outcome<Option<Vec<(String, Vec<u32>)>>> {
     Ok(None)
 }
 
-fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
+fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
     if sp.mode.is_some_and(|m| m != Mode::PhaseProduct) {
         return Err(Error::Refused("slice_policy_mode"));
     }
@@ -2730,12 +2730,8 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
         if !(2..=max_k).contains(&band.k) {
             return Err(Error::Refused("radix"));
         }
-        let n = guard::threshold(raw.as_bytes(), 2048).ok_or(Error::Refused("threshold"))?;
-        keys.push(if n > 2048 {
-            2048 + (sp.bands.len() - i) as u64
-        } else {
-            n
-        });
+        let n = guard::threshold(raw.as_bytes(), root).ok_or(Error::Refused("threshold"))?;
+        keys.push(crate::band_key(n, root, (sp.bands.len() - i) as u64));
         radices.push(band.k);
     }
     if !dispatch::descending(&keys) {
@@ -2954,7 +2950,10 @@ pub fn evaluate(
     let control_wires = req.control_wires().map_err(Error::Refused)?;
     let root_widths = resolve_widths(req)?;
     let slice_owned = match &req.slice_policy {
-        Some(sp) => Some(validate_slice_policy(sp)?),
+        Some(sp) => Some(validate_slice_policy(
+            sp,
+            root_widths.iter().copied().max().map_or(0, u64::from),
+        )?),
         None => None,
     };
     let slice_ref = slice_owned
