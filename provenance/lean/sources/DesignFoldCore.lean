@@ -180,8 +180,7 @@ def read_header
                             let i8 ← hi * 4294967296#u64
                             let fr ← i7 + i8
                             let i9 ← lift (UScalar.cast .U64 p1)
-                            let i10 ← 2#u64 * i9
-                            ok (some (4#usize, i10, fr))
+                            ok (some (4#usize, i9, fr))
 
 /-- [design_fold::leaf_val]:
     Source: 'src/lib.rs', lines 246:0-272:1 -/
