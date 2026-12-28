@@ -4,6 +4,7 @@ Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_direct_ext
 """
 import json
 import os
+import subprocess
 
 QFT = {"board": "qft", "width": 32, "driver": "classic", "m": 16, "synthesis": "direct"}
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -46,3 +47,53 @@ def test_live_rows_carry_no_rotation_price(price):
     r = _qft(price, "1e-2")
     assert r["ok"] is True
     assert "rotation_price" not in r and "rankable" not in r
+
+
+COMPARATOR = {"board": "comparator", "kind": "hrs", "n": 16, "work": 18, "synthesis": "direct"}
+
+
+def _envelope(fsbin, request):
+    raw = (json.dumps(request, separators=(",", ":")) + "\n").encode()
+    out = subprocess.run([fsbin, "--clean", "--envelope-v2"], input=raw, capture_output=True, timeout=600)
+    return json.loads(out.stdout.decode().strip().splitlines()[-1])
+
+
+def test_floor_refusal_is_class_limit_on_every_board(fsbin):
+    """One mapping gives the class: the qft and comparator boards both refuse the floor as a limit."""
+    for req in (dict(QFT, delta="1e-60"), dict(COMPARATOR, delta="1e-60")):
+        env = _envelope(fsbin, req)
+        assert env["refusal"]["class"] == "LIMIT", env
+        assert env["refusal"]["code"] == "E:direct_below_floor", env
+        assert "1e-60" in env["refusal"]["detail"]
+    # a refusal that is not a limit keeps its class
+    assert _envelope(fsbin, dict(QFT, delta="1e-2", synthesis="nope"))["refusal"]["class"] == "REJECTION"
+
+
+def test_comparator_prices_just_above_the_floor_region(price):
+    r = price(dict(COMPARATOR, delta="1e-30"))
+    assert r["ok"] is True
+    assert "direct_precision_unavailable" not in json.dumps(r)
+
+
+def _mixed(price, delta, synthesis="mixed_fallback"):
+    return price(dict(QFT, synthesis=synthesis, delta=delta))
+
+
+def test_below_panel_sites_are_priced_unranked_class_wait(price):
+    """A k = 20 mixed (and fallback, direct) site keeps its billed price, names basis BOUND, and waits for the extended table."""
+    # direct is live down to 2^-73, so its site sits at 2^-150; the others at eps = 5e-18 / 299 = 1.7e-20 (k = 65)
+    for syn, delta, k in (("mixed_fallback", "1e-17", 65), ("fallback", "1e-17", 65), ("direct", "5e-43", 149)):
+        r = _mixed(price, delta, syn)
+        assert r["ok"] is True, r
+        assert r["rate_den"] and int(r["T_num"]) > 0           # still priced
+        rp = r["rotation_price"]
+        assert rp["basis"] == "BOUND" and rp["k"] == k
+        assert rp["t_per_rotation"] == f"{4 * k + 10}/1"
+        assert r["rankable"] is False
+        assert r["ranking"]["class"] == "wait" and "Fix:" in r["ranking"]["message"]
+
+
+def test_in_panel_mixed_site_ranks(price):
+    r = _mixed(price, "1e-6")                 # eps = 1.7e-9, inside the panel
+    assert r["ok"] is True
+    assert "rotation_price" not in r and "rankable" not in r and "ranking" not in r

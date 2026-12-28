@@ -6,7 +6,7 @@ mod full;
 mod single;
 mod walk;
 use legacy_shared::synthesis_data as data;
-pub use data::{direct_rotation_price, DirectRefusal, RotationBasis, RotationPrice};
+pub use data::{direct_rotation_price, sampled_rotation_price, DirectRefusal, RotationBasis, RotationPrice};
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as V};
@@ -120,6 +120,7 @@ pub fn direct_ext72_bound_exact(eps_num: &N, eps_den: &N) -> Result<(u32, u64)> 
     data::direct_ext_bound(eps_num, eps_den).map_err(|e| match e {
         data::DirectRefusal::BelowFloor => DIRECT_BELOW_FLOOR.to_string(),
         data::DirectRefusal::Zero => "R:synthesis-table: empty direct precision".to_string(),
+        data::DirectRefusal::Overflow => "E:cost-overflow".to_string(),
     })
 }
 
@@ -567,6 +568,7 @@ impl Rates {
                     Ok((_, t)) => Ok(t as f64),
                     Err(data::DirectRefusal::BelowFloor) => Err(DIRECT_BELOW_FLOOR.into()),
                     Err(data::DirectRefusal::Zero) => Err("R:synthesis-table: empty direct precision".into()),
+                    Err(data::DirectRefusal::Overflow) => Err("E:cost-overflow".into()),
                 },
             },
             _ => Err("unsupported rotation method".into()),

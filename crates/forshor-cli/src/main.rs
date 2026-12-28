@@ -1013,13 +1013,29 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         Value::Null
     };
 
-    // A direct rotation finer than the live table is priced at the computed `4k + 10` bound; the receipt says so
-    // and the option is not rankable. Rows inside the live table carry no such record (byte-identical replies).
-    let bound_price = if synth == "direct" && !total_rots.is_zero() {
+    // A rotation below the live table (direct) or the measured panel (fallback, mixed) is charged the one direct
+    // bound in its receipt, marked BOUND and unranked, class `wait` until the extended table lands. Rows inside
+    // the live table or the panel carry no such record (byte-identical replies); the billed rate above is unchanged.
+    let bound_price = if matches!(synth, "direct" | "fallback" | "mixed_fallback") && !total_rots.is_zero() {
         let eps_den = &half_d * &total_rots;
-        native_synthesis::direct_rotation_price(&half_n, &eps_den, native_synthesis::RotationBasis::V111Live)
-            .ok()
-            .filter(|p| p.basis == "BOUND")
+        let priced = match synth {
+            "direct" => native_synthesis::direct_rotation_price(
+                &half_n,
+                &eps_den,
+                native_synthesis::RotationBasis::V111Live,
+            ),
+            "fallback" => native_synthesis::sampled_rotation_price(
+                forshor_schema::rotation_pricing::RotationMode::Fallback,
+                &half_n,
+                &eps_den,
+            ),
+            _ => native_synthesis::sampled_rotation_price(
+                forshor_schema::rotation_pricing::RotationMode::Mixed,
+                &half_n,
+                &eps_den,
+            ),
+        };
+        priced.ok().filter(|p| !p.rankable)
     } else {
         None
     };
@@ -1070,6 +1086,10 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
             "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
         });
         reply["rankable"] = json!(false);
+        reply["ranking"] = json!({
+            "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+            "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+        });
     }
     Ok(reply)
 }
@@ -2529,9 +2549,6 @@ impl Session {
                                 }
                                 Err("component_worker_error") => {
                                     json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})
-                                }
-                                Err("direct_below_floor") => {
-                                    json!({"ok":false,"stage":"methods","state":"refused","refusal_class":"limit","reason":"direct_below_floor"})
                                 }
                                 Err(reason) => {
                                     json!({"ok":false,"stage":"methods","state":"refused","reason":reason})
