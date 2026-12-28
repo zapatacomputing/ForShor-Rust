@@ -91,7 +91,10 @@ fn header(tokens: &[u32], i: usize) -> Result<(usize, u64), Refusal> {
         3 | 8 => (2, 1),
         4 => (1, 1),
         5 | 7 | 9 => (3, 1),
-        6 => (4, 2 * at(1)? as u64),
+        6 => match at(1)? {
+            a if a >= 2 => (4, a as u64),
+            _ => return Err(malformed()),
+        },
         _ => return Err(malformed()),
     })
 }
