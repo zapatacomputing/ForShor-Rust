@@ -9,6 +9,7 @@ mod wire;
 
 pub use extended::{b3_max_sites, take_refusal_facts, B3_SITE_ALLOWANCE_DEN};
 pub use extended::{build_product_tree, leaf_need_rect, leaf_tariff_rect, tree_valid_for_mode, ProductTree};
+pub use extended::rs_t_per_rotation;
 pub use fast_check::{
     build_vandermonde_flat, certify_points_by_inv, prune_row_summary_frontier,
     summary_exact_width, verify_flat_add_step, verify_flat_identity, verify_flat_shift_r_step,
@@ -174,6 +175,45 @@ pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
     Ok(out)
 }
 
+/// A census count, written either as a JSON number or as a decimal string.
+fn census_count(value: &Value) -> Option<BigUint> {
+    match value {
+        Value::Number(n) => n.as_u64().map(BigUint::from),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn gcd(mut a: BigUint, mut b: BigUint) -> BigUint {
+    while !b.is_zero() {
+        let r = a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+/// Attaches the exact Ross-Selinger T of the census as the reduced rational
+/// `"p/q"`, beside the f64 `T` fit it rounds (which is left untouched). Only
+/// where the census carries both a base T and a rotation count.
+fn attach_t_exact(reply: &mut Value) {
+    let resources = &reply["resources"];
+    let (Some(base), Some(rotations)) = (
+        census_count(&resources["base_T"]),
+        census_count(&resources["rotations"]),
+    ) else {
+        return;
+    };
+    let (num, den, _) = extended::exact_rs_total_t_rat(&base, &rotations);
+    let g = gcd(num.clone(), den.clone());
+    let (num, den) = if g.is_zero() {
+        (num, den)
+    } else {
+        (&num / &g, &den / &g)
+    };
+    reply["t_exact"] = Value::String(format!("{num}/{den}"));
+}
+
 impl Session {
     /// `check` at an explicit failure budget `delta = num/den`: kick forms
     /// size their catalyst and B3 site count against it. A fraction wider
@@ -181,8 +221,9 @@ impl Session {
     /// a wider catalyst: never a cheaper circuit).
     pub fn check_at(&mut self, input: &[u8], num: &BigUint, den: &BigUint) -> Value {
         self.delta = delta_u128(num, den);
-        let reply = self.check(input);
+        let mut reply = self.check(input);
         self.delta = None;
+        attach_t_exact(&mut reply);
         reply
     }
 

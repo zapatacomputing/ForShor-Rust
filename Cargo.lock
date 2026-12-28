@@ -71,6 +71,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design_fold"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -187,6 +194,7 @@ name = "forshor-components"
 version = "0.1.0"
 dependencies = [
  "forshor-schema",
+ "num-bigint",
  "serde",
  "serde_json",
  "sha2",
@@ -214,6 +222,8 @@ dependencies = [
 name = "forshor-cost"
 version = "0.1.0"
 dependencies = [
+ "design_fold",
+ "forshor-components",
  "forshor-kernel-op-ir",
  "forshor-schema",
  "gadget_dag_core",
@@ -711,6 +721,7 @@ dependencies = [
 name = "native_param"
 version = "0.1.0"
 dependencies = [
+ "forshor-components",
  "forshor-schema",
  "forshor_product",
  "num-bigint",
