@@ -256,7 +256,7 @@ fn canonical_rows(
             let mut magnitude = c.magnitude().clone();
             let mut shift = 0;
             while !magnitude.is_zero() {
-                if shift > 4096 {
+                if u64::from(shift) > forshor_schema::geometry::MAX_SHIFT_BITS {
                     return Err(Error::Refused("canonical_shift"));
                 }
                 if magnitude.bit(0) {
