@@ -5,10 +5,12 @@
 
 pub mod circuit_ir;
 pub mod comp_plan;
+pub mod cost;
 
 pub use circuit_ir::{
     ceil_div_u128_to_u64, emit_board_circuit_ir, emit_circuit_ir_from_bill,
     verify_circuit_ir_with_verus, BoardCircuitIrSpec,
 };
 pub use comp_plan::compile_comp_plan;
+pub use cost::{Cost, ErrorItem, LeafItem};
 pub use forshor_schema::rotation_pricing;

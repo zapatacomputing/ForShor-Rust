@@ -221,6 +221,7 @@ dependencies = [
  "num-traits",
  "order_finding_s5",
  "rns_arith_s5_core",
+ "serde",
  "serde_json",
  "sha2",
 ]
@@ -283,6 +284,7 @@ name = "forshor-schema"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
+ "num-integer",
  "num-traits",
  "serde",
  "serde_json",
