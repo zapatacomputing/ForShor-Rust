@@ -23,7 +23,8 @@ FILES = {
     "2^-41": "atlas-2^-41.json",
     "2^-45": "atlas-2^-45.json",
 }
-VERIFIED_KEYS = {"2^-40": "J40", "2^-41": "J41", "2^-45": "J45"}
+# Atlas files whose checker run is recorded under the same public id.
+VERIFIED_IDS = tuple(FILES)
 
 
 def _binary() -> Path:
@@ -75,13 +76,16 @@ def test_sha_matches_descriptor() -> None:
         assert body["rule"] == by_id[aid]["rule"]
         assert body["eps"] == by_id[aid]["siteAllowance"]
     verification = json.loads((DATA / "verification.json").read_bytes())
-    for aid, key in VERIFIED_KEYS.items():
-        row = verification["atlases"][key]
-        assert row["rc"] == 0, key
-        assert row["match"] is True, key
-        assert row["file_sha256"] == by_id[aid]["sha256"], key
-        assert row["expected_t"] == by_id[aid]["siteExpectedT"], key
-        assert row["eps"] == by_id[aid]["siteAllowance"], key
+    for aid in VERIFIED_IDS:
+        row = verification["atlases"][aid]
+        assert row["rc"] == 0, aid
+        assert row["match"] is True, aid
+        assert row["file_sha256"] == by_id[aid]["sha256"], aid
+        assert row["expected_t"] == by_id[aid]["siteExpectedT"], aid
+        assert row["eps"] == by_id[aid]["siteAllowance"], aid
+    assert sorted(verification["atlases"]) == sorted([*VERIFIED_IDS, "standalone"])
+    for key, row in verification["atlases"].items():
+        assert row["name"] == key, key
     standalone = verification["atlases"]["standalone"]
     assert standalone["rc"] == 0
     assert standalone["file_sha256"] == by_id["standalone"]["sha256"]
@@ -95,8 +99,8 @@ def test_verification_record_is_public_form() -> None:
     # No absolute or Windows paths anywhere: every string value is a bare name.
     assert re.search(r'"(?:/|[A-Za-z]:\\\\)', raw) is None
     verification = json.loads(raw)
-    for aid, key in VERIFIED_KEYS.items():
-        assert verification["atlases"][key]["file"] == FILES[aid]
+    for aid in VERIFIED_IDS:
+        assert verification["atlases"][aid]["file"] == FILES[aid]
         assert (DATA / FILES[aid]).is_file()
     assert verification["atlases"]["standalone"]["file"] == "uniform-b3-digit-certificate.json"
     for row in verification["atlases"].values():
