@@ -8,6 +8,18 @@ from .bloqs import (
     ordered_soquet_trace_and_digests,
     toffoli_and_units,
 )
+from .design_tree_reader import (
+    Counts,
+    Delta,
+    DesignTreeError,
+    Widths,
+    bloq_for,
+    counts_for,
+    crosscheck,
+    load_schema,
+    t_per_rotation,
+    widths_for,
+)
 from .ir_compiler import (
     ALL_IR_PRIMITIVE_BLOQS,
     CIRCUIT_IR_SCHEMA,
@@ -25,6 +37,16 @@ from .ir_compiler import (
 
 __all__ = [
     "ALL_IR_PRIMITIVE_BLOQS",
+    "Counts",
+    "Delta",
+    "DesignTreeError",
+    "Widths",
+    "bloq_for",
+    "counts_for",
+    "crosscheck",
+    "load_schema",
+    "t_per_rotation",
+    "widths_for",
     "AsymmetricTwoCtrlModStepBloq",
     "CIRCUIT_IR_SCHEMA",
     "CircuitIrValidationError",

@@ -42,10 +42,17 @@ from qualtran.bloqs.basic_gates import (
     ZPowGate,
 )
 from qualtran.bloqs.mcmt import And
-from qualtran.resource_counting import BloqCountDictT, SympySymbolAllocator
+from qualtran.resource_counting import (
+    BloqCountDictT,
+    QECGatesCost,
+    SympySymbolAllocator,
+    get_cost_value,
+)
 
 from .subroutine_ir_v2 import (
     BloqIrContract,
+    CuccaroAdderBloq,
+    GidneyAdderBloq,
     MAX_SUBROUTINE_WIDTH_BITS,
     SemiclassicalReadoutBloq,
     SubroutineIrValidationError,
@@ -56,6 +63,12 @@ from .subroutine_ir_v2 import (
     verify_kraus_channel,
     verify_unitary_matrix,
 )
+
+from .synthesis import RossSelingerSynthesisBloq
+
+#: Rotations share half of the global budget `delta = 1/100`, so one rotation out of `R`
+#: is synthesised at `eps = 1 / (200 * R)`. There is no flat rate per rotation anywhere.
+ROTATION_POOL_DENOMINATOR = 200
 
 VALID_QFT_ROLES = frozenset({"data", "work", "scratch", "comparator", "exponent"})
 
@@ -1003,89 +1016,66 @@ class MbLinearQftBloq(VerifiedBloqBase):
             out_qs.extend(slices[i])
         return {"target": bb.join(np.array(out_qs, dtype=object), dtype=QUInt(self.width))}
 
-    def _exact_gate_counts(self) -> Tuple[int, int, int, int, int]:
-        """Exact Verus `mb_qft_gate_counts_checked` counts `(n_tof_and, n_t_lit, n_rot, n_cnot, n_meas)`."""
-        b = self.block_size
-        p = 2 * b
-        l_blk = self.num_blocks
-        q_cop = self.choi_copies_needed
-        a_last = self.width - (l_blk - 1) * b
+    def _block_widths(self) -> List[int]:
+        """The block the construction cuts the register into, most significant first."""
+        widths: List[int] = []
+        rem = self.width
+        while rem > 0:
+            widths.append(min(self.block_size, rem))
+            rem -= widths[-1]
+        return widths
 
-        def _adder_tof(w: int) -> int:
-            return max(0, 2 * w - 2) if self.use_cuccaro_adder else max(0, w - 1)
-
-        def _adder_cnot(w: int) -> int:
-            return max(0, 5 * w - 6) if self.use_cuccaro_adder else max(0, 6 * w - 9)
-
-        tele_tof = 2 * q_cop * _adder_tof(p) + (l_blk - 1) * _adder_tof(b) + _adder_tof(a_last)
-        tele_cnot = 2 * q_cop * _adder_cnot(p) + (l_blk - 1) * _adder_cnot(b) + _adder_cnot(a_last) + 3 * (self.width // 2)
-
-        if self.mode == "batch_breeding":
-            b_rnd = self.breeding_rounds
-            m = self.batch_size_m
-            d = self.expander_degree_d
-            w0 = self.effective_truncation_window_w0
-            breed_adders_per_round = 3 * m + 4 * m * d
-            breed_tof = b_rnd * breed_adders_per_round * _adder_tof(p)
-            breed_cnot = b_rnd * breed_adders_per_round * _adder_cnot(p)
-            bm = b_rnd * m
-            bm_half = b_rnd * (m // 2)
-            n_cp = (w0 * (2 * p - w0 + 1)) // 2
-            raw_t_lit_each = (3 * (p - 1) if w0 >= 2 else 0) + 2
-            raw_rot_each = 3 * max(0, n_cp - (2 * p - 1)) + 2 * max(0, p - 2)
-            p_m3 = max(0, p - 3)
-            breed_t_lit = bm * raw_t_lit_each + bm_half + bm
-            breed_rot = bm * raw_rot_each + bm_half * p_m3 + bm * p_m3
-            breed_meas = 2 * bm * b
-            n_ideal = m // 2
-        else:
-            breed_tof = 0
-            breed_cnot = 0
-            breed_t_lit = 0
-            breed_rot = 0
-            breed_meas = 0
-            n_ideal = q_cop
-
-        ideal_t_lit = n_ideal * 3 * (p - 1)
-        ideal_rot = n_ideal * 3 * ((p - 1) * (p - 2) // 2)
-        tele_rot = (
-            4 * (l_blk - 1) * max(0, b - 2)
-            + 4 * max(0, a_last - 2)
-            + (l_blk - 1) * max(0, b - 3)
-            + max(0, a_last - 3)
-        )
-        tele_t_lit = (
-            4 * (l_blk - 1) * int(b >= 2)
-            + 4 * int(a_last >= 2)
-            + (l_blk - 1) * int(b >= 3)
-            + int(a_last >= 3)
-        )
-        n_tof_and = tele_tof + breed_tof
-        n_t_lit = ideal_t_lit + breed_t_lit + tele_t_lit
-        n_rot = ideal_rot + breed_rot + tele_rot
-        n_cnot = tele_cnot + breed_cnot
-        n_meas = 4 * b * q_cop + self.width + breed_meas
-        return n_tof_and, n_t_lit, n_rot, n_cnot, n_meas
+    def _qft_ladder_counts(self, counts: Counter, width: int) -> None:
+        """One textbook QFT on `width` qubits: a Hadamard per wire, then the CP ladder."""
+        angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
+        counts[Hadamard()] += width
+        cells = width * (width - 1) // 2
+        if cells:
+            # Each controlled phase is two CNOTs and three z-rotations, exactly.
+            counts[CNOT()] += 2 * cells
+            counts[Rz(angle)] += 3 * cells
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        # Matches Verus `forshor-kernel-mb-linear-qft::mb_qft_gate_counts_checked` for BOTH Mode A and Mode B!
-        n_tof_and, n_t_lit, n_rot, n_cnot, n_meas = self._exact_gate_counts()
+        """Derived from the construction this bloq wires, block by block.
+
+        Per block: its own Fourier transform. Per Choi copy: the copy is prepared by a
+        Fourier transform on each of its two halves, teleported in through an addition
+        of the joined register, measured, and corrected. Breeding, when the mode asks
+        for it, runs its rounds of the same addition over the batch.
+        """
+        b = self.block_size
+        p = 2 * b
+        blocks = self._block_widths()
+        copies = self.choi_copies_needed
         angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
         counts: Counter = Counter()
-        if n_tof_and > 0:
-            if self.use_cuccaro_adder:
-                counts[Toffoli()] += n_tof_and
-            else:
-                counts[And()] += n_tof_and
-                counts[And().adjoint()] += n_tof_and
-        if n_t_lit > 0:
-            counts[TGate()] += n_t_lit
-        if n_rot > 0:
-            counts[Rz(angle)] += n_rot
-        counts[MeasureZ()] += n_meas
-        counts[Hadamard()] += self.width
-        if n_cnot > 0:
-            counts[CNOT()] += n_cnot
+
+        for width in blocks:
+            self._qft_ladder_counts(counts, width)
+
+        adder = (
+            CuccaroAdderBloq(label=f"{self.label}_teleport", width_bits=p)
+            if self.use_cuccaro_adder
+            else GidneyAdderBloq(label=f"{self.label}_teleport", width_bits=p)
+        )
+        for _ in range(copies):
+            # Choi preparation: a Fourier transform on each half of the pair.
+            self._qft_ladder_counts(counts, b)
+            self._qft_ladder_counts(counts, b)
+            counts[adder] += 1
+            # The pair is measured and its outcome drives the Pauli and phase correction.
+            counts[MeasureZ()] += p
+            counts[Rz(angle)] += p
+            counts[CNOT()] += p
+
+        if self.mode == "batch_breeding":
+            m = self.batch_size_m
+            per_round = 3 * m + 4 * m * self.expander_degree_d
+            rounds = self.breeding_rounds
+            counts[adder] += rounds * per_round
+            # Each bred copy is checked against its partner and the verdict read out.
+            counts[MeasureZ()] += 2 * rounds * m * b
+            counts[TGate()] += rounds * m
         return counts
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
@@ -1185,7 +1175,9 @@ class MbLinearQftBloq(VerifiedBloqBase):
     def to_verified_ir(self) -> Dict[str, Any]:
         q_copies = self.choi_copies_needed
         p = 2 * self.block_size
-        _, n_t_lit, n_rot, _, n_meas = self._exact_gate_counts()
+        # The IR reports what this bloq's own call graph says it costs.
+        gates = get_cost_value(self, QECGatesCost())
+        n_t_lit, n_rot, n_meas = int(gates.t), int(gates.rotation), int(gates.measurement)
         breed_adders = (
             self.breeding_rounds * (3 * self.batch_size_m + 4 * self.batch_size_m * self.expander_degree_d)
             if self.mode == "batch_breeding"
@@ -1287,7 +1279,14 @@ class MbLinearQftBloq(VerifiedBloqBase):
         return build_verified_subroutine_ir(
             board="compose",
             engine_id="mb_linear_qft",
-            synthesis_t_per_rot=40 if n_rot > 0 else 0,
+            synthesis_t_per_rot=(
+                RossSelingerSynthesisBloq(
+                    eps_num=1, eps_den=ROTATION_POOL_DENOMINATOR * max(1, n_rot),
+                    rotation_count=max(1, n_rot),
+                ).t_per_rotation
+                if n_rot > 0
+                else 0
+            ),
             registers=[
                 {"id": 0, "name": "target", "width_bits": self.width, "role": "data"},
             ],

@@ -165,6 +165,21 @@ from .synthesis import (
     make_synthesis_bloq,
     parse_exact_rational_eps,
 )
+from .leaf_forms import (
+    LEAF_FORM_BLOQS,
+    LeafFormError,
+    NodeBuild,
+    PhaseCellGridLeafBloq,
+    ProductAccumulatorLeafBloq,
+    UnaryLookupLeafBloq,
+    leaf_form_bloq,
+)
+from .overlays import (
+    OVERLAY_BLOQS,
+    OverlayError,
+    apply_overlay,
+    measured_kraus_operators,
+)
 
 BLOQ_REGISTRY: Dict[str, Type[Bloq]] = {
     # Legacy CircuitIr v1 leaves
@@ -352,10 +367,19 @@ __all__ = [
     "VALID_MODMUL_VARIANTS",
     "VALID_PEBBLE_ACTIONS",
     "VALID_QFT_ROLES",
+    "LEAF_FORM_BLOQS",
+    "LeafFormError",
+    "NodeBuild",
+    "OVERLAY_BLOQS",
+    "OverlayError",
+    "PhaseCellGridLeafBloq",
+    "ProductAccumulatorLeafBloq",
+    "UnaryLookupLeafBloq",
     "VALID_UNCOMPUTE_MODES",
     "VerifiedBloqBase",
     "VerifiedBloqProtocol",
     "WindowedOrderFindingBloq",
+    "apply_overlay",
     "assert_zero_untrusted_counters",
     "build_verified_subroutine_ir",
     "canonical_json_bytes",
@@ -367,7 +391,9 @@ __all__ = [
     "get_registered_bloq",
     "ir_to_bloq",
     "list_registered_bloqs",
+    "leaf_form_bloq",
     "make_synthesis_bloq",
+    "measured_kraus_operators",
     "ordered_soquet_trace_and_digests",
     "parse_exact_rational_eps",
     "toffoli_and_units",
