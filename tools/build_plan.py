@@ -72,6 +72,8 @@ VERUS_CRATES = [
     ('forshor-kernel-op-ir', []),
     ('forshor-kernel-toomcook-fast', []),
     ('b3_atlas', []),
+    ('design_fold', []),
+    ('exact_ledger', []),
 ]
 
 MODERN_CRATES = [

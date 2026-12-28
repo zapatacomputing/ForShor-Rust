@@ -1,4 +1,168 @@
 {
+  "exact_ledger_extract": {
+    "byte_identical": {
+      "exact_ledger": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core": {
+      "header": "one line `-- Extracted from ... with SHA-256 <src sha>` then the Aeneas bytes",
+      "path": "provenance/lean/sources/ExactLedgerCore.lean",
+      "sha256": "b1441d671215c0d1874cda0d90d8d0b96232922af25639938e480f387d6e3b68"
+    },
+    "crates": [
+      "exact_ledger"
+    ],
+    "first": {
+      "crates": {
+        "exact_ledger": {
+          "aeneas_file": "ExactLedger.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+            "src/tests.rs": "bb06ce6b81578e1862a004b45728d18f9c6d20233e50ca2a62b5f47c51ef0274"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=exact_ledger::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "checked_loop.body",
+            "checked_loop",
+            "checked",
+            "below_loop.body",
+            "below_loop",
+            "below",
+            "pool_digits",
+            "accept",
+            "add60_loop.body",
+            "add60_loop",
+            "add60",
+            "halve_loop.body",
+            "halve_loop",
+            "halve",
+            "half_ceil60",
+            "weighs_half",
+            "copy60",
+            "weighted_total_loop.body",
+            "weighted_total_loop",
+            "weighted_total",
+            "first_nonzero_below_60_loop.body",
+            "first_nonzero_below_60_loop",
+            "first_nonzero_below_60",
+            "round_up_2neg128_loop0.body",
+            "round_up_2neg128_loop0",
+            "round_up_2neg128_loop1.body",
+            "round_up_2neg128_loop1",
+            "round_up_2neg128_loop2.body",
+            "round_up_2neg128_loop2",
+            "round_up_2neg128"
+          ],
+          "definitions_count": 30,
+          "lean_lines": 471,
+          "lean_name": "ExactLedgerCore.lean",
+          "lean_sha256": "9818bf44e3b0d84d5f34c7fe72c82775cec63dbeb7dc5bd61b06ad28e7eae567",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "f644b4c2a123ba843364ac67f3a7b52c9ff4fd6f194111f7f85fb7dd501cb3a4",
+          "namespace": "exact_ledger",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "checked",
+            "below",
+            "accept",
+            "pool_digits",
+            "weighted_total",
+            "round_up_2neg128"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+        }
+      }
+    },
+    "note": "Charon 0.1.343, Aeneas ab0f2177190919e93e9ad19ede397c239ab229eb; roots = every executable pub fn; run1 and run2 byte-identical (LLBC, Lean, staged sources).",
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "exact_ledger": {
+          "aeneas_file": "ExactLedger.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+            "src/tests.rs": "bb06ce6b81578e1862a004b45728d18f9c6d20233e50ca2a62b5f47c51ef0274"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=exact_ledger::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "checked_loop.body",
+            "checked_loop",
+            "checked",
+            "below_loop.body",
+            "below_loop",
+            "below",
+            "pool_digits",
+            "accept",
+            "add60_loop.body",
+            "add60_loop",
+            "add60",
+            "halve_loop.body",
+            "halve_loop",
+            "halve",
+            "half_ceil60",
+            "weighs_half",
+            "copy60",
+            "weighted_total_loop.body",
+            "weighted_total_loop",
+            "weighted_total",
+            "first_nonzero_below_60_loop.body",
+            "first_nonzero_below_60_loop",
+            "first_nonzero_below_60",
+            "round_up_2neg128_loop0.body",
+            "round_up_2neg128_loop0",
+            "round_up_2neg128_loop1.body",
+            "round_up_2neg128_loop1",
+            "round_up_2neg128_loop2.body",
+            "round_up_2neg128_loop2",
+            "round_up_2neg128"
+          ],
+          "definitions_count": 30,
+          "lean_lines": 471,
+          "lean_name": "ExactLedgerCore.lean",
+          "lean_sha256": "9818bf44e3b0d84d5f34c7fe72c82775cec63dbeb7dc5bd61b06ad28e7eae567",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "f644b4c2a123ba843364ac67f3a7b52c9ff4fd6f194111f7f85fb7dd501cb3a4",
+          "namespace": "exact_ledger",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "checked",
+            "below",
+            "accept",
+            "pool_digits",
+            "weighted_total",
+            "round_up_2neg128"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+        }
+      }
+    },
+    "schema": "forshor2.aeneas-public-reextract/v1",
+    "src_commit": "b1bb63c",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "wave_a_b_verbatim"
+  },
   "pub_ab": {
     "byte_identical": {
       "borrow_primitive": {

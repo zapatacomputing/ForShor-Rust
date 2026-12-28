@@ -8,10 +8,12 @@ mod b3_atlases;
 mod certify;
 mod component;
 mod compose;
+mod design;
 mod envelope_v2;
 mod json;
 mod methods;
 mod modular_boards;
+mod program_digest;
 mod reference;
 mod refine;
 mod size;
@@ -114,7 +116,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 17,
+        "verus_crates": 19,
     })
 }
 
@@ -2868,6 +2870,37 @@ fn main() -> io::Result<()> {
     if raw_args.first().map(String::as_str) == Some(b3_atlases::SUBCOMMAND) {
         std::process::exit(b3_atlases::run(&raw_args[1..]));
     }
+    if raw_args.first().map(String::as_str) == Some("design-tree") {
+        let Some(out) = design::parse_flags(&raw_args[1..]) else {
+            eprintln!("usage: forshor design-tree [--json | --tokens] < request");
+            std::process::exit(2);
+        };
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let (doc, ok) = if raw.len() > LIMIT {
+            (design::oversize_doc(out), false)
+        } else {
+            design::run(out, &raw)
+        };
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &doc)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+    if raw_args.len() == 1 && raw_args[0] == "program-digest" {
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let reply = if raw.len() > LIMIT {
+            json!({"ok":false,"stage":"methods","state":"resource_limit","reason":"record_bytes"})
+        } else {
+            program_digest::run(&raw)
+        };
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &reply)?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
     if raw_args.iter().any(|a| a == "--legacy-compat") {
         if raw_args.len() == 1 {
             return run_legacy_compat_cli();
@@ -3102,7 +3135,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 17);
+        assert_eq!(prov["verus_crates"], 19);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 

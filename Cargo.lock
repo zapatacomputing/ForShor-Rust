@@ -78,6 +78,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design_fold"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -100,6 +107,13 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "exact_budget"
 version = "0.1.0"
+
+[[package]]
+name = "exact_ledger"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "f2_phase_verus"
@@ -195,6 +209,7 @@ name = "forshor-components"
 version = "0.1.0"
 dependencies = [
  "forshor-schema",
+ "num-bigint",
  "serde",
  "serde_json",
  "sha2",
@@ -222,6 +237,9 @@ dependencies = [
 name = "forshor-cost"
 version = "0.1.0"
 dependencies = [
+ "design_fold",
+ "exact_ledger",
+ "forshor-components",
  "forshor-kernel-op-ir",
  "forshor-schema",
  "gadget_dag_core",
@@ -229,6 +247,7 @@ dependencies = [
  "num-traits",
  "order_finding_s5",
  "rns_arith_s5_core",
+ "serde",
  "serde_json",
  "sha2",
 ]
@@ -291,6 +310,7 @@ name = "forshor-schema"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
+ "num-integer",
  "num-traits",
  "serde",
  "serde_json",

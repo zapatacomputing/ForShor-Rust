@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Canonical offline verified build for all 56 ForShor-Rust product/kernel/legacy crates (17 Verus, 6 S5).
+"""Canonical offline verified build for all 58 ForShor-Rust product/kernel/legacy crates (19 Verus, 6 S5).
 
 Enforces:
   - Extern digest verification: Records SHA-256 of every `.rlib` extern input + target identity in `build.json`
-    and verifies all 56 product crates (66-crate canonical workspace) against `graph.verify_product_build` before publishing.
+    and verifies all 58 product crates (68-crate canonical workspace) against `graph.verify_product_build` before publishing.
   - Transactional publication: Compiles strictly in a unique private temp staging directory, automatically
     discards staging outputs on ANY failure/signal, and publishes `forshor` + `build.json`
     to the public output path ONLY via atomic `os.replace()` after all checks succeed.
@@ -279,7 +279,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             "dep_info": _parse_dep_info(cli_dep, stage), "dep_info_sha256": bp.sha(cli_dep),
         }
 
-        # 4. Adverse Verus proof-mutation battery (ALL 17 Verus crates)
+        # 4. Adverse Verus proof-mutation battery (ALL 19 Verus crates)
         mut_steps, mut_by_crate = mutants.run_mutants(stage, verus_dir, flags, env) if adverse else ([], {})
         steps.extend(mut_steps)
 
@@ -367,7 +367,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path, help="Output build directory")
-    p.add_argument("--adverse", action="store_true", help="Run Verus proof-mutation suite across all 17 Verus crates")
+    p.add_argument("--adverse", action="store_true", help="Run Verus proof-mutation suite across all 19 Verus crates")
     p.add_argument("--public-binary", type=Path, help="Optional explicit public binary path")
     p.add_argument("--unit-tests", action="store_true", help="Also compile and run every crate's unit tests")
     args = p.parse_args()

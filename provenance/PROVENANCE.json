@@ -492,7 +492,24 @@
     "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
     "byte_pinned_to_shipped_source": 11,
     "lean_evidence": "provenance/lean/",
-    "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json"
+    "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json",
+    "staged_extractions": {
+      "exact_ledger": {
+        "source_path": "crates/kernel/exact_ledger/src/lib.rs",
+        "source_sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+        "core_lean": "provenance/lean/sources/ExactLedgerCore.lean",
+        "core_lean_sha256": "b1441d671215c0d1874cda0d90d8d0b96232922af25639938e480f387d6e3b68",
+        "llbc_sha256": "f644b4c2a123ba843364ac67f3a7b52c9ff4fd6f194111f7f85fb7dd501cb3a4",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "pub_fns_extracted": "6/6",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#exact_ledger_extract",
+        "status": "VERUS_VERIFIED_EXTRACTED_NOT_LEAN_PROVED",
+        "note": "Verus --no-cheating verifies this source. The Aeneas extraction is committed byte-pinned; no Lean bridge theorem covers it yet."
+      }
+    }
   },
   "release_binaries": {
     "status": "verified",
