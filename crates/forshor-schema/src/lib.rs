@@ -5,15 +5,19 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
+pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
 pub mod envelope;
 pub mod geometry;
 pub mod ingress;
+pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
 
+pub use budget::ErrorUnit;
+pub use rational::Rational;
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,
 };
