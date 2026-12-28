@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -263,13 +263,52 @@ TOOMCOOK_FAST_MUTANTS = [
      "if false && prod != row_before[j] {\n                    return false;\n                }"),
 ]
 
+WINDOWED_MUTANTS = [
+    ("wnd-width-lo-minus1",
+     "if w < MIN_WINDOW_WIDTH || w > MAX_WINDOW_WIDTH {",
+     "if w < MIN_WINDOW_WIDTH - 1 || w > MAX_WINDOW_WIDTH {"),
+    ("wnd-width-hi-plus1",
+     "if w < MIN_WINDOW_WIDTH || w > MAX_WINDOW_WIDTH {",
+     "if w < MIN_WINDOW_WIDTH || w > MAX_WINDOW_WIDTH + 1 {"),
+    ("wnd-count-bound-plus1",
+     "if cnt > max_windows as u64 {",
+     "if cnt > max_windows as u64 + 1 {"),
+    ("wnd-sum-check-dropped",
+     "if bits != exponent_bits as u64 {",
+     "if false && bits != exponent_bits as u64 {"),
+    ("wnd-early-exit-off-by-one",
+     "if nb > exponent_bits as u64 {",
+     "if nb >= exponent_bits as u64 {"),
+    ("wnd-swap-exponent-off-by-one",
+     "(c as u32) - (swap_bits as u32)",
+     "(c as u32) + 1u32 - (swap_bits as u32)"),
+    ("wnd-swap-block-off-by-one",
+     "match pow2_checked(swap_bits as u32) {",
+     "match pow2_checked(swap_bits as u32 + 1u32) {"),
+    ("wnd-erase-term-dropped",
+     "    l.checked_add(e)\n",
+     "    l.checked_add(0u128)\n"),
+    ("wnd-checked-to-wrapping",
+     "    s.checked_mul(4u128)\n}",
+     "    Some(s.wrapping_mul(4u128))\n}"),
+    ("wnd-erase-ceil-to-floor",
+     "let hi_e: u32 = ((c as u32) + 1u32) / 2u32;",
+     "let hi_e: u32 = (c as u32) / 2u32;"),
+    ("wnd-lookup-minus2-to-minus1",
+     "let p_sub: u128 = if p >= 2u128 { p - 2u128 } else { 0u128 };",
+     "let p_sub: u128 = if p >= 2u128 { p - 1u128 } else { 0u128 };"),
+    ("wnd-pow2-overflow-silent",
+     "                return None;\n            },\n        }\n        i = i + 1;",
+     "                return Some(acc);\n            },\n        }\n        i = i + 1;"),
+]
+
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -297,6 +336,8 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
+        ("forshor-kernel-windowed", "kernel/forshor-kernel-windowed/src/lib.rs",
+         cmd("forshor_kernel_windowed"), WINDOWED_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

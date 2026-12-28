@@ -18,6 +18,7 @@ pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
 pub mod toffoli;
+pub mod windowed;
 
 pub use adder_choice::{AdderChoice, PricedAdder};
 pub use budget::ErrorUnit;
