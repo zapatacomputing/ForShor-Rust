@@ -3,7 +3,6 @@
 Provides genuine `qualtran.Bloq` subclasses implementing the 4-contract standard:
   - `CuccaroPieceAdderBloq` / `CuccaroAdderBloq` (Cuccaro 2004 clean reversible ripple-carry adder)
   - `TtkCleanAdderBloq` (Takahashi-Tani-Kunihiro 2009 zero-ancilla clean reversible adder)
-  - `TakahashiDirtyBennettBloq` (dirty-ancilla Takahashi wrapped with Bennett uncompute + S = diag(1, i) phase fixup)
   - `GidneyPieceAdderBloq` / `GidneyAdderBloq` (Gidney 2018 semiclassical-only `And`/`And†` adder)
   - `BitSlicedShiftedAdderBloq` / `BitSlicedAddBloq` (shifted bit-sliced in-place adder)
   - `DraperQftAdderBloq` (Draper 2000 QFT-domain zero-ancilla in-place adder)
@@ -37,7 +36,6 @@ from qualtran.bloqs.basic_gates import (
     CZPowGate,
     Hadamard,
     Rz,
-    SGate,
     TGate,
     Toffoli,
     XGate,
@@ -248,134 +246,6 @@ class TtkCleanAdderBloq(VerifiedBloqBase):
 
     def __str__(self) -> str:
         return f"TtkCleanAdder(w={self.width_bits})"
-
-
-# =============================================================================
-# 2. Takahashi Dirty-Ancilla Adder with Bennett Uncompute + S Phase Fixup
-# =============================================================================
-
-
-@attrs.frozen
-class TakahashiDirtyBennettBloq(VerifiedBloqBase):
-    """Dirty-ancilla Takahashi adder wrapped with Bennett clean uncompute + S = diag(1, i) kickback fixup.
-
-    Explicitly bills the bridge overhead (`2 * T_prim + copy CNOT + S`) and refuses
-    omitting `apply_minus_i_cancel` under coherent control (`E:global-phase-minus-i`).
-    """
-
-    width_bits: int
-    under_coherent_control: bool = False
-    apply_minus_i_cancel: bool = True
-    apply_bennett_uncompute: bool = True
-    label: str = "takahashi_dirty_bennett"
-
-    def __attrs_post_init__(self) -> None:
-        if self.width_bits < 2 or self.width_bits > MAX_SUBROUTINE_WIDTH_BITS:
-            raise ValueError("width_bits out of range")
-        if self.under_coherent_control and not self.apply_minus_i_cancel:
-            raise SubroutineIrValidationError(
-                "E:global-phase-minus-i",
-                "dirty Takahashi adder under coherent control requires the S = diag(1, i) (-i) phase fixup",
-            )
-        if self.under_coherent_control and not self.apply_bennett_uncompute:
-            raise SubroutineIrValidationError(
-                "E:dirty-garbage-leak",
-                "dirty Takahashi adder under coherent control requires Bennett clean uncomputation",
-            )
-
-    @cached_property
-    def signature(self) -> Signature:
-        return Signature([
-            Register("a", QUInt(self.width_bits)),
-            Register("b", QUInt(self.width_bits)),
-        ])
-
-    def build_composite_bloq(
-        self, bb: BloqBuilder, a: SoquetT, b: SoquetT
-    ) -> Dict[str, SoquetT]:
-        w = self.width_bits
-        if w > 16:
-            raise DecomposeTypeError(f"{self} uses call_graph for w > 16")
-        # Clean reversible action plus a billing-matching Clifford S placeholder on a clean
-        # helper (S|0> = |0>, so unobservable here). It is not the fixup circuit itself: the
-        # -i it cancels only arises when the adder is used under a coherent control, where
-        # the fixup is S = diag(1, i) on the control (see the call graph).
-        a_out, b_out = bb.add(TtkCleanAdderBloq(w), a=a, b=b)
-        if self.apply_minus_i_cancel:
-            anc = bb.allocate(1)
-            anc = bb.add(SGate(), q=anc)
-            bb.free(anc)
-        return {"a": a_out, "b": b_out}
-
-    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        w = self.width_bits
-        prim_tof = 2 * (w - 1)
-        counts: Counter = Counter()
-        counts[Toffoli()] += (2 * prim_tof) if self.apply_bennett_uncompute else prim_tof
-        counts[CNOT()] += (10 * w - 12 + w) if self.apply_bennett_uncompute else (5 * w - 6)
-        if self.apply_minus_i_cancel:
-            counts[SGate()] += 1
-        return counts
-
-    def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
-        u_actual = self.decompose_bloq().tensor_contract()
-        return verify_unitary_matrix(
-            u_actual, _adder_oracle_matrix(self.width_bits), tol=tol, label=str(self)
-        )
-
-    def to_verified_ir(self) -> Dict[str, Any]:
-        w = self.width_bits
-        tof_count = (4 * (w - 1)) if self.apply_bennett_uncompute else (2 * (w - 1))
-        return build_verified_subroutine_ir(
-            board="compose",
-            engine_id="takahashi_dirty_bennett",
-            synthesis_t_per_rot=0,
-            registers=[
-                {"id": 0, "name": "a", "width_bits": w, "role": "data"},
-                {"id": 1, "name": "b", "width_bits": w, "role": "work"},
-            ],
-            nodes=[
-                {
-                    "id": 0,
-                    "label": "bennett_anc_alloc",
-                    "kind": {
-                        "node_kind": "register_alloc",
-                        "reg_id": 10,
-                        "name": "bennett_anc",
-                        "width_bits": 1,
-                        "role": "ancilla",
-                    },
-                },
-                {
-                    "id": 1,
-                    "label": f"{self.label}_tof",
-                    "kind": {
-                        "node_kind": "toffoli",
-                        "ctrl_a": 0,
-                        "ctrl_b": 1,
-                        "target": 10,
-                        "count": tof_count,
-                    },
-                },
-                {
-                    "id": 2,
-                    "label": "bennett_anc_free",
-                    "kind": {"node_kind": "register_free", "reg_id": 10},
-                },
-                {
-                    "id": 3,
-                    "label": self.label,
-                    "kind": {
-                        "node_kind": "sequence",
-                        "children": [0, 1, 2],
-                        "under_coherent_control": self.under_coherent_control,
-                    },
-                },
-            ],
-        )
-
-    def __str__(self) -> str:
-        return f"TakahashiDirtyBennett(w={self.width_bits},ctrl={self.under_coherent_control})"
 
 
 # =============================================================================
@@ -1156,7 +1026,6 @@ __all__ = [
     "GidneyPieceAdderBloq",
     "InPlaceModMulBloq",
     "InPlaceNegateBloq",
-    "TakahashiDirtyBennettBloq",
     "TtkCleanAdderBloq",
     "VALID_MODMUL_VARIANTS",
 ]

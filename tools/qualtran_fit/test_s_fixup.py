@@ -23,10 +23,13 @@ for p in (str(TOOLS), str(WS)):
         sys.path.insert(0, p)
 
 from qualtran import BloqBuilder  # noqa: E402
-from qualtran.bloqs.basic_gates import CZ, SGate  # noqa: E402
+from qualtran import QUInt
+from qualtran.bloqs.basic_gates import CNOT, CZ, SGate, TGate, Toffoli, ZPowGate
+from qualtran.bloqs.bookkeeping import Join, Split  # noqa: E402
 from qualtran.resource_counting import QECGatesCost, get_cost_value  # noqa: E402
 
-from qualtran_fit.bloqs.arithmetic import TakahashiDirtyBennettBloq  # noqa: E402
+from qualtran_fit.bloqs import arithmetic  # noqa: E402
+from qualtran_fit.bloqs.arithmetic import TtkCleanAdderBloq  # noqa: E402
 from qualtran_fit.bloqs.phase_product import LoadFreeLeafPBloq  # noqa: E402
 from qualtran_fit.bloqs.phase_triple_product import LoadFreePtpLeafPBloq  # noqa: E402
 
@@ -52,8 +55,6 @@ def _bloqs():
         "pp_8x8": LoadFreeLeafPBloq(8, 8, controlled=True),
         "ptp_2x2x2": LoadFreePtpLeafPBloq(2, 2, 2, controlled=True),
         "ptp_8x8x8": LoadFreePtpLeafPBloq(8, 8, 8, controlled=True),
-        "tak_4": TakahashiDirtyBennettBloq(4, under_coherent_control=True),
-        "tak_16": TakahashiDirtyBennettBloq(16, under_coherent_control=True),
     }
 
 
@@ -65,14 +66,12 @@ def _fixup_gates(bloq):
     return s_like
 
 
-# T counts of the three bloqs at the base commit (S and S-dagger are Clifford).
+# T counts of the four bloqs at the base commit (S and S-dagger are Clifford).
 BASE_T = {
     "pp_2x2": 276,
     "pp_8x8": 1872,
     "ptp_2x2x2": 404,
     "ptp_8x8x8": 4238,
-    "tak_4": 48,
-    "tak_16": 240,
 }
 
 
@@ -120,18 +119,34 @@ class SFixupTests(unittest.TestCase):
         # negative control: S-dagger leaves ctrl(-Z)
         self.assertFalse(np.allclose(circuit(SGate().adjoint()), cz, atol=1e-9))
 
-    def test_takahashi_callgraph_s_count_equals_decomposition(self) -> None:
-        b = TakahashiDirtyBennettBloq(3, under_coherent_control=True)
-        cg = sum(v for k, v in dict(b.build_call_graph(None)).items() if k == SGate())
-        dec = sum(1 for bi in b.decompose_bloq().bloq_instances if bi.bloq == SGate())
-        self.assertEqual(cg, dec)
-        self.assertEqual(cg, 1)
+    def test_ttk_adder_adds_no_phase_gate(self) -> None:
+        phase = {SGate(), SGate().adjoint(), TGate(), TGate().adjoint(), ZPowGate(exponent=1), ZPowGate(exponent=-1)}
+        for w in range(2, 7):
+            b = TtkCleanAdderBloq(w)
+            cg = dict(b.build_call_graph(None))
+            self.assertEqual(set(cg), {Toffoli(), CNOT()}, w)
+            for bi in b.decompose_bloq().bloq_instances:
+                self.assertNotIn(bi.bloq, phase, w)
+                self.assertIn(bi.bloq, (Toffoli(), CNOT(), Split(QUInt(w)), Join(QUInt(w))), w)
 
-    def test_takahashi_decomposition_builds_s_not_s_dagger(self) -> None:
-        cbloq = TakahashiDirtyBennettBloq(3, under_coherent_control=True).decompose_bloq()
-        subs = [bi.bloq for bi in cbloq.bloq_instances]
-        self.assertIn(SGate(), subs)
-        self.assertNotIn(SGate().adjoint(), subs)
+    def test_ttk_adder_unitary_is_exact_permutation(self) -> None:
+        for w in (2, 3, 4):
+            u = np.asarray(TtkCleanAdderBloq(w).decompose_bloq().tensor_contract())
+            self.assertTrue(np.all(np.isclose(u, 0) | np.isclose(u, 1)), w)
+            np.testing.assert_allclose(u.sum(axis=0), 1, atol=1e-12)
+            np.testing.assert_allclose(u.sum(axis=1), 1, atol=1e-12)
+
+    def test_ttk_adder_toffoli_count_is_2_w_minus_1(self) -> None:
+        for w in range(2, 7):
+            b = TtkCleanAdderBloq(w)
+            cg = dict(b.build_call_graph(None))[Toffoli()]
+            dec = sum(1 for bi in b.decompose_bloq().bloq_instances if bi.bloq == Toffoli())
+            self.assertEqual(cg, 2 * (w - 1), w)
+            self.assertEqual(dec, cg, w)
+
+    def test_bennett_doubled_takahashi_is_retired(self) -> None:
+        # The doubled (4(w-1) Toffoli) bridge disagrees with the exact 2(w-1) census.
+        self.assertFalse(hasattr(arithmetic, "TakahashiDirtyBennettBloq"))
 
     def test_t_counts_unchanged_from_base(self) -> None:
         for name, bloq in _bloqs().items():
