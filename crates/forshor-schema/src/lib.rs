@@ -54,7 +54,7 @@ pub use rns_types::{
 };
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
-    lookup_approved_pp_class_bundle, price_rotations, ross_selinger_t_per_rot,
+    lookup_approved_pp_class_bundle, price_rotations, price_rotations_sited, ross_selinger_t_per_rot,
     ApprovedPpClassBundle, BigRat, RotationPriceResult, RotationPricingMode,
     APPROVED_PP_CLASS_BUNDLES,
 };

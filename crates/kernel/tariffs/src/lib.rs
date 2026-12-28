@@ -261,4 +261,34 @@ pub fn cma_rows(width: u64, guards: u64) -> (rows: u64)
     whole * span + len * step
 }
 
+// One load-free site: the classical constant K (a rotation's turn rounded to b
+// bits), controlled on one qubit, added into a phase-gradient catalyst
+// (ForShor `Shor.AF.Kick.siteKickOps`). The low b-3 bits ripple into the
+// catalyst's b-3 low wires with one Gidney AND per position onto b-3 clean
+// carries (measured uncompute); the top three bits are eighth turns: one T on
+// the carry-out and T^(K >> (b-3)) on the control, one more T when that is odd.
+// The gradient is a product state, so its top three wires are never touched
+// and only b-3 catalyst wires are held. Worst case over K, measured gate by
+// gate in oracle/sim/loadfree.py: (ANDs, T, resident, transient).
+pub open spec fn site_ands(b: int) -> int { b - 3 }
+
+pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 2 }
+
+pub fn load_free_site(catalyst_bits: u32) -> (r: Option<(u64, u64, u64, u64)>)
+    ensures
+        r.is_none() <==> (catalyst_bits < 4 || catalyst_bits > 64),
+        r.is_some() ==> ({
+            let r = r.unwrap();
+            let b = catalyst_bits as int;
+            &&& r.0 == site_ands(b)
+            &&& r.1 == site_t(b)
+            &&& r.2 == site_ands(b)
+            &&& r.3 == site_ands(b)
+        }),
+{
+    if catalyst_bits < 4 || catalyst_bits > 64 { return None; }
+    let carries = catalyst_bits as u64 - 3;
+    Some((carries, 4*carries + 2, carries, carries))
+}
+
 }

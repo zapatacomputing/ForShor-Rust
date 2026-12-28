@@ -1216,7 +1216,7 @@ mod slot3_tests {
         assert_eq!(lf_ev["kind"], "load_free_leaf_p");
         assert_eq!(lf_ev["loaded_ancillas_eliminated"], 63);
         assert_eq!(lf_ev["preparation_owner"], "load_free_prep");
-        assert_eq!(lf_ev["t_per_site"], 128);
+        assert_eq!(lf_ev["t_per_site"], tariffs::load_free_site(32).unwrap().1);
         assert_eq!(lf_ev["cost_basis"], "MODEL");
 
         // With explicit non-empty rng_stream_id transcript commitment -> earns honest BOUND.

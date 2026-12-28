@@ -3147,16 +3147,12 @@ fn apply_design_wide_leaf(
             return Err("seed_not_fresh");
         }
         let b = *catalyst_bits;
-        // Align conservative B1 ConstKickback T-cost for `mixed_rounding` to `4 * b`
-        // (matching `rotation_pricing.rs::MixedRoundingB1` and `native_synthesis::price_mixed_rounding_b1_exact`;
-        // deterministic rounding keeps `4 * (b - 2)` where bottom 2 bits are exact Clifford Z/S, and catalyst
-        // preparation `(b - 3)` rotations are charged separately in `load_free_prep`).
-        let kick_ands_per_site = if *mixed_rounding {
-            b
-        } else {
-            b.saturating_sub(2).max(1)
-        };
-        let t_per_site = 4 * kick_ands_per_site;
+        // Every leaf rotation becomes one site kick, priced by the one site law
+        // (`tariffs::load_free_site`). Mixed rounding draws the constant per shot;
+        // the circuit is the same. The catalyst's `b - 3` preparation rotations are
+        // charged separately in `load_free_prep`.
+        let (kick_ands_per_site, t_per_site, site_resident, site_transient) =
+            tariffs::load_free_site(u32::try_from(b).map_err(|_| "leaf_selector")?).ok_or("leaf_selector")?;
         // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
         // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
         // or an explicit non-empty `rng_stream_id`).
@@ -3224,7 +3220,7 @@ fn apply_design_wide_leaf(
                     "base_T": (unit_b + add_u).to_string(),
                     "rotations": "0"
                 });
-                let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);
+                let p_extra = integer(&part["phase_extra"])? + site_transient;
                 part["phase_extra"] = json!(p_extra);
                 *transient = (*transient).max(p_extra);
                 part["reference"]["leaf_method"] = json!("load_free_leaf_p");
@@ -3244,12 +3240,12 @@ fn apply_design_wide_leaf(
             }
         }
         if !total_sites.is_zero() {
-            *resident = resident.checked_add(b).ok_or("transform_workspace")?;
+            *resident = resident.checked_add(site_resident).ok_or("transform_workspace")?;
             commit_workspace(
                 ledger,
                 *transient,
                 *resident,
-                Some(("load_free_catalyst", b)),
+                Some(("load_free_catalyst", site_resident)),
                 "load_free_workspace",
             )?;
         }

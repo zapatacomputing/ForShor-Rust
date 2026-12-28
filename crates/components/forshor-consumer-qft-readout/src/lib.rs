@@ -15,7 +15,7 @@ use forshor_components::{
     SubroutineKind, SubroutinePlan, SubroutineRefusal, SubroutineRequest,
 };
 use forshor_schema::{
-    price_rotations, CostBasis, ExactRat, Refusal, RefusalClass,
+    price_rotations_sited, CostBasis, ExactRat, Refusal, RefusalClass, RotationPricingMode,
 };
 use num_bigint::BigUint;
 use serde_json::{json, Value};
@@ -533,7 +533,16 @@ impl QftReadoutProvider for UnifiedQftReadoutProvider {
             }
         }
         let total_rot = (feedback_rotations as u128).saturating_add(coherent_cphase_rotations as u128);
-        let rotation_price = price_rotations(req.rotation_pricing, total_rot, &eps_num, &eps_den)?;
+        // A mixed-rounding rotation is one catalytic site kick: the one site law prices it.
+        let site_t = match req.rotation_pricing {
+            RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => u32::try_from(catalyst_bits)
+                .ok()
+                .and_then(tariffs::load_free_site)
+                .map(|(_, t, _, _)| t),
+            _ => None,
+        };
+        let rotation_price =
+            price_rotations_sited(req.rotation_pricing, total_rot, &eps_num, &eps_den, site_t)?;
         let aqft_truncation_err = match req.aqft_cutoff {
             Some(b) if !measured && b < req.exponent.max_width() => {
                 let den = BigUint::from(1u32) << (b.min(120) as usize);

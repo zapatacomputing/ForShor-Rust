@@ -178,8 +178,12 @@ pub fn price_mixed_rounding_b1_exact(
     if eps_den * 5u32 > (eps_num << ((2 * precision_bits) as usize)) {
         return Err("E:mixed-rounding-eps".into());
     }
-    // Unified conservative B1 ConstKickback T-cost = `4 * precision_bits` matching `rotation_pricing.rs`.
-    let per_rot = 4u128 * u128::from(precision_bits);
+    // Every rotation is one catalytic site kick: the one site law prices it.
+    let per_rot = u32::try_from(catalyst_bits)
+        .ok()
+        .and_then(tariffs::load_free_site)
+        .map(|(_, t, _, _)| u128::from(t))
+        .ok_or("E:mixed-rounding-catalyst")?;
     let prep_t = u128::from(catalyst_bits - 3) * (4 * u128::from(k_bits) + 10) + 1;
     let total_t = per_rot
         .checked_mul(u128::from(rotations))
@@ -1218,7 +1222,7 @@ mod tests {
         let mr = price_mixed_rounding_b1_exact(1_000, 24, 24, true, &one, &eps_1e12).unwrap();
         assert_eq!(mr["cost_basis"], "BOUND");
         assert_eq!(mr["max_assurance"], "S4");
-        assert_eq!(mr["per_rot_t"], "96");
+        assert_eq!(mr["per_rot_t"], tariffs::load_free_site(24).unwrap().1.to_string());
         assert_eq!(
             price_mixed_rounding_b1_exact(1_000, 24, 24, false, &one, &eps_1e12).unwrap_err(),
             "E:seed-not-fresh"

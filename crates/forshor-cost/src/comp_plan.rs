@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 use forshor_schema::{
-    price_rotations, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat, CoercionEdgeRecord,
+    price_rotations_sited, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat, CoercionEdgeRecord,
     CompNode, CompPlanIR, CompPlanReport, ContextAlgebra, CostAlgebra, CostBasis, ExactRat,
     MetricBasis, PhaseVerifierKind, Refusal, RefusalClass, RegisterEncoding, RegisterPin,
     RotationPricingMode, SubroutineTy, SymCostSpec, SymExpr, WirePolarity, COMP_PLAN_SCHEMA,
@@ -1275,11 +1275,21 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     let mut compiled = compile_node(&mut ctx, &ir.root, 0)?;
 
     // Price folded rotations using 100% float-free shared rotation_pricing!
-    let rot_price = price_rotations(
+    // A mixed-rounding rotation is one catalytic site kick against the catalyst,
+    // priced by the one site law: (ANDs, T, resident catalyst, transient carries).
+    // A catalyst width the law has no site for is refused by the mode's own checks.
+    let site = match ir.rotation_pricing {
+        RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => {
+            u32::try_from(catalyst_bits).ok().and_then(tariffs::load_free_site)
+        }
+        _ => None,
+    };
+    let rot_price = price_rotations_sited(
         ir.rotation_pricing,
         compiled.ty.cost.rotations,
         &eps_num,
         &eps_den,
+        site.map(|(_, t, _, _)| t),
     )?;
     compiled.ty.cost.t_rot_num = rot_price.total_t_num.clone();
     compiled.ty.cost.t_rot_den = rot_price.total_t_den.clone();
@@ -1374,16 +1384,28 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     // Charge resident phase-gradient catalyst ancilla qubits into live_q, disjoint_q,
     // and ancilla.catalytic_resident whenever catalyst-backed rotation pricing prices > 0 rotations.
     if compiled.ty.cost.rotations > 0 {
-        let cat_ancilla_q: u64 = match ir.rotation_pricing {
-            RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => catalyst_bits,
-            _ => 0,
+        // The site kicks hold the catalyst wires for the whole plan and one site's
+        // carries while it runs; both sit on top of the plan's own peak.
+        let (cat_resident_q, site_transient_q) = match site {
+            Some((_, _, resident, transient)) => (resident, transient),
+            None => (0, 0),
         };
+        let cat_ancilla_q = cat_resident_q + site_transient_q;
+        if site_transient_q > 0 {
+            let anc = &mut compiled.ty.ancilla;
+            anc.clean_peak = anc.clean_peak.checked_add(site_transient_q).ok_or_else(|| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "clean_peak site overflow")
+            })?;
+            anc.clean_disjoint = anc.clean_disjoint.checked_add(site_transient_q).ok_or_else(|| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "clean_disjoint site overflow")
+            })?;
+        }
         if cat_ancilla_q > 0 {
             compiled.ty.ancilla.catalytic_resident = compiled
                 .ty
                 .ancilla
                 .catalytic_resident
-                .checked_add(cat_ancilla_q)
+                .checked_add(cat_resident_q)
                 .ok_or_else(|| {
                     Refusal::new(
                         "E:comp-plan-overflow",

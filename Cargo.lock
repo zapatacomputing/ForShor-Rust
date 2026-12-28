@@ -217,6 +217,7 @@ dependencies = [
  "forshor-schema",
  "num-bigint",
  "serde_json",
+ "tariffs",
 ]
 
 [[package]]
@@ -235,6 +236,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tariffs",
 ]
 
 [[package]]

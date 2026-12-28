@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (199 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (205 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -87,6 +87,22 @@ CMA_ROWS_MUTANTS = [
     ("cma-need-triple-drops-p1", "let products = if triple { (x + y) + (x + y + z) } else { x + z };",
      "let products = if triple { x + y + z } else { x + z };"),
     ("cma-need-carries-off-by-one", "let carries = gradient.saturating_sub(2);", "let carries = gradient.saturating_sub(3);"),
+]
+
+# The load-free site law: one mutant per count it returns, the range, and the spec.
+LOAD_FREE_SITE_MUTANTS = [
+    ("load-free-site-carries-off-by-one", "let carries = catalyst_bits as u64 - 3;",
+     "let carries = catalyst_bits as u64 - 2;"),
+    ("load-free-site-t-drops-top-eighth", "Some((carries, 4*carries + 2, carries, carries))",
+     "Some((carries, 4*carries + 1, carries, carries))"),
+    ("load-free-site-resident-whole-gradient", "Some((carries, 4*carries + 2, carries, carries))",
+     "Some((carries, 4*carries + 2, carries + 3, carries))"),
+    ("load-free-site-transient-row-figure", "Some((carries, 4*carries + 2, carries, carries))",
+     "Some((carries, 4*carries + 2, carries, carries + 1))"),
+    ("load-free-site-range-admits-three", "if catalyst_bits < 4 || catalyst_bits > 64 { return None; }",
+     "if catalyst_bits < 3 || catalyst_bits > 64 { return None; }"),
+    ("load-free-site-spec-one-t", "pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 2 }",
+     "pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 1 }"),
 ]
 
 SLICED_SCRATCH_MUTANTS = [
@@ -382,7 +398,8 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
     suites = [
         ("dispatch", "kernel/dispatch/src/lib.rs", cmd("dispatch"), DISPATCH_MUTANTS),
         ("product_kernel", "kernel/product_kernel/src/lib.rs", cmd("product_kernel"), PRODUCT_KERNEL_MUTANTS),
-        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS + CMA_ROWS_MUTANTS),
+        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS + CMA_ROWS_MUTANTS
+         + LOAD_FREE_SITE_MUTANTS),
         ("wide_check", "kernel/wide_check/src/lib.rs", cmd("wide_check"), WIDE_CHECK_MUTANTS),
         ("column_check", "kernel/column_check/src/lib.rs", cmd("column_check", ["product_kernel"]), COLUMN_CHECK_MUTANTS),
         ("guard", "kernel/guard/src/lib.rs",

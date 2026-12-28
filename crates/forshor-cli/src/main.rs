@@ -3726,7 +3726,8 @@ mod review_regressions {
         assert_eq!(h2_cp_s2["assurance_grade"], "S2");
         assert_eq!(h2_cp_s2["max_assurance"], "S2");
 
-        // mixed_rounding_b1 catalyst charges catalyst_bits ancilla into live_q, disjoint_q, and catalytic_resident.
+        // mixed_rounding_b1 turns every rotation into one site kick: the site law's resident
+        // catalyst wires and its transient carries go into live_q, disjoint_q and the ancilla census.
         let h3_mr = sess.check(&bytes(&make_cp(
             forshor_schema::RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 24,
@@ -3737,9 +3738,30 @@ mod review_regressions {
             "1000000000000",
         )));
         assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
-        assert_eq!(h3_mr["report"]["compiled_ty"]["ancilla"]["catalytic_resident"], 24);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["live_q"], 40);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["disjoint_q"], 40);
+        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24).unwrap();
+        let cp = &h3_mr["report"]["compiled_ty"];
+        assert_eq!(cp["ancilla"]["catalytic_resident"], resident);
+        assert_eq!(cp["ancilla"]["clean_peak"], transient);
+        assert_eq!(cp["cost"]["live_q"], 16 + resident + transient);
+        assert_eq!(cp["cost"]["disjoint_q"], 16 + resident + transient);
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_num"], site_t.to_string());
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_den"], "1");
+
+        // The same site on the compose path (`load_free_leaf_p`, same 24-bit catalyst): the same
+        // T and ANDs per site, and the same resident + transient qubits on top of the product.
+        let lf_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let lf = sess.check(&bytes(&json!({
+            "board": "pp",
+            "request": set_identity(&lf_row).unwrap(),
+            "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p",
+                          "catalyst_bits": 24, "mixed_rounding": true, "fresh_rng": true}}
+        })));
+        assert_eq!(lf["ok"], true, "load_free compose: {lf}");
+        let lf_ev = &lf["bill"]["attribution"]["leaf"];
+        assert_eq!(lf_ev["t_per_site"], site_t);
+        assert_eq!(lf_ev["kick_ands_per_site"], site_ands);
+        let lf_extra = lf["bill"]["Q"].as_u64().unwrap() - lf["bill"]["attribution"]["product"]["Q"].as_u64().unwrap();
+        assert_eq!(lf_extra, cp["cost"]["live_q"].as_u64().unwrap() - 16);
 
         // --catalog rejects builtin head shadowing, duplicate keys, and $serde_json::private::*.
         let builtin_id = "67ce04c6c1f78e299902904a8f2642865d9b3c22";
@@ -4537,7 +4559,9 @@ mod scoring_rules {
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
-        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
+        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32).unwrap();
+        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
+        assert_eq!(ev["t_per_site"], site_t);
         assert_eq!(n(&ev["sites"]), rot0);
         assert_eq!(bill["error_budget"]["reserved_before_rotations"],
                    json!(format!("{}/1000000000", ev["rounding_ppb_ceil"].as_u64().unwrap())));
