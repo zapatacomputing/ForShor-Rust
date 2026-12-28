@@ -7,8 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
 use std::fmt;
 
-/// Maximum accepted length of a rational string; each side gets half.
-pub const MAX_RATIONAL_CHARS: usize = 4096;
+use crate::geometry::MAX_RATIONAL_CHARS;
 
 /// A reduced, non-negative rational `num/den` with `den >= 1`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
