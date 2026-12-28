@@ -956,20 +956,20 @@ class FullTriangleTestSuite(unittest.TestCase):
         # 1. n = 128, n = 2048, and n = 16384 on `windowed_v2` (ordered 2-ctrl swap active!)
         for n in (128, 2048, 16384):
             _verify_provider_board_triangle(
-                self, f"w1_windowed_v2_{n}", _windowed_v2_req(n), expect_ordered_swap=True
+                self, f"windowed_v2_{n}", _windowed_v2_req(n), expect_ordered_swap=True
             )
 
         # 2. `windowed` alias matches `windowed_v2` at n = 2048!
         r_v2 = _ask(_windowed_v2_req(2048, board="windowed_v2"), circuit_ir_v2=True)
         r_al, _ = _verify_provider_board_triangle(
-            self, "w1_windowed_alias", _windowed_v2_req(2048, board="windowed"), expect_ordered_swap=True
+            self, "windowed_alias", _windowed_v2_req(2048, board="windowed"), expect_ordered_swap=True
         )
         self.assertEqual(r_v2["Q_live"], r_al["Q_live"])
         self.assertEqual(r_v2["T_per_shot"], r_al["T_per_shot"])
 
         # 3. Full composite windowed run at n = 2048 attaching live merged_window + anf_lookup + mb_linear_qft + synthesis!
         # mb_linear_qft performs mid-circuit measurements, so top-level windowed run must NOT be under
-        # coherent control (attaching mb_linear_qft with w1_ctrl=True MUST fail E:measure-under-control!).
+        # coherent control (attaching mb_linear_qft with windowed_ctrl=True MUST fail E:measure-under-control!).
         comp_bad_ctrl = _windowed_v2_req(2048)
         mb_attach = _mb_linear_qft_mode_a_req()
         mb_attach.pop("board")
@@ -986,7 +986,7 @@ class FullTriangleTestSuite(unittest.TestCase):
         comp["mb_linear_qft"] = mb_attach
         comp["synthesis"] = {"regime": "constructive_bound4_log10", "has_certified_table": True}
         r_comp, _ = _verify_provider_board_triangle(
-            self, "w1_full_composite", comp, expect_ordered_swap=True
+            self, "windowed_full_composite", comp, expect_ordered_swap=True
         )
         self.assertIsInstance(r_comp["merged_window_report"], dict)
         self.assertIsInstance(r_comp["anf_lookup_report"], dict)
@@ -1048,7 +1048,7 @@ class FullTriangleTestSuite(unittest.TestCase):
             )
             self.assertNotEqual(t_orig["ancestor_digest"], t_swap["ancestor_digest"], b)
 
-        ab = legacy_circuit_ir.AsymmetricTwoCtrlModStepBloq(bitsize=3, family_tag="w4_swap")
+        ab = legacy_circuit_ir.AsymmetricTwoCtrlModStepBloq(bitsize=3, family_tag="triangle_swap")
         abloq = ab.decompose_bloq()
         self.assertNotEqual(
             abloq.call_classically(c0=1, c1=0, target=0),
@@ -1413,31 +1413,31 @@ class FullTriangleTestSuite(unittest.TestCase):
         _expect_refused(nc_promotion_b, "E:assurance-promotion")
 
         # --- F. `E:windowed-geometry-mismatch` & bounds + ip_modmul / synth_seven controls ---
-        w1_bad_u2 = _windowed_v2_req(2048)
-        w1_bad_u2["pp_policy"]["w_y"] = 2048  # must be n + 1 = 2049!
-        _expect_refused(w1_bad_u2, "E:windowed-geometry-mismatch")
+        windowed_bad_u2 = _windowed_v2_req(2048)
+        windowed_bad_u2["pp_policy"]["w_y"] = 2048  # must be n + 1 = 2049!
+        _expect_refused(windowed_bad_u2, "E:windowed-geometry-mismatch")
 
-        w1_bad_u1 = _windowed_v2_req(2048)
-        w1_bad_u1["ptp_policy"]["w_z"] = 2048  # must be n + c_pad = 2080!
-        _expect_refused(w1_bad_u1, "E:windowed-geometry-mismatch")
+        windowed_bad_u1 = _windowed_v2_req(2048)
+        windowed_bad_u1["ptp_policy"]["w_z"] = 2048  # must be n + c_pad = 2080!
+        _expect_refused(windowed_bad_u1, "E:windowed-geometry-mismatch")
 
-        w1_lo = _windowed_v2_req(128)
-        w1_lo["modulus_width_n"] = 127
-        _expect_refused(w1_lo, "E:windowed-param-range")
+        windowed_lo = _windowed_v2_req(128)
+        windowed_lo["modulus_width_n"] = 127
+        _expect_refused(windowed_lo, "E:windowed-param-range")
 
-        w1_hi = _windowed_v2_req(16384)
-        w1_hi["modulus_width_n"] = 16385
-        _expect_refused(w1_hi, "E:windowed-param-range")
+        windowed_hi = _windowed_v2_req(16384)
+        windowed_hi["modulus_width_n"] = 16385
+        _expect_refused(windowed_hi, "E:windowed-param-range")
 
-        w1_empty = _windowed_v2_req(2048)
-        del w1_empty["pp_policy"]
-        del w1_empty["ptp_policy"]
-        w1_empty["sub_provider_bindings"] = []
-        _expect_refused(w1_empty, "E:windowed-empty-provider-binding")
+        windowed_empty = _windowed_v2_req(2048)
+        del windowed_empty["pp_policy"]
+        del windowed_empty["ptp_policy"]
+        windowed_empty["sub_provider_bindings"] = []
+        _expect_refused(windowed_empty, "E:windowed-empty-provider-binding")
 
-        w1_over = _windowed_v2_req(2048)
-        w1_over["delta_half"] = {"num": "1", "den": "500"}
-        _expect_refused(w1_over, "E:error-budget-exceeded")
+        windowed_over = _windowed_v2_req(2048)
+        windowed_over["delta_half"] = {"num": "1", "den": "500"}
+        _expect_refused(windowed_over, "E:error-budget-exceeded")
 
         # ip_modmul width, ExtReg alias, bridge phase/dirty
         _expect_refused(_ip_modmul_req(n=127), "E:ip-modmul-width-range")
