@@ -63,8 +63,16 @@ const fn rule(
     Rule { id, class, applies_to, message, fix, value: None, rankable: false, lean: None, s4_build_sha256: None }
 }
 
-/// The row of `id`, if it is registered.
+/// Codes other layers emit for a rule that has a row under another id: `(code, rule id)`. An alias is not a row, so
+/// the printed table lists each rule once.
+const ALIASES: &[(&str, &str)] = &[
+    ("E:effect-meas-under-ctrl", "measure_under_control"),
+    ("E:measure-under-control", "measure_under_control"),
+];
+
+/// The row of `id`, if it is registered, directly or as an alias of a registered rule.
 pub fn find_rule(id: &str) -> Option<&'static Rule> {
+    let id = ALIASES.iter().find(|(code, _)| *code == id).map_or(id, |(_, rule)| *rule);
     RULES.binary_search_by(|r| r.id.cmp(id)).ok().map(|i| &RULES[i])
 }
 
@@ -289,7 +297,6 @@ pub static RULES: &[Rule] = &[
     rule("E:invalid-parameter", VerdictClass::Rule, &[Layer::Binary], "A value in the request schema is not valid: invalid parameter.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("E:invalid-readout-provider", VerdictClass::Rule, &[Layer::Binary], "A value in the request is not valid: invalid readout provider.", "On the `qft` board set `provider` to one of: `default`, `ext_phase_arith`, `baseline_phase_arith`, `qft_readout`."),
     rule("E:io-read", VerdictClass::Rule, &[Layer::Binary], "An entry of the receipt cache could not be read.", "Make the `--cache-dir` directory and its entry files readable, or point `--cache-dir` at a new empty directory, or run with `--clean`."),
-    rule("E:measure-under-control", VerdictClass::Rule, &[Layer::Binary], "A measurement sits under a control, which a coherent circuit cannot do.", "Move the measurement outside the controlled part, or remove the control."),
     rule("E:metric-basis-unpriced", VerdictClass::Rule, &[Layer::Binary], "The setting \"metric basis unpriced\" of the subroutine signature is not accepted as written.", "In each leaf `ty.cost.bases`, give `t_arith`, `live_q`, `disjoint_q`, `err` and `p_keep` the form `{\"state\": \"basis\", \"basis\": \"EXACT\"}` (or `CONVENTION`, `BOUND`, `FIT`, `MODEL`, `EMPIRICAL`, `HEURISTIC`), never `{\"state\": \"unpriced\"}`."),
     rule("E:mixed-rounding-catalyst", VerdictClass::Rule, &[Layer::Binary], "The setting \"mixed rounding catalyst\" of the rotation pricing is not accepted as written.", "Set `rotation_pricing.catalyst_bits` between 4 and 64 for `mixed_rounding_b1`."),
     rule("E:mixed-rounding-eps", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the rotation pricing cannot be met: mixed rounding eps.", "Raise `rotation_pricing.precision_bits` until 5/2^(2p) is at most `eps_num`/`eps_den`, or loosen `eps_num`/`eps_den`."),

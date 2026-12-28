@@ -1158,6 +1158,62 @@ mod slot3_tests {
         );
     }
 
+    fn hwp_request(comparator: Option<&str>, measured: bool, readout: &str) -> Value {
+        let mut req = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": measured},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": readout,
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        if let Some(kind) = comparator {
+            req["comparator"] = json!({"kind": kind});
+        }
+        req
+    }
+
+    #[test]
+    fn hwp_measured_controlled_subsite_in_uncontrolled_part_refused() {
+        // The HRS comparator folds scratch sub-sites whose evidence carries `controlled = true` into an
+        // uncontrolled part; a measured uncompute on them is measurement under coherent control.
+        let mut session = forshor_product::Session::default();
+        let out = evaluate(&hwp_request(Some("hrs"), true, "semiclassical"), &mut session).expect("refusal envelope");
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["reason"], "measure_under_control");
+    }
+
+    #[test]
+    fn hwp_measured_same_site_semiclassical_priced() {
+        // The same leaf and sites with the coherent uncompute prices under the semiclassical readout, and its
+        // price is the one v1.1.0 gave.
+        let mut session = forshor_product::Session::default();
+        let req = hwp_request(Some("hrs"), false, "semiclassical");
+        let now = evaluate(&req, &mut session).expect("priced");
+        assert_eq!(now["ok"], true);
+        let bin = std::env::var("FORSHOR_V110_BIN").unwrap_or_else(|_| {
+            "/Users/joshua/Desktop/ForShor_Release_Train/repos/ws0/out-v110/forshor".to_owned()
+        });
+        if !std::path::Path::new(&bin).exists() {
+            panic!("v1.1.0 binary not found at {bin}; set FORSHOR_V110_BIN");
+        }
+        let mut child = std::process::Command::new(&bin)
+            .arg("--clean")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn v1.1.0");
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), req.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let old: Value = serde_json::from_slice(&out.stdout).expect("v1.1.0 reply");
+        assert_eq!(old["ok"], true);
+        assert_eq!(
+            serde_json::to_string(&now["evaluations"]).unwrap(),
+            serde_json::to_string(&old["evaluations"]).unwrap()
+        );
+    }
+
     #[test]
     fn hwp_and_load_free_leaf_p_positive_and_negative_controls() {
         let mut session = forshor_product::Session::default();
