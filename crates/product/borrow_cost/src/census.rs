@@ -1,4 +1,5 @@
 use crate::row::Side;
+use forshor_schema::AdderChoice;
 use borrow_primitive::{compensation, taps, triple_grid};
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -69,7 +70,7 @@ impl Census {
 }
 
 pub fn receipt(primary: Census, slices: Census, per_axis: BigUint, roots: Value,
-               triple: bool, tree: bool, gidney: bool) -> Result<Value, String> {
+               triple: bool, tree: bool, adder: AdderChoice) -> Result<Value, String> {
     let tof = &primary.tof + &slices.tof;
     let ands = &primary.ands + &slices.ands;
     // Adders run one at a time; a Gidney adder's carries are the only clean qubits.
@@ -87,7 +88,7 @@ pub fn receipt(primary: Census, slices: Census, per_axis: BigUint, roots: Value,
     let t = base.to_f64().ok_or("base outside FIT range")? + r * rate;
     let mut result = json!({
         "Q": (if triple { 6144 } else { 4096 }) + u64::from(adder_peak),
-        "adder": if gidney { "gidney" } else { "cuccaro" },
+        "adder": adder.id(),
         "adder_peak": adder_peak,
         "T": t, "T_kind": if t.is_finite() { "FIT" } else { "FIT_OVERFLOW" },
         "base": integer(&base), "rotation_eps": eps, "ts_per_rotation": rate,

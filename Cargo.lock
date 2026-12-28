@@ -22,6 +22,7 @@ name = "borrow_cost"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "num-bigint",
  "num-traits",
  "serde",
@@ -307,6 +308,7 @@ dependencies = [
  "column_check",
  "dispatch",
  "forshor-kernel-toomcook-fast",
+ "forshor-schema",
  "guard",
  "num-bigint",
  "num-traits",
@@ -417,6 +419,7 @@ name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "method_rules",
  "num-bigint",
  "num-traits",
@@ -462,6 +465,7 @@ name = "native_borrow"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "forshor_product",
  "legacy_shared",
  "native_synthesis",
@@ -517,6 +521,7 @@ dependencies = [
 name = "native_census"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "forshor_product",
  "legacy_shared",
  "num-bigint",
@@ -603,6 +608,7 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -738,6 +744,7 @@ dependencies = [
 name = "native_sliced"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "forshor_product",
  "native_census",
  "native_grow",
@@ -754,6 +761,7 @@ name = "native_synthesis"
 version = "0.1.0"
 dependencies = [
  "exact_budget",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "num-bigint",

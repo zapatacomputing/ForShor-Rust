@@ -5,6 +5,7 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
+pub mod adder_choice;
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
@@ -18,6 +19,7 @@ pub mod rotation_pricing;
 pub mod subroutine_ty;
 pub mod toffoli;
 
+pub use adder_choice::AdderChoice;
 pub use budget::ErrorUnit;
 pub use rational::Rational;
 pub use circuit_ir::{

@@ -529,14 +529,11 @@ impl ExtKernel {
                 let bands = clean["bands"]
                     .as_array()
                     .ok_or("invalid_or_unsupported_kernel")?;
-                let gidney = match clean.get("adder").map(Value::as_str) {
-                    None | Some(Some("cuccaro")) => false,
-                    Some(Some("gidney")) => true,
-                    _ => return Err("invalid_or_unsupported_kernel"),
-                };
+                let adder = forshor_schema::AdderChoice::priced(clean.get("adder"))
+                    .ok_or("invalid_or_unsupported_kernel")?;
                 let mut walk = ShaveWalk::new(bands)
                     .map_err(|_| "invalid_or_unsupported_kernel")?
-                    .with_gidney(gidney);
+                    .with_adder(adder);
                 if request["leaf_method"] == "signed" {
                     walk = walk.with_signed_leaf();
                 }
@@ -662,7 +659,7 @@ fn bind_unit(unit: &mut ExtUnit, request: &Value, x: u64, z: u64, controlled: bo
 
 fn own_scratch_unit(n: u64, scratch: u64, roles: &Value) -> ExtUnit {
     let (base, peak, reference) =
-        native_assembly::own_cost(n, scratch, native_assembly::template_gidney(roles));
+        native_assembly::own_cost(n, scratch, native_assembly::template_adder(roles));
     ExtUnit {
         base,
         peak,

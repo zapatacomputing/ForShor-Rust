@@ -1,6 +1,7 @@
 //! Local arithmetic on the same exact-width routes as the immutable H1 census.
 //! Only executed operations contribute; a nonshrinking proposal is a leaf.
 use super::{fold, table::Table, Result, Route};
+use forshor_schema::AdderChoice;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,8 +36,8 @@ pub(super) struct Choices {
     pub signed: bool,
     pub scratch: bool,
     pub sliced: bool,
-    /// Price additions as Gidney adders (else Cuccaro, the default).
-    pub gidney: bool,
+    /// Price additions with this adder (Cuccaro is the default).
+    pub adder: AdderChoice,
     shifts: Vec<Vec<u64>>,
     bands: HashMap<(u64, u64), Arithmetic>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -63,7 +64,7 @@ impl Choices {
             signed,
             scratch: request["scratch_negation"] == true,
             sliced,
-            gidney: request["adder"] == "gidney",
+            adder: AdderChoice::from_bool(request["adder"] == "gidney"),
             shifts,
             bands: HashMap::new(),
             widths: HashMap::new(),
@@ -124,7 +125,7 @@ impl Choices {
             let shifts = &self.shifts[index];
             out.count = 2 * shifts.len() as u64;
             // Same adder circuit as the unsliced census, at the effective width.
-            let units = |e: u64| fold::add_circuit(e, self.gidney).0;
+            let units = |e: u64| fold::add_circuit(e, self.adder).0;
             out.removed = 4 * out.count * units(w);
             out.replacement = 8 * shifts
                 .iter()
@@ -132,14 +133,14 @@ impl Choices {
                 .sum::<u64>();
             out.serial = shifts
                 .iter()
-                .map(|s| fold::add_circuit(w.saturating_sub(*s), self.gidney).1)
+                .map(|s| fold::add_circuit(w.saturating_sub(*s), self.adder).1)
                 .max()
                 .unwrap_or(0);
         }
         if out.count > 0 {
             out.active_bands.insert(index);
         }
-        let add_anc = if table.adds > 0 { fold::add_circuit(w, self.gidney).1 } else { 0 };
+        let add_anc = if table.adds > 0 { fold::add_circuit(w, self.adder).1 } else { 0 };
         let neg_q = if table.negates > 0 { fold::negate_qubits(w) } else { 0 };
         out.peak = out.serial.max(add_anc).max(neg_q);
         if let Some(children) = children {

@@ -1,6 +1,7 @@
 //! Integer component census for the #397 reference order-finding template at 2048.
 #![forbid(unsafe_code)]
 
+use forshor_schema::AdderChoice;
 use legacy_shared::census_product::{add_circuit, negate, Cost, Engine, Route};
 use legacy_shared::census_table as table;
 use serde::Deserialize;
@@ -43,12 +44,8 @@ const SCRATCH: u64 = 4398;
 const SIDE: u64 = WORK + 1;
 
 /// The adder circuit the request names (default Cuccaro).
-pub fn gidney(request: &Value) -> Result<bool> {
-    match request.get("adder").map(|v| v.as_str()) {
-        None | Some(Some("cuccaro")) => Ok(false),
-        Some(Some("gidney")) => Ok(true),
-        _ => Err("adder".into()),
-    }
+pub fn adder(request: &Value) -> Result<AdderChoice> {
+    AdderChoice::priced(request.get("adder")).ok_or_else(|| "adder".into())
 }
 
 fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
@@ -88,7 +85,7 @@ pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u
         return Err("CT dimensions".into());
     }
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::with_adder(gidney(request)?);
+    let mut engine = Engine::with_adder(adder(request)?);
     let mut nodes = std::collections::BTreeMap::from([(width, 1u64)]);
     let mut total = Cost::default();
     let mut workspace = 0;
@@ -128,7 +125,7 @@ pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u
 /// The exact core sets their capacities even when some QFTs are later cut.
 pub fn hybrid(request: &Value) -> Result<Value> {
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::with_adder(gidney(request)?);
+    let mut engine = Engine::with_adder(adder(request)?);
     let data = engine.qft(&tables, &root, DATA + 1)?;
     let wide = engine.qft(&tables, &root, DATA + 2)?;
     let work = engine.qft(&tables, &root, WORK)?;
@@ -196,15 +193,15 @@ pub fn hybrid(request: &Value) -> Result<Value> {
 /// The template's own adders per round, one (DATA+1)-bit and four
 /// SCRATCH-bit adds, by the adder law (`census_product::add_circuit`).
 /// Returns (Toffoli-class units, ancillas of the widest add).
-fn template_adders(gidney: bool) -> (u64, u64) {
-    let (data, data_anc) = add_circuit(DATA + 1, gidney);
-    let (scratch, scratch_anc) = add_circuit(SCRATCH, gidney);
+fn template_adders(adder: AdderChoice) -> (u64, u64) {
+    let (data, data_anc) = add_circuit(DATA + 1, adder);
+    let (scratch, scratch_anc) = add_circuit(SCRATCH, adder);
     (data + 4 * scratch, data_anc.max(scratch_anc))
 }
 
 pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     let (tables, root) = policy(request)?;
-    let mut engine = Engine::with_adder(gidney(request)?);
+    let mut engine = Engine::with_adder(adder(request)?);
     let data = engine.qft(&tables, &root, DATA + 1)?;
     let work = engine.qft(&tables, &root, WORK)?;
     let iqft = engine.qft(&tables, &root, X)?;
@@ -269,7 +266,7 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     // Check the aggregate fits too, even though this interface emits only parts.
     let mut total = Cost::default();
     // The template step holds its widest adder's ancillas (Gidney: e - 1).
-    let (template_units, template_anc) = template_adders(engine.gidney);
+    let (template_units, template_anc) = template_adders(engine.adder);
     let mut measured_extra = 3u64
         .max(template_anc)
         .max(data.peak)

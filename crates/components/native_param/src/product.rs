@@ -1,5 +1,6 @@
 //! The #397 product leaf, table arithmetic, and two distinct workspace recurrences.
 use super::{table::Table, Result};
+use forshor_schema::AdderChoice;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -33,10 +34,10 @@ fn accumulate(total: u64, unit: u64, count: u64) -> Result<u64> {
 /// law as Verus `tariffs::add_circuit`: Cuccaro 2004 (2e-3 Toffoli, 1 clean
 /// ancilla, the default) or Gidney 2018 (e-1 ANDs, e-1 clean ancillas).
 /// Returns (Toffoli-class units, ancillas).
-pub fn add_circuit(e: u64, gidney: bool) -> (u64, u64) {
+pub fn add_circuit(e: u64, adder: AdderChoice) -> (u64, u64) {
     if e < 2 {
         (0, 0)
-    } else if gidney {
+    } else if adder.is_gidney() {
         (e - 1, e - 1)
     } else {
         (2 * e - 3, 1)
@@ -58,9 +59,9 @@ pub fn signed_need(x: u64, z: u64) -> u64 {
 /// (n+1)-bit add into data and four scratch-width adds. Returns their
 /// Toffoli-class units and the clean ancillas the widest one holds, by the
 /// same adder law as every other add (`add_circuit`).
-pub fn template_adders(n: u64, scratch: u64, gidney: bool) -> (u64, u64) {
-    let (data_units, data_anc) = add_circuit(n + 1, gidney);
-    let (scratch_units, scratch_anc) = add_circuit(scratch, gidney);
+pub fn template_adders(n: u64, scratch: u64, adder: AdderChoice) -> (u64, u64) {
+    let (data_units, data_anc) = add_circuit(n + 1, adder);
+    let (scratch_units, scratch_anc) = add_circuit(scratch, adder);
     (data_units + 4 * scratch_units, data_anc.max(scratch_anc))
 }
 
@@ -174,7 +175,7 @@ impl Route {
 #[derive(Default)]
 pub struct Engine {
     /// Price Toom additions as Gidney adders (else Cuccaro, the default).
-    pub gidney: bool,
+    pub adder: AdderChoice,
     bands: HashMap<(u64, u64), Summary>,
     qfts: HashMap<u64, Summary>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -183,16 +184,12 @@ pub struct Engine {
 impl Engine {
     /// The engine for a product request: its `adder` field picks the circuit.
     pub fn for_request(request: &serde_json::Value) -> std::result::Result<Self, &'static str> {
-        match request.get("adder").map(|v| v.as_str()) {
-            None | Some(Some("cuccaro")) => Ok(Self::with_adder(false)),
-            Some(Some("gidney")) => Ok(Self::with_adder(true)),
-            _ => Err("adder"),
-        }
+        AdderChoice::priced(request.get("adder")).map(Self::with_adder).ok_or("adder")
     }
 
-    pub fn with_adder(gidney: bool) -> Self {
+    pub fn with_adder(adder: AdderChoice) -> Self {
         Self {
-            gidney,
+            adder,
             ..Self::default()
         }
     }
@@ -252,7 +249,7 @@ impl Engine {
         }
 
         let mut out = Summary::default();
-        let (add_units, add_anc) = add_circuit(w, self.gidney);
+        let (add_units, add_anc) = add_circuit(w, self.adder);
         out.cost.base = 8 * (table.adds * add_units + table.negates * negate(w));
         // Own operations run one at a time under the growth bits.
         let own = (if table.adds > 0 { add_anc } else { 0 })

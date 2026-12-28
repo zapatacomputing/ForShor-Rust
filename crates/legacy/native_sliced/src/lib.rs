@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod table;
 
+use forshor_schema::AdderChoice;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -66,12 +67,12 @@ fn parse(input: &mut &[usize], tables: &[Table], depth: usize) -> Result<Route> 
 // are rotation-free T, Clifford, and the separate CNOTCount metric.
 // The T column is the selected adder circuit (Cuccaro 2w-3 Toffoli by
 // default, Gidney w-1 ANDs), the same law as `tariffs::add_circuit`.
-fn tariff(width: u64, negative: bool, gidney: bool) -> [u64; 3] {
+fn tariff(width: u64, negative: bool, adder: AdderChoice) -> [u64; 3] {
     match width {
         0 => [0, 0, 0],
         1 => [0, 1, 1],
         w => [
-            4 * if gidney { w - 1 } else { 2 * w - 3 },
+            4 * if adder.is_gidney() { w - 1 } else { 2 * w - 3 },
             (if negative { 10 } else { 7 }) * w - 10,
             12 * w - 15,
         ],
@@ -84,13 +85,13 @@ struct Counts {
     levels: BTreeMap<(usize, u64, u64, bool), [u64; 3]>,
     saved: [u64; 3],
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
-    gidney: bool,
+    adder: AdderChoice,
 }
 
 impl Counts {
     fn for_request(request: &Value) -> Self {
         Self {
-            gidney: request["adder"] == "gidney",
+            adder: AdderChoice::from_bool(request["adder"] == "gidney"),
             ..Self::default()
         }
     }
@@ -128,8 +129,8 @@ impl Counts {
         }
         for (&(shift, negative), &ops) in &table.shifts {
             let count = nodes.checked_mul(2 * ops).ok_or(OVERFLOW)?;
-            let old = tariff(width, negative, self.gidney);
-            let new = tariff(width.saturating_sub(shift), negative, self.gidney);
+            let old = tariff(width, negative, self.adder);
+            let new = tariff(width.saturating_sub(shift), negative, self.adder);
             let row = self
                 .levels
                 .entry((depth, width, shift, negative))

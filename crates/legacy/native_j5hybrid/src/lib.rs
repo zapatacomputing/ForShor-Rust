@@ -378,15 +378,15 @@ fn lower(
                 // Scaled a = -M member (exact on shared gradient).
                 let (per_call_base, ws, cat_w, src) = match options.route {
                     "A" | "B-ext" => {
-                        let gidney = legacy_shared::scaled_member::declared_gidney(request)?;
-                        let (tof, ws) = legacy_shared::scaled_member::cost(options.route, u64::from(WORK), gidney)
+                        let adder = legacy_shared::scaled_member::declared_adder(request)?;
+                        let (tof, ws) = legacy_shared::scaled_member::cost(options.route, u64::from(WORK), adder)
                             .ok_or("unknown scaled member")?;
                         (
                             4 * tof,
                             ws,
                             WORK as usize,
                             json!({"scaled": options.route, "width": width,
-                                   "adder": if gidney {"gidney"} else {"cuccaro"}}),
+                                   "adder": adder.id()}),
                         )
                     }
                     "B-Y" => {

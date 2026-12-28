@@ -6,6 +6,7 @@
 mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
+use forshor_schema::AdderChoice;
 use legacy_shared::unsigned::{Band, Counts, Walk};
 use num_traits::Zero;
 use options::{choose_b2r, kick_b2_width, kick_b2_width_share, node_cfg_json, CfgWalk, OptBand, OptCounts};
@@ -124,17 +125,13 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
             }
         }
     };
-    let gidney = match obj.get("adder").map(Value::as_str) {
-        None | Some(Some("cuccaro")) => false,
-        Some(Some("gidney")) => true,
-        _ => return Err("invalid adder".into()),
-    };
+    let adder = AdderChoice::priced(obj.get("adder")).ok_or("invalid adder")?;
     Ok(NodeCfg {
         tap_merge,
         cnot_taps,
         external_borrow,
         kick_form,
-        gidney,
+        adder,
         delta: None,
     })
 }
@@ -639,7 +636,7 @@ fn unsigned_with_leaf(
 /// the widest term's carries for Gidney (`borrow_primitive::term_adders`).
 pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64> {
     let (cfg, leaf) = resolve_cfg(request)?;
-    if !cfg.gidney && !leaf.signed {
+    if !cfg.adder.is_gidney() && !leaf.signed {
         return Ok(0);
     }
     let bands = request["bands"]
@@ -874,12 +871,12 @@ fn arithmetic_ct_with_leaf(
 /// (n+1)-bit and four scratch-width adds plus six scratch-width one-qubit
 /// negations. Returns (base T over all rounds, the step's peak): Cuccaro's adds
 /// fit under `unit + max(2, negation)` = 3; Gidney's widest add holds e-1 carries.
-fn template(gidney: bool) -> (u64, u32) {
+fn template(adder: AdderChoice) -> (u64, u32) {
     use legacy_shared::census_product::{add_circuit, negate};
-    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, gidney);
-    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), gidney);
+    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, adder);
+    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), adder);
     let units = data + 4 * scratch + 6 * negate(u64::from(SCRATCH));
-    let peak = if gidney { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
+    let peak = if adder.is_gidney() { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
     (4 * u64::from(X) * units, peak)
 }
 
@@ -1014,7 +1011,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     }
     // Step 3/4 template arithmetic, as in 11D census: a data adder, four
     // scratch adders and six even-width one-qubit negations per exponent bit.
-    let (own, _) = template(false);
+    let (own, _) = template(AdderChoice::Cuccaro);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
     let extra = *peaks.iter().max().unwrap();
@@ -1242,7 +1239,7 @@ fn ledger_with_ext(
         let (base, rotations) = if *kicked { charge_shared(part, width)? } else { part.charge()? };
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
-    let (own, own_peak) = template(cfg.gidney);
+    let (own, own_peak) = template(cfg.adder);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     // The shared catalyst is prepared once per run; charge its gradient
     // rotations' Ross-Selinger T, as the product boards do.
@@ -1348,7 +1345,7 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
             obj.insert("kick_form".into(), json!("b3"));
         }
     }
-    if cfg.gidney {
+    if cfg.adder.is_gidney() {
         obj.insert("adder".into(), json!("gidney"));
     }
     let bytes = serde_json::to_vec(&patched).map_err(|e| e.to_string())?;

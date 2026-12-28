@@ -13,13 +13,11 @@
 //!
 //! Under Gidney the counts are the catalytic comparator's Qualtran And counts.
 
-/// The request's declared adder: `true` for Gidney, `false` for Cuccaro (the default).
-pub fn declared_gidney(request: &serde_json::Value) -> Result<bool, &'static str> {
-    match request.get("adder").map(serde_json::Value::as_str) {
-        None | Some(Some("cuccaro")) => Ok(false),
-        Some(Some("gidney")) => Ok(true),
-        _ => Err("adder"),
-    }
+use forshor_schema::AdderChoice;
+
+/// The request's declared adder: Gidney, or Cuccaro (the default).
+pub fn declared_adder(request: &serde_json::Value) -> Result<AdderChoice, &'static str> {
+    AdderChoice::priced(request.get("adder")).ok_or("adder")
 }
 
 /// CT recursion node sizes `m -> copies` (split `m/2`, `m - m/2`, stop below 2).
@@ -41,8 +39,8 @@ fn node_sizes(n: u64) -> Vec<(u64, u64)> {
 }
 
 /// One in-register constant addition of width `l`: (Toffoli-class count).
-fn adder(l: u64, gidney: bool) -> u64 {
-    match (l, gidney) {
+fn adder(l: u64, adder: AdderChoice) -> u64 {
+    match (l, adder.is_gidney()) {
         (0 | 1, _) => 0,
         (l, true) => l - 1,
         (l, false) => 2 * l - 3,
@@ -54,11 +52,12 @@ fn adder(l: u64, gidney: bool) -> u64 {
 /// route. Under Cuccaro the workspace is the Gidney workspace plus 2: the
 /// controlled constant's `L`-qubit register and the adder's ancilla replace
 /// the `L-1` carries.
-pub fn cost(route: &str, n: u64, gidney: bool) -> Option<(u64, u64)> {
+pub fn cost(route: &str, n: u64, adder_choice: AdderChoice) -> Option<(u64, u64)> {
+    let gidney = adder_choice.is_gidney();
     let pad = if gidney { 0 } else { 2 };
     match route {
         "A" => {
-            let mul: u64 = (1..n).map(|l| adder(l, gidney)).sum();
+            let mul: u64 = (1..n).map(|l| adder(l, adder_choice)).sum();
             let merged = n * (n - 1);
             Some((mul + merged, (2 * n - 3).max(2 * (n - 1)) + pad))
         }
@@ -66,7 +65,7 @@ pub fn cost(route: &str, n: u64, gidney: bool) -> Option<(u64, u64)> {
             let mut total = 0;
             for (m, k) in node_sizes(n) {
                 let (l, r) = (m / 2, m - m / 2);
-                let mul: u64 = 2 * (0..r).map(|i| adder(m - 1 - i, gidney)).sum::<u64>();
+                let mul: u64 = 2 * (0..r).map(|i| adder(m - 1 - i, adder_choice)).sum::<u64>();
                 // Merged rows into the gradient: m - i masks plus m - i - 1.
                 let rows: u64 = (0..l).map(|i| 2 * (m - i) - 1).sum();
                 total += k * (mul + rows);
@@ -99,24 +98,24 @@ pub fn cost(route: &str, n: u64, gidney: bool) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::cost;
+    use super::{cost, AdderChoice};
 
     #[test]
     fn gidney_reproduces_the_catalytic_comparator_counts() {
-        assert_eq!(cost("A", 2347, true), Some((8_256_747, 4692)));
-        assert_eq!(cost("B-ext", 2347, true), Some((16_478_094, 5866)));
-        assert_eq!(cost("B-Y", 2347, true).map(|c| c.0), Some(16_551_240));
-        assert_eq!(cost("B-pp", 2347, true), Some((2_157_458_627, 4694)));
+        assert_eq!(cost("A", 2347, AdderChoice::Gidney), Some((8_256_747, 4692)));
+        assert_eq!(cost("B-ext", 2347, AdderChoice::Gidney), Some((16_478_094, 5866)));
+        assert_eq!(cost("B-Y", 2347, AdderChoice::Gidney).map(|c| c.0), Some(16_551_240));
+        assert_eq!(cost("B-pp", 2347, AdderChoice::Gidney), Some((2_157_458_627, 4694)));
     }
 
     #[test]
     fn cuccaro_reprices_only_the_in_register_adders() {
-        let (a, wa) = cost("A", 2347, false).unwrap();
+        let (a, wa) = cost("A", 2347, AdderChoice::Cuccaro).unwrap();
         // sum_{L=2}^{2346} (2L-3) + merged QFT 2347*2346.
         assert_eq!(a, (2..2347u64).map(|l| 2 * l - 3).sum::<u64>() + 2347 * 2346);
         assert_eq!(wa, 4694);
-        assert!(cost("B-ext", 2347, false).unwrap().0 > 16_478_094);
-        assert_eq!(cost("B-Y", 2347, false), cost("B-Y", 2347, true));
-        assert_eq!(cost("B-pp", 2347, false), cost("B-pp", 2347, true));
+        assert!(cost("B-ext", 2347, AdderChoice::Cuccaro).unwrap().0 > 16_478_094);
+        assert_eq!(cost("B-Y", 2347, AdderChoice::Cuccaro), cost("B-Y", 2347, AdderChoice::Gidney));
+        assert_eq!(cost("B-pp", 2347, AdderChoice::Cuccaro), cost("B-pp", 2347, AdderChoice::Gidney));
     }
 }

@@ -8,6 +8,7 @@ mod row;
 pub use borrow_primitive::term_adders;
 
 use census::{integer, Census};
+use forshor_schema::AdderChoice;
 use num_bigint::BigUint;
 use num_traits::One;
 use row::{slice_policy, Band, Side};
@@ -149,11 +150,7 @@ pub fn price(request: &serde_json::Value) -> Result<serde_json::Value, String> {
     {
         return Err("requires exact internal borrowing without grow overlays".into());
     }
-    let gidney = match request.get("adder").map(Value::as_str) {
-        None | Some(Some("cuccaro")) => false,
-        Some(Some("gidney")) => true,
-        _ => return Err("adder".into()),
-    };
+    let adder = AdderChoice::priced(request.get("adder")).ok_or("adder")?;
     let raw = request["bands"].as_array().ok_or("missing bands")?;
     if !(1..=4096).contains(&raw.len()) {
         return Err("invalid band count".into());
@@ -189,7 +186,7 @@ pub fn price(request: &serde_json::Value) -> Result<serde_json::Value, String> {
             continue;
         };
         let rows = cache.entry((controlled, index, width, signed))
-            .or_insert_with(|| policy[index].rows(width, signed, gidney));
+            .or_insert_with(|| policy[index].rows(width, signed, adder));
         for (point, side) in rows.iter().enumerate() {
             if is_triple {
                 walk.triple_point(width, side, &calls);
@@ -204,7 +201,7 @@ pub fn price(request: &serde_json::Value) -> Result<serde_json::Value, String> {
     }
     let roots = walk.roots.iter().map(|(w, n)| (w.to_string(), integer(n))).collect();
     let mut output = census::receipt(walk.primary, walk.slices, walk.per_axis, Value::Object(roots),
-                                     triple, request.get("tree").is_some(), gidney)?;
+                                     triple, request.get("tree").is_some(), adder)?;
     if triple {
         output["slices"]["empty_per_axis"] = integer(&walk.empty_per_axis);
     }

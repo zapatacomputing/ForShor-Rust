@@ -13,3 +13,4 @@ num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+forshor-schema = { path = "../../forshor-schema" }
