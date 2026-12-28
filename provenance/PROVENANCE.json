@@ -274,7 +274,8 @@
         "llbc_embedded_src_matches_shipped": true,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/rns_arith_s5_core/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "note": "RnsArithS5V2Core.lean covers all 26 public functions of the shipped crate; RnsArithS5V2Bridge.lean proves specifications for the 7 retention/injection/window functions. The other 19 have bridge theorems only against an older revision of this crate (RnsArithS5Core/Bridge), which is NOT the shipped source."
+        "note": "RnsArithS5V2Core.lean covers all 26 public functions of the shipped crate; RnsArithS5V2Bridge.lean proves specifications for the 7 retention/injection/window functions. The other 19 have bridge theorems only against an older revision of this crate (RnsArithS5Core/Bridge), which is NOT the shipped source.",
+        "priced_cost_note": "unary_shared_lookup_ands is extracted and proved exactly as written (2^a - a - 1), but that formula is NOT the priced unary-shared cost. The unary-shared circuit is priced by forshor-kernel-merged-window::unary_iteration_ands (2^a - 2 AND pairs per load, a - 1 ancillas). Nothing outside this crate and provenance/ references the function (guarded by oracle/tests/test_s5_orphaned_rows.py); retiring or repricing it needs a re-extraction of this crate."
       },
       "forshor-kernel-op-ir": {
         "source_path": "crates/kernel/forshor-kernel-op-ir/src/lib.rs",

@@ -148,7 +148,11 @@ def test_measured_merged_redefinition_is_the_load_plus_that_erase(a):
     total = load_c["and"] + load_c["toffoli"] + erase_c["and"] + erase_c["toffoli"]
     assert total == ((1 << a) - 2) + ((1 << lo_bits) + (1 << hi_bits) - 4)
     # the step's workspace: the two never coexist, the table register is measured out
-    assert max(load_c["ancilla_peak"] + out_w, erase_c["ancilla_peak"]) >= out_w
+    # before the fixup allocates, so the executed peaks combine as a max -- the kernel's
+    # exact form, max((c - 1) + w_out, 2^(c/2) + (c+1)/2 - 1)
+    assert max(load_c["ancilla_peak"] + out_w, erase_c["ancilla_peak"]) == max(
+        (a - 1) + out_w, (1 << lo_bits) + hi_bits - 1
+    )
 
 
 def test_coherent_erase_costs_one_more_load():
@@ -288,8 +292,15 @@ def executed_counts():
         )
         merged[f"coherent_erase_{a}"] = tof(load_c)
         merged[f"coherent_erase_workspace_{a}"] = load_c["ancilla_peak"]
+        # the coherent erase is the load again, run with the table register still holding
+        # its value: the executed peak counts the address, that register and the path
+        merged[f"coherent_erase_live_{a}"] = load_c["peak"]
         merged[f"measured_erase_{a}"] = tof(erase_c)
         merged[f"measured_erase_workspace_{a}"] = erase_c["ancilla_peak"]
+        # the measured erase: address + table register until the measurement, then the
+        # fixup circuit (address + one-hot + path) once the register is gone -- the
+        # larger of the two executed peaks
+        merged[f"measured_erase_live_{a}"] = max(a + 8, erase_c["peak"])
 
         rolling = _anf_case("rolling_anf", a, 8)[0].counts()
         anf[f"rolling_{a}"] = tof(rolling)

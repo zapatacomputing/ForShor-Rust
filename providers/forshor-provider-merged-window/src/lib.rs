@@ -43,7 +43,8 @@ use forshor_kernel_merged_window::{
     merged_window_bit_partition_check, merged_window_liveness_and_aliasing_check,
     merged_window_schedule_cost_checked, merged_window_step_live_q_checked,
     merged_window_step_redef_cost, merged_window_unlookup_ands,
-    merged_window_unlookup_workspace_q, LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL,
+    merged_window_unlookup_live_q, merged_window_unlookup_workspace_q,
+    LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL,
     LIVENESS_ERR_DIRTY_REUSE, LIVENESS_ERR_MEASURE_UNDER_CONTROL, LIVENESS_ERR_REGISTER_ALIAS,
     LIVENESS_ERR_REG_ID_RANGE, LIVENESS_OK, PARTITION_ERR_OVERLAP, PARTITION_OK,
     REDEF_ANF_REDEF, REDEF_COHERENT_QROM, REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP,
@@ -185,10 +186,10 @@ pub const REFUSAL_ROWS: &[RefusalRow] = &[
         fix: "send at most 65536 steps, each with at most 64 slices and register ids in 1..=65536",
     },
     RefusalRow {
-        code: "lookup_measured_width_missing",
+        code: "lookup_erase_width_missing",
         class: "rule",
-        message: "a measured erase measures the table register, so its width must be declared",
-        fix: "send table_width_out with the measured erase",
+        message: "an erase acts on the table register, so its width must be declared: it is live while the erase runs, and a measured erase measures it",
+        fix: "send table_width_out (the width of the table register being erased) with every erase",
     },
 ];
 
@@ -532,8 +533,11 @@ impl MergedWindowProvider {
             global_phase_exact: true,
             supports_adjoint: !uses_mx,
             uses_midcircuit_mx: uses_mx,
+            // the fixup applies whatever phase f(x) the measured outcomes produce, which
+            // is non-linear in general: a GF(2)-linear verifier cannot cover it, the
+            // all-2^m symbolic one does
             phase_verifier: if uses_mx {
-                PhaseVerifierKind::Gf2Linear
+                PhaseVerifierKind::F2SymbolicAll2M
             } else {
                 PhaseVerifierKind::None
             },
@@ -678,18 +682,19 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                 format!("claimed {:?}, ceiling {:?}", req.claimed_assurance, MERGED_WINDOW_CEILING),
             ));
         }
-        // a measured erase measures the table register out: its width is part of the
-        // circuit, so it is declared, never assumed
-        let measured_width = match (measured, req.table_width_out) {
-            (false, _) => 0u64,
-            (true, Some(w)) if w >= 1 => w,
-            (true, _) => {
+        // every erase acts on the table register: it is live while a coherent erase runs,
+        // and a measured erase measures it out. Its width is part of the circuit, so it is
+        // declared for both variants, never assumed.
+        let table_width = match req.table_width_out {
+            Some(w) if w >= 1 => w,
+            _ => {
                 return Err(refuse(
-                    "lookup_measured_width_missing",
+                    "lookup_erase_width_missing",
                     format!("erasing a table over {} address bits", req.addr_bits),
                 ))
             }
         };
+        let measured_width = if measured { table_width } else { 0u64 };
         let ands = merged_window_unlookup_ands(measured, req.addr_bits, under_ctrl, req.under_adjoint)
             .ok_or_else(|| {
                 if measured && (under_ctrl || req.under_adjoint) {
@@ -712,11 +717,20 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                     format!("address of {} bits", req.addr_bits),
                 )
             })?;
-        let live_q = req
-            .addr_bits
-            .checked_add(workspace_q)
-            .and_then(|q| q.checked_add(measured_width))
-            .ok_or_else(|| refuse("cost_overflow", "erase live qubits"))?;
+        // live qubits at the busiest instant, from the kernel: the address, the table
+        // register and the erase's workspace -- but a measured erase drops the table
+        // register before its fixup allocates anything, so there it is the larger of the
+        // two, never their sum
+        let live_q = merged_window_unlookup_live_q(measured, req.addr_bits, table_width)
+            .ok_or_else(|| {
+                refuse(
+                    "lookup_width_out_of_range",
+                    format!(
+                        "address of {} bits, table register of {table_width} bits",
+                        req.addr_bits
+                    ),
+                )
+            })?;
         let bases = MetricBasisVec {
             t_arith: MetricBasis::Basis(CostBasis::Exact),
             t_rot: MetricBasis::Unpriced,
@@ -753,8 +767,9 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                 global_phase_exact: true,
                 supports_adjoint: !measured,
                 uses_midcircuit_mx: measured,
+                // an arbitrary, generally non-linear f(x): see the lookup cert above
                 phase_verifier: if measured {
-                    PhaseVerifierKind::Gf2Linear
+                    PhaseVerifierKind::F2SymbolicAll2M
                 } else {
                     PhaseVerifierKind::None
                 },
@@ -989,6 +1004,11 @@ mod tests {
                 u128::from(coh.ty.ancilla.clean_peak),
                 oracle(&format!("coherent_erase_workspace_{c}"))
             );
+            assert_eq!(
+                u128::from(coh.ty.cost.live_q),
+                oracle(&format!("coherent_erase_live_{c}")),
+                "coherent erase live c = {c}"
+            );
             let meas = prov
                 .evaluate_unlookup(&erase_request(UnlookupVariant::MeasuredGeneralSplit, c, SEMI))
                 .expect("measured erase");
@@ -996,6 +1016,11 @@ mod tests {
             assert_eq!(
                 u128::from(meas.ty.ancilla.clean_peak),
                 oracle(&format!("measured_erase_workspace_{c}"))
+            );
+            assert_eq!(
+                u128::from(meas.ty.cost.live_q),
+                oracle(&format!("measured_erase_live_{c}")),
+                "measured erase live c = {c}"
             );
         }
     }
@@ -1008,8 +1033,9 @@ mod tests {
         for (a, measured_ands, coherent_ands, path) in
             [(4u64, 14u64, 28u64, 3u64), (8, 254, 508, 7)]
         {
-            assert_eq!(unary_iteration_ands(a, true), Some(measured_ands), "a = {a}");
-            assert_eq!(unary_iteration_ands(a, false), Some(coherent_ands), "a = {a}");
+            // the load alone, and the load followed by the reload that erases it
+            assert_eq!(unary_iteration_ands(a, false), Some(measured_ands), "a = {a}");
+            assert_eq!(unary_iteration_ands(a, true), Some(coherent_ands), "a = {a}");
             assert_eq!(unary_iteration_workspace_q(a), Some(path), "a = {a}");
             // the same numbers the circuit oracle executed
             assert_eq!(u128::from(measured_ands), oracle(&format!("coherent_erase_{a}")));
@@ -1214,7 +1240,8 @@ mod tests {
         assert_eq!(coherent.ty.cost.and_pairs, (1u128 << 8) - 2);
         // the coherent erase holds the iteration path, c - 1 qubits
         assert_eq!(coherent.ty.ancilla.clean_peak, 7);
-        assert_eq!(coherent.ty.cost.live_q, 8 + 7);
+        // the address, the table register still holding its value, and the path
+        assert_eq!(coherent.ty.cost.live_q, 8 + 8 + 7);
         assert_eq!(coherent.ty.cost.meas_mx, 0);
 
         let measured = p
@@ -1223,18 +1250,26 @@ mod tests {
         assert_eq!(measured.ty.cost.and_pairs, (1u128 << 4) + (1u128 << 4) - 4);
         // the low half held one-hot, plus the high half's path
         assert_eq!(measured.ty.ancilla.clean_peak, (1 << 4) + 4 - 1);
-        assert_eq!(measured.ty.cost.live_q, 8 + ((1 << 4) + 4 - 1) + 8);
+        // the table register is measured out before the fixup allocates: the larger of
+        // the two, 8 + max(8, 19) = 27, never 8 + 19 + 8
+        assert_eq!(measured.ty.cost.live_q, 8 + 19);
         // the mid-circuit measurement is the table register, not one per AND
         assert_eq!(measured.ty.cost.meas_mx, 8);
 
-        let no_width = p.evaluate_unlookup(&UnlookupRequest {
-            table_width_out: None,
-            ..erase_request(UnlookupVariant::MeasuredGeneralSplit, 8, SEMI)
-        });
-        assert_eq!(
-            no_width.expect_err("a measured erase declares what it measures").code,
-            "lookup_measured_width_missing"
-        );
+        for (variant, readout) in [
+            (UnlookupVariant::MeasuredGeneralSplit, SEMI),
+            (UnlookupVariant::CoherentUnaryAdjoint, COHERENT),
+        ] {
+            let no_width = p.evaluate_unlookup(&UnlookupRequest {
+                table_width_out: None,
+                ..erase_request(variant, 8, readout)
+            });
+            assert_eq!(
+                no_width.expect_err("every erase declares the register it acts on").code,
+                "lookup_erase_width_missing",
+                "{variant:?}"
+            );
+        }
     }
 
     // ------------------------------------------------------------- the rules
