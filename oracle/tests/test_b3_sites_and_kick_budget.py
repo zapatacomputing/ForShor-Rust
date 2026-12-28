@@ -398,6 +398,8 @@ PARTNERS = {
     "global_fallback": _design_of(synthesis="fallback"),
 }
 
+# Pinned values (checked against each partner's own catalytic-B2 bill in the test below; every
+# partner accepts catalytic B2 beside it, so none relies on the pin alone).
 # Predicted from the current rule: on a grow tree adaptive B3 probes the sites catalytic B2
 # kicks; those sites exceed floor(225e9 * (1e-2) / 2) = 1_125_000_000, so the atlas check
 # refuses at the board's delta with the design's exact site count.  The sites are the grow
@@ -409,6 +411,18 @@ GROW_SITES_AT_BOARD_DELTA = {
     "hrs_pp_hybrid": 13_102_010_740,
     "global_fallback": 12_158_407_170,
 }
+
+
+_B2_CACHE = {}
+
+
+def _b2_sites(partner):
+    """The sites catalytic B2 kicks in the same grow design (they do not depend on delta)."""
+    if partner not in _B2_CACHE:
+        bill = _bill(_run(_req("full", _module("grow"), dict(PARTNERS[partner], **_prim("catalytic-b2", "pp")))))
+        _B2_CACHE[partner] = (bill["leaf_overlay"]["sites"] if "leaf_overlay" in bill
+                              else bill["attribution"]["B2"]["sites"])
+    return _B2_CACHE[partner]
 
 
 def _limits(reply):
@@ -448,13 +462,14 @@ def test_b3_beside_partners_priced(partner, overflow, delta):
     if delta is None:
         assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
         assert int(reply["atlas_max_sites"]) <= _max_sites("1e-2")
-        expected = GROW_SITES_AT_BOARD_DELTA[partner]
-        if expected is not None:
-            assert int(reply["kick_sites"]) == expected
+        assert int(reply["kick_sites"]) == _b2_sites(partner) == GROW_SITES_AT_BOARD_DELTA[partner]
         assert int(reply["kick_sites"]) > _max_sites("1e-2")
     else:
         bill = _bill(reply)
         assert bill["T_kind"] == "expected"
+        sites = _b2_sites(partner)
+        over = bill["leaf_overlay"] if "leaf_overlay" in bill else bill["attribution"]["B3"]
+        assert over["sites"] == sites and over["phase_T"] == _b3_t(sites)
 
 
 def test_b3_negative_controls_stay_refused():
@@ -467,3 +482,17 @@ def test_b3_negative_controls_stay_refused():
     # Full-run partners are not offered on the product boards.
     ptp = _run(_req("ptp", _ptp("shave"), dict(_prim("adaptive-b3", "ptp"), **PARTNERS["hrs_pp_hybrid"])))
     assert ptp["ok"] is False and ptp["reason"] == "full_only_fields"
+
+
+def test_all_catalytic_design_is_not_expressible_beside_b3():
+    """Four catalytic steps beside four catalytic QFT families is refused before pricing (the
+    scratch and comparator families exist only on the hybrid, whose steps cannot be catalytic),
+    so `R:leaf-no-site` is not reachable by that shape; with the families that do exist the
+    scratch, comparator and arithmetic sites stay leaf-owned and the design is priced."""
+    steps = {s: {"backend": "catalytic", "max_error": "1e-4"} for s in ("step1", "step2", "step4", "step5")}
+    fams = {f: {"backend": "catalytic", "max_error": "2e-7", "target": "approximate"}
+            for f in ("data", "work", "scratch", "comparator")}
+    design = _design_of(steps)
+    design["submitted_full_run"]["design"]["qft"] = fams
+    reply = _run(_req("full", _module("grow"), dict(design, **_prim("adaptive-b3", "pp")), "2e-1"))
+    assert reply["ok"] is False and reply["reason"] == "inactive_or_conflicting_family"
