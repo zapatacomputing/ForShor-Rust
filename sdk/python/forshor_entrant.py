@@ -35,7 +35,7 @@ def fixtures() -> list[tuple[str, dict]]:
         ("compose", {
             "board": "compose", "schema_version": "forshor/v1", "contract_version": 1,
             "modules": {"m": "leaf"}, "use": {"default": "m"}, "readout": "semiclassical",
-            "sizes": [{"n": 8, "work": 12, "exponents": [10, 6]}],
+            "sizes": [{"n": 128, "work": 427, "exponents": [10, 6]}],
         }),
         ("comp_plan_qft", {
             "board": "comp_plan", "schema_version": "forshor/v1",
@@ -58,7 +58,7 @@ def fixtures() -> list[tuple[str, dict]]:
             "before": {
                 "board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                 "use": {"default": "m"}, "readout": "semiclassical",
-                "sizes": [{"n": 8, "work": 12, "rounds": 16}],
+                "sizes": [{"n": 128, "work": 427, "rounds": 16}],
             },
             "site": "step1", "name": "alt",
             "replacement": {"terminal": True, "leaf_method": "signed"},

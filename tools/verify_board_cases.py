@@ -50,12 +50,12 @@ def all_15_board_pairs() -> list[tuple[str, str, dict, dict]]:
             {
                 "board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                 "use": {"default": "m"}, "readout": "semiclassical",
-                "sizes": [{"n": 8, "work": 12, "exponents": [10, 6]}],
+                "sizes": [{"n": 128, "work": 427, "exponents": [10, 6]}],
             },
             {
                 "board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                 "use": {"default": "m"}, "readout": "semiclassical",
-                "sizes": [{"n": 8, "work": 12, "exponents": [8, 4]}],
+                "sizes": [{"n": 128, "work": 427, "exponents": [8, 4]}],
             },
         ),
         (
@@ -78,7 +78,7 @@ def all_15_board_pairs() -> list[tuple[str, str, dict, dict]]:
                 "before": {
                     "board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                     "use": {"default": "m"}, "readout": "semiclassical",
-                    "sizes": [{"n": 8, "work": 12, "rounds": 16}],
+                    "sizes": [{"n": 128, "work": 427, "rounds": 16}],
                 },
                 "site": "step1", "name": "alt",
                 "replacement": {"terminal": True, "leaf_method": "signed"},
@@ -88,7 +88,7 @@ def all_15_board_pairs() -> list[tuple[str, str, dict, dict]]:
                 "before": {
                     "board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                     "use": {"default": "m"}, "readout": "semiclassical",
-                    "sizes": [{"n": 8, "work": 12, "rounds": 20}],
+                    "sizes": [{"n": 128, "work": 427, "rounds": 20}],
                 },
                 "site": "step1", "name": "alt",
                 "replacement": {"terminal": True, "leaf_method": "signed"},

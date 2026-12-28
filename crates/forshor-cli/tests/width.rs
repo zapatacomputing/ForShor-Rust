@@ -156,8 +156,9 @@ fn geometry_bounds_inclusive_and_refusal() {
         for b in ["pp", "ptp", "full", "compose"] {
             let mut req = template(b, n);
             if b == "full" {
-                // The full board prices only its fixed operand width and declares none:
-                // a declared width is refused (see the out-of-range arm below).
+                // The full board has no declarable operand width yet: it is priced at its
+                // fixed width only, so no width is sent here (the range check on a declared
+                // width is exercised in the out-of-range arm below).
                 req["request"].as_object_mut().unwrap().remove("widths");
             }
             let r = run_json(req);
@@ -222,4 +223,23 @@ fn limits_are_derived_and_raise_only() {
     assert!(MAX_LEAF_WIDTH >= 16384 && MAX_SCRATCH_WIDTH >= 32768 && MAX_MODULUS_BITS >= 8192);
     // decimal_digits is the digit count of 2^MAX_N.
     assert_eq!(decimal_digits as usize, (BigUint::from(1u8) << 16384usize).to_string().len());
+}
+
+#[test]
+// Floats never reach the range check: the request prescan refuses them on every board.
+fn non_integer_widths_are_refused_as_out_of_range() {
+    let bad = [json!(-1), json!("2048"), json!(4294967296u64), json!(true),
+               json!(18446744073709551616u128)];
+    for w in bad {
+        let r = run_json(json!({"board": "geometry", "n": w}));
+        assert_eq!(r["reason"], "width_out_of_range", "geometry n={w}: {r}");
+        let mut pp = template("pp", 2048);
+        pp["request"]["widths"] = json!([2048, w]);
+        let r = run_json(pp);
+        assert_eq!(r["reason"], "width_out_of_range", "pp widths [2048, {w}]: {r}");
+        let mut c = template("compose", 2048);
+        c["sizes"][0]["n"] = w.clone();
+        let r = run_json(c);
+        assert_eq!(r["reason"], "width_out_of_range", "compose n={w}: {r}");
+    }
 }

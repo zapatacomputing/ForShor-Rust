@@ -15,7 +15,7 @@ pub const WIDTH_OUT_OF_RANGE: &str = "width_out_of_range";
 pub fn evaluate(data: &Object) -> Result<Value> {
     let n = match data.get("n") {
         None => u64::from(PRIMARY_N),
-        Some(v) => strict_u64_value(v).map_err(|_| "geometry_n")?,
+        Some(v) => strict_u64_value(v).map_err(|_| WIDTH_OUT_OF_RANGE)?,
     };
     let g = geometry_for(n)?;
     Ok(json!({
@@ -46,13 +46,14 @@ fn in_range(n: u64) -> bool {
 
 /// Every width a request declares: `n` on a geometry request, `widths` /
 /// `operand_widths` (at the top level and inside `request`), and each
-/// `sizes[].n` of a composition.
-fn declared_widths(data: &Value) -> Vec<u64> {
+/// `sizes[].n` of a composition. An entry that is not a non-negative integer
+/// that fits `u64` is reported as `None` (it can never be in range).
+fn declared_widths(data: &Value) -> Vec<Option<u64>> {
     let mut out = Vec::new();
     let mut scan = |obj: &Value| {
         for key in ["widths", "operand_widths"] {
             if let Some(items) = obj.get(key).and_then(Value::as_array) {
-                out.extend(items.iter().filter_map(Value::as_u64));
+                out.extend(items.iter().map(Value::as_u64));
             }
         }
     };
@@ -61,16 +62,17 @@ fn declared_widths(data: &Value) -> Vec<u64> {
         scan(request);
     }
     if data["board"] == "geometry" {
-        out.extend(data.get("n").and_then(Value::as_u64));
+        out.extend(data.get("n").map(Value::as_u64));
     }
     if let Some(sizes) = data.get("sizes").and_then(Value::as_array) {
-        out.extend(sizes.iter().filter_map(|s| s.get("n")?.as_u64()));
+        out.extend(sizes.iter().filter_map(|s| s.get("n")).map(Value::as_u64));
     }
     out
 }
 
-/// Refuse a request whose declared width is outside `[MIN_N, MAX_N]`, before
-/// any pricing. Boards that do not carry an operand width are not checked.
+/// Refuse a request whose declared width is outside `[MIN_N, MAX_N]` (or is
+/// not an integer), before any pricing. Boards that do not carry an operand
+/// width are not checked.
 pub fn check_range(data: &Value) -> Result<()> {
     if !matches!(
         data["board"].as_str(),
@@ -78,7 +80,7 @@ pub fn check_range(data: &Value) -> Result<()> {
     ) {
         return Ok(());
     }
-    if declared_widths(data).into_iter().all(in_range) {
+    if declared_widths(data).into_iter().all(|w| w.is_some_and(in_range)) {
         Ok(())
     } else {
         Err(WIDTH_OUT_OF_RANGE)
