@@ -573,7 +573,7 @@ pub fn capabilities_v2_inventory() -> Value {
         ],
         refusal_codes: vec![
             "classic_depth_exceeds_width".into(), "invalid_delta".into(),
-            "direct_precision_unavailable".into(), "E:assurance-promotion".into(),
+            "direct_below_floor".into(), "E:assurance-promotion".into(),
         ],
         provenance_tags: vec![
             "EXACT (zero-rotation exact/catalytic sites)".into(),

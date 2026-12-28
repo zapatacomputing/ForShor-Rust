@@ -621,8 +621,8 @@ fn apply_delta_rescaling(mut bill: Value, binding: &Value, delta: &DeltaSpec) ->
                         m,
                     )
                     .map_err(|e| {
-                        if e == "R:synthesis-table: finer than direct grid" {
-                            "direct_precision_unavailable"
+                        if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                            "direct_below_floor"
                         } else {
                             "product_overlay"
                         }
@@ -1779,7 +1779,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
         "R:leaf-no-site" => "no_active_leaf",
         "different product shell required for J5" => "j5_shell_not_derived",
-        "R:synthesis-table: finer than direct grid" => "direct_precision_unavailable",
+        native_synthesis::DIRECT_BELOW_FLOOR => "direct_below_floor",
         "unsupported full CMA angle census" => "full_cma_census",
         _ => "full_overlay",
     })

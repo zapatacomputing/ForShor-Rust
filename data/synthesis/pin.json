@@ -49,5 +49,16 @@
    ],
    "points": 48
   }
- ]
+ ],
+ "sampledMean": {
+  "file": "sampled_mean_v1.json",
+  "schema": "forshor.sampled_mean/v1",
+  "fileSha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d",
+  "sourceSha256": {
+   "SHA256SUMS": "4f6660bc6b5fc54cf0d7838f861b457fa876c8fd4aa95fa19d6080b897ed5b03",
+   "protocols.zip": "f2d5d66378bea77173594c6250d3ab098ccca5b0b0a83dd7f313345e8e3f56f5",
+   "results/rows.csv.gz": "ad17288879a0a5e2883c30a6df4c3f363085844d11822c47f44a42d28b33d027",
+   "results/summary.csv": "bea9d79b4c34ebb7968a050a847bb4f1f879342bdd45c46471e433097355ecd3"
+  }
+ }
 }

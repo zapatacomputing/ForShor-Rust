@@ -46,6 +46,22 @@ fn cap_grade_at_s2(grade: &str) -> String {
     }
 }
 
+/// Reasons that are limits of the pricing model (a fix exists inside the request), whatever board raised them.
+const LIMIT_REASONS: &[&str] = &["direct_below_floor"];
+
+/// The one mapping from a refusal's state and reason to its class, shared by every board.
+fn refusal_class_for(state: &str, reason: &str) -> RefusalClass {
+    if LIMIT_REASONS.contains(&reason) {
+        return RefusalClass::Limit;
+    }
+    match state {
+        "resource_limit" => RefusalClass::Limit,
+        "execution_error" => RefusalClass::Stop,
+        "unsupported" => RefusalClass::Unsupported,
+        _ => RefusalClass::Rejection,
+    }
+}
+
 /// Normalize any ForShor-Rust raw JSON reply into canonical `forshor.envelope/v2`.
 pub fn wrap_value_v2(
     raw_reply: &Value,
@@ -163,16 +179,11 @@ pub fn wrap_value_v2(
             .get("state")
             .and_then(Value::as_str)
             .unwrap_or("refused");
-        let class = match state {
-            "resource_limit" => RefusalClass::Limit,
-            "execution_error" => RefusalClass::Stop,
-            "unsupported" => RefusalClass::Unsupported,
-            _ => RefusalClass::Rejection,
-        };
         let reason = raw_reply
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or("refused");
+        let class = refusal_class_for(state, reason);
         let code = match raw_reply.get("refusal_code") {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => format!("E:w1-code-{n}:{reason}"),
