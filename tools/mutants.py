@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (162 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -112,6 +112,13 @@ NATIVE_GUARDS_MUTANTS = [
 BUDGET_MUTANTS = [
     ("budget-pool-zero", "if !nonzero { return false; }", "if false && !nonzero { return false; }"),
     ("budget-pool-invalid-guard", "if !check_pool(pool_digits) { return None; }", "if false && !check_pool(pool_digits) { return None; }"),
+]
+
+B3_ATLAS_MUTANTS = [
+    ("b3-ceil-to-floor", "    q + 1\n}", "    q\n}"),
+    ("b3-expected-t-swap", '        t_num: 120_101,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::J41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 138_401,', '        t_num: 138_401,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::J41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 120_101,'),
+    ("b3-drop-ceiling-offset", "let mut v: u128 = den - 1;", "let mut v: u128 = 0;"),
+    ("b3-allowance-shrink", "allowance_den: 35_184_372_088_832,", "allowance_den: 17_592_186_044_416,"),
 ]
 
 GADGET_DAG_MUTANTS = [
@@ -269,7 +276,7 @@ def _sha(path: Path) -> str:
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -297,6 +304,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
+        ("b3_atlas", "kernel/b3_atlas/src/lib.rs", cmd("b3_atlas"), B3_ATLAS_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

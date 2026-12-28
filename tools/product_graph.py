@@ -1,4 +1,4 @@
-"""Canonical 65-crate ForShor-Rust workspace profile & product extern-digest verifier."""
+"""Canonical 66-crate ForShor-Rust workspace profile & product extern-digest verifier."""
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
@@ -40,6 +40,7 @@ EXPECTED_VERUS_CRATES = (
     "f2_phase_verus",
     "forshor-kernel-op-ir",
     "forshor-kernel-toomcook-fast",
+    "b3_atlas",
 )
 
 S5_AENEAS_CRATES = (
@@ -155,7 +156,7 @@ def declare_canonical_root(root: Path, fixture_profile, fixture_lock_text: str) 
     _req(ws_data.get("workspace", {}).get("resolver") == "3", "workspace resolver")
     _req(ws_data.get("profile", {}).get("release") == {"overflow-checks": True, "strip": "debuginfo"},
          "workspace release profile")
-    _req(len(members) == len(set(members)) and len(members) == 65, "workspace member coverage")
+    _req(len(members) == len(set(members)) and len(members) == 66, "workspace member coverage")
     for fdir in fixture_profile.dirs.values():
         _req(fdir in members, f"missing fixture member {fdir}")
     _req((root / "Cargo.lock.fixtures").read_text(encoding="utf-8") == fixture_lock_text,

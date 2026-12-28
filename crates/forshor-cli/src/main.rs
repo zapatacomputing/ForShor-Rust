@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod accounting;
 mod allocation;
+mod b3_atlases;
 mod certify;
 mod component;
 mod compose;
@@ -2857,6 +2858,22 @@ fn main() -> io::Result<()> {
         let mut output = io::stdout().lock();
         serde_json::to_writer(&mut output, &prov)?;
         output.write_all(b"\n")?;
+        return output.flush();
+    }
+    if !raw_args.is_empty() && raw_args[0] == "b3-atlases" {
+        if raw_args.len() != 2 || raw_args[1] != "--json" {
+            eprintln!("usage: forshor b3-atlases --json");
+            std::process::exit(2);
+        }
+        let doc = match b3_atlases::descriptors_json() {
+            Some(doc) => doc,
+            None => {
+                eprintln!("pinned atlas table failed its check");
+                std::process::exit(2);
+            }
+        };
+        let mut output = io::stdout().lock();
+        output.write_all(doc.as_bytes())?;
         return output.flush();
     }
     if raw_args.iter().any(|a| a == "--legacy-compat") {

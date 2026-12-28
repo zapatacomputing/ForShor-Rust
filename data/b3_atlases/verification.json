@@ -1,0 +1,133 @@
+{
+ "atlases": {
+  "J40": {
+   "name": "J40",
+   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-40.json",
+   "file_sha256": "da285fc20507e7a9f8d229bcd5261c1c8514c17cca40489bd8e3369823781873",
+   "eps": "1/1099511627776",
+   "b": 45,
+   "groups": 6,
+   "widths": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    7
+   ],
+   "length": 3041,
+   "error": "89269908169872415480783042291/439804651110400000000000000000000000000000",
+   "three_error_le_eps": true,
+   "expected_t": "120101/100",
+   "rc": 0,
+   "expected": {
+    "sha256": "da285fc20507e7a9f8d229bcd5261c1c8514c17cca40489bd8e3369823781873",
+    "eps": "1/1099511627776",
+    "b": 45,
+    "groups": 6,
+    "expected_t": "120101/100"
+   },
+   "match": true,
+   "verified": "VerifiedDigits",
+   "seconds": 1.5
+  },
+  "J41": {
+   "name": "J41",
+   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-41.json",
+   "file_sha256": "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",
+   "eps": "1/2199023255552",
+   "b": 46,
+   "groups": 7,
+   "widths": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    1
+   ],
+   "length": 3522,
+   "error": "89269908169872415480783042291/879609302220800000000000000000000000000000",
+   "three_error_le_eps": true,
+   "expected_t": "138401/100",
+   "rc": 0,
+   "expected": {
+    "sha256": "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",
+    "eps": "1/2199023255552",
+    "b": 46,
+    "groups": 7,
+    "expected_t": "138401/100"
+   },
+   "match": true,
+   "verified": "VerifiedDigits",
+   "seconds": 2.1
+  },
+  "J45": {
+   "name": "J45",
+   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-45.json",
+   "file_sha256": "255c5e7e21f7d4e077eba30efb6e71af7cfc9d295440ad18128d71e0741604cc",
+   "eps": "1/35184372088832",
+   "b": 50,
+   "groups": 7,
+   "widths": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    5
+   ],
+   "length": 3817,
+   "error": "89269908169872415480783042291/14073748835532800000000000000000000000000000",
+   "three_error_le_eps": true,
+   "expected_t": "150101/100",
+   "rc": 0,
+   "expected": {
+    "sha256": "255c5e7e21f7d4e077eba30efb6e71af7cfc9d295440ad18128d71e0741604cc",
+    "eps": "1/35184372088832",
+    "b": 50,
+    "groups": 7,
+    "expected_t": "150101/100"
+   },
+   "match": true,
+   "verified": "VerifiedDigits",
+   "seconds": 1.6
+  },
+  "standalone": {
+   "name": "standalone",
+   "file": "/Users/joshua/Desktop/Resource_Lab/campaigns/2026-11_integration/readiness/circuits/uniform-b3-digit-certificate.json",
+   "file_sha256": "30fd0481b413753e564c48fc57ca430820447d312929cf388bdf70450d258a41",
+   "eps": "1/225000000000",
+   "b": 43,
+   "groups": 6,
+   "widths": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    5
+   ],
+   "length": 2931,
+   "error": "903184987416851739327047380619/989560464998400000000000000000000000000000",
+   "three_error_le_eps": true,
+   "expected_t": "114001/100",
+   "rc": 0,
+   "expected": {
+    "sha256": "30fd0481b413753e564c48fc57ca430820447d312929cf388bdf70450d258a41",
+    "eps": "1/225000000000",
+    "b": 43,
+    "groups": 6,
+    "expected_t": "114001/100"
+   },
+   "match": true,
+   "verified": "VerifiedDigits",
+   "seconds": 1.1
+  }
+ },
+ "verify_atlas_py_sha256": "c94f8131e7fb2a8794b08809eba38b4f8afaee779ca48573c8496c6fdb9d53b7",
+ "uniform_b3_digits_py_sha256": "2f43f8ef8d3e592fa71746a894868207b008a2ffb7ae94603b97afd1b132e904",
+ "rule_patched_to": "full-run-b3-certified-digits/v1"
+}
