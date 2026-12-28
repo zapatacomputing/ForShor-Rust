@@ -1,4 +1,5 @@
 use forshor_components::adder_choice::{AdderChoice, AdderChoiceSlot};
+use forshor_schema::PricedAdder;
 use forshor_components::{AdderSlot, AdderSlotOutput};
 use forshor_schema::toffoli::ToffoliVariant;
 use forshor_schema::{QuantumOpKind, Refusal};
@@ -22,10 +23,10 @@ impl AdderSlot for Stub {
 }
 
 #[test]
-fn adder_choice_replaces_bool_byte_identical() {
-    // the old bool maps one-to-one, and the archived request shapes decode unchanged
-    assert_eq!(AdderChoice::from_bool(false), AdderChoice::Cuccaro);
-    assert_eq!(AdderChoice::from_bool(true), AdderChoice::Gidney);
+fn archived_requests_decode_to_the_same_adder() {
+    // Decode equivalence only: the price-level byte parity is the parity corpus run.
+    assert_eq!(PricedAdder::from_bool(false), PricedAdder::Cuccaro);
+    assert_eq!(PricedAdder::from_bool(true), PricedAdder::Gidney);
     for (req, want) in [
         (json!({}), AdderChoice::Cuccaro),
         (json!({"adder": "cuccaro"}), AdderChoice::Cuccaro),
@@ -35,11 +36,22 @@ fn adder_choice_replaces_bool_byte_identical() {
     ] {
         assert_eq!(AdderChoice::from_request(req.as_object().unwrap()).unwrap(), want, "{req}");
     }
-    assert!(!AdderChoice::Cuccaro.is_gidney());
-    assert!(AdderChoice::Gidney.is_gidney());
-    // serde round trip of the plain names
     assert_eq!(serde_json::to_value(AdderChoice::Gidney).unwrap(), json!("gidney"));
     assert_eq!(serde_json::from_value::<AdderChoice>(json!("cuccaro")).unwrap(), AdderChoice::Cuccaro);
+}
+
+#[test]
+fn pricing_adder_refuses_instead_of_collapsing() {
+    assert_eq!(AdderChoice::Cuccaro.priced_adder().unwrap(), PricedAdder::Cuccaro);
+    assert_eq!(AdderChoice::Gidney.priced_adder().unwrap(), PricedAdder::Gidney);
+    let t = AdderChoice::TakahashiDirty { variant: ToffoliVariant::AncillaFree7T };
+    assert_eq!(t.priced_adder().unwrap_err().code, "adder_unavailable");
+    // anything but cuccaro/gidney is not a pricing adder, never a silent Cuccaro
+    for v in [json!("takahashi_dirty"), json!("Gidney"), json!(true), json!(null)] {
+        assert_eq!(PricedAdder::priced(Some(&v)), None, "{v}");
+    }
+    assert_eq!(PricedAdder::priced(None), Some(PricedAdder::Cuccaro));
+    assert!(serde_json::from_value::<PricedAdder>(json!("takahashi_dirty")).is_err());
 }
 
 #[test]
@@ -49,7 +61,7 @@ fn no_gidney_bool_left() {
             let p = e.unwrap().path();
             if p.is_dir() {
                 // The Verus kernels (tariffs, guard, borrow_primitive) are sealed Lean-bridged
-                // sources whose primitive takes the plain circuit fact; callers pass `is_gidney()`.
+                // sources whose primitive takes the plain circuit fact; callers pass the priced adder's `is_gidney()`.
                 if p.ends_with("kernel") {
                     continue;
                 }

@@ -2,7 +2,7 @@
 //! implementing node-level tap merging, CNOT controlled taps, external dirty borrow,
 //! and AF-B2u / AF-B2r / AF-B3 CNOT kick forms for `native_borrow`.
 use borrow_primitive::{split, term, term_adders};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
@@ -376,7 +376,7 @@ fn plan_row(row: &[BigUint], fl: &[bool]) -> (usize, Vec<(usize, u32)>) {
     (d, terms)
 }
 
-fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: AdderChoice) -> SideEval {
+fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: PricedAdder) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();

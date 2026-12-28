@@ -1,7 +1,7 @@
 //! Adapted from 11B.5 borrow/src/row.rs. Signed twiddles can have unequal
 //! operands: use a common low width but keep each register's own top limb.
 use borrow_primitive::{residue, split, term, term_adders};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
 use serde_json::Value;
@@ -65,7 +65,7 @@ impl Band {
         })
     }
 
-    pub fn rows(&self, x: u32, z: u32, adder: AdderChoice) -> impl Iterator<Item = (Side, Side)> + '_ {
+    pub fn rows(&self, x: u32, z: u32, adder: PricedAdder) -> impl Iterator<Item = (Side, Side)> + '_ {
         let (low, _) = split(x.min(z), self.k);
         let prefix = (self.k - 1) * low;
         self.points.iter().map(move |point| {
@@ -95,7 +95,7 @@ pub struct Side {
 }
 
 impl Point {
-    fn side(&self, k: u32, low: u32, top: u32, adder: AdderChoice) -> Side {
+    fn side(&self, k: u32, low: u32, top: u32, adder: PricedAdder) -> Side {
         // Integer rows have a unit at 0; reciprocals at k-1. For ±1 every
         // entry is a unit, so the first unsigned candidate is always 0.
         let dest_top = self.reciprocal && !self.magnitude.is_one();
@@ -129,7 +129,7 @@ impl Side {
         self.borrowed + self.masked + self.adders
     }
 
-    fn source(&mut self, value: &BigUint, width: u32, signed: bool, adder: AdderChoice) {
+    fn source(&mut self, value: &BigUint, width: u32, signed: bool, adder: PricedAdder) {
         // NAF of positive v: for an odd low digit choose -1 if the next
         // bit is set, else +1. For an even digit the carry is unchanged.
         // Any digit at shift >= md masks the whole limb, without an adder.

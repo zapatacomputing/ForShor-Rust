@@ -13,11 +13,11 @@
 //!
 //! Under Gidney the counts are the catalytic comparator's Qualtran And counts.
 
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 
 /// The request's declared adder: Gidney, or Cuccaro (the default).
-pub fn declared_adder(request: &serde_json::Value) -> Result<AdderChoice, &'static str> {
-    AdderChoice::priced(request.get("adder")).ok_or("adder")
+pub fn declared_adder(request: &serde_json::Value) -> Result<PricedAdder, &'static str> {
+    PricedAdder::priced(request.get("adder")).ok_or("adder")
 }
 
 /// CT recursion node sizes `m -> copies` (split `m/2`, `m - m/2`, stop below 2).
@@ -39,7 +39,7 @@ fn node_sizes(n: u64) -> Vec<(u64, u64)> {
 }
 
 /// One in-register constant addition of width `l`: (Toffoli-class count).
-fn adder(l: u64, adder: AdderChoice) -> u64 {
+fn adder(l: u64, adder: PricedAdder) -> u64 {
     match (l, adder.is_gidney()) {
         (0 | 1, _) => 0,
         (l, true) => l - 1,
@@ -52,7 +52,7 @@ fn adder(l: u64, adder: AdderChoice) -> u64 {
 /// route. Under Cuccaro the workspace is the Gidney workspace plus 2: the
 /// controlled constant's `L`-qubit register and the adder's ancilla replace
 /// the `L-1` carries.
-pub fn cost(route: &str, n: u64, adder_choice: AdderChoice) -> Option<(u64, u64)> {
+pub fn cost(route: &str, n: u64, adder_choice: PricedAdder) -> Option<(u64, u64)> {
     let gidney = adder_choice.is_gidney();
     let pad = if gidney { 0 } else { 2 };
     match route {
@@ -98,24 +98,24 @@ pub fn cost(route: &str, n: u64, adder_choice: AdderChoice) -> Option<(u64, u64)
 
 #[cfg(test)]
 mod tests {
-    use super::{cost, AdderChoice};
+    use super::{cost, PricedAdder};
 
     #[test]
     fn gidney_reproduces_the_catalytic_comparator_counts() {
-        assert_eq!(cost("A", 2347, AdderChoice::Gidney), Some((8_256_747, 4692)));
-        assert_eq!(cost("B-ext", 2347, AdderChoice::Gidney), Some((16_478_094, 5866)));
-        assert_eq!(cost("B-Y", 2347, AdderChoice::Gidney).map(|c| c.0), Some(16_551_240));
-        assert_eq!(cost("B-pp", 2347, AdderChoice::Gidney), Some((2_157_458_627, 4694)));
+        assert_eq!(cost("A", 2347, PricedAdder::Gidney), Some((8_256_747, 4692)));
+        assert_eq!(cost("B-ext", 2347, PricedAdder::Gidney), Some((16_478_094, 5866)));
+        assert_eq!(cost("B-Y", 2347, PricedAdder::Gidney).map(|c| c.0), Some(16_551_240));
+        assert_eq!(cost("B-pp", 2347, PricedAdder::Gidney), Some((2_157_458_627, 4694)));
     }
 
     #[test]
     fn cuccaro_reprices_only_the_in_register_adders() {
-        let (a, wa) = cost("A", 2347, AdderChoice::Cuccaro).unwrap();
+        let (a, wa) = cost("A", 2347, PricedAdder::Cuccaro).unwrap();
         // sum_{L=2}^{2346} (2L-3) + merged QFT 2347*2346.
         assert_eq!(a, (2..2347u64).map(|l| 2 * l - 3).sum::<u64>() + 2347 * 2346);
         assert_eq!(wa, 4694);
-        assert!(cost("B-ext", 2347, AdderChoice::Cuccaro).unwrap().0 > 16_478_094);
-        assert_eq!(cost("B-Y", 2347, AdderChoice::Cuccaro), cost("B-Y", 2347, AdderChoice::Gidney));
-        assert_eq!(cost("B-pp", 2347, AdderChoice::Cuccaro), cost("B-pp", 2347, AdderChoice::Gidney));
+        assert!(cost("B-ext", 2347, PricedAdder::Cuccaro).unwrap().0 > 16_478_094);
+        assert_eq!(cost("B-Y", 2347, PricedAdder::Cuccaro), cost("B-Y", 2347, PricedAdder::Gidney));
+        assert_eq!(cost("B-pp", 2347, PricedAdder::Cuccaro), cost("B-pp", 2347, PricedAdder::Gidney));
     }
 }

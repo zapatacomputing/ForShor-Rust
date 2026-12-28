@@ -8,7 +8,7 @@ mod row;
 pub use borrow_primitive::term_adders;
 
 use census::{integer, Census};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use num_bigint::BigUint;
 use num_traits::One;
 use row::{slice_policy, Band, Side};
@@ -150,7 +150,7 @@ pub fn price(request: &serde_json::Value) -> Result<serde_json::Value, String> {
     {
         return Err("requires exact internal borrowing without grow overlays".into());
     }
-    let adder = AdderChoice::priced(request.get("adder")).ok_or("adder")?;
+    let adder = PricedAdder::priced(request.get("adder")).ok_or("adder")?;
     let raw = request["bands"].as_array().ok_or("missing bands")?;
     if !(1..=4096).contains(&raw.len()) {
         return Err("invalid band count".into());

@@ -19,7 +19,7 @@ pub mod rotation_pricing;
 pub mod subroutine_ty;
 pub mod toffoli;
 
-pub use adder_choice::AdderChoice;
+pub use adder_choice::{AdderChoice, PricedAdder};
 pub use budget::ErrorUnit;
 pub use rational::Rational;
 pub use circuit_ir::{

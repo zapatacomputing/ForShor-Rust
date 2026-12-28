@@ -1,5 +1,5 @@
 use crate::row::Side;
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use borrow_primitive::{compensation, taps, triple_grid};
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -70,7 +70,7 @@ impl Census {
 }
 
 pub fn receipt(primary: Census, slices: Census, per_axis: BigUint, roots: Value,
-               triple: bool, tree: bool, adder: AdderChoice) -> Result<Value, String> {
+               triple: bool, tree: bool, adder: PricedAdder) -> Result<Value, String> {
     let tof = &primary.tof + &slices.tof;
     let ands = &primary.ands + &slices.ands;
     // Adders run one at a time; a Gidney adder's carries are the only clean qubits.

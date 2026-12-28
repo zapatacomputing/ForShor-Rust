@@ -1,5 +1,5 @@
 //! Square and cube specialization of internal-borrow plan, split, norm, and side accounting.
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use borrow_primitive::{residue, split, term, term_adders};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
@@ -46,7 +46,7 @@ impl Band {
         Ok(Self { threshold, k, points })
     }
 
-    pub fn rows(&self, width: u32, signed: bool, adder: AdderChoice) -> Vec<Side> {
+    pub fn rows(&self, width: u32, signed: bool, adder: PricedAdder) -> Vec<Side> {
         let (low, top) = split(width, self.k);
         self.points.iter().map(|p| p.side(self.k, low, top, signed, adder)).collect()
     }
@@ -88,7 +88,7 @@ pub struct Side {
 }
 
 impl Point {
-    fn side(&self, k: u32, low: u32, top: u32, signed: bool, adder: AdderChoice) -> Side {
+    fn side(&self, k: u32, low: u32, top: u32, signed: bool, adder: PricedAdder) -> Side {
         // Integer rows have a unit at 0; reciprocals at k-1. For ±1 every
         // entry is a unit, so the first unsigned candidate is always 0.
         let dest_top = self.reciprocal && !self.magnitude.is_one();
@@ -117,7 +117,7 @@ impl Side {
         self.borrowed + self.masked + self.adders
     }
 
-    fn source(&mut self, value: &BigUint, width: u32, signed: bool, adder: AdderChoice) {
+    fn source(&mut self, value: &BigUint, width: u32, signed: bool, adder: PricedAdder) {
         // NAF of positive v: for an odd low digit choose -1 if the next
         // bit is set, else +1. For an even digit the carry is unchanged.
         // Any digit at shift >= md masks the whole limb, without an adder.

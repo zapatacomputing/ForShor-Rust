@@ -20,6 +20,8 @@ pub enum AdderChoice {
 
 pub const VARIANT_NAMES: &str = "clean_helper_4t / ancilla_free_7t";
 
+// `RefusalClass` has no rule class yet, so rule refusals are `Unsupported` and say
+// "rule:" in the reason until one exists.
 fn rule(code: &str, reason: String) -> Refusal {
     Refusal::new(code, RefusalClass::Unsupported, format!("rule: {reason}"))
 }
@@ -27,13 +29,6 @@ fn rule(code: &str, reason: String) -> Refusal {
 impl AdderChoice {
     pub fn from_bool(flag: bool) -> Self {
         if flag { Self::Gidney } else { Self::Cuccaro }
-    }
-
-    /// True for the Gidney circuit. Pricing crates only ever see `Cuccaro` or
-    /// `Gidney` (the request parsers refuse the rest before any price is
-    /// formed), so this is the whole branch they need.
-    pub fn is_gidney(self) -> bool {
-        self == Self::Gidney
     }
 
     pub fn is_default(&self) -> bool {
@@ -89,9 +84,58 @@ impl AdderChoice {
         }
     }
 
-    /// The two adders every pricing crate can build today, read from a
-    /// request's `adder` value (absent is Cuccaro). Anything else is refused by
-    /// the caller exactly as an unknown adder name always was.
+    /// The two circuits every pricing crate builds. A choice with no pricing
+    /// circuit refuses here, so nothing below can price it as another adder.
+    pub fn priced_adder(self) -> Result<PricedAdder, Refusal> {
+        match self {
+            Self::Cuccaro => Ok(PricedAdder::Cuccaro),
+            Self::Gidney => Ok(PricedAdder::Gidney),
+            Self::TakahashiDirty { .. } => Err(rule(
+                "adder_unavailable",
+                "no pricing circuit is built for takahashi_dirty. fix: choose cuccaro or gidney".into(),
+            )),
+        }
+    }
+}
+
+/// An adder the pricing crates can build: Cuccaro or Gidney. Pricing code holds
+/// this type, so a dirty-target choice can never reach it as a silent default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PricedAdder {
+    #[default]
+    Cuccaro,
+    Gidney,
+}
+
+impl PricedAdder {
+    pub fn from_bool(flag: bool) -> Self {
+        if flag { Self::Gidney } else { Self::Cuccaro }
+    }
+
+    pub fn is_gidney(self) -> bool {
+        self == Self::Gidney
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::Cuccaro
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Cuccaro => "cuccaro",
+            Self::Gidney => "gidney",
+        }
+    }
+
+    pub fn choice(self) -> AdderChoice {
+        match self {
+            Self::Cuccaro => AdderChoice::Cuccaro,
+            Self::Gidney => AdderChoice::Gidney,
+        }
+    }
+
+    /// Read a request's `adder` value (absent is Cuccaro). Anything else is
+    /// `None`; the caller refuses with its own adder error.
     pub fn priced(adder: Option<&Value>) -> Option<Self> {
         match adder {
             None => Some(Self::Cuccaro),
@@ -102,12 +146,16 @@ impl AdderChoice {
     }
 }
 
-/// `deserialize_with` for request structs whose pricing crates build only
-/// Cuccaro and Gidney: any other choice is refused at decode time.
-pub fn deserialize_priced<'de, D: Deserializer<'de>>(d: D) -> Result<AdderChoice, D::Error> {
-    match AdderChoice::deserialize(d)? {
-        c @ (AdderChoice::Cuccaro | AdderChoice::Gidney) => Ok(c),
-        other => Err(de::Error::custom(format!("rule: no pricing circuit for adder {}", other.id()))),
+impl Serialize for PricedAdder {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for PricedAdder {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        Self::priced(Some(&v)).ok_or_else(|| de::Error::custom("adder"))
     }
 }
 

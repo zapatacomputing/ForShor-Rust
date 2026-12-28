@@ -1,6 +1,6 @@
 //! The #397 product leaf, table arithmetic, and two distinct workspace recurrences.
 use crate::census_table::{Result, Table};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ fn accumulate(total: u64, unit: u64, count: u64) -> Result<u64> {
 /// law as Verus `tariffs::add_circuit`: Cuccaro 2004 (2e-3 Toffoli, 1 clean
 /// ancilla, the default) or Gidney 2018 (e-1 ANDs, e-1 clean ancillas).
 /// Returns (Toffoli-class units, ancillas).
-pub fn add_circuit(e: u64, adder: AdderChoice) -> (u64, u64) {
+pub fn add_circuit(e: u64, adder: PricedAdder) -> (u64, u64) {
     if e < 2 {
         (0, 0)
     } else if adder.is_gidney() {
@@ -173,7 +173,7 @@ impl Route {
 #[derive(Default)]
 pub struct Engine {
     /// Price Toom additions as Gidney adders (else Cuccaro, the default).
-    pub adder: AdderChoice,
+    pub adder: PricedAdder,
     bands: HashMap<(u64, u64), Summary>,
     qfts: HashMap<u64, Summary>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -182,10 +182,10 @@ pub struct Engine {
 impl Engine {
     /// The engine for a product request: its `adder` field picks the circuit.
     pub fn for_request(request: &serde_json::Value) -> std::result::Result<Self, &'static str> {
-        AdderChoice::priced(request.get("adder")).map(Self::with_adder).ok_or("adder")
+        PricedAdder::priced(request.get("adder")).map(Self::with_adder).ok_or("adder")
     }
 
-    pub fn with_adder(adder: AdderChoice) -> Self {
+    pub fn with_adder(adder: PricedAdder) -> Self {
         Self {
             adder,
             ..Self::default()

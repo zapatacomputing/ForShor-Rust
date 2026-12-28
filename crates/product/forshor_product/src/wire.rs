@@ -1,4 +1,4 @@
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use num_bigint::BigInt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -230,7 +230,7 @@ pub struct AfNodeCfg {
     pub external_borrow: bool,
     pub kick_form: KickForm,
     /// The adder every shave term uses (`borrow_primitive::term_adders`).
-    pub adder: AdderChoice,
+    pub adder: PricedAdder,
     /// The run's failure budget delta as a reduced fraction `num/den`; `None`
     /// is the default 1e-2. Kick forms size their catalyst and B3 site count
     /// against it (rounding delta/4, preparation delta/4, B3 sites delta/2).
@@ -361,8 +361,8 @@ pub struct Request {
     #[serde(default)]
     pub sliced_add: bool,
     /// The circuit every Toom addition is priced as (T and Q of that circuit).
-    #[serde(default, skip_serializing_if = "AdderChoice::is_default", deserialize_with = "forshor_schema::adder_choice::deserialize_priced")]
-    pub adder: AdderChoice,
+    #[serde(default, skip_serializing_if = "PricedAdder::is_default")]
+    pub adder: PricedAdder,
     #[serde(default)]
     pub overflow: OverflowSpec,
     #[serde(

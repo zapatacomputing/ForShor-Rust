@@ -8,7 +8,7 @@
 use crate::table::{Budget, Table};
 use crate::wire::{AfNodeCfg, KickForm, Mode, NamedForest, Overflow, OverflowSpec, Request, SlicePolicy, TreeInput};
 use crate::{digest, Error, Outcome};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use guard::Node;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -242,7 +242,7 @@ pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
     }
 }
 
-fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, adder: AdderChoice) -> (u64, u64, u64) {
+fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, adder: PricedAdder) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
     let mut extra = 0u64;
@@ -866,7 +866,7 @@ struct SideEval {
 
 /// Exact per-side internal-borrow accounting (`side(wl, fl, d, terms, borrow, want_static=true)`).
 /// Each term's adder pair follows the adder law (`borrow_cost::term_adders`).
-fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: AdderChoice) -> SideEval {
+fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: PricedAdder) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();

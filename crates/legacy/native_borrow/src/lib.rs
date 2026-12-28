@@ -6,7 +6,7 @@
 mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use legacy_shared::unsigned::{Band, Counts, Walk};
 use num_traits::Zero;
 use options::{choose_b2r, kick_b2_width, kick_b2_width_share, node_cfg_json, CfgWalk, OptBand, OptCounts};
@@ -125,7 +125,7 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
             }
         }
     };
-    let adder = AdderChoice::priced(obj.get("adder")).ok_or("invalid adder")?;
+    let adder = PricedAdder::priced(obj.get("adder")).ok_or("invalid adder")?;
     Ok(NodeCfg {
         tap_merge,
         cnot_taps,
@@ -871,7 +871,7 @@ fn arithmetic_ct_with_leaf(
 /// (n+1)-bit and four scratch-width adds plus six scratch-width one-qubit
 /// negations. Returns (base T over all rounds, the step's peak): Cuccaro's adds
 /// fit under `unit + max(2, negation)` = 3; Gidney's widest add holds e-1 carries.
-fn template(adder: AdderChoice) -> (u64, u32) {
+fn template(adder: PricedAdder) -> (u64, u32) {
     use legacy_shared::census_product::{add_circuit, negate};
     let (data, data_anc) = add_circuit(u64::from(DATA) + 1, adder);
     let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), adder);
@@ -1011,7 +1011,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     }
     // Step 3/4 template arithmetic, as in 11D census: a data adder, four
     // scratch adders and six even-width one-qubit negations per exponent bit.
-    let (own, _) = template(AdderChoice::Cuccaro);
+    let (own, _) = template(PricedAdder::Cuccaro);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
     let extra = *peaks.iter().max().unwrap();

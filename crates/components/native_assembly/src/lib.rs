@@ -15,7 +15,7 @@ use native_param::{placement, product as fold, table};
 
 use arithmetic::{Arithmetic, Choices};
 use fold::{Engine, Route, Summary};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use num_bigint::{BigInt, BigUint as Nat};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -143,7 +143,7 @@ impl Kernel {
                 // Includes the B1.5 matrix, restoration and column checks.
                 native_j5param::validate(request)?;
                 let bands = request["bands"].as_array().ok_or("bands")?;
-                let adder = AdderChoice::priced(request.get("adder")).ok_or("adder")?;
+                let adder = PricedAdder::priced(request.get("adder")).ok_or("adder")?;
                 Ok(Self::Internal(Walk::new(bands)?.with_adder(adder)))
             }
             _ => Err("expected grow or shave".into()),
@@ -500,26 +500,33 @@ impl Product {
 
 /// The template's adders follow the product modules' adder: Gidney only when
 /// every product module selects it, else Cuccaro (the default).
-pub fn template_adder(roles: &Value) -> AdderChoice {
+pub fn template_adder(roles: &Value) -> std::result::Result<PricedAdder, &'static str> {
     let mut modules = roles
         .as_object()
         .into_iter()
         .flat_map(|m| m.values())
         .filter(|v| v.get("bands").is_some())
         .peekable();
-    AdderChoice::from_bool(modules.peek().is_some() && modules.all(|v| v["adder"] == "gidney"))
+    if modules.peek().is_none() {
+        return Ok(PricedAdder::Cuccaro);
+    }
+    let mut all_gidney = true;
+    for v in modules {
+        all_gidney &= PricedAdder::priced(v.get("adder")).ok_or("adder")?.is_gidney();
+    }
+    Ok(PricedAdder::from_bool(all_gidney))
 }
 
 /// The template's own arithmetic per round: its adders (`template_adders`,
 /// the same adder law as the products) and six negations. Peak: the widest
 /// adder's ancillas, at least the negations' 3.
-fn own(n: u64, scratch: u64, adder: AdderChoice) -> Unit {
+fn own(n: u64, scratch: u64, adder: PricedAdder) -> Unit {
     let (base, peak, reference) = own_cost(n, scratch, adder);
     Unit { base, rotations: Nat::default(), peak, reference, ..Unit::default() }
 }
 
 /// (base T, peak, reference) of the template's own arithmetic per round.
-pub fn own_cost(n: u64, scratch: u64, adder: AdderChoice) -> (Nat, u64, Value) {
+pub fn own_cost(n: u64, scratch: u64, adder: PricedAdder) -> (Nat, u64, Value) {
     let negate = Nat::from(fold::negate(scratch));
     let (units, anc) = fold::template_adders(n, scratch, adder);
     let adders = Nat::from(units);
@@ -678,7 +685,7 @@ pub fn assemble_selected(
         parts.push(unit.part(product.role, product.count));
     }
     parts.extend(transforms);
-    parts.push(own(n, scratch, template_adder(roles)).part("own", m));
+    parts.push(own(n, scratch, template_adder(roles)?).part("own", m));
     let ledger = readout.finish(
         parts,
         &[
@@ -793,7 +800,7 @@ pub fn assemble_multi(
         parts.push(unit.part(product.role, product.count));
     }
     parts.extend(transforms);
-    parts.push(own(n, scratch, template_adder(roles)).part("own", m));
+    parts.push(own(n, scratch, template_adder(roles)?).part("own", m));
     let ledger = readout.finish(
         parts,
         &[

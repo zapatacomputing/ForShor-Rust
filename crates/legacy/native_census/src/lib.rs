@@ -1,7 +1,7 @@
 //! Integer component census for the #397 reference order-finding template at 2048.
 #![forbid(unsafe_code)]
 
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use legacy_shared::census_product::{add_circuit, negate, Cost, Engine, Route};
 use legacy_shared::census_table as table;
 use serde::Deserialize;
@@ -44,8 +44,8 @@ const SCRATCH: u64 = 4398;
 const SIDE: u64 = WORK + 1;
 
 /// The adder circuit the request names (default Cuccaro).
-pub fn adder(request: &Value) -> Result<AdderChoice> {
-    AdderChoice::priced(request.get("adder")).ok_or_else(|| "adder".into())
+pub fn adder(request: &Value) -> Result<PricedAdder> {
+    PricedAdder::priced(request.get("adder")).ok_or_else(|| "adder".into())
 }
 
 fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
@@ -193,7 +193,7 @@ pub fn hybrid(request: &Value) -> Result<Value> {
 /// The template's own adders per round, one (DATA+1)-bit and four
 /// SCRATCH-bit adds, by the adder law (`census_product::add_circuit`).
 /// Returns (Toffoli-class units, ancillas of the widest add).
-fn template_adders(adder: AdderChoice) -> (u64, u64) {
+fn template_adders(adder: PricedAdder) -> (u64, u64) {
     let (data, data_anc) = add_circuit(DATA + 1, adder);
     let (scratch, scratch_anc) = add_circuit(SCRATCH, adder);
     (data + 4 * scratch, data_anc.max(scratch_anc))

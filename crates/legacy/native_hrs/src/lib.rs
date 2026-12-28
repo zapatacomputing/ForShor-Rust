@@ -8,7 +8,7 @@ mod leaf;
 mod parse;
 mod phase;
 
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use legacy_shared::precision::{self, Scale};
 use legacy_shared::selection::{self, Cut, Selection};
 use legacy_shared::HybridCost as Cost;
@@ -116,7 +116,7 @@ impl Run {
         );
     }
 
-    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, adder: AdderChoice) -> Result<()> {
+    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, adder: PricedAdder) -> Result<()> {
         let native = int(&sites["peak"]["cmpLowM"])?;
         if options.route == "A"
             && !options

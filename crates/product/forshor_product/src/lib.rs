@@ -23,7 +23,7 @@ pub fn negation_toffoli(w: u64) -> u64 {
     }
 }
 
-pub use forshor_schema::AdderChoice;
+pub use forshor_schema::PricedAdder;
 pub use wire::{AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
 use num_bigint::BigUint;

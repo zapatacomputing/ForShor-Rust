@@ -14,7 +14,7 @@
 //! with T = 4*(toffoli+and) (rotations are priced separately by synthesis).
 
 use crate::json::{self, Result};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use serde_json::{json, Map, Value};
 
 const MAX_WIDTH: u64 = 2048;
@@ -35,8 +35,8 @@ fn flag(obj: &Map<String, Value>, key: &str) -> Result<bool> {
     }
 }
 
-fn adder(obj: &Map<String, Value>) -> Result<AdderChoice> {
-    AdderChoice::priced(obj.get("adder")).ok_or("adder")
+fn adder(obj: &Map<String, Value>) -> Result<PricedAdder> {
+    PricedAdder::priced(obj.get("adder")).ok_or("adder")
 }
 
 fn reply(component: &str, toffoli: u64, and: u64, rotations: u64, ancilla: u64, circuit: &str) -> Value {
@@ -48,7 +48,7 @@ fn reply(component: &str, toffoli: u64, and: u64, rotations: u64, ancilla: u64, 
 /// rows along the shorter operand (min T), the row register the longer one.
 /// Gidney adds give the priced leaf exactly (`leaf_tariff_rect`); Cuccaro
 /// adds give the min-Q leaf, (wx+wz)+max+2 ancillas at +18-24% T.
-fn product_leaf(wx: u64, wz: u64, adder: AdderChoice) -> (u64, u64, u64) {
+fn product_leaf(wx: u64, wz: u64, adder: PricedAdder) -> (u64, u64, u64) {
     let gidney = adder.is_gidney();
     let (long, short) = (wx.max(wz), wx.min(wz));
     // Forward block; the uncompute repeats it (ANDs <-> measured ANDs).
@@ -124,7 +124,7 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                         let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                         (t, a, forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false))
                     } else {
-                        product_leaf(wx, wz, AdderChoice::Cuccaro)
+                        product_leaf(wx, wz, PricedAdder::Cuccaro)
                     };
                     let circuit = if g { "product-leaf/gidney-rows-min" } else { "product-leaf/cuccaro-min-q" };
                     Ok(reply("leaf", tof, ands + ctrl_ands(rot), rot, ctrl_q(need, wx + wz), circuit))

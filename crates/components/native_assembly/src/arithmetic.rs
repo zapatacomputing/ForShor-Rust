@@ -1,7 +1,7 @@
 //! Local arithmetic on the same exact-width routes as the immutable H1 census.
 //! Only executed operations contribute; a nonshrinking proposal is a leaf.
 use super::{fold, table::Table, Result, Route};
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -37,7 +37,7 @@ pub(super) struct Choices {
     pub scratch: bool,
     pub sliced: bool,
     /// Price additions with this adder (Cuccaro is the default).
-    pub adder: AdderChoice,
+    pub adder: PricedAdder,
     shifts: Vec<Vec<u64>>,
     bands: HashMap<(u64, u64), Arithmetic>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -64,7 +64,7 @@ impl Choices {
             signed,
             scratch: request["scratch_negation"] == true,
             sliced,
-            adder: AdderChoice::from_bool(request["adder"] == "gidney"),
+            adder: PricedAdder::priced(request.get("adder")).ok_or("adder")?,
             shifts,
             bands: HashMap::new(),
             widths: HashMap::new(),

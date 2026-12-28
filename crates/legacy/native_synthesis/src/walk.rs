@@ -2,7 +2,7 @@
 //! multiplier. The component ledger has only the peak, not the static layout
 //! used by #397's coherent rotations leaf, nor individual phase peaks or CMA leaf censuses.
 use super::*;
-use forshor_schema::AdderChoice;
+use forshor_schema::PricedAdder;
 use num_bigint::{BigInt, Sign};
 use std::collections::BTreeMap;
 
@@ -309,7 +309,7 @@ struct Walk {
     widths: BTreeMap<(usize, u64, u64), (u64, Vec<u64>)>,
     profiles: BTreeMap<(usize, u64, u64), Profile>,
     qfts: BTreeMap<u64, Profile>,
-    adder: AdderChoice,
+    adder: PricedAdder,
 }
 impl Walk {
     fn new(req: &V) -> Result<Self> {
@@ -343,7 +343,7 @@ impl Walk {
             widths: BTreeMap::new(),
             profiles: BTreeMap::new(),
             qfts: BTreeMap::new(),
-            adder: AdderChoice::from_bool(req["adder"] == "gidney"),
+            adder: PricedAdder::priced(req.get("adder")).ok_or("adder")?,
         })
     }
     fn product(&mut self, id: usize, x: u64, z: u64, depth: usize) -> Result<Profile> {
