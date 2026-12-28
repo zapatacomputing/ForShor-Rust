@@ -135,7 +135,7 @@ fn thresholds(req: &Request) -> Outcome<Vec<u64>> {
         }
         previous = Some(key);
         // No call in this edition exceeds 2048. Keep distinct ranks above it.
-        let n = guard::threshold(raw.as_bytes()).ok_or(Error::Refused("threshold"))?;
+        let n = guard::threshold(raw.as_bytes(), 2048).ok_or(Error::Refused("threshold"))?;
         keys.push(if n > 2048 {
             2048 + (req.bands.len() - i) as u64
         } else {

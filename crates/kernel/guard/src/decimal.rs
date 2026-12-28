@@ -124,24 +124,25 @@ pub fn point(text:&[u8]) -> (out:Option<(bool,Vec<u8>)>)
 
 // Only the rank of a threshold above the registered root is observable.
 // Verify saturation without attempting to fit the whole decimal into u64.
-pub fn threshold(text:&[u8]) -> (out: Option<u64>)
+pub fn threshold(text:&[u8], root:u64) -> (out: Option<u64>)
+    requires root <= tariffs::ARITH_WIDTH_BOUND,
     ensures out.is_some() ==> ({
         let n = decimal(text@,0,text.len() as int);
         &&& text.len() > 0 && digits(text@,0,text.len() as int)
-        &&& out.unwrap() == if n>2048 {2049int} else {n}
+        &&& out.unwrap() == if n>root {root+1int} else {n}
     }),
 {
     if text.len()==0 || (text.len()>1 && text[0]==48) {return None;}
     let mut x = 0u64;
     let mut i = 0usize;
     while i < text.len()
-        invariant i <= text.len(), digits(text@,0,i as int), x<=2049,
-            x == (if decimal(text@,0,i as int)>2048 {2049int} else {decimal(text@,0,i as int)}),
+        invariant i <= text.len(), digits(text@,0,i as int), root <= tariffs::ARITH_WIDTH_BOUND, x<=root+1,
+            x == (if decimal(text@,0,i as int)>root {root+1int} else {decimal(text@,0,i as int)}),
         decreases text.len()-i,
     {
         if text[i]<48 || text[i]>57 {return None;}
         let v = 10*x+(text[i]-48) as u64;
-        x = if v>2048 {2049} else {v};
+        x = if v > root { root + 1 } else { v };
         i += 1;
     }
     Some(x)
