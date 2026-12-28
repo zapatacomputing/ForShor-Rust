@@ -2868,10 +2868,11 @@ fn main() -> io::Result<()> {
         };
         let mut raw = Vec::new();
         io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
-        if raw.len() > LIMIT {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let (doc, ok) = design::run(out, &raw);
+        let (doc, ok) = if raw.len() > LIMIT {
+            (design::oversize_doc(out), false)
+        } else {
+            design::run(out, &raw)
+        };
         let mut output = io::stdout().lock();
         serde_json::to_writer(&mut output, &doc)?;
         output.write_all(b"\n")?;
