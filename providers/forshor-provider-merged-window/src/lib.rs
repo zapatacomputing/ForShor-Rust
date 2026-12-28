@@ -2,7 +2,7 @@
 //!
 //! Implements `WindowScheduleSlot` backed LIVE by the standalone Layer-1 Verus kernel
 //! `forshor-kernel-merged-window`:
-//!   - `merged_window_liveness_and_aliasing_check` (`CL-05`, `CL-06`)
+//!   - `merged_window_liveness_and_aliasing_check` (control-propagation rule, target-register rule)
 //!   - `merged_window_bit_partition_check` (pairwise slice disjointness & width partition)
 //!   - `merged_window_b6_offset_to_trimmed_checked` (`offset_to_trimmed_adapter` + zero bad-tail)
 //!   - `merged_window_step_redef_cost` & `merged_window_step_live_q_checked`
@@ -94,7 +94,7 @@ impl MergedWindowProvider {
     }
 
     /// Evaluate a merged-window schedule through ALL live Layer-1 Verus kernel checks
-    /// (`CL-05`, `CL-06`, bit-partition disjointness, optional `offset_to_trimmed_adapter`,
+    /// (control-propagation rule, target-register rule, bit-partition disjointness, optional `offset_to_trimmed_adapter`,
     /// per-step redefinition AND/workspace billing, and schedule peak-live-Q accumulation).
     pub fn evaluate_detailed(
         &self,
@@ -132,7 +132,7 @@ impl MergedWindowProvider {
         let n_steps = sched.steps.len();
         let mut guards: Vec<String> = Vec::new();
 
-        // 1. Live Verus `CL-05` + `CL-06` liveness, register-ID range & non-aliasing check.
+        // 1. Live Verus control-propagation rule + target-register rule liveness, register-ID range & non-aliasing check.
         let mut target_regs = Vec::with_capacity(n_steps);
         let mut redef_modes = Vec::with_capacity(n_steps);
         let mut req_clean = Vec::with_capacity(n_steps);

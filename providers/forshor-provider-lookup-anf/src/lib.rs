@@ -5,8 +5,8 @@
 //! `forshor-kernel-anf-window`:
 //!   - `anf_monomial_dag_check` (acyclicity, degree bound, multiplicative complexity `M_AND`)
 //!   - `anf_encoding_valid` & `anf_encoding_coercion_tier` (6-encoding lattice coercion)
-//!   - `anf_window_cost_and_liveness_checked` (`CL-10` AND/ancilla separation + additive
-//!     concurrent workspace, `CL-13` ONLY `CleanReversibleBennett` under coherent control/adjoint)
+//!   - `anf_window_cost_and_liveness_checked` (AND-node accounting rule AND/ancilla separation + additive
+//!     concurrent workspace, uncompute rule ONLY `CleanReversibleBennett` under coherent control/adjoint)
 //!   - `anf_truth_table_equiv_check` (packed exhaustive replay cross-check) + fast 64-lane
 //!     bit-sliced `u64` truth-table SHA-256 verification over all `2^a` inputs (`1 <= a <= 16`)
 //!   - `anf_assurance_ceiling_ok` (anti-promotion: `S5/EXACT` vs `UnverifiedExternalModel <= S2/MODEL`)
@@ -491,7 +491,7 @@ impl AnfLookupProvider {
             AnfEquivalenceCert::UnverifiedExternalModel => false,
         };
 
-        // 4. Live Verus `CL-10` + `CL-13` cost & strictly additive concurrent workspace check.
+        // 4. Live Verus AND-node accounting rule + uncompute rule cost & strictly additive concurrent workspace check.
         let (cert_kind_u8, witness_kind_u8) = map_cert_and_witness(&spec.equivalence_cert);
         let uncompute_u8 = map_uncompute_mode(spec.uncompute_mode);
         let effective_ctrl = req.under_coherent_control || spec.under_coherent_control;
@@ -814,7 +814,7 @@ mod tests {
     #[test]
     fn nc_a2_cl13_and_truth_table_tamper_refused() {
         let p = AnfLookupProvider::new();
-        // CL-13: MeasurementPhaseFixup & CleanReset under coherent control MUST refuse!
+        // uncompute rule: MeasurementPhaseFixup & CleanReset under coherent control MUST refuse!
         let bad_mx = deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::MeasurementPhaseFixup);
         assert_eq!(
             p.evaluate_lookup_encoding(&bad_mx).unwrap_err().code,

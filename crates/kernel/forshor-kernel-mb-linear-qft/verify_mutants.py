@@ -137,7 +137,7 @@ def main() -> int:
     src_path = Path(__file__).resolve().parent / "src" / "lib.rs"
     src_text = src_path.read_text(encoding="utf-8")
 
-    with tempfile.TemporaryDirectory(prefix="verus_mut_q2_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="verus_mut_mb_qft_") as tmp:
         tmp_dir = Path(tmp)
         clean_proc = run_verus(verus_bin, env, src_path, tmp_dir)
         clean_out = clean_proc.stdout.decode("utf-8", errors="replace")

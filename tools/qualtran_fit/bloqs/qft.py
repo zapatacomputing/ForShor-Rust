@@ -128,9 +128,9 @@ def _banded_qft_oracle_matrix(width: int, band_depth: int, *, inverse: bool = Fa
                     out[s | bit, col] = (a - b) * inv_s2
         return out
 
-    def apply_cp(mat: np.ndarray, q1_msb: int, q2_msb: int, theta: float) -> np.ndarray:
-        b1 = 1 << (width - 1 - q1_msb)
-        b2 = 1 << (width - 1 - q2_msb)
+    def apply_cp(mat: np.ndarray, qa_msb: int, qb_msb: int, theta: float) -> np.ndarray:
+        b1 = 1 << (width - 1 - qa_msb)
+        b2 = 1 << (width - 1 - qb_msb)
         out = mat.copy()
         ph = np.exp(1j * theta)
         for s in range(dim):

@@ -1112,7 +1112,7 @@ pub fn mb_qft_error_bound_and_tvd_checked(
 // 5. Honest S5/BOUND vs S2/MODEL Anti-Promotion Firewall (NC-anti-promotion)
 // ============================================================================
 
-/// 7. Strict `mb_linear_qft` assurance ceiling (`NC-anti-promotion` / `CL-03`):
+/// 7. Strict `mb_linear_qft` assurance ceiling (`NC-anti-promotion`):
 ///    - `COMPILE_PER_ROTATION_CERTIFIED` with Mode A (`direct_streaming`) OR verified explicit
 ///      expander `H` (`explicit_expander_verified == true`) -> allows up to `S5/BOUND` (`<= 5`).
 ///    - `COMPILE_ZTKGG26_CONSTANT_OVERHEAD_MODEL` OR uninstantiated asymptotic CRT23
@@ -1149,13 +1149,13 @@ pub fn mb_qft_assurance_ceiling_ok(
 
 /// 8. Master fail-closed `mb_linear_qft` admissibility checker enforcing ALL 6 negative controls (`negative controls 1-6`):
 ///    - `NC-causality` (causality): `reads_record_up_to <= available_meas_depth && !in_par_block`
-///    - `NC-coherent-control` (`CL-13`): `!under_coherent_control`
+///    - `NC-coherent-control`: `!under_coherent_control`
 ///    - `NC-adjoint`: `!requires_adjoint` (use forward-time conjugate `DIR_CONJUGATE_IQFT`)
 ///    - Semiclassical exponent conflict: `!is_semiclassical_exponent_readout`
 ///    - `NC-fresh-rng`: Mode B requires `fresh_rng && rng_stream_id != 0`
 ///    - `NC-parameter-domain`: valid `(n, b, w_0, m, d_exp, mode, adder_kind, compilation_mode, direction)`,
 ///      `alpha_{w_0} < tau` in Mode B, and `eps_diamond <= eps_budget`
-///    - `NC-anti-promotion` (`CL-03`): honest `S5/BOUND` vs `S2/MODEL` ceiling
+///    - `NC-anti-promotion`: honest `S5/BOUND` vs `S2/MODEL` ceiling
 pub fn mb_qft_admissibility_check(
     n: u64,
     b: u64,
@@ -1233,7 +1233,7 @@ pub fn mb_qft_admissibility_check(
         return MB_QFT_ERR_CAUSALITY;
     }
 
-    // NC-coherent-control (CL-13): strictly forbidden under coherent control.
+    // NC-coherent-control: strictly forbidden under coherent control.
     if under_coherent_control {
         return MB_QFT_ERR_UNDER_COHERENT_CONTROL;
     }
@@ -1321,7 +1321,7 @@ pub fn mb_qft_admissibility_check(
             requires trunc_term <= (eps_diamond_scaled as nat), eps_budget_den >= 1u128;
     }
 
-    // NC-anti-promotion (CL-03): honest S5/BOUND vs S2/MODEL anti-promotion.
+    // NC-anti-promotion: honest S5/BOUND vs S2/MODEL anti-promotion.
     if !mb_qft_assurance_ceiling_ok(claimed_rank, mode, compilation_mode, explicit_expander_verified) {
         return MB_QFT_ERR_ASSURANCE_PROMOTION;
     }

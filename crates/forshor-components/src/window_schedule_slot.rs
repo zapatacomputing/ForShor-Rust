@@ -1,8 +1,8 @@
 //! Layer-2 Acyclic Trait Slot for Merged Windowing Schedules (trait
 //! `WindowScheduleSlot`).
 //!
-//! Enforces `CL-05` (explicit coherent-control propagation; zero silent `false`
-//! downgrade) and `CL-06` (source-target non-aliasing, zero silent register-ID
+//! Enforces control-propagation rule (explicit coherent-control propagation; zero silent `false`
+//! downgrade) and target-register rule (source-target non-aliasing, zero silent register-ID
 //! clamping, live `req_clean_before` / clean-exit enforcement) with optional
 //! composition against `&dyn LookupEncodingSlot` and zero sibling-provider coupling.
 #![forbid(unsafe_code)]
@@ -50,12 +50,12 @@ pub trait WindowScheduleSlot: Send + Sync {
     ) -> Result<WindowScheduleEvalOutput, Refusal>;
 }
 
-/// Validate a `WindowScheduleEvalRequest` before provider dispatch (`CL-05`, `CL-06`).
+/// Validate a `WindowScheduleEvalRequest` before provider dispatch (control-propagation rule, target-register rule).
 pub fn validate_window_schedule_request(
     req: &WindowScheduleEvalRequest,
     has_lookup_slot: bool,
 ) -> Result<(), Refusal> {
-    // CL-05: enclosing coherent control or adjoint MUST NOT be downgraded inside schedule!
+    // control-propagation rule: enclosing coherent control or adjoint MUST NOT be downgraded inside schedule!
     if req.under_coherent_control && !req.schedule.under_coherent_control {
         return Err(Refusal::new(
             "E:measure-under-control",
@@ -93,7 +93,7 @@ pub fn validate_window_schedule_request(
     Ok(())
 }
 
-/// Verify provider output strictly satisfies `CL-05`, `CL-06`, qubit invariants, and `SubroutineTy`.
+/// Verify provider output strictly satisfies control-propagation rule, target-register rule, qubit invariants, and `SubroutineTy`.
 pub fn validate_window_schedule_contract(
     req: &WindowScheduleEvalRequest,
     out: &WindowScheduleEvalOutput,
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(out.total_redef_and_pairs, 255);
         assert!(out.all_targets_clean_on_exit);
 
-        // Negative CL-05: caller coherent control mismatched with schedule
+        // Negative control-propagation rule: caller coherent control mismatched with schedule
         let mut bad_ctrl = valid_req();
         bad_ctrl.schedule.under_coherent_control = false;
         assert_eq!(
@@ -351,7 +351,7 @@ mod tests {
             "E:provider-unknown"
         );
 
-        // Negative CL-06: source-target alias caught before execution
+        // Negative target-register rule: source-target alias caught before execution
         let mut aliased = valid_req();
         aliased.schedule.steps[0].slices[0].register_id = 3;
         assert_eq!(

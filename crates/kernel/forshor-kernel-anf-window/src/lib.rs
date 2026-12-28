@@ -7,10 +7,10 @@
 //!      exact degree bound `popcount(mask) <= d`, and exact multiplicative complexity `M_AND`.
 //!   2. Pluggable encoding lattice admissibility (`identity`, `gray`, `bit_plane`, `offset`,
 //!      `trimmed`, `coset`) and exact encoding-coercion tier checks.
-//!   3. `CL-10`: Strict separation of `declared_and_nodes` vs `declared_clean_ancilla_peak`
+//!   3. AND-node accounting rule: Strict separation of `declared_and_nodes` vs `declared_clean_ancilla_peak`
 //!      (NEVER aliasing ancilla into AND nodes for `unverified_external_model`) and strictly
 //!      additive concurrent workspace (`live_q >= persistent_q + clean_ancilla_peak`).
-//!   4. `CL-13`: Strict coherent-control & adjoint uncompute discipline
+//!   4. uncompute rule: Strict coherent-control & adjoint uncompute discipline
 //!      (`under_coherent_control || under_adjoint ==> uncompute_mode == CleanReversibleBennett`;
 //!      BOTH `MeasurementPhaseFixup` and `CleanReset` fail closed).
 //!   5. Exhaustive truth-table replay verification over all `2^a` inputs (`1 <= a <= 16`)
@@ -603,14 +603,14 @@ pub fn anf_encoding_coercion_tier(
 }
 
 // ============================================================================
-// 3. CL-10 Separation + Additive Workspace & CL-13 Coherent-Control Discipline
+// 3. AND-node accounting rule Separation + Additive Workspace & uncompute rule Coherent-Control Discipline
 // ============================================================================
 
-/// 4. Exact ANF cost & workspace checker enforcing `CL-10`, `CL-13`, and the ANF lookup rules:
-///    - `CL-13`: under `under_coherent_control || under_adjoint`, strictly requires
+/// 4. Exact ANF cost & workspace checker enforcing AND-node accounting rule, uncompute rule, and the ANF lookup rules:
+///    - uncompute rule: under `under_coherent_control || under_adjoint`, strictly requires
 ///      `uncompute_mode == ANF_UNCOMPUTE_CLEAN_BENNETT` (refusing BOTH
 ///      `ANF_UNCOMPUTE_MEASUREMENT_PHASE_FIXUP` and `ANF_UNCOMPUTE_CLEAN_RESET`!).
-///    - `CL-10`: strictly separates `declared_and_nodes` from `declared_clean_ancilla_peak`
+///    - AND-node accounting rule: strictly separates `declared_and_nodes` from `declared_clean_ancilla_peak`
 ///      (never aliasing ancilla into AND count even for `unverified_external_model`; for
 ///      verified certificates requires `declared_and_nodes == dag_verified_and_nodes`), and
 ///      computes strictly additive `live_q = persistent_q + declared_clean_ancilla_peak + b3_bridge_delta_q`
@@ -665,7 +665,7 @@ pub fn anf_window_cost_and_liveness_checked(
         return None;
     }
 
-    // CL-13: strict coherent-control & adjoint uncompute discipline.
+    // uncompute rule: strict coherent-control & adjoint uncompute discipline.
     let coherent_ctx: bool = under_coherent_control || under_adjoint;
     if coherent_ctx && uncompute_mode == ANF_UNCOMPUTE_MEASUREMENT_PHASE_FIXUP {
         return None;
@@ -674,7 +674,7 @@ pub fn anf_window_cost_and_liveness_checked(
         return None;
     }
 
-    // CL-10: verified certs must match DAG M_AND; unverified external model still bills declared_and_nodes.
+    // AND-node accounting rule: verified certs must match DAG M_AND; unverified external model still bills declared_and_nodes.
     if cert_kind != ANF_CERT_UNVERIFIED_EXTERNAL_MODEL && declared_and_nodes != dag_verified_and_nodes {
         return None;
     }
@@ -687,7 +687,7 @@ pub fn anf_window_cost_and_liveness_checked(
         declared_and_nodes
     };
 
-    // CL-10: strictly additive concurrent workspace (NEVER max!).
+    // AND-node accounting rule: strictly additive concurrent workspace (NEVER max!).
     if persistent_q > u64::MAX - declared_clean_ancilla_peak {
         return None;
     }

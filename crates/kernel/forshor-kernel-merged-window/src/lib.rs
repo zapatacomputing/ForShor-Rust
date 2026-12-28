@@ -4,9 +4,9 @@
 //! Proves:
 //!   1. Bit-partition completeness & pairwise slice disjointness (`0` overlap, `0` uncovered bits,
 //!      exact half-open slice bounds).
-//!   2. `CL-05`: Strict coherent-control & adjoint propagation (`MeasuredUnlookupPhaseFixup`
+//!   2. control-propagation rule: Strict coherent-control & adjoint propagation (`MeasuredUnlookupPhaseFixup`
 //!      strictly refused fail-closed when `under_coherent_control || under_adjoint`).
-//!   3. `CL-06`: Strict non-aliasing (`slice.register_id != step.target_register_id` AND no
+//!   3. target-register rule: Strict non-aliasing (`slice.register_id != step.target_register_id` AND no
 //!      prior-target aliasing), strict register-ID range checking (`1 <= register_id <= max_register_id`
 //!      with ZERO silent clamping), live per-register cleanliness state machine enforcing
 //!      `requires_clean_target_before`, and final clean exit under coherent control / adjoint.
@@ -184,7 +184,7 @@ pub open spec fn spec_regs_in_range(
     ))
 }
 
-/// `CL-06` per-step non-aliasing: every slice `k in [off, end)` belonging to step `s`
+/// target-register rule per-step non-aliasing: every slice `k in [off, end)` belonging to step `s`
 /// must not equal `target_regs[s]` (current target) OR any `target_regs[p]` for `p < s`,
 /// AND when `under_adjoint == true` (reverse execution) must not equal ANY `target_regs[p]`
 /// for `0 <= p < target_regs.len()` (covering both `p <= s` and `p > s`).
@@ -202,7 +202,7 @@ pub open spec fn spec_step_slices_non_aliasing(
             ==> slice_regs[k] != target_regs[p]
 }
 
-/// `CL-06` strict non-aliasing across all steps `0..target_regs.len()`.
+/// target-register rule strict non-aliasing across all steps `0..target_regs.len()`.
 pub open spec fn spec_slices_non_aliasing(
     step_slice_counts: Seq<u64>,
     slice_regs: Seq<u64>,
@@ -221,7 +221,7 @@ pub open spec fn spec_slices_non_aliasing(
             )
 }
 
-/// `CL-06` live cleanliness before every step requiring a clean target.
+/// target-register rule live cleanliness before every step requiring a clean target.
 pub open spec fn spec_clean_before_all_steps(
     target_regs: Seq<u64>,
     req_clean_before: Seq<bool>,
@@ -233,7 +233,7 @@ pub open spec fn spec_clean_before_all_steps(
             spec_reg_clean_after(target_regs, leaves_clean_after, target_regs[j], j as nat)
 }
 
-/// `CL-06` final clean exit across every touched register under coherent control or adjoint.
+/// target-register rule final clean exit across every touched register under coherent control or adjoint.
 pub open spec fn spec_final_clean_under_coherent(
     target_regs: Seq<u64>,
     leaves_clean_after: Seq<bool>,
@@ -438,18 +438,18 @@ pub fn merged_window_bit_partition_check(
 }
 
 // ============================================================================
-// 2. CL-05 Coherent-Control & CL-06 Non-Aliasing / Live Cleanliness Check
+// 2. control-propagation rule Coherent-Control & target-register rule Non-Aliasing / Live Cleanliness Check
 // ============================================================================
 
-/// 2. Full `CL-05` + `CL-06` merged-window verification:
-///    - `CL-05`: refuses `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` under `under_coherent_control || under_adjoint`.
-///    - `CL-06` range: enforces `1 <= register_id <= max_register_id <= MAX_REGISTER_ID` for ALL target
+/// 2. Full control-propagation rule + target-register rule merged-window verification:
+///    - control-propagation rule: refuses `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` under `under_coherent_control || under_adjoint`.
+///    - target-register rule range: enforces `1 <= register_id <= max_register_id <= MAX_REGISTER_ID` for ALL target
 ///      and slice registers with ZERO silent clamping (`LIVENESS_ERR_REG_ID_RANGE`).
-///    - `CL-06` aliasing: refuses `slice_reg_ids[k] == step_target_regs[s]` AND any prior-target
+///    - target-register rule aliasing: refuses `slice_reg_ids[k] == step_target_regs[s]` AND any prior-target
 ///      aliasing `slice_reg_ids[k] == step_target_regs[p]` for `p < s` (`LIVENESS_ERR_REGISTER_ALIAS`).
-///    - `CL-06` live cleanliness state machine: refuses reusing a target register at step `j` with
+///    - target-register rule live cleanliness state machine: refuses reusing a target register at step `j` with
 ///      `step_req_clean_before[j] == true` when its live cleanliness state is dirty (`LIVENESS_ERR_DIRTY_REUSE`).
-///    - `CL-06` final clean exit: under `under_coherent_control || under_adjoint`, every touched
+///    - target-register rule final clean exit: under `under_coherent_control || under_adjoint`, every touched
 ///      register must exit clean at step `n` (`LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL`).
 pub fn merged_window_liveness_and_aliasing_check(
     step_target_regs: &[u64],
@@ -543,7 +543,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         return LIVENESS_ERR_INVALID_INPUT;
     }
 
-    // CL-05: coherent-control / adjoint propagation.
+    // control-propagation rule: coherent-control / adjoint propagation.
     let coherent_ctx: bool = under_coherent_control || under_adjoint;
     let mut i1: usize = 0usize;
     while i1 < n
@@ -567,7 +567,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         i1 = i1 + 1usize;
     }
 
-    // CL-06: strict register-ID range check (zero silent clamping).
+    // target-register rule: strict register-ID range check (zero silent clamping).
     let mut i2: usize = 0usize;
     while i2 < n
         invariant
@@ -603,7 +603,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         k0 = k0 + 1usize;
     }
 
-    // CL-06: O(n + total_slices + max_register_id) strict non-aliasing via bounded register tables
+    // target-register rule: O(n + total_slices + max_register_id) strict non-aliasing via bounded register tables
     // (current target, all prior targets p < s, AND all future targets p > s when under_adjoint).
     let table_len: usize = (max_register_id as usize) + 1usize;
     let mut seen_prior_target: Vec<bool> = Vec::new();
@@ -832,7 +832,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         s = s + 1usize;
     }
 
-    // CL-06: O(n) live per-register cleanliness state machine.
+    // target-register rule: O(n) live per-register cleanliness state machine.
     let mut j: usize = 0usize;
     while j < n
         invariant
@@ -888,7 +888,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         j = j + 1usize;
     }
 
-    // CL-06: O(n) final clean exit under coherent control or adjoint.
+    // target-register rule: O(n) final clean exit under coherent control or adjoint.
     if coherent_ctx {
         let mut f: usize = 0usize;
         while f < n
@@ -1011,7 +1011,7 @@ pub fn merged_window_b6_offset_to_trimmed_checked(
 // 4. Exact Per-Step & Schedule Peak-Live Q + Redefinition AND/Rot Costing
 // ============================================================================
 
-/// 4. Exact per-step merged-window table-redefinition cost with fail-closed `CL-05`:
+/// 4. Exact per-step merged-window table-redefinition cost with fail-closed control-propagation rule:
 ///    Returns `Some((redef_and_pairs, redef_rotations, step_workspace_qubits))`.
 ///    - `REDEF_COHERENT_QROM` (0): `2 * (2^w_in - 1)` AND pairs, `0` rots, `w_in + w_out` workspace Q.
 ///    - `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` (1): `(2^w_in - 1) + (2^(w_in / 2) - 1)` AND pairs,

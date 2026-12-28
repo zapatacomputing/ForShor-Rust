@@ -195,7 +195,7 @@ class MergedWindowScheduleBloq(VerifiedBloqBase):
                     "E:merged-window-table-width",
                     f"step[{s_idx}] merged table_in_bits={table_in} > {max_table_in}",
                 )
-            # Update cleanliness state machine & touched target set (CL-06)
+            # Update cleanliness state machine & touched target set (target-register rule)
             reg_clean[tid] = bool(step.cleans_target_after)
             touched_targets.add(tid)
 

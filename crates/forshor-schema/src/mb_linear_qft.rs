@@ -229,7 +229,7 @@ impl MbLinearQftSpec {
             ));
         }
 
-        // NC-coherent-control (CL-13): measurement-based Choi teleportation FORBIDDEN under coherent control!
+        // NC-coherent-control: measurement-based Choi teleportation FORBIDDEN under coherent control!
         if self.under_coherent_control {
             return Err(Refusal::new(
                 "E:effect-meas-under-ctrl",
@@ -455,7 +455,7 @@ impl MbLinearQftSpec {
             ));
         }
 
-        // NC-anti-promotion (CL-03): anti-promotion capping unverified asymptotic / CRT23 models at S2/MODEL!
+        // NC-anti-promotion: anti-promotion capping unverified asymptotic / CRT23 models at S2/MODEL!
         let (ceiling_grade, ceiling_basis) = self.honest_ceiling();
         if self.claimed_assurance.rank() > ceiling_grade.rank() {
             return Err(Refusal::new(

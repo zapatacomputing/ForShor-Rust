@@ -1,9 +1,9 @@
 //! Layer-2 Acyclic Trait Slot for Custom ANF & Table Lookup Encodings (trait
 //! `LookupEncodingSlot`).
 //!
-//! Enforces `CL-10` (strict separation of `and_nodes` and `clean_ancilla_peak`,
+//! Enforces AND-node accounting rule (strict separation of `and_nodes` and `clean_ancilla_peak`,
 //! strictly additive concurrent live qubits `live_q >= persistent_q + clean_ancilla_peak`)
-//! and `CL-13` (ONLY `CleanReversibleBennett` permitted under coherent control or adjoint)
+//! and uncompute rule (ONLY `CleanReversibleBennett` permitted under coherent control or adjoint)
 //! with zero sibling-provider coupling and zero floats.
 #![forbid(unsafe_code)]
 
@@ -47,7 +47,7 @@ pub trait LookupEncodingSlot: Send + Sync {
     ) -> Result<LookupEncodingEvalOutput, Refusal>;
 }
 
-/// Validate a `LookupEncodingEvalRequest` before dispatch (`CL-10`, `CL-13`, context agreement).
+/// Validate a `LookupEncodingEvalRequest` before dispatch (AND-node accounting rule, uncompute rule, context agreement).
 pub fn validate_lookup_encoding_request(req: &LookupEncodingEvalRequest) -> Result<(), Refusal> {
     if req.persistent_q == 0 {
         return Err(Refusal::new(
@@ -56,7 +56,7 @@ pub fn validate_lookup_encoding_request(req: &LookupEncodingEvalRequest) -> Resu
             "LookupEncodingEvalRequest.persistent_q must be >= 1",
         ));
     }
-    // CL-13: caller coherent-control / adjoint context MUST NOT be silently dropped by spec!
+    // uncompute rule: caller coherent-control / adjoint context MUST NOT be silently dropped by spec!
     if req.under_coherent_control && !req.spec.under_coherent_control {
         return Err(Refusal::new(
             "E:measure-under-control",
@@ -87,7 +87,7 @@ pub fn validate_lookup_encoding_request(req: &LookupEncodingEvalRequest) -> Resu
     Ok(())
 }
 
-/// Verify provider output strictly satisfies `CL-10`, `CL-13`, additive liveness, and `SubroutineTy`.
+/// Verify provider output strictly satisfies AND-node accounting rule, uncompute rule, additive liveness, and `SubroutineTy`.
 pub fn validate_lookup_encoding_contract(
     req: &LookupEncodingEvalRequest,
     out: &LookupEncodingEvalOutput,
@@ -103,7 +103,7 @@ pub fn validate_lookup_encoding_contract(
             ),
         ));
     }
-    // CL-10: strictly additive live_q >= persistent_q + clean_ancilla_peak (NEVER .max()!).
+    // AND-node accounting rule: strictly additive live_q >= persistent_q + clean_ancilla_peak (NEVER .max()!).
     let min_live = req.persistent_q.checked_add(out.clean_ancilla_peak).ok_or_else(|| {
         Refusal::new(
             "E:anf-param-range",
@@ -343,7 +343,7 @@ mod tests {
         let mx_ok = sample_req(false, AnfUncomputeMode::MeasurementPhaseFixup);
         assert!(slot.evaluate_lookup_encoding(&mx_ok).is_ok());
 
-        // Negative CL-13: MeasurementPhaseFixup & CleanReset under coherent control refused
+        // Negative uncompute rule: MeasurementPhaseFixup & CleanReset under coherent control refused
         let mx_bad = sample_req(true, AnfUncomputeMode::MeasurementPhaseFixup);
         assert_eq!(
             slot.evaluate_lookup_encoding(&mx_bad).unwrap_err().code,
@@ -355,7 +355,7 @@ mod tests {
             "E:measure-under-control"
         );
 
-        // Negative CL-10: additive live_q violation caught by contract validator
+        // Negative AND-node accounting rule: additive live_q violation caught by contract validator
         let mut bad_out = out.clone();
         bad_out.live_q = 6; // violates persistent_q(6) + clean_anc(1) == 7
         assert_eq!(

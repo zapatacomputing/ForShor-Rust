@@ -22,8 +22,8 @@ in `(Z/NZ)^x`:
      and all 7 `SYNTHESIS_REGIMES` Bloqs.
   4. Full adversarial tamper & soundness battery (`100%` refused fail-closed):
      `bill_t` tamper, width tamper, precomputed counter smuggle, ordered pin swap,
-     liveness leak, measurement under control, `CL-05`, `CL-06`, `CL-10`, `CL-13`,
-     `negative controls 1-6`, and `E:w1-geometry-mismatch`.
+     liveness leak, measurement under control, control-propagation rule, target-register rule, AND-node accounting rule, uncompute rule,
+     `negative controls 1-6`, and `E:windowed-geometry-mismatch`.
   5. All six greening positive controls + `PP <-> PTP` parity smoke checks
      verified cleanly through live `forshor` and Qualtran Bloqs.
 """
@@ -1238,7 +1238,7 @@ class FullTriangleTestSuite(unittest.TestCase):
                     sirv2.compile_and_verify_subroutine_ir(smug, bill=bill)
                 self.assertEqual(ctx_sm.exception.code, "E:ir-untrusted-counter", (tag, bad_key))
 
-        # --- B. CL-05 (merged_window coherent control propagation & MX refusal) ---
+        # --- B. control-propagation rule (merged_window coherent control propagation & MX refusal) ---
         cl05_mx = _merged_window_coherent_req()
         cl05_mx["steps"][0]["redefinition_cost_mode"] = "measured_unlookup_phase_fixup"
         _expect_refused(cl05_mx, "E:measure-under-control")
@@ -1267,7 +1267,7 @@ class FullTriangleTestSuite(unittest.TestCase):
             )
         self.assertEqual(ctx_q_cl05.exception.code, "E:measure-under-control")
 
-        # --- C. CL-06 (merged_window non-aliasing, zero clamping, cleanliness, trimmed output) ---
+        # --- C. target-register rule (merged_window non-aliasing, zero clamping, cleanliness, trimmed output) ---
         cl06_alias = _merged_window_coherent_req()
         cl06_alias["steps"][0]["slices"][0]["register_id"] = 3
         _expect_refused(cl06_alias, "E:merged-window-register-alias")
@@ -1292,7 +1292,7 @@ class FullTriangleTestSuite(unittest.TestCase):
         cl06_b6["steps"][0]["output_encoding"] = "offset_unsigned"
         _expect_refused(cl06_b6, "E:correlated-windows-require-trimmed")
 
-        # --- D. CL-10 & CL-13 (lookup_anf AND/ancilla separation & uncompute discipline) ---
+        # --- D. AND-node accounting rule & uncompute rule (lookup_anf AND/ancilla separation & uncompute discipline) ---
         anf_base = _anf_deg3_spec()
         cl10_and = copy.deepcopy(anf_base)
         cl10_and["declared_and_nodes"] = 1
@@ -1344,96 +1344,96 @@ class FullTriangleTestSuite(unittest.TestCase):
 
         # --- E. negative controls 1-6 (all 6 mandatory mb_linear_qft negative controls!) ---
         # NC-causal-depth: non-causal feed-forward
-        nc_q2_1a = _mb_linear_qft_mode_a_req()
-        nc_q2_1a["reads_record_up_to"] = 65
-        nc_q2_1a["available_meas_depth"] = 64
-        _expect_refused(nc_q2_1a, "E:noncausal-ffphase")
+        nc_causal_depth = _mb_linear_qft_mode_a_req()
+        nc_causal_depth["reads_record_up_to"] = 65
+        nc_causal_depth["available_meas_depth"] = 64
+        _expect_refused(nc_causal_depth, "E:noncausal-ffphase")
         # NC-par-measurement: mid-circuit measurement inside .par
-        nc_q2_1b = _mb_linear_qft_mode_a_req()
-        nc_q2_1b["mid_circuit_meas_in_par"] = True
-        _expect_refused(nc_q2_1b, "E:par-mid-circuit-meas")
+        nc_par_measurement = _mb_linear_qft_mode_a_req()
+        nc_par_measurement["mid_circuit_meas_in_par"] = True
+        _expect_refused(nc_par_measurement, "E:par-mid-circuit-meas")
 
         # NC-coherent-control: coherent control forbidden
-        nc_q2_2 = _mb_linear_qft_mode_a_req()
-        nc_q2_2["under_coherent_control"] = True
-        _expect_refused(nc_q2_2, "E:effect-meas-under-ctrl")
-        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_q2_2:
+        nc_coherent_control = _mb_linear_qft_mode_a_req()
+        nc_coherent_control["under_coherent_control"] = True
+        _expect_refused(nc_coherent_control, "E:effect-meas-under-ctrl")
+        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_coherent_control:
             qft.MbLinearQftBloq(width=4, block_size=2, under_coherent_control=True)
-        self.assertEqual(ctx_q2_2.exception.code, "E:measure-under-control")
+        self.assertEqual(ctx_coherent_control.exception.code, "E:measure-under-control")
 
         # NC-adjoint: syntactic adjoint forbidden
-        nc_q2_3 = _mb_linear_qft_mode_a_req()
-        nc_q2_3["syntactic_adjoint_requested"] = True
-        _expect_refused(nc_q2_3, "E:adjoint-of-measurement")
-        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_q2_3:
+        nc_adjoint = _mb_linear_qft_mode_a_req()
+        nc_adjoint["syntactic_adjoint_requested"] = True
+        _expect_refused(nc_adjoint, "E:adjoint-of-measurement")
+        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_adjoint:
             qft.MbLinearQftBloq(width=4, block_size=2, syntactic_adjoint=True)
-        self.assertEqual(ctx_q2_3.exception.code, "E:adjoint-of-measurement")
+        self.assertEqual(ctx_adjoint.exception.code, "E:adjoint-of-measurement")
 
         # NC-fresh-rng: Mode B stale RNG / missing stream ID
-        nc_q2_4a = _mb_linear_qft_rust_v1_req()
-        nc_q2_4a["fresh_rng"] = False
-        _expect_refused(nc_q2_4a, "E:seed-not-fresh")
-        nc_q2_4b = _mb_linear_qft_rust_v1_req()
-        del nc_q2_4b["rng_stream_id"]
-        _expect_refused(nc_q2_4b, "E:seed-not-fresh")
-        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_q2_4:
+        nc_stale_rng = _mb_linear_qft_rust_v1_req()
+        nc_stale_rng["fresh_rng"] = False
+        _expect_refused(nc_stale_rng, "E:seed-not-fresh")
+        nc_missing_stream_id = _mb_linear_qft_rust_v1_req()
+        del nc_missing_stream_id["rng_stream_id"]
+        _expect_refused(nc_missing_stream_id, "E:seed-not-fresh")
+        with self.assertRaises(sirv2.SubroutineIrValidationError) as ctx_fresh_rng:
             qft.MbLinearQftBloq(width=8, block_size=2, mode="batch_breeding", fresh_rng=False)
-        self.assertEqual(ctx_q2_4.exception.code, "E:seed-not-fresh")
+        self.assertEqual(ctx_fresh_rng.exception.code, "E:seed-not-fresh")
 
         # NC-parameter-domain: semiclassical role, invalid params, alpha >= tau, uncalibrated error budget
-        nc_q2_5_role = _mb_linear_qft_mode_a_req()
-        nc_q2_5_role["target_role"] = "exponent_semiclassical"
-        _expect_refused(nc_q2_5_role, "E:semiclassical-disallows-aqft-params")
+        nc_param_role = _mb_linear_qft_mode_a_req()
+        nc_param_role["target_role"] = "exponent_semiclassical"
+        _expect_refused(nc_param_role, "E:semiclassical-disallows-aqft-params")
 
-        nc_q2_5_b0 = _mb_linear_qft_mode_a_req()
-        nc_q2_5_b0["block_size_b"] = 0
-        _expect_refused(nc_q2_5_b0, "E:mb-qft-param-range")
+        nc_param_b0 = _mb_linear_qft_mode_a_req()
+        nc_param_b0["block_size_b"] = 0
+        _expect_refused(nc_param_b0, "E:mb-qft-param-range")
 
-        nc_q2_5_m = _mb_linear_qft_rust_v1_req()
-        nc_q2_5_m["expander"]["batch_size_m"] = 62
-        _expect_refused(nc_q2_5_m, "E:mb-qft-param-range")
+        nc_param_m = _mb_linear_qft_rust_v1_req()
+        nc_param_m["expander"]["batch_size_m"] = 62
+        _expect_refused(nc_param_m, "E:mb-qft-param-range")
 
-        nc_q2_5_alpha = _mb_linear_qft_rust_v1_req()
-        nc_q2_5_alpha["expander"]["truncation_window_w0"] = 2
-        _expect_refused(nc_q2_5_alpha, "E:mb-qft-param-range")
+        nc_param_alpha = _mb_linear_qft_rust_v1_req()
+        nc_param_alpha["expander"]["truncation_window_w0"] = 2
+        _expect_refused(nc_param_alpha, "E:mb-qft-param-range")
 
-        nc_q2_5_err = _mb_linear_qft_mode_a_req()
-        nc_q2_5_err["block_size_b"] = 4
-        _expect_refused(nc_q2_5_err, "E:error-budget-exceeded")
+        nc_param_err = _mb_linear_qft_mode_a_req()
+        nc_param_err["block_size_b"] = 4
+        _expect_refused(nc_param_err, "E:error-budget-exceeded")
 
         # NC-anti-promotion: anti-promotion (asymptotic_model & unverified expander)
-        nc_q2_6a = _mb_linear_qft_mode_a_req()
-        nc_q2_6a["pricing_basis"] = "asymptotic_model"
-        nc_q2_6a["claimed_assurance"] = "S5"
-        _expect_refused(nc_q2_6a, "E:assurance-promotion")
+        nc_promotion_a = _mb_linear_qft_mode_a_req()
+        nc_promotion_a["pricing_basis"] = "asymptotic_model"
+        nc_promotion_a["claimed_assurance"] = "S5"
+        _expect_refused(nc_promotion_a, "E:assurance-promotion")
 
-        nc_q2_6b = _mb_linear_qft_rust_v1_req()
-        nc_q2_6b["expander"]["explicit_expander_verified"] = False
-        nc_q2_6b["claimed_assurance"] = "S3"
-        _expect_refused(nc_q2_6b, "E:assurance-promotion")
+        nc_promotion_b = _mb_linear_qft_rust_v1_req()
+        nc_promotion_b["expander"]["explicit_expander_verified"] = False
+        nc_promotion_b["claimed_assurance"] = "S3"
+        _expect_refused(nc_promotion_b, "E:assurance-promotion")
 
-        # --- F. `E:w1-geometry-mismatch` & bounds + ip_modmul / synth_seven controls ---
+        # --- F. `E:windowed-geometry-mismatch` & bounds + ip_modmul / synth_seven controls ---
         w1_bad_u2 = _windowed_v2_req(2048)
         w1_bad_u2["pp_policy"]["w_y"] = 2048  # must be n + 1 = 2049!
-        _expect_refused(w1_bad_u2, "E:w1-geometry-mismatch")
+        _expect_refused(w1_bad_u2, "E:windowed-geometry-mismatch")
 
         w1_bad_u1 = _windowed_v2_req(2048)
         w1_bad_u1["ptp_policy"]["w_z"] = 2048  # must be n + c_pad = 2080!
-        _expect_refused(w1_bad_u1, "E:w1-geometry-mismatch")
+        _expect_refused(w1_bad_u1, "E:windowed-geometry-mismatch")
 
         w1_lo = _windowed_v2_req(128)
         w1_lo["modulus_width_n"] = 127
-        _expect_refused(w1_lo, "E:w1-param-range")
+        _expect_refused(w1_lo, "E:windowed-param-range")
 
         w1_hi = _windowed_v2_req(16384)
         w1_hi["modulus_width_n"] = 16385
-        _expect_refused(w1_hi, "E:w1-param-range")
+        _expect_refused(w1_hi, "E:windowed-param-range")
 
         w1_empty = _windowed_v2_req(2048)
         del w1_empty["pp_policy"]
         del w1_empty["ptp_policy"]
         w1_empty["sub_provider_bindings"] = []
-        _expect_refused(w1_empty, "E:w1-empty-provider-binding")
+        _expect_refused(w1_empty, "E:windowed-empty-provider-binding")
 
         w1_over = _windowed_v2_req(2048)
         w1_over["delta_half"] = {"num": "1", "den": "500"}
@@ -1809,7 +1809,7 @@ def main() -> int:
     tmp_dir: Optional[Path] = None
     try:
         if bin_path is None:
-            tmp_dir = Path(tempfile.mkdtemp(prefix="forshor_w4_triangle_"))
+            tmp_dir = Path(tempfile.mkdtemp(prefix="forshor_triangle_"))
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             proc = subprocess.run(
                 [sys.executable, "-B", str(WS / "tools/build_verified.py"), str(tmp_dir)],

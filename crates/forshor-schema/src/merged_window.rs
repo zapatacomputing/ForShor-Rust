@@ -2,11 +2,11 @@
 //! `forshor.merged_window/v1`).
 //!
 //! Enforces strict math-first order-finding invariants in `(Z/NZ)^*`:
-//!   - `CL-05`: explicit `under_coherent_control` propagation (NEVER silently
+//!   - control-propagation rule: explicit `under_coherent_control` propagation (NEVER silently
 //!     defaulted `false`; `MeasuredUnlookupPhaseFixup` fails closed with
 //!     `E:measure-under-control` under coherent control or `E:adjoint-of-measurement`
 //!     under adjoint).
-//!   - `CL-06`: strict non-aliasing (`slice.register_id != step.target_register_id`,
+//!   - target-register rule: strict non-aliasing (`slice.register_id != step.target_register_id`,
 //!     no prior-target aliasing, and no future-target aliasing under `under_adjoint`),
 //!     zero silent clamping on `register_id` (`1..=max_register_id <= 65_536`),
 //!     cross-step bit-slice disjointness aligned with the Verus kernel and Qualtran, and live per-register
@@ -84,7 +84,7 @@ impl MergedBitSlice {
 
 /// One step in a merged-window schedule.
 ///
-/// Note (`CL-05`): `under_coherent_control` is an explicit REQUIRED field with NO
+/// Note (control-propagation rule): `under_coherent_control` is an explicit REQUIRED field with NO
 /// `#[serde(default)]` so callers can never silently drop into `false`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,7 +150,7 @@ impl MergedWindowScheduleSpec {
         Ok((spec, summary))
     }
 
-    /// Enforce every `CL-05`, `CL-06`, trimmed-output encoding, slice-disjointness, and cap invariant.
+    /// Enforce every control-propagation rule, target-register rule, trimmed-output encoding, slice-disjointness, and cap invariant.
     pub fn validate(&self) -> Result<MergedWindowValidationSummary, Refusal> {
         if self.schema != MERGED_WINDOW_SCHEMA {
             return Err(Refusal::new(
@@ -191,7 +191,7 @@ impl MergedWindowScheduleSpec {
             ));
         }
 
-        // CL-06 live cleanliness state machine: every register in 1..=max_register_id starts clean.
+        // target-register rule live cleanliness state machine: every register in 1..=max_register_id starts clean.
         // Pre-collect all target registers so `under_adjoint` enforces reverse-order (`p > s`) non-aliasing too.
         let all_targets: BTreeSet<u64> = self
             .steps
@@ -217,7 +217,7 @@ impl MergedWindowScheduleSpec {
                 ));
             }
 
-            // CL-06: zero silent clamping on target_register_id!
+            // target-register rule: zero silent clamping on target_register_id!
             if step.target_register_id == 0 || step.target_register_id > self.max_register_id {
                 return Err(Refusal::new(
                     "E:merged-window-reg-id-range",
@@ -229,7 +229,7 @@ impl MergedWindowScheduleSpec {
                 ));
             }
 
-            // CL-05: enclosing coherent control MUST propagate to every step (never downgraded to false).
+            // control-propagation rule: enclosing coherent control MUST propagate to every step (never downgraded to false).
             if self.under_coherent_control && !step.under_coherent_control {
                 return Err(Refusal::new(
                     "E:measure-under-control",
@@ -334,7 +334,7 @@ impl MergedWindowScheduleSpec {
                 ));
             }
 
-            // Check every slice for range, non-aliasing (CL-06), and intra-step overlap.
+            // Check every slice for range, non-aliasing (target-register rule), and intra-step overlap.
             let mut per_reg_intervals: BTreeMap<u64, Vec<(u64, u64)>> = BTreeMap::new();
             let mut slice_width_sum: u64 = 0;
 
@@ -349,7 +349,7 @@ impl MergedWindowScheduleSpec {
                         ),
                     ));
                 }
-                // CL-06: strict source-target non-aliasing (current target, prior targets, AND future targets under adjoint)!
+                // target-register rule: strict source-target non-aliasing (current target, prior targets, AND future targets under adjoint)!
                 if slice.register_id == step.target_register_id
                     || touched_targets.contains(&slice.register_id)
                     || (self.under_adjoint && all_targets.contains(&slice.register_id))
@@ -408,7 +408,7 @@ impl MergedWindowScheduleSpec {
                 ));
             }
 
-            // CL-06: live req_clean_before state machine check!
+            // target-register rule: live req_clean_before state machine check!
             let is_target_clean = *reg_clean.get(&step.target_register_id).unwrap_or(&true);
             if step.req_clean_before && !is_target_clean {
                 return Err(Refusal::new(

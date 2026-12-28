@@ -4,10 +4,10 @@
 //! Enforces strict math-first soundness invariants over `F_2^a -> F_2^b`:
 //!   - Strict topological acyclicity of `monomial_dag` (`id == idx`, `lhs < id`,
 //!     `rhs < id`, and non-degenerate `lhs != rhs` for `And` nodes).
-//!   - `CL-10`: explicit structural verification of `declared_and_nodes` strictly
+//!   - AND-node accounting rule: explicit structural verification of `declared_and_nodes` strictly
 //!     separated from `declared_clean_ancilla_peak`, plus additive concurrent
 //!     workspace liveness (`persistent_q + clean_ancilla_peak`, NEVER `.max()`).
-//!   - `CL-13`: ONLY `AnfUncomputeMode::CleanReversibleBennett` is permitted when
+//!   - uncompute rule: ONLY `AnfUncomputeMode::CleanReversibleBennett` is permitted when
 //!     `under_coherent_control == true` or `under_adjoint == true`; BOTH
 //!     `MeasurementPhaseFixup` and `CleanReset` fail closed immediately!
 //!   - Honest anti-promotion: `UnverifiedExternalModel` is strictly capped at
@@ -30,7 +30,7 @@ pub const MAX_ANF_DEGREE: u8 = 16;
 pub const MAX_ANF_DAG_NODES: usize = 65_536;
 pub const MAX_ANF_OUTPUT_XOR_EDGES: usize = 2_097_152;
 
-/// Uncomputation mode for ANF monomial scratch (`CL-13`).
+/// Uncomputation mode for ANF monomial scratch (uncompute rule).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnfUncomputeMode {
@@ -38,7 +38,7 @@ pub enum AnfUncomputeMode {
     CleanReversibleBennett,
     /// Measurement-based uncomputation with F2 phase fixup (FORBIDDEN under control/adjoint).
     MeasurementPhaseFixup,
-    /// Clean ghost reset via measurement (FORBIDDEN under control/adjoint — closes `CL-13`).
+    /// Clean ghost reset via measurement (FORBIDDEN under control/adjoint — closes uncompute rule).
     CleanReset,
 }
 
@@ -123,7 +123,7 @@ pub enum AnfEquivalenceCert {
     ExhaustiveTruthTable { target_table_sha256: String },
     /// Verified structural algebraic identity (`S5/EXACT`).
     AlgebraicWitness { family: AnfWitnessFamily },
-    /// Unverified external cost/structure model (STRICTLY capped at `S2/MODEL`, `CL-10` separated).
+    /// Unverified external cost/structure model (STRICTLY capped at `S2/MODEL`, AND-node accounting rule separated).
     UnverifiedExternalModel,
 }
 
@@ -165,8 +165,8 @@ fn is_lower_hex_sha256(s: &str) -> bool {
 }
 
 impl AnfEncodingSpec {
-    /// Strict RFC-8259 fail-closed JSON ingress followed by full structural, `CL-10`,
-    /// and `CL-13` validation.
+    /// Strict RFC-8259 fail-closed JSON ingress followed by full structural, AND-node accounting rule,
+    /// and uncompute rule validation.
     pub fn parse_json(raw: &str) -> Result<(Self, AnfValidationSummary), Refusal> {
         pre_scan_json_object(raw.as_bytes())?;
         let spec: Self = serde_json::from_str(raw).map_err(|e| {
@@ -199,7 +199,7 @@ impl AnfEncodingSpec {
         }
     }
 
-    /// Strictly additive concurrent live-qubit count (`CL-10`: NEVER `.max()`!).
+    /// Strictly additive concurrent live-qubit count (AND-node accounting rule: NEVER `.max()`!).
     pub fn checked_live_qubits(&self, persistent_q: u64) -> Result<u64, Refusal> {
         persistent_q
             .checked_add(self.declared_clean_ancilla_peak)
@@ -212,7 +212,7 @@ impl AnfEncodingSpec {
             })
     }
 
-    /// Enforce every ANF-domain, `CL-10`, `CL-13`, DAG acyclicity, degree, and anti-promotion invariant.
+    /// Enforce every ANF-domain, AND-node accounting rule, uncompute rule, DAG acyclicity, degree, and anti-promotion invariant.
     pub fn validate(&self) -> Result<AnfValidationSummary, Refusal> {
         if self.schema != ANF_ENCODING_SCHEMA {
             return Err(Refusal::new(
@@ -263,7 +263,7 @@ impl AnfEncodingSpec {
             ));
         }
 
-        // CL-13: ONLY CleanReversibleBennett is permitted under coherent control or adjoint!
+        // uncompute rule: ONLY CleanReversibleBennett is permitted under coherent control or adjoint!
         if self.under_coherent_control
             && self.uncompute_mode != AnfUncomputeMode::CleanReversibleBennett
         {
@@ -570,7 +570,7 @@ impl AnfEncodingSpec {
             }
         }
 
-        // CL-10: explicit structural verification of declared_and_nodes strictly separated
+        // AND-node accounting rule: explicit structural verification of declared_and_nodes strictly separated
         // from declared_clean_ancilla_peak!
         if is_unverified {
             if self.algebraic_degree >= 2 && self.declared_and_nodes == 0 {
