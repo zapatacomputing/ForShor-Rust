@@ -102,7 +102,7 @@ def make_wrapper(dst_dir: Path, verus_dir: Path) -> Path:
         'done\n'
         f'case "$cname" in\n'
         f'  {crates_case}) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" --extern "vstd=$VERUS_DIR/libvstd.rlib" ;;\n'
-        f'  order_finding_s5|gadget_dag_core|rns_arith_s5_core|f2_phase_verus|forshor_kernel_op_ir|forshor_kernel_toomcook_fast) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" ;;\n'
+        f'  order_finding_s5|gadget_dag_core|rns_arith_s5_core|f2_phase_verus|forshor_kernel_op_ir|forshor_kernel_toomcook_fast|dirty_adder) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" ;;\n'
         f'  *) exec "$@" -L "dependency=$VERUS_DIR" ;;\n'
         'esac\n',
         encoding="utf-8",

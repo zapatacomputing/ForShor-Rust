@@ -1,4 +1,4 @@
-"""Canonical 65-crate ForShor-Rust workspace profile & product extern-digest verifier."""
+"""Canonical 66-crate ForShor-Rust workspace profile & product extern-digest verifier."""
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
@@ -40,6 +40,7 @@ EXPECTED_VERUS_CRATES = (
     "f2_phase_verus",
     "forshor-kernel-op-ir",
     "forshor-kernel-toomcook-fast",
+    "dirty_adder",
 )
 
 S5_AENEAS_CRATES = (
@@ -155,7 +156,7 @@ def declare_canonical_root(root: Path, fixture_profile, fixture_lock_text: str) 
     _req(ws_data.get("workspace", {}).get("resolver") == "3", "workspace resolver")
     _req(ws_data.get("profile", {}).get("release") == {"overflow-checks": True, "strip": "debuginfo"},
          "workspace release profile")
-    _req(len(members) == len(set(members)) and len(members) == 65, "workspace member coverage")
+    _req(len(members) == len(set(members)) and len(members) == 66, "workspace member coverage")
     for fdir in fixture_profile.dirs.values():
         _req(fdir in members, f"missing fixture member {fdir}")
     _req((root / "Cargo.lock.fixtures").read_text(encoding="utf-8") == fixture_lock_text,
@@ -389,7 +390,7 @@ def verify_product_build(ws_root: Path, manifest: dict, fixture_profile, fixture
     if manifest.get("adverse") or mut_total > 0:
         mbc = manifest.get("mutants_by_crate")
         _req(isinstance(mbc, dict) and set(mbc) == set(EXPECTED_VERUS_CRATES),
-             "per-crate mutant coverage must cover all 16 Verus crates")
+             "per-crate mutant coverage must cover every Verus crate")
         for vc in EXPECTED_VERUS_CRATES:
             _req(isinstance(mbc[vc], int) and mbc[vc] >= 1, f"missing Verus mutant coverage for {vc}")
         _req(sum(mbc.values()) == mut_total, "mutants_by_crate sum mismatch")

@@ -81,6 +81,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirty_adder"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.1.0"
 
@@ -130,6 +137,7 @@ name = "forshor-cli"
 version = "1.1.0"
 dependencies = [
  "borrow_primitive",
+ "dirty_adder",
  "exact_budget",
  "f2_phase_verus",
  "forshor-components",
