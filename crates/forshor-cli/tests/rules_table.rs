@@ -214,6 +214,26 @@ fn required_rows_are_registered() {
     }
 }
 
+#[test]
+fn option_refusal_rows_are_registered_hosted_only_and_unranked() {
+    for id in [
+        "split_step_compare_not_offered", "compose_ancilla_free_not_offered", "tap_merge_not_offered",
+        "delta_not_preset",
+    ] {
+        let r = rule(id);
+        assert_eq!(r.class, VerdictClass::Rule, "{id}");
+        assert!(r.applies_to.iter().all(|l| *l != Layer::Binary), "{id}");
+        assert!(!r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none(), "{id}");
+    }
+    assert!(rule("shave_options").applies_to.contains(&Layer::Intake));
+    assert!(rule("shave_options").fix.contains("gidney"));
+    assert_eq!(rule("module_node_option_ignored").class, VerdictClass::Fault);
+    assert_eq!(rule("ancilla_free_census_mismatch").class, VerdictClass::Fault);
+    let budget = rule("census_budget_exceeded");
+    assert_eq!(budget.class, VerdictClass::Limit);
+    assert!(budget.message.contains("operations"), "{}", budget.message);
+}
+
 /// The class the envelope gives a refusal, as the refusal object spells it.
 fn mapped(envelope_class: &str) -> &'static str {
     match envelope_class {
