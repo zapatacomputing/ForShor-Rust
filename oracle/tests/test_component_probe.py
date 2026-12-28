@@ -24,7 +24,7 @@ from sim.fourier import banded_qft_counts
 from sim.leaves import (build_product_leaf, build_signed_leaf, build_triple_leaf,
                         check_leaf, priced_product_leaf, priced_signed_leaf,
                         priced_triple_leaf)
-from sim.loadfree import build_load_free_leaf, measure, site_law
+from sim.loadfree import build_load_free_leaf, measure, ruled_site_law
 from sim.negation import priced_negation
 
 pytestmark = pytest.mark.component
@@ -182,19 +182,24 @@ def test_hwp_leaf_component(price, wx, wz, r_cap):
 
 @pytest.mark.parametrize("wx,wz,b", [(8, 8, 8), (16, 16, 12), (6, 9, 32)])
 def test_load_free_leaf_component(price, wx, wz, b):
-    """The product leaf with one site kick per product bit (sim.loadfree): the measured
-    site law per site, and the leaf's measured workspace plus the b-3 catalyst wires."""
+    """The product leaf with one site kick per product bit, charged by the ruled law
+    (deterministic rounding): b-2 ANDs and 4(b-2) T per site, b catalyst wires resident,
+    b-2 carries live while a site runs.  The charge bounds the built circuit (sim.loadfree)."""
     got = require_component(price(component(component="leaf", form="load_free_leaf_p",
                                             wx=wx, wz=wz, controlled=False, b=b)))
-    law = site_law(b)
+    law = ruled_site_law(b, mixed=False)
     sites = wx + wz
     leaf = priced_product_leaf(wx, wz)
     assert got["rotations"] == 0
     assert got["toffoli"] == leaf["toffoli"]
     assert got["and"] == leaf["and"] + sites * law["and"], got
     assert got["T"] == leaf["T"] + sites * law["T"], got
+    product = require_component(price(component(component="leaf", form="product", adder="gidney",
+                                                wx=wx, wz=wz, controlled=False)))
+    assert got["ancilla_peak"] == (max(product["ancilla_peak"], sites + law["transient"])
+                                   + law["resident"]), got
     C, _, g = build_load_free_leaf((wx, wz), b, 1)
     workspace = measure(C.ops, b, C.base)["ancilla_peak"]
-    assert got["ancilla_peak"] == workspace + len(g), (
+    assert got["ancilla_peak"] >= workspace + len(g), (
         f"load_free_leaf_p at b={b}: the circuit holds {workspace} workspace qubits and "
         f"{len(g)} catalyst wires; charged {got['ancilla_peak']}")

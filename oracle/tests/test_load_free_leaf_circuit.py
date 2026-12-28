@@ -3,7 +3,10 @@
 Exhaustive at small catalyst widths: every constant, every control value, every
 catalyst basis value for the site kick; every operand value and every catalyst
 basis value for whole PP and PTP leaves.  The counts are measured from the op
-lists, and the worst case over the constants is the law the binary must charge.
+lists.  The worst case over the constants is the candidate law of the built
+circuit: these tests document it as evidence, pending a Lean theorem of the built
+circuit's exact counts, and do not assert that the binary charges it.  The binary
+charges the ruled law (``ruled_site_law``), which bounds the measurement.
 """
 
 import json
@@ -11,11 +14,12 @@ import os
 
 import pytest
 
-from sim.loadfree import check_load_free_leaf, check_site, site_law
+from sim.loadfree import check_load_free_leaf, check_site, ruled_site_law, site_law
 
 
 @pytest.mark.parametrize("b", [4, 5, 6, 7])
-def test_load_free_leaf_circuit(b):
+def test_load_free_leaf_circuit_measures_the_candidate_law(b):
+    """Documents the candidate law (measured, not yet proved in Lean)."""
     worst = {"and": 0, "T": 0, "ancilla_peak": 0}
     for K in range(1 << b):
         m = check_site(K, b)
@@ -28,6 +32,15 @@ def test_load_free_leaf_circuit(b):
     assert worst["ancilla_peak"] == law["transient"] == b - 3
     # the catalyst the circuit kicks against is the gradient's low b-3 wires
     assert law["resident"] == b - 3
+
+
+@pytest.mark.parametrize("b", [4, 5, 6, 7, 32, 48, 64])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_ruled_site_law_bounds_the_built_circuit(b, mixed):
+    """The charged law never under-counts the measured circuit."""
+    ruled, measured = ruled_site_law(b, mixed), site_law(b)
+    for key in ("and", "T", "resident", "transient"):
+        assert ruled[key] >= measured[key], (key, ruled, measured)
 
 
 def test_load_free_site_worst_case_needs_an_odd_top_and_an_odd_low_constant():
@@ -66,16 +79,16 @@ def _starter(board):
 
 
 @pytest.mark.parametrize("board", ["pp", "ptp"])
-@pytest.mark.parametrize("b,mixed", [(32, False), (48, False), (32, True)])
-def test_load_free_board_prices_the_measured_site_law(price, board, b, mixed):
-    """Every leaf rotation becomes one site: T and Q move by the measured law, and only by it."""
+@pytest.mark.parametrize("b,mixed", [(32, False), (48, False), (32, True), (48, True)])
+def test_load_free_board_prices_the_ruled_site_law(price, board, b, mixed):
+    """Every leaf rotation becomes one site: T and Q move by the ruled law, and only by it."""
     leaf = {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p", "catalyst_bits": b,
             "mixed_rounding": mixed, "fresh_rng": True}
     reply = price({"board": board, "request": _starter(board), "submitted": {"submitted_phase_leaf": leaf}})
     assert reply.get("ok") is not False, reply
     bill = reply["bill"]
     product, ev = bill["attribution"]["product"], bill["attribution"]["leaf"]
-    law = site_law(b)
+    law = ruled_site_law(b, mixed)
     sites = int(product["rotations"])
     assert int(ev["sites"]) == sites
     assert (ev["kick_ands_per_site"], ev["t_per_site"]) == (law["and"], law["T"])

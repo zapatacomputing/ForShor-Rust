@@ -232,5 +232,18 @@ def check_load_free_leaf(widths, b: int, turn_num: int) -> dict:
 
 
 def site_law(b: int) -> dict:
-    """The worst case over every constant, as measured above (the price of one site)."""
+    """The worst case over every constant, as measured above.
+
+    This is the candidate law of the built circuit.  It is evidence only: the binary
+    does not charge it until a Lean theorem proves the built circuit's exact counts.
+    """
     return {"and": b - 3, "T": 4 * (b - 3) + 2, "resident": b - 3, "transient": b - 3}
+
+
+def ruled_site_law(b: int, mixed: bool) -> dict:
+    """The law the binary charges per site (the package statement for the leaf form):
+    ``b`` ANDs and ``4b`` T with mixed rounding, ``b - 2`` ANDs and ``4(b - 2)`` T with
+    deterministic rounding; ``b`` catalyst wires resident and ``b - 2`` carries transient.
+    """
+    ands = b if mixed else b - 2
+    return {"and": ands, "T": 4 * ands, "resident": b, "transient": b - 2}
