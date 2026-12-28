@@ -193,6 +193,20 @@ pub fn claim_units60_ceil(sites: u64, a: &Atlas) -> (out: [u8; 60])
         assert(forall|j: int| 0 <= j < 60 ==> saturated@[j] == 9u8);
         return saturated;
     }
+    claim_digits(sites, den)
+}
+
+/// The in-domain body of `claim_units60_ceil`: the sixty rounded-up digits of
+/// `sites * 10^60 / den`. Kept on plain integers so the loops carry no borrow.
+fn claim_digits(sites: u64, den: u128) -> (out: [u8; 60])
+    requires
+        0 < den <= MAX_ALLOWANCE_DEN,
+        (sites as nat) < den as nat,
+    ensures
+        digits(out@),
+        (value(out@, 0) as int) * (den as int) >= (sites as int) * (radix(60) as int),
+        ((value(out@, 0) as int) - 1) * (den as int) < (sites as int) * (radix(60) as int),
+{
     // 1. The sixty zero-padded decimal digits of `den - 1`, most significant first.
     let mut e = [0u8; 60];
     let mut v: u128 = den - 1;
