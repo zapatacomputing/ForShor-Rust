@@ -1183,6 +1183,7 @@ mod slot3_tests {
             let out = evaluate(&req, &mut session).expect("load_free_leaf_p");
             assert_eq!(out["ok"], true, "{out}");
             let ev = &out["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+            // the compose design's modular steps are controlled, so the key is reported
             assert_eq!(ev["global_phase"], "exact");
             assert!(ev.get("phase_fix").is_none(), "no -i proved, so no phase fix: {ev}");
             // 0 extra T: the phase charge is exactly sites x t_per_site.

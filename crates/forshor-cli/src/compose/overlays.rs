@@ -3123,6 +3123,7 @@ fn apply_design_wide_leaf(
         let mut total_sites = Nat::zero();
         let mut total_phase_t = Nat::zero();
         let mut target_indices = Vec::new();
+        let mut any_controlled_site = false;
         if let Some(parts) = ledger["parts"].as_array() {
             for (idx, part) in parts.iter().enumerate() {
                 if !design_wide_target(roles, part) {
@@ -3132,6 +3133,12 @@ fn apply_design_wide_leaf(
                 if !r.is_zero() {
                     total_sites += r;
                     target_indices.push(idx);
+                    let role = part["role"].as_str().unwrap_or("");
+                    let req = roles.get(role).unwrap_or(&Value::Null);
+                    any_controlled_site |= part["reference"]["controlled"] == true
+                        || collect_part_leaf_shapes(req, part, hrs_sites_owned)
+                            .map(|s| s.keys().any(|k| k.2))
+                            .unwrap_or(false);
                 }
             }
         }
@@ -3207,31 +3214,31 @@ fn apply_design_wide_leaf(
                 "load_free_workspace",
             )?;
         }
-        return Ok((
-            Some(json!({
-                "kind": "load_free_leaf_p",
-                "schema": "forshor.load-free-leaf-p/v1",
-                "catalyst_bits": b,
-                "mixed_rounding": mixed_rounding,
-                "fresh_rng": fresh_rng,
-                "rng_stream_id": rng_stream_id,
-                "kick_ands_per_site": kick_ands_per_site,
-                "t_per_site": t_per_site,
-                "loaded_ancillas_eliminated": ancillas_eliminated,
-                "sites": total_sites.to_string(),
-                "phase_T": total_phase_t.to_string(),
-                "rounding_ppb_ceil": rounding_ppb,
-                "rounding_units60": rounding_units60.to_string(),
-                "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
-                // Controlled sites keep an exact global phase: the kickback is built from
-                // temporary ANDs that carry their terminal S, so no -i is left on the control.
-                // If a -i were ever proved, the fix would be S = diag(1, i) at 0 T and no Q,
-                // reported as `phase_fix` instead of this key.
-                "global_phase": "exact",
-                "cost_basis": cost_basis
-            })),
-            rounding_ppb,
-        ));
+        let mut evidence = json!({
+            "kind": "load_free_leaf_p",
+            "schema": "forshor.load-free-leaf-p/v1",
+            "catalyst_bits": b,
+            "mixed_rounding": mixed_rounding,
+            "fresh_rng": fresh_rng,
+            "rng_stream_id": rng_stream_id,
+            "kick_ands_per_site": kick_ands_per_site,
+            "t_per_site": t_per_site,
+            "loaded_ancillas_eliminated": ancillas_eliminated,
+            "sites": total_sites.to_string(),
+            "phase_T": total_phase_t.to_string(),
+            "rounding_ppb_ceil": rounding_ppb,
+            "rounding_units60": rounding_units60.to_string(),
+            "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
+            "cost_basis": cost_basis
+        });
+        // Controlled sites keep an exact global phase: the kickback is built from temporary
+        // ANDs that carry their terminal S, so no -i is left on the control. The key is
+        // reported only when at least one site is controlled. If a -i were ever proved, the
+        // fix would be S = diag(1, i) at 0 T and no Q, reported as `phase_fix` instead.
+        if any_controlled_site {
+            evidence["global_phase"] = json!("exact");
+        }
+        return Ok((Some(evidence), rounding_ppb));
     }
 
     // 3. Top-level primitive = adaptive-b3 (enforce strict atlas cap & pool cap)

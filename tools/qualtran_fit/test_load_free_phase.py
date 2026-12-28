@@ -7,11 +7,11 @@ Rust pricer).  The construction modelled is the one the product prices, from the
     identity is "adding v multiplies the state by exp(2 pi i v / 2^b)".
   * oracle/CIRCUITS.md:433 and crates/forshor-cli/src/component.rs:156-166:
     load_free_leaf_p = b-2 ANDs per kick + one control AND per site when controlled
-    (`ctrl_ands(sites)`), gradient register live.
+    (`ctrl_ands(sites)`, defined at component.rs:119), gradient register live.
   * crates/forshor-cli/src/compose/overlays.rs (load_free section): deterministic
     rounding keeps 4*(b-2) T per site with the bottom two angle bits left as exact
     Clifford Z/S, so the priced constant is a multiple of 4; each AND is a 4-T
-    Gidney temporary AND (the repo's 4-T-per-AND convention, CIRCUITS.md:45).
+    Gidney temporary AND (Toffoli = AND = 4 T, measured AND-dagger 0 T: CIRCUITS.md:8, :73).
 The temporary-AND form with terminal S, and measured uncompute, is that construction.
 A site adds a b-bit constant c into a b-qubit phase-gradient
 register |phi> = 2^{-b/2} sum_k exp(-2 pi i k / 2^b) |k>, controlled on a data
