@@ -890,7 +890,9 @@ fn validate_mode_params(
             // Fixed seed: the linear deterministic bound pi / 2^p <= eps. Checked STRICTLY on
             // `precision_bits` (NEVER decoupled via `catalyst_bits`!).
             let (bound_num, bound_den) = rounding_bound_per_site(seed, true, precision_bits);
-            if !bound_within_eps(&bound_num, &bound_den, eps_num, eps_den) {
+            // Fresh draws keep the precision check `<=`; a fixed seed's deterministic total is a
+            // pool decision and must be strictly below it.
+            if !bound_within_eps(&bound_num, &bound_den, eps_num, eps_den, !seed.is_fresh()) {
                 if seed.is_fresh() {
                     return Err(Refusal::new(
                         "E:mixed-rounding-eps",
@@ -908,7 +910,7 @@ fn validate_mode_params(
                     RefusalClass::Rejection,
                     format!(
                         "a fixed seed is priced at its deterministic bound: the deterministic total {} \
-                         ({r} sites x pi/2^{precision_bits}) is above the pool {} ({r} sites x eps); \
+                         ({r} sites x pi/2^{precision_bits}) is not strictly below the pool {} ({r} sites x eps); \
                          fresh per-site draws would be charged 5/2^(2p) per site",
                         total.to_decimal_string(6),
                         pool.to_decimal_string(6)
@@ -1235,8 +1237,22 @@ pub fn rounding_bound_per_site(seed: &SeedPolicy, mixed_rounding: bool, bits: u6
 }
 
 /// `bound_num / bound_den <= eps_num / eps_den`, exactly.
-fn bound_within_eps(bound_num: &BigUint, bound_den: &BigUint, eps_num: &BigUint, eps_den: &BigUint) -> bool {
-    bound_num * eps_den <= eps_num * bound_den
+/// `strict == false`: `bound <= eps` (the fresh-draw precision check, unchanged).
+/// `strict == true`: `bound < eps`, the pool rule every fixed-seed decision uses.
+fn bound_within_eps(
+    bound_num: &BigUint,
+    bound_den: &BigUint,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+    strict: bool,
+) -> bool {
+    let lhs = bound_num * eps_den;
+    let rhs = eps_num * bound_den;
+    if strict {
+        lhs < rhs
+    } else {
+        lhs <= rhs
+    }
 }
 
 /// Rotation synthesis protocol whose sampled mean T is charged.
@@ -1443,47 +1459,40 @@ fn rat_str(r: &Rational) -> String {
     format!("{}/{}", r.num, r.den)
 }
 
-/// Price one mixed-fallback site at share `s`.
+/// Price one mixed-fallback site at share `s` (half-diamond ledger units).
 ///
-/// * Fresh per-site draws: the mixed protocol runs at `eps_dia = 2s` and the item stays `s`
-///   (full certified distance, no extra half for randomization).
-/// * Fixed seed, `max_component_distance` known: the same circuit (T = the mixed mean at
-///   `eps_dia = 2s`), and the item is the deterministic bound, the largest distance of any one
-///   component of the mixture. The caller reads it from the mixed-fallback table row that
-///   `eps_dia` rounds down to.
-/// * Fixed seed, no such row: the site is priced as `fallback` at the same share (T = the
-///   fallback mean at `s`, item `s`), and the receipt says so.
+/// Every table row is read at `eps_dia = 2s`, as v1.1.0 keys fallback and mixed_fallback rates by
+/// the same `x = log2(1 / (2 * share))`.
+/// * Fresh per-site draws: the mixed row at `eps_dia`; the item stays `s` (full certified
+///   distance, no extra half for randomization).
+/// * Fixed seed, `max_component_distance_dia` known: the same circuit (the mixed row at
+///   `eps_dia`), and the item is the deterministic bound. `max_component_distance_dia` is the
+///   table's certified DIAMOND distance of the worst component; the half-diamond ledger item is
+///   `d / 2` (the same convention as item `s` for `eps_dia = 2s`). The caller passes the column
+///   value of the row `eps_dia` rounds down to, unconverted; the halving happens here only.
+/// * Fixed seed, no such row: the site is priced as `fallback` at the same share (the fallback row
+///   at `eps_dia`, item `s`), and the receipt says so.
 pub fn price_mixed_site(
     seed: &SeedPolicy,
     share: &Rational,
-    max_component_distance: Option<&Rational>,
+    max_component_distance_dia: Option<&Rational>,
 ) -> Result<SeededSitePrice, Refusal> {
     if !share.is_positive() {
         return Err(sampled_mean_refusal("a mixed site's share must be positive"));
     }
     let eps_dia = share.mul_u128(2);
-    let (priced_as, table_eps, item) = match (seed, max_component_distance) {
-        (SeedPolicy::FreshPerSiteShot, _) => (RotationMode::Mixed, eps_dia, share.clone()),
+    let (priced_as, item) = match (seed, max_component_distance_dia) {
+        (SeedPolicy::FreshPerSiteShot, _) => (RotationMode::Mixed, share.clone()),
         (SeedPolicy::Fixed { .. }, Some(d)) => {
-            // The mixture's distance never exceeds its largest component's, so a component
-            // bound below the share is inconsistent data and would under-charge.
-            if d.cmp_rat(share) == Ordering::Less {
-                return Err(Refusal::new(
-                    "E:component-distance-below-share",
-                    RefusalClass::Rejection,
-                    format!(
-                        "max_component_distance {} is below the site share {}",
-                        rat_str(d),
-                        rat_str(share)
-                    ),
-                ));
+            if !d.is_positive() {
+                return Err(sampled_mean_refusal("max_component_distance must be positive"));
             }
-            (RotationMode::Mixed, eps_dia, d.clone())
+            (RotationMode::Mixed, d.div_u128(2)?)
         }
-        (SeedPolicy::Fixed { .. }, None) => (RotationMode::Fallback, share.clone(), share.clone()),
+        (SeedPolicy::Fixed { .. }, None) => (RotationMode::Fallback, share.clone()),
     };
-    let mean = sampled_mean_t(priced_as, &table_eps)?;
-    Ok(SeededSitePrice { seed_policy: *seed, priced_as, table_eps, mean, item })
+    let mean = sampled_mean_t(priced_as, &eps_dia)?;
+    Ok(SeededSitePrice { seed_policy: *seed, priced_as, table_eps: eps_dia, mean, item })
 }
 
 #[cfg(test)]
@@ -2163,26 +2172,27 @@ mod seed_policy_tests {
     #[test]
     fn fixed_seed_mixed_fallback_prices_component_bound() {
         let s = rat(1, 2_000_000_000_000);
-        // Row present: the item is the row's max_component_distance; T is the mixed mean.
+        // Row present: the row's certified diamond max_component_distance d enters the
+        // half-diamond ledger as d / 2; T is the mixed mean at eps_dia = 2s.
         let d = rat(3, 10_000_000);
         let p = price_mixed_site(&fixed(), &s, Some(&d)).unwrap();
         assert_eq!(p.priced_as, RotationMode::Mixed);
-        assert_eq!(p.item, d);
+        assert_eq!(p.item, rat(3, 20_000_000));
+        assert_eq!(p.table_eps, rat(1, 1_000_000_000_000));
         assert_eq!(p.mean, sampled_mean_t(RotationMode::Mixed, &rat(1, 1_000_000_000_000)).unwrap());
         assert_eq!(p.receipt()["seed_policy"], "fixed");
         assert_eq!(p.receipt()["priced_as"], "mixed");
-        // Row absent: priced as fallback at the same share.
+        // Row absent: priced as fallback at the same share, keyed like v1.1.0 at eps_dia = 2s.
         let p = price_mixed_site(&fixed(), &s, None).unwrap();
         assert_eq!(p.priced_as, RotationMode::Fallback);
         assert_eq!(p.item, s);
-        assert_eq!(p.table_eps, s);
-        assert_eq!(p.mean, sampled_mean_t(RotationMode::Fallback, &s).unwrap());
+        assert_eq!(p.table_eps, rat(1, 1_000_000_000_000));
+        assert_eq!(p.mean, sampled_mean_t(RotationMode::Fallback, &rat(1, 1_000_000_000_000)).unwrap());
         let r = p.receipt();
         assert_eq!(r["seed_policy"], "fixed");
         assert_eq!(r["priced_as"], "fallback");
         assert_eq!(r["seed_commitment"], "ab".repeat(32));
-        // A component distance below the share cannot be right (mixing never beats its parts).
-        assert!(price_mixed_site(&fixed(), &s, Some(&rat(1, 10u128.pow(15)))).is_err());
+        assert!(price_mixed_site(&fixed(), &s, Some(&BigRat::zero())).is_err());
     }
 
     #[test]
@@ -2196,8 +2206,16 @@ mod seed_policy_tests {
         assert_eq!(r.code, "seed_not_fresh");
         assert_eq!(r.class, RefusalClass::Rejection);
         assert!(r.reason.contains("deterministic total"), "{}", r.reason);
+        assert!(r.reason.contains("not strictly below"), "{}", r.reason);
         assert!(r.reason.contains("total 0.001534"), "{}", r.reason); // 2 * pi / 4096 = 0.0015339...
         assert!(r.reason.contains("pool 0.000200"), "{}", r.reason); // 2 * 1e-4
+        // A deterministic total exactly at the pool is refused (strict <): pi_up/2^20 per site.
+        let (pn, pd) = pi_upper();
+        let pd = pd << 20usize;
+        let at = price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &pn, &pd).unwrap_err();
+        assert_eq!(at.code, "seed_not_fresh");
+        // one unit above the bound is accepted
+        assert!(price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &(&pn * 2u32 + 1u32), &(&pd * 2u32)).is_ok());
         // A fixed seed that fits is priced, not refused.
         assert!(price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &eps_n, &eps_d).is_ok());
         // Declaring fresh_rng under a fixed seed is a contradiction.
