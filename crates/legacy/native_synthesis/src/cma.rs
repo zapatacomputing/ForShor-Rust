@@ -6,12 +6,6 @@ use std::collections::BTreeMap;
 const STOCK_MAX_W: u64 = 64;
 const EXTENDED_MAX_W: u64 = 256;
 
-fn rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Plan {
     pub ands: u64,
@@ -33,6 +27,7 @@ fn pareto(mut plans: Vec<Plan>) -> Vec<Plan> {
     front
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose_window(
     groups: &[(u64, u64, N)],
     shift: u64,
@@ -40,6 +35,7 @@ fn choose_window(
     w_min: u64,
     w_max: u64,
     reject_upper_edge: bool,
+    drop: u64,
 ) -> Result<Plan> {
     let mut best: Option<Plan> = None;
     let mut effort = 0usize;
@@ -57,13 +53,13 @@ fn choose_window(
         }];
         for (n, count, weighted) in groups {
             let mut next = Vec::new();
-            // At g < n-2-W the rounding term alone exceeds one turn.
-            for g in n.saturating_sub(2 + width)..=*n + 64 {
+            // At g < bound-W the rounding term alone exceeds one turn.
+            for g in n.saturating_sub(2 + drop + width)..=*n + 64 - drop {
                 let units = (weighted >> g) + (N::from(g.div_ceil(2) * *count) << shift);
                 if units > cap {
                     continue;
                 }
-                let ands = rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
+                let ands = tariffs::cma_rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
                 effort += front.len();
                 if effort > 2_000_000 || next.len() + front.len() > 100_000 {
                     return Err("CMA frontier limit".into());
@@ -98,7 +94,7 @@ fn choose_window(
     let hit_guard = groups
         .iter()
         .zip(&plan.guards)
-        .any(|((n, _, _), g)| *g == n + 64);
+        .any(|((n, _, _), g)| *g == n + 64 - drop);
     if (reject_upper_edge && plan.width == w_max) || plan.width == EXTENDED_MAX_W || hit_guard {
         return Err("R:cma-grid-edge".into());
     }
@@ -107,6 +103,7 @@ fn choose_window(
 
 /// Separable exact-BigUint greedy convex solver for high-cardinality full-run CMA censuses
 /// where exact multi-group Pareto DP would exceed the frontier cap.
+#[allow(clippy::too_many_arguments)]
 fn choose_window_convex(
     groups: &[(u64, u64, N)],
     shift: u64,
@@ -114,6 +111,7 @@ fn choose_window_convex(
     w_min: u64,
     w_max: u64,
     reject_upper_edge: bool,
+    drop: u64,
 ) -> Result<Plan> {
     let mut best: Option<Plan> = None;
     let pi2 = pi() * 2u32;
@@ -128,9 +126,9 @@ fn choose_window_convex(
         let mut feasible = true;
         for (n, count, weighted) in groups {
             let mut pts: Vec<(u64, N, u64)> = Vec::new();
-            for g in n.saturating_sub(2 + width)..=*n + 64 {
+            for g in n.saturating_sub(2 + drop + width)..=*n + 64 - drop {
                 let units = (weighted >> g) + (N::from(g.div_ceil(2) * *count) << shift);
-                let ands = rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
+                let ands = tariffs::cma_rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
                 pts.push((ands, units, g));
             }
             pts.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
@@ -224,13 +222,14 @@ fn choose_window_convex(
     let hit_guard = groups
         .iter()
         .zip(&plan.guards)
-        .any(|((n, _, _), g)| *g == n + 64);
+        .any(|((n, _, _), g)| *g == n + 64 - drop);
     if (reject_upper_edge && plan.width == w_max) || plan.width == EXTENDED_MAX_W || hit_guard {
         return Err("R:cma-grid-edge".into());
     }
     Ok(plan)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose_window_dispatch(
     groups: &[(u64, u64, N)],
     shift: u64,
@@ -238,47 +237,52 @@ fn choose_window_dispatch(
     w_min: u64,
     w_max: u64,
     reject_upper_edge: bool,
+    drop: u64,
 ) -> Result<Plan> {
     if groups.len() <= 8 {
-        match choose_window(groups, shift, claim, w_min, w_max, reject_upper_edge) {
+        match choose_window(groups, shift, claim, w_min, w_max, reject_upper_edge, drop) {
             Err(ref e) if e == "CMA frontier limit" => {
-                choose_window_convex(groups, shift, claim, w_min, w_max, reject_upper_edge)
+                choose_window_convex(groups, shift, claim, w_min, w_max, reject_upper_edge, drop)
             }
             other => other,
         }
     } else {
-        choose_window_convex(groups, shift, claim, w_min, w_max, reject_upper_edge)
+        choose_window_convex(groups, shift, claim, w_min, w_max, reject_upper_edge, drop)
     }
 }
 
-/// Optimize worst-case CMA `(W, G)` over arbitrary leaf bit-widths `n = lx + lz -> count`.
+/// Optimize worst-case CMA `(W, G)` over arbitrary leaf bit-widths
+/// `n = sum of the operand widths -> count`.  Each operand spends one bit on
+/// its sign, so a leaf's product satisfies `|P| <= 2^(n - operands)`: the
+/// exact shift bound, with `drop = operands - 2` (0 on a pair, 1 on a triple).
 /// Runs stock `4..=64` first, extending up to `W = 256` for tight `max_error < 1e-8`.
 pub(super) fn choose_by_total_bits(
     shapes_by_n: &BTreeMap<u64, u64>,
     per_shape: bool,
     claim: &N,
+    drop: u64,
 ) -> Result<(Plan, u64)> {
     let n_max = *shapes_by_n
         .last_key_value()
         .ok_or("R:cma-no-catalytic-shape")?
         .0;
-    if n_max < 2 {
+    if n_max < 2 + drop {
         return Err("invalid CMA leaf width".into());
     }
     let shift = n_max + 66;
     let mut groups = Vec::new();
     if per_shape {
         for (&n, &count) in shapes_by_n {
-            groups.push((n, count, N::from(count) << (shift + n - 2)))
+            groups.push((n, count, N::from(count) << (shift + n - 2 - drop)))
         }
     } else {
         let weighted = shapes_by_n
             .iter()
-            .map(|(&n, &count)| N::from(count) << (shift + n - 2))
+            .map(|(&n, &count)| N::from(count) << (shift + n - 2 - drop))
             .sum::<N>();
         groups.push((n_max, shapes_by_n.values().sum(), weighted));
     }
-    match choose_window_dispatch(&groups, shift, claim, 4, STOCK_MAX_W, true) {
+    match choose_window_dispatch(&groups, shift, claim, 4, STOCK_MAX_W, true, drop) {
         Ok(plan) => Ok((plan, shift)),
         Err(ref e) if e == "R:cma-allowance" || e == "R:cma-grid-edge" => {
             let total_count: u64 = shapes_by_n.values().copied().sum();
@@ -293,6 +297,7 @@ pub(super) fn choose_by_total_bits(
                 est_w.saturating_sub(4).max(60),
                 hi,
                 false,
+                drop,
             ) {
                 Ok(plan) => Ok((plan, shift)),
                 Err(_) if hi < EXTENDED_MAX_W => {
@@ -303,6 +308,7 @@ pub(super) fn choose_by_total_bits(
                         hi.saturating_sub(4),
                         EXTENDED_MAX_W,
                         false,
+                        drop,
                     )?;
                     Ok((plan, shift))
                 }
@@ -313,16 +319,53 @@ pub(super) fn choose_by_total_bits(
     }
 }
 
-fn choose(shapes: &Shapes, per_shape: bool, claim: &N) -> Result<(Plan, u64)> {
-    let by_n: BTreeMap<u64, u64> = shapes.iter().map(|(&bits, &count)| (2 * bits, count)).collect();
-    choose_by_total_bits(&by_n, per_shape, claim)
+fn choose(shapes: &Shapes, per_shape: bool, claim: &N, triple: bool) -> Result<(Plan, u64)> {
+    let sides = if triple { 3 } else { 2 };
+    let by_n: BTreeMap<u64, u64> = shapes
+        .iter()
+        .map(|(&bits, &count)| (sides * bits, count))
+        .collect();
+    choose_by_total_bits(&by_n, per_shape, claim, sides - 2)
+}
+
+/// A leaf above the cutoff keeps paying rotations: it is the board's own
+/// leaf circuit, so it holds that leaf's need (`single::triple_need` on a
+/// triple leaf; the pair keeps its historical `4w + 1`).
+fn wide_hold(w: u64, triple: bool) -> u64 {
+    if triple {
+        single::triple_need(w)
+    } else {
+        4 * w + 1
+    }
+}
+
+/// A catalytic leaf: `tariffs::cma_leaf_need` (the shell's product registers
+/// live while the rows hold the gradient add's carries; the gradient itself is
+/// disjoint and charged once beside the leaf).
+fn cma_hold(w: u64, triple: bool, gradient: u64) -> Result<u64> {
+    let w = u32::try_from(w).map_err(|_| "CMA leaf width")?;
+    if gradient > 4096 {
+        return Err("CMA gradient width".into());
+    }
+    Ok(tariffs::cma_leaf_need(w, w, w, triple, gradient))
 }
 
 /// `cfg` is the run's rotation pool (delta / 2): the claim is an absolute
 /// error, so the window `(W, G)` it fixes does not depend on delta, but the
 /// catalyst's preparation and the remaining rotations share what the claim
 /// leaves of this run's pool, not of the 1e-2 pool.
-pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V, cfg: &PoolCfg) -> Result<V> {
+pub(super) fn price(
+    base: u64,
+    shapes: Shapes,
+    layout: Layout,
+    leaf: &V,
+    triple: bool,
+    cfg: &PoolCfg,
+) -> Result<V> {
+    // A leaf's product spans `sides * w` bits and owes one rotation per bit
+    // the walk phases (`3w - 2` on a triple leaf, `2w` on a pair).
+    let sides: u64 = if triple { 3 } else { 2 };
+    let sites = |bits: u64| if triple { 3 * bits - 2 } else { 2 * bits };
     let cutoff = leaf.get("max_leaf_bits").map(nat).transpose()?;
     let rest = leaf.get("rest").map(method).transpose()?.unwrap_or(RS);
     if cutoff == Some(0) || leaf.get("rest").is_some() && (cutoff.is_none() || rest == RS) {
@@ -334,24 +377,21 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V, cfg: &P
     let claim = &run_claim / &cfg.s_factor;
     let (cat, wide): (Shapes, Shapes) = shapes
         .into_iter()
-        .partition(|(bits, _)| 2 * bits <= cutoff.unwrap_or(u64::MAX));
+        .partition(|(bits, _)| sides * bits <= cutoff.unwrap_or(u64::MAX));
     if cat.is_empty() {
         if cutoff.is_none() {
             return Err("no_catalytic_shape".into());
         }
         // Cutoff below smallest leaf width: 0 catalytic leaves, all leaves priced via `rest`.
         let share = &cfg.pool - &run_claim;
-        let r = wide
-            .iter()
-            .map(|(&bits, &count)| 2 * bits * count)
-            .sum::<u64>();
+        let r = wide.iter().map(|(&bits, &count)| sites(bits) * count).sum::<u64>();
         let rate = if r == 0 {
             0.0
         } else {
             Rates::new_in(cfg, &share, r, Precision::Cma)?.rate(rest)?
         };
         let t = base as f64 + r as f64 * rate;
-        let peak = layout.peak(|w| 4 * w + 1);
+        let peak = layout.peak(|w| wide_hold(w, triple));
         let q = layout.registers + peak + u64::from(r > 0 && channel(rest));
         return answer_in(
             cfg,
@@ -374,30 +414,25 @@ pub(super) fn price(base: u64, shapes: Shapes, layout: Layout, leaf: &V, cfg: &P
     if cat.values().sum::<u64>() > 1 << 32 {
         return Err("CMA census limit".into());
     }
-    let (plan, shift) = choose(&cat, cutoff.is_some(), &claim)?;
+    let (plan, shift) = choose(&cat, cutoff.is_some(), &claim, triple)?;
     let available = &cfg.pool - &run_claim;
     let prep = cfg.preparation(&available);
     let share = available - &prep;
-    let r = wide
-        .iter()
-        .map(|(&bits, &count)| 2 * bits * count)
-        .sum::<u64>();
+    let r = wide.iter().map(|(&bits, &count)| sites(bits) * count).sum::<u64>();
     let rate = if r == 0 {
         0.0
     } else {
         Rates::new_in(cfg, &share, r, Precision::Cma)?.rate(rest)?
     };
     let prep_cost = prep_t_in(cfg, plan.width, &prep, RS)?;
-    let saved = single::saving(&cat, false);
+    let saved = single::saving(&cat, triple);
     let cost = base.checked_sub(saved).ok_or("CMA shell savings")? + 4 * plan.ands;
     let t = cost as f64 + r as f64 * rate + prep_cost;
-    let peak = layout.peak(|w| {
-        if cat.contains_key(&w) {
-            2 * w + (2 * w + 1).max(plan.width - 2)
-        } else {
-            4 * w + 1
-        }
-    });
+    let holds = cat
+        .keys()
+        .map(|&w| Ok((w, cma_hold(w, triple, plan.width)?)))
+        .collect::<Result<BTreeMap<u64, u64>>>()?;
+    let peak = layout.peak(|w| holds.get(&w).copied().unwrap_or_else(|| wide_hold(w, triple)));
     let q = layout.registers + plan.width + peak + u64::from(r > 0 && channel(rest));
     answer_in(
         cfg,
@@ -538,27 +573,13 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
     fn site_t(w: u64) -> u64 {
         4 * w.saturating_sub(3) + 1
     }
-    fn kick_tail(v: i64) -> u64 {
-        if v <= 0 {
-            return 0;
-        }
-        let vu = v as u64;
-        let t = (vu + 1) / 2;
-        t * vu - t * (t - 1)
-    }
-    fn ands_star(w: u64, g_big: u64) -> u64 {
-        if w < 3 {
-            return 0;
-        }
-        (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
-    }
     fn g_of(m: u32, signed: bool, g: u64) -> u64 {
         u64::from(m)
             .saturating_sub(if signed { 2 } else { 1 })
             .saturating_sub(g)
     }
     fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-        4 * ands_star(w, g_of(m, signed, g))
+        4 * tariffs::cma_rows(w, g_of(m, signed, g))
     }
     fn mstar_for(w: u64, g: u64) -> u32 {
         for m in 1..4096u32 {

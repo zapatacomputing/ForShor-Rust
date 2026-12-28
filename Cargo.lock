@@ -626,6 +626,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tariffs",
 ]
 
 [[package]]
@@ -773,6 +774,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tariffs",
 ]
 
 [[package]]

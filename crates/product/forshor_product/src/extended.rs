@@ -244,21 +244,31 @@ pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
 fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidney: bool) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
-    let mut extra = 0u64;
+    let mut carry_peak = 0u64;
+    let mut negated = false;
     for op in ops {
         match op[0] {
             2 => {
                 tof += tariffs::negation(w, scratch_neg);
-                extra = extra.max(if scratch_neg { u64::from(w) + 1 } else { 1 });
+                negated = true;
             }
             3 => {
                 let (units, anc) = tariffs::add_circuit(w, op[4], sliced, gidney);
                 ands += units;
-                extra = extra.max(anc);
+                carry_peak = carry_peak.max(anc);
             }
             _ => (),
         }
     }
+    // Side ops run one after another, so the add's carries are never live
+    // while the scratch negation holds its register.
+    let extra = if negated && scratch_neg {
+        tariffs::sliced_scratch_peak(w, carry_peak, false)
+    } else if negated {
+        carry_peak.max(1)
+    } else {
+        carry_peak
+    };
     (tof, ands, extra)
 }
 
@@ -1384,25 +1394,9 @@ fn kick_prep_rate(slots: u64, cfg: AfNodeCfg) -> f64 {
     (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0)
 }
 
-/// Exact AF-B2r gadget functions (`site_T`, `ands_star`, `G_of`, `units_star`, `mstar_for`).
+/// Exact AF-B2r gadget functions (`site_T`, `tariffs::cma_rows`, `G_of`, `units_star`, `mstar_for`).
 fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
-}
-
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
 }
 
 fn g_of(m: u32, signed: bool, g: u64) -> u64 {
@@ -1412,7 +1406,7 @@ fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 fn mstar_for(w: u64, g: u64) -> u32 {
@@ -3142,4 +3136,42 @@ pub fn evaluate(
         return Err(Error::Disagreement);
     }
     Ok(reply)
+}
+
+#[cfg(test)]
+mod joint_workspace_tests {
+    use super::*;
+
+    // Peaks measured by running a sliced Gidney add (shift 1) and a scratch
+    // negation in one circuit (oracle/tests/test_circuits_sliced_scratch.py).
+    const SEQUENTIAL: [(u32, u64); 5] = [(2, 3), (3, 4), (4, 5), (5, 6), (6, 7)];
+    const LIVE_TOGETHER: [(u32, u64); 4] = [(3, 5), (4, 7), (5, 9), (6, 11)];
+
+    #[test]
+    fn sliced_scratch_joint_peak_matches_oracle_table() {
+        let ops = vec![vec![3, 0, 1, 1, 1], vec![2, 1]];
+        for (w, want) in SEQUENTIAL {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, false), want, "kernel w={w}");
+            let (_, _, extra) = side_ops_cost(&ops, w, true, true, true);
+            assert_eq!(extra, want, "side_ops_cost w={w}");
+        }
+        for (w, want) in LIVE_TOGETHER {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, true), want, "kernel w={w}");
+        }
+    }
+
+    #[test]
+    fn sequential_law_reproduces_the_legacy_max() {
+        // Every existing row: scratch negation after (or before) an add never holds both.
+        for w in 2..200u32 {
+            for shift in [0u32, 1, 5] {
+                for (sliced, gidney) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let (_, c) = tariffs::add_circuit(w, shift, sliced, gidney);
+                    assert_eq!(tariffs::sliced_scratch_peak(w, c, false), c.max(u64::from(w) + 1));
+                }
+            }
+        }
+    }
 }

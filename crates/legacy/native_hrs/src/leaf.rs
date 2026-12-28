@@ -736,12 +736,6 @@ impl ShapeWalker {
     }
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -797,7 +791,7 @@ fn choose_cma(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -817,7 +811,7 @@ fn choose_cma(
                 if min_u.as_ref().is_some_and(|m| units >= *m) {
                     continue;
                 }
-                let ands = cma_rows(width, g)
+                let ands = tariffs::cma_rows(width, g)
                     .checked_mul(*cnt)
                     .ok_or("hybrid count overflow")?;
                 min_u = Some(units.clone());

@@ -26,6 +26,7 @@ For each priced component the suite
 | `sim/fourier.py` | QFT kernels (state-vector), phase gradient, Hamming-weight phasing |
 | `sim/hrs.py` | HRS comparator sites and the whole-comparator qubit count |
 | `sim/quotient.py` | the quotient-stream round (ForShor `Shor.AF.Quotient`), re-verified |
+| `sim/cma.py` | the catalytic multiply-accumulate leaf: NAF rows into a shared phase gradient, on two or three operands |
 | `sim/kickform.py` | the ancilla-free tap emission, plain (three rotations a pair) and in AF-B2u kick form; the PhaseTripleProduct's leaf and controlled slices in both forms |
 | `sim/binary.py` | the only channel to the binary: one JSON request, one price |
 | `tests/` | pytest; `test_circuits_*` need no binary, `test_binary_*` and `test_component_probe` do |

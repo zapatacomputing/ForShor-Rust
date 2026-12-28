@@ -115,6 +115,29 @@ pub fn add_circuit(width: u32, shift: u32, sliced: bool, gidney: bool) -> (r: (u
 pub open spec fn max2(a: int, b: int) -> int { if a > b { a } else { b } }
 pub open spec fn min2(a: int, b: int) -> int { if a < b { a } else { b } }
 
+// Peak clean ancillas when one sliced add (carry register `sliced_carry_peak`)
+// and one scratch negation (a clean width-bit constant register plus its adder
+// ancilla, width + 1) share a workspace. Run one after the other the two
+// registers are never live together, so the peak is the larger; when the add's
+// carries stay live across the negation the peak is their sum.
+pub open spec fn sliced_scratch_need(width: int, sliced_carry_peak: int, live_together: bool) -> int {
+    if live_together { sliced_carry_peak + width + 1 } else { max2(sliced_carry_peak, width + 1) }
+}
+
+pub fn sliced_scratch_peak(width: u32, sliced_carry_peak: u64, live_together: bool) -> (q: u64)
+    requires sliced_carry_peak <= 0xffff_ffff_ffffu64,
+    ensures q == sliced_scratch_need(width as int, sliced_carry_peak as int, live_together),
+{
+    let negation = width as u64 + 1;
+    if live_together {
+        sliced_carry_peak + width as u64 + 1
+    } else if sliced_carry_peak > negation {
+        sliced_carry_peak
+    } else {
+        negation
+    }
+}
+
 // Ancillas beyond the operand registers of the priced product leaf (unsigned
 // schoolbook Product, rows along the shorter operand, Gidney row adds, two
 // controlled sign folds, wx+wz rotations, inverse): the wx+wz product
@@ -180,6 +203,62 @@ pub fn triple_leaf_need(x: u32, y: u32, z: u32) -> (q: u64)
     let (x, y, z) = (x as u64, y as u64, z as u64);
     let xy = x + y;
     xy + xy + z + 2*(if xy > z { xy } else { z })
+}
+
+// The workspace of one constant-multiply-accumulate leaf beyond its operand
+// registers and the shared gradient (which is disjoint and charged once):
+// the signed shell's product registers (x*z on a pair; p1 = x*y held while
+// p2 = p1*z on a triple) stay live while the rows run, and the larger of the
+// shell's (z+1)-bit row window with its z carries and the gradient add's
+// gradient-2 carries sits on top. Measured on the circuit by oracle/sim/cma.py.
+pub open spec fn cma_need(x: int, y: int, z: int, triple: bool, gradient: int) -> int {
+    (if triple { (x + y) + (x + y + z) } else { x + z }) + max2(2*z + 1, clipped(gradient - 2))
+}
+
+pub fn cma_leaf_need(x: u32, y: u32, z: u32, triple: bool, gradient: u64) -> (q: u64)
+    requires gradient <= 4096,
+    ensures q == cma_need(x as int, y as int, z as int, triple, gradient as int),
+{
+    let (x, y, z) = (x as u64, y as u64, z as u64);
+    let products = if triple { (x + y) + (x + y + z) } else { x + z };
+    let window = 2*z + 1;
+    let carries = gradient.saturating_sub(2);
+    products + if window > carries { window } else { carries }
+}
+
+// The rows of one constant-multiply-accumulate leaf, worst case over the turn.
+// A row adds a sign-extended shift of the product into the top of a width-bit
+// gradient register with a Gidney ripple adder; the slice's own top wire is the
+// gradient's |-> qubit, so the last carry needs no AND and a row reaching the
+// whole slice costs width-2 ANDs, one dropping s wires width-2-s.
+// The turn's non-adjacent form over width+guards bits has no two adjacent
+// digits: at most guards/2+1 rows reach the whole slice, and the rest walk
+// down it in steps of two, width-4+guards%2, width-6+guards%2, ..., an
+// arithmetic series that sums to len*(tail+1-len) at len = (tail+1)/2.
+pub open spec fn cma_tail(width: int, guards: int) -> int {
+    clipped(width - 4 + guards % 2)
+}
+
+pub open spec fn cma_row_units(width: int, guards: int) -> int {
+    (guards / 2 + 1) * clipped(width - 2)
+        + ((cma_tail(width, guards) + 1) / 2)
+            * (cma_tail(width, guards) + 1 - (cma_tail(width, guards) + 1) / 2)
+}
+
+pub fn cma_rows(width: u64, guards: u64) -> (rows: u64)
+    requires width <= 4096, guards <= 0xffff_ffff,
+    ensures rows == cma_row_units(width as int, guards as int),
+{
+    let tail = (width + guards % 2).saturating_sub(4);
+    let len = (tail + 1) / 2;
+    let whole = guards / 2 + 1;
+    let span = width.saturating_sub(2);
+    let step = tail + 1 - len;
+    assert(whole * span <= 0x8000_0000 * 4096) by(nonlinear_arith)
+        requires whole <= 0x8000_0000, span <= 4096;
+    assert(len * step <= 2048 * 4094) by(nonlinear_arith)
+        requires len <= 2048, step <= 4094;
+    whole * span + len * step
 }
 
 }

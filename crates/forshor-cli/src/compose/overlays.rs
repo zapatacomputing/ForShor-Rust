@@ -2024,12 +2024,6 @@ fn b2_width(sites: &Nat, max_ppb: u64) -> Result<(u64, u64)> {
     Err("error_limit")
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -2049,16 +2043,63 @@ fn cma_pareto(mut plans: Vec<CmaPlan>) -> Vec<CmaPlan> {
     front
 }
 
+/// One census row of the catalytic leaf: the operand widths of a leaf shape
+/// (two on a PhaseProduct leaf, three on a PhaseTripleProduct leaf) and how
+/// many of them the design calls. The full board carries pair leaves only, so
+/// its call site builds `pair` shapes; the three-operand bound is scaffolding
+/// pinned by the unit test `cma_shape_triple_bound`.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CmaShape {
+    pub widths: [u32; 3],
+    pub operands: u8,
+    pub count: u64,
+}
+
+impl CmaShape {
+    pub fn pair(lx: u64, lz: u64, count: u64) -> Result<Self> {
+        Ok(Self {
+            widths: [small32(lx)?, small32(lz)?, 0],
+            operands: 2,
+            count,
+        })
+    }
+
+    /// The product's bit width: every operand's bits.
+    fn bits(&self) -> u64 {
+        self.widths[..self.operands as usize]
+            .iter()
+            .map(|&w| u64::from(w))
+            .sum()
+    }
+
+    /// The exact shift bound on the product: each operand spends one bit on
+    /// its sign, so |P| <= 2^(bits - operands); `drop = operands - 2`.
+    fn drop(&self) -> u64 {
+        u64::from(self.operands) - 2
+    }
+}
+
+fn small32(v: u64) -> Result<u32> {
+    u32::try_from(v).map_err(|_| "leaf_selector")
+}
+
 fn optimize_cma_shapes(
-    shapes: &BTreeMap<(u64, u64), u64>,
+    shapes: &[CmaShape],
     per_shape: bool,
     claim_str: &str,
 ) -> Result<(CmaPlan, u64, Vec<u64>)> {
     let mut by_n: BTreeMap<u64, u64> = BTreeMap::new();
-    for (&(lx, lz), &count) in shapes {
-        *by_n.entry(lx + lz).or_insert(0) += count;
+    let mut drop_by_n: BTreeMap<u64, u64> = BTreeMap::new();
+    for shape in shapes {
+        *by_n.entry(shape.bits()).or_insert(0) += shape.count;
+        let drop = drop_by_n.entry(shape.bits()).or_insert(shape.drop());
+        if *drop != shape.drop() {
+            // One n, two operand counts: the bound would not be exact.
+            return Err("leaf_selector");
+        }
     }
     let max_n = *by_n.keys().next_back().ok_or("no_catalytic_shape")?;
+    let drop_of = |n: u64| -> u64 { drop_by_n.get(&n).copied().unwrap_or(0) };
     let shift = max_n + 66;
     let pi_n = pi_up_num();
     let pi_d = pi_up_den();
@@ -2069,7 +2110,7 @@ fn optimize_cma_shapes(
     let mut group_ns: Vec<u64> = Vec::new();
     if per_shape {
         for (&n, &count) in &by_n {
-            let w_shift = shift + n - 2;
+            let w_shift = shift + n - 2 - drop_of(n);
             groups.push((n, count, Nat::from(count) << (w_shift as usize)));
             group_ns.push(n);
         }
@@ -2077,7 +2118,7 @@ fn optimize_cma_shapes(
         let mut weighted = Nat::zero();
         let mut total_cnt = 0u64;
         for (&n, &count) in &by_n {
-            weighted += Nat::from(count) << ((shift + n - 2) as usize);
+            weighted += Nat::from(count) << ((shift + n - 2 - drop_of(n)) as usize);
             total_cnt = total_cnt
                 .checked_add(count)
                 .ok_or("catalyst_census_or_limit")?;
@@ -2094,7 +2135,7 @@ fn optimize_cma_shapes(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_group_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_group_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -2108,10 +2149,11 @@ fn optimize_cma_shapes(
         }];
         for &(n, count, ref weighted) in &groups {
             let mut next = Vec::new();
-            let lo_g = n.saturating_sub(2 + width);
+            let drop = drop_of(n);
+            let lo_g = n.saturating_sub(2 + drop + width);
             let mut min_u: Option<Nat> = None;
             let mut dominated_streak = 0u32;
-            for g in lo_g..=n + 63 {
+            for g in lo_g..=n + 63 - drop {
                 let units = (weighted >> (g as usize))
                     + (Nat::from(g.div_ceil(2).saturating_mul(count)) << (shift as usize));
                 if let Some(ref best_u) = min_u {
@@ -2128,7 +2170,7 @@ fn optimize_cma_shapes(
                 if units > cap {
                     continue;
                 }
-                let Some(ands) = cma_rows(width, g).checked_mul(count) else {
+                let Some(ands) = tariffs::cma_rows(width, g).checked_mul(count) else {
                     continue;
                 };
                 effort += front.len();
@@ -2680,8 +2722,12 @@ pub fn apply_primitive_and_leaf(
             if cat_shapes.is_empty() {
                 return Err("no_catalytic_shape");
             }
+            let census = cat_shapes
+                .iter()
+                .map(|(&(lx, lz), &count)| CmaShape::pair(lx, lz, count))
+                .collect::<Result<Vec<_>>>()?;
             let (plan, shift, group_ns) =
-                optimize_cma_shapes(&cat_shapes, cma_cutoff.is_some(), &cma_err)?;
+                optimize_cma_shapes(&census, cma_cutoff.is_some(), &cma_err)?;
             let w_bits = plan.width;
             max_cma_w = max_cma_w.max(w_bits);
             let guard_by_n: BTreeMap<u64, u64> = if cma_cutoff.is_some() {
@@ -2708,7 +2754,7 @@ pub fn apply_primitive_and_leaf(
                     for (&(lx, lz), &c) in &p_cat {
                         let g = guard_by_n[&(lx + lz)];
                         ands_call = ands_call
-                            .checked_add(cma_rows(w_bits, g) * c)
+                            .checked_add(tariffs::cma_rows(w_bits, g) * c)
                             .ok_or("catalyst_census_or_limit")?;
                         rem_rot_call += (lx + lz) * c;
                         if !already_signed {
@@ -3509,5 +3555,20 @@ mod tests {
             take_nat(Nat::from(4u8), &Nat::from(3u8)),
             Err("overlay_census_exceeds_charge")
         );
+    }
+
+    // The three-operand census row: the same product width with one more
+    // operand has a product half as large (|P| <= 2^(bits - operands)), so
+    // its rounding never needs more rows; one width cannot carry two bounds.
+    #[test]
+    fn cma_shape_triple_bound() {
+        let pair = CmaShape::pair(69, 69, 100).unwrap();
+        let triple = CmaShape { widths: [46, 46, 46], operands: 3, count: 100 };
+        assert_eq!((pair.bits(), pair.drop()), (138, 0));
+        assert_eq!((triple.bits(), triple.drop()), (138, 1));
+        let (p, ..) = optimize_cma_shapes(&[pair], false, "1e-3").unwrap();
+        let (t, ..) = optimize_cma_shapes(&[triple], false, "1e-3").unwrap();
+        assert!(t.ands <= p.ands);
+        assert_eq!(optimize_cma_shapes(&[pair, triple], true, "1e-3").err(), Some("leaf_selector"));
     }
 }
