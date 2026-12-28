@@ -104,6 +104,8 @@ DIRTY_ADDER_MUTANTS = [
     ("dirty-adder-exec-ctrl-tof", "if c { 4 } else { 1 }", "if c { 4 } else { 2 }"),
     ("dirty-adder-exec-two-to-one", "let t2 = 2 * ctrl_tof(ctrl);", "let t2 = ctrl_tof(ctrl);"),
     ("dirty-adder-exec-chain", "let m = if i > 1 { i - 1 } else { 0 };", "let m = if i > 2 { i - 2 } else { 0 };"),
+    ("dirty-adder-split-floor", "let l = m / 2 + m % 2;", "let l = m / 2;"),
+    ("dirty-adder-fuel-decrement", "stack.push((fuel - 1, l));", "stack.push((fuel, l));"),
     ("dirty-adder-ctrl-mod-add", "2 * carry_s(n, true) + 2 * offset_s(n, true)", "carry_s(n, true) + 2 * offset_s(n, true)"),
 ]
 
