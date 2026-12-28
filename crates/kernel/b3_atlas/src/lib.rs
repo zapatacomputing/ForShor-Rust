@@ -23,9 +23,9 @@ pub const MAX_ALLOWANCE_DEN: u128 = 1_152_921_504_606_846_976;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AtlasId {
     Standalone,
-    J40,
-    J41,
-    J45,
+    Pow2Neg40,
+    Pow2Neg41,
+    Pow2Neg45,
 }
 
 #[derive(Clone, Copy)]
@@ -315,7 +315,7 @@ pub const ATLASES: [Atlas; 4] = [
         t_den: 100,
     },
     Atlas {
-        id: AtlasId::J40,
+        id: AtlasId::Pow2Neg40,
         rule: "full-run-b3-certified-digits/v1",
         sha256: "da285fc20507e7a9f8d229bcd5261c1c8514c17cca40489bd8e3369823781873",
         allowance_den: 1_099_511_627_776,
@@ -323,7 +323,7 @@ pub const ATLASES: [Atlas; 4] = [
         t_den: 100,
     },
     Atlas {
-        id: AtlasId::J41,
+        id: AtlasId::Pow2Neg41,
         rule: "full-run-b3-certified-digits/v1",
         sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",
         allowance_den: 2_199_023_255_552,
@@ -331,7 +331,7 @@ pub const ATLASES: [Atlas; 4] = [
         t_den: 100,
     },
     Atlas {
-        id: AtlasId::J45,
+        id: AtlasId::Pow2Neg45,
         rule: "full-run-b3-certified-digits/v1",
         sha256: "255c5e7e21f7d4e077eba30efb6e71af7cfc9d295440ad18128d71e0741604cc",
         allowance_den: 35_184_372_088_832,

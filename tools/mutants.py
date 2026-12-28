@@ -116,7 +116,7 @@ BUDGET_MUTANTS = [
 
 B3_ATLAS_MUTANTS = [
     ("b3-ceil-to-floor", "    q + 1\n}", "    q\n}"),
-    ("b3-expected-t-swap", '        t_num: 120_101,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::J41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 138_401,', '        t_num: 138_401,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::J41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 120_101,'),
+    ("b3-expected-t-swap", '        t_num: 120_101,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::Pow2Neg41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 138_401,', '        t_num: 138_401,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::Pow2Neg41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 120_101,'),
     ("b3-drop-ceiling-offset", "let mut v: u128 = den - 1;", "let mut v: u128 = 0;"),
     ("b3-allowance-shrink", "allowance_den: 35_184_372_088_832,", "allowance_den: 17_592_186_044_416,"),
 ]

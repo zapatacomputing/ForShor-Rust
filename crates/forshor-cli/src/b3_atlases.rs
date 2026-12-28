@@ -35,9 +35,9 @@ pub fn run(args: &[String]) -> i32 {
 pub fn atlas_id_str(id: AtlasId) -> &'static str {
     match id {
         AtlasId::Standalone => "standalone",
-        AtlasId::J40 => "2^-40",
-        AtlasId::J41 => "2^-41",
-        AtlasId::J45 => "2^-45",
+        AtlasId::Pow2Neg40 => "2^-40",
+        AtlasId::Pow2Neg41 => "2^-41",
+        AtlasId::Pow2Neg45 => "2^-45",
     }
 }
 
