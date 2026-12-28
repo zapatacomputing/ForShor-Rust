@@ -5,6 +5,12 @@
 pub mod design_spec_traits;
 pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};
 
+pub mod multiplier_slot;
+pub use multiplier_slot::{
+    slot_refusal, validate_multiplier_output, MultiplierSlotOutput, MultiplierSlotRequest,
+    MultiplierTopologyProvider, MultiplierTopologyRegistry,
+};
+
 pub mod node_cost;
 pub use node_cost::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 

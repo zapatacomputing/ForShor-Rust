@@ -144,6 +144,7 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-multiplier-reference",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
  "forshor-receipt",
@@ -259,6 +260,17 @@ dependencies = [
  "forshor-schema",
  "rns_arith_s5_core",
  "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-multiplier-reference"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-schema",
+ "native_assembly",
  "serde_json",
  "sha2",
 ]

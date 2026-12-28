@@ -71,6 +71,15 @@ pub const MAX_REGISTERS: usize = 64;
 pub const MAX_TOTAL_ROUNDS: u64 = 1 << 20;
 pub const MAX_CATALYTIC_ROUNDS: u64 = 65_536;
 
+/// How an order-finding run ends after its last controlled multiplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tail {
+    Split,
+    Feedback,
+    // A separate unconditional-word circuit uses the existing exponent bits.
+    External,
+}
+
 /// Participant-selectable readout topology over `d >= 1` exponent registers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadoutTopology {

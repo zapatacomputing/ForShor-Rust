@@ -121,6 +121,7 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-phase-baseline', 'providers/forshor-provider-phase-baseline', 'forshor_provider_phase_baseline'),
     ('forshor-provider-phase-ext', 'providers/forshor-provider-phase-ext', 'forshor_provider_phase_ext'),
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),
+    ('forshor-provider-multiplier-reference', 'providers/forshor-provider-multiplier-reference', 'forshor_provider_multiplier_reference'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

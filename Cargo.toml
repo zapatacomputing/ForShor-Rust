@@ -72,6 +72,8 @@ members = [
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
     "providers/forshor-provider-f2-phase-trace",
+    # Layer-2 multiplier-topology providers (1)
+    "providers/forshor-provider-multiplier-reference",
     # Layer-4 receipt & persistent cache (1)
     "crates/forshor-receipt",
     # Layer-5 unified CLI binary (1)
