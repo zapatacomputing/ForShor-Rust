@@ -1,0 +1,74 @@
+"""Consistency checks between provenance/PROVENANCE.json, the committed Lean
+extractions under provenance/lean/sources and the shipped kernel sources."""
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+PROVENANCE = ROOT / "provenance" / "PROVENANCE.json"
+SOURCES = ROOT / "provenance" / "lean" / "sources"
+RECEIPTS = ROOT / "provenance" / "lean" / "reports" / "EXTRACTION_RECEIPTS.json"
+
+# kernel -> committed Aeneas extraction of its shipped source
+EXTRACTED_FROM_SHIPPED = {
+    "tariffs": "TariffsCore.lean",
+    "borrow_primitive": "BorrowPrimCore.lean",
+}
+
+HEADER_RE = re.compile(
+    r"^-- Extracted from (?P<path>\S+) with SHA-256 (?P<sha>[0-9a-f]{64})$", re.M
+)
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def kernels() -> dict:
+    return json.loads(PROVENANCE.read_text())["s5_aeneas_lean_kernels"]["kernels"]
+
+
+def core_header(name: str) -> re.Match:
+    text = (SOURCES / name).read_text(encoding="utf-8")
+    m = HEADER_RE.search("\n".join(text.splitlines()[:5]))
+    assert m, f"{name}: no source SHA-256 header in its first lines"
+    return m
+
+
+@pytest.mark.parametrize("kernel", sorted(EXTRACTED_FROM_SHIPPED))
+def test_tariffs_and_borrow_pinned_to_shipped_bytes(kernel):
+    entry = kernels()[kernel]
+    shipped = sha256(ROOT / entry["source_path"])
+    assert entry["source_sha256"] == shipped
+    m = core_header(EXTRACTED_FROM_SHIPPED[kernel])
+    assert m["path"] == entry["source_path"]
+    assert m["sha"] == shipped
+
+
+@pytest.mark.parametrize("kernel", sorted(EXTRACTED_FROM_SHIPPED))
+def test_receipt_matches_committed_core(kernel):
+    """The latest receipt for the kernel names the shipped source and the
+    committed Core (minus its header line) byte for byte."""
+    receipts = json.loads(RECEIPTS.read_text())
+    rec = receipts["shipped_reextract"]
+    assert rec["byte_identical"][kernel] == {"llbc": True, "lean": True}
+    first = rec["first"]["crates"][kernel]
+    repeat = rec["repeat"]["crates"][kernel]
+    assert first == repeat
+    shipped = sha256(ROOT / kernels()[kernel]["source_path"])
+    assert first["src_sha256"] == shipped
+    assert first["llbc_embedded_files_sha256"]["src/lib.rs"] == shipped
+    text = (SOURCES / EXTRACTED_FROM_SHIPPED[kernel]).read_bytes()
+    body = text.split(b"\n", 1)[1]
+    assert hashlib.sha256(body).hexdigest() == first["lean_sha256"]
+
+
+@pytest.mark.xfail(strict=True, reason="bridge pending re-proof on the shipped bytes")
+@pytest.mark.parametrize("kernel", sorted(EXTRACTED_FROM_SHIPPED))
+def test_tariffs_and_borrow_proved_on_shipped_bytes(kernel):
+    entry = kernels()[kernel]
+    assert entry["lean_proved_source_sha256"] == sha256(ROOT / entry["source_path"])

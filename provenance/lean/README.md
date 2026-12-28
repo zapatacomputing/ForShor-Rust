@@ -27,5 +27,13 @@ repository alone.
 A kernel whose `status` is `SEALED_BYTE_PINNED` has its extraction proved on
 exactly the shipped bytes. A kernel whose `lean_proved_source_sha256` differs
 from `source_sha256` was proved on earlier bytes; its shipped bytes are
-checked by Verus (`verus_verification`), and its Lean evidence here is the
-proof of the earlier source.
+checked by Verus (`verus_verification`), and its Lean evidence is the
+proof of the earlier source. When such a kernel's `*Core.lean` here starts
+with a line `-- Extracted from <source_path> with SHA-256 <hex>`, that file
+is already the extraction of the shipped bytes (receipt `shipped_reextract`
+in `reports/EXTRACTION_RECEIPTS.json`); its bridge has not been re-proved on
+it yet, and the earlier Core named by `core_lean_sha256` is in this
+repository's history. Until the bridge is re-proved, re-checking the
+`SFCheck_*` module that lists such a kernel needs that earlier Core in place
+of the new one. `tools/test_provenance_consistency.py` checks the
+header against the shipped source.

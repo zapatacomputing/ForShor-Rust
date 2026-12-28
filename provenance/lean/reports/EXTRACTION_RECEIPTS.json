@@ -2122,5 +2122,257 @@
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
+  },
+  "shipped_reextract": {
+    "byte_identical": {
+      "borrow_primitive": {
+        "lean": true,
+        "llbc": true
+      },
+      "tariffs": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core_header": "line 1 of each committed Core is '-- Extracted from <source_path> with SHA-256 <src_sha256>'; the remaining bytes are the Aeneas output, whose SHA-256 is lean_sha256",
+    "crates": [
+      "tariffs",
+      "borrow_primitive"
+    ],
+    "elapsed_seconds": {
+      "borrow_primitive": 52.39,
+      "tariffs": 51.83
+    },
+    "first": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 150,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "ed8a9a76d7b28bb23aa2053aaa57b6b8b4fc7a3f35ea4ea220611412cf3ab6d2",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
+          "namespace": "borrow_primitive",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 174,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "21bc601189d1c4d329718bdcbcee5a9272318034b5685b549dc2944d3a557b49",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
+          "namespace": "tariffs",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+        }
+      },
+      "utc": {
+        "borrow_primitive": "2026-12-28T04:44:37.239187+00:00",
+        "tariffs": "2026-12-28T04:43:45.063396+00:00"
+      }
+    },
+    "passed": true,
+    "recipe_calibration": {
+      "crates": {
+        "borrow_primitive": {
+          "lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+          "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "src_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+        },
+        "tariffs": {
+          "lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+          "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+          "roots": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "src_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+        }
+      },
+      "matches_pub_ab": {
+        "borrow_primitive": true,
+        "tariffs": true
+      },
+      "note": "The same driver and flags, with the earlier root lists, reproduce the earlier extraction byte for byte from the earlier source.",
+      "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f"
+    },
+    "recipe_note": "Same Charon/Aeneas flags as the pub_ab receipt for these crates; roots = every executable pub fn of the shipped source.",
+    "repeat": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 150,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "ed8a9a76d7b28bb23aa2053aaa57b6b8b4fc7a3f35ea4ea220611412cf3ab6d2",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
+          "namespace": "borrow_primitive",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 174,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "21bc601189d1c4d329718bdcbcee5a9272318034b5685b549dc2944d3a557b49",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
+          "namespace": "tariffs",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+        }
+      },
+      "utc": {
+        "borrow_primitive": "2026-12-28T04:45:06.043554+00:00",
+        "tariffs": "2026-12-28T04:44:09.878908+00:00"
+      }
+    },
+    "schema": "forshor-rust.aeneas-reextract/v1",
+    "src_commit": "91d3531a7c9ef162b8a32e5b7bd721e9b4c7cab8",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "pub_ab_flags:all_pub_fns"
   }
 }
