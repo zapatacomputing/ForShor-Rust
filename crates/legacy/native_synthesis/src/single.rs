@@ -300,13 +300,18 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                 r,
             );
         }
+        if triple {
+            // The ancilla-free triple walk's register kicks are priced by the
+            // walk itself (`kick_form: b2r`); there is no second pricer here.
+            return Err("unsupported synthesis route: shave, scratch negation or sliced add".into());
+        }
         return cma::price_shave(req, p, leaf, cfg);
     }
 
     let shapes = census(p, triple, r)?;
     let layout = Layout::read(req, p, triple, &shapes)?;
     if m == "cma" {
-        return cma::price(base, shapes, layout, leaf, cfg);
+        return cma::price(base, shapes, layout, leaf, triple, cfg);
     }
     let saved = saving(&shapes, triple);
     let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;

@@ -115,7 +115,7 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
             object(v, &["schema", "form"])?;
             Ok(7)
         }
-        "cma" if !triple => {
+        "cma" => {
             object(v, &["schema", "form", "max_error", "max_leaf_bits", "rest"])?;
             if p.contains_key("max_leaf_bits") {
                 number(p, "max_leaf_bits", 1)?;

@@ -18,6 +18,7 @@ import copy
 import json
 import os
 import subprocess
+import sys
 from fractions import Fraction
 
 import pytest
@@ -199,3 +200,138 @@ def test_pp_cma_unchanged():
     bill = _bill(_run(_req("pp", board("pp"), _cma("1e-3"))))
     assert bill["Q"] == 4328
     assert abs(bill["T"] - 13784869.285112761) < 1e-6
+
+
+# ------------------------------------------------- the leaf on three operands
+
+sys.path.insert(0, os.path.dirname(HERE))
+from sim import cma as simcma  # noqa: E402
+
+
+def cma_rows_law(W, G):
+    """`tariffs::cma_rows`, the price of one leaf's rows."""
+    tail = max(W - 4 + G % 2, 0)
+    length = (tail + 1) // 2
+    return (G // 2 + 1) * max(W - 2, 0) + length * (tail + 1 - length)
+
+
+@pytest.mark.parametrize("W,G", [(4, 0), (5, 2), (6, 1), (8, 3)])
+def test_cma_rows_is_the_worst_case_row_circuit(W, G):
+    """The kernel's row law is the most ANDs any turn's rows can cost."""
+    assert cma_rows_law(W, G) == simcma.worst_row_ands(W, G)
+
+
+def _worst_rows(W, G):
+    best = (-1, None)
+    for K in range(1 << (W + G)):
+        rows = [(j, d) for j, d in simcma.naf(K) if j - G < W]
+        ands = simcma.row_ands(W, G, rows)
+        if ands > best[0]:
+            best = (ands, rows)
+    return best[1]
+
+
+@pytest.mark.parametrize("w", [2, 3])
+def test_ptp_cma_catalyst_restored(w):
+    """The three-operand cma leaf: the gradient comes back, and the counts are the law's.
+
+    Exhaustive over every basis state of the three operand registers (and three
+    gradient values): the operands are restored, nothing leaks, and the gradient
+    is advanced by exactly the rows' value -- the |-> wire's flip appearing as
+    the phase it is, which is what leaves the gradient *state* unchanged.
+    """
+    W, G = 5, 2
+    rows = _worst_rows(W, G)
+    C, regs, cat, p = simcma.build_cma_leaf((w, w, w), W, G, rows)
+    from sim.rsim import bits, twos
+    for mask in range(1 << (3 * w)):
+        vals, m = [], mask
+        for _ in range(3):
+            vals.append(m & ((1 << w) - 1))
+            m >>= w
+        for low in (0, 1, (1 << (W - 1)) - 1):
+            init = {}
+            for reg, v in zip(regs, vals):
+                init.update(dict(zip(reg, bits(v, w))))
+            init.update(dict(zip(cat, bits(low, W))))
+            st, coef, sign = simcma.run(C.ops, init, start=C.input_mark)
+            P = twos(vals[0], w) * twos(vals[1], w) * twos(vals[2], w)
+            want = (low + simcma.row_value(P, W, G, rows)) % (1 << W)
+            assert sum(st[q] << i for i, q in enumerate(cat[:W - 1])) == want % (1 << (W - 1))
+            assert sign == (want >> (W - 1)) & 1
+            assert coef == 0, "a cma leaf pays no rotation"
+            for reg, v in zip(regs, vals):
+                assert sum(st[q] << i for i, q in enumerate(reg)) == v
+            assert len(st) == 3 * w + W, "ancilla leaked"
+    counts = C.counts()
+    # The price: the signed triple shell, plus four T a row AND.
+    shell = 4 * w * w + 4 * (2 * w) * w
+    assert counts["and"] == shell + cma_rows_law(W, G)
+    assert counts["T"] == 4 * shell + 4 * cma_rows_law(W, G)
+    # The leaf's workspace: p1 and p2 live, and the wider of the shell's row
+    # window and the gradient add's carries. The gradient is disjoint.
+    assert counts["ancilla_peak"] == 5 * w + max(2 * w + 1, W - 2)
+
+
+def test_ptp_cma_leaf_prices():
+    """The PhaseTripleProduct board prices the cma leaf, off its own gradient.
+
+    The same leaf form, the same validator and the same row law as the
+    PhaseProduct board, on a three-operand leaf: every leaf rotation becomes
+    rows against one gradient, and the shell saving is the triple shell's.
+    """
+    bill = _bill(_run(_req("ptp", board("ptp"), _cma("1e-3"))))
+    a = bill["attribution"]
+    assert a["method"] == "cma" and a["rest_rotations"] == 0
+    W, = (a["gradient"],)
+    (w, count), = ((int(k), v) for k, v in a["catalytic"].items())
+    guard, = a["guards"]
+    # One pricer: the rows are `tariffs::cma_rows(W, G)` a leaf, four T each,
+    # and the shell saving is the triple signed shell's (56w - 32 a leaf).
+    assert a["row_T"] == 4 * cma_rows_law(W, guard) * count
+    assert a["shell_saving_T"] == (56 * w - 32) * count
+    # n = 2048 probe values for the newly priced cell.
+    assert bill["Q"] == 7330
+    assert abs(bill["T"] - 96902349.28511277) < 1e-6
+    plain = _bill(_run(_req("ptp", board("ptp"))))
+    assert bill["T"] < plain["T"]
+    # The leaf's workspace is the triple signed shell's with the gradient
+    # add's carries on top (`oracle/sim/cma.py` measures both), and the
+    # gradient is disjoint from it: the board charges exactly that swap.
+    product_hold = 9 * w
+    cma_hold = 5 * w + max(2 * w + 1, W - 2)
+    assert plain["Q"] - bill["Q"] == product_hold - cma_hold - W
+
+
+def test_ptp_cma_on_an_ancilla_free_walk_is_refused():
+    """`shave` turns the leaf into the walk's own register kick (`b2r`), which
+    this board does not yet price for three operands: it is refused, not
+    guessed."""
+    reply = _run(_req("ptp", board("ptp", overflow="shave"), _cma("1e-3")))
+    assert reply["ok"] is False and reply["reason"] == "unpriced_leaf"
+
+
+@pytest.mark.parametrize("board_name", ["pp", "ptp"])
+def test_cma_tiny_max_error_refused_like_pp(board_name):
+    """One validator: a ceiling too fine to state is refused the same way."""
+    reply = _run(_req(board_name, board(board_name), _cma("1e-300")))
+    assert reply["ok"] is False
+    assert reply["reason"] == "noncanonical_ceiling"
+
+
+@pytest.mark.parametrize("board_name", ["pp", "ptp"])
+def test_cma_rest_without_cutoff_refused(board_name):
+    leaf = {"schema": "forshor.phase-leaf/v1", "form": "cma",
+            "max_error": "1e-3", "rest": "fallback"}
+    reply = _run(_req(board_name, board(board_name), {"submitted_phase_leaf": leaf}))
+    assert reply["ok"] is False
+    assert reply["reason"] == "cma_rest_without_cutoff"
+
+
+@pytest.mark.parametrize("board_name", ["pp", "ptp"])
+def test_cma_zero_max_leaf_bits_refused(board_name):
+    leaf = {"schema": "forshor.phase-leaf/v1", "form": "cma",
+            "max_error": "1e-3", "max_leaf_bits": 0}
+    reply = _run(_req(board_name, board(board_name), {"submitted_phase_leaf": leaf}))
+    assert reply["ok"] is False
+    assert reply["reason"] == "integer_range"
