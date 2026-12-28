@@ -13,6 +13,8 @@ mod methods;
 mod modular_boards;
 mod reference;
 mod refine;
+mod refusal_object;
+mod rules_table;
 mod size;
 mod subroutine_cli;
 mod transforms;
@@ -2548,63 +2550,45 @@ const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
 const UNPRICED_RESULT: &str = "unpriced_result";
 
-/// Participant-facing sentences for refusal codes, shown after "Rejected: ".
-const REFUSAL_DETAILS: &[(&str, &str)] = &[
-    (
-        forshor_product::A2Z_REFUSAL,
-        "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct; remove \"ptp_squarer_a2z\".",
-    ),
-    (
-        UNPRICED_LEAF,
-        "The selected phase leaf cannot be priced on this board, so there is no complete qubit and T count for this design; choose a leaf this board prices.",
-    ),
-    (
-        UNPRICED_RESULT,
-        "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
-    ),
-    (
-        "kick_b3_atlas",
-        "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
-    ),
-    (
-        "j5_hybrid_kick_form",
-        "Under a kick form (kick_form, or the uniform or cma phase leaf) every rotation of the HRS-PP-hybrid's Steps 1, 2, 4 and 5 is already a kick site on the run's shared catalyst, so a selective_kick on one of those steps has no rotation left to screen: the two declarations describe two different circuits for the same sites. Keep the kick form, or the selective kick without the kick form.",
-    ),
-    (
-        "phase_leaf_beside_kick_form",
-        "The selected phase leaf and the request's kick_form each choose how the ancilla-free walk's tap rotations are made, so together they name two different circuits; keep one of them.",
-    ),
-];
-
+/// Attach what a refusal reply carries beyond its reason: the typed facts behind it, the participant sentence
+/// (`detail`, when the check gave none) and the machine-readable `refusal_object`. Both texts come from the one
+/// rule table.
 fn attach_refusal_detail(reply: &mut Value) {
-    if reply["ok"] != false || reply.get("detail").is_some() {
+    if reply["ok"] != false {
         return;
     }
     let Some(reason) = reply["reason"].as_str().map(str::to_owned) else {
         return;
     };
     let reason = reason.as_str();
-    if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
-        for (key, value) in facts {
-            reply[key] = value;
+    if reply.get("detail").is_none() {
+        if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
+            for (key, value) in facts {
+                reply[key] = value;
+            }
+        }
+        if let Some(rule) = rules_table::find_rule(reason) {
+            reply["detail"] = json!(rules_table::rule_detail(rule));
+        }
+        // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
+        // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
+        if reason == "kick_b3_atlas" {
+            let figure = |key: &str| reply[key].as_u64();
+            if let (Some(sites), Some(max_sites), Some(required)) = (
+                figure("kick_sites"),
+                figure("atlas_max_sites"),
+                figure("required_ppb"),
+            ) {
+                let text = reply["detail"].as_str().unwrap_or_default();
+                reply["detail"] = json!(format!(
+                    "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
+                ));
+            }
         }
     }
-    if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
-        reply["detail"] = json!(text);
-    }
-    // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
-    // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
-    if reason == "kick_b3_atlas" {
-        let figure = |key: &str| reply[key].as_u64();
-        if let (Some(sites), Some(max_sites), Some(required)) = (
-            figure("kick_sites"),
-            figure("atlas_max_sites"),
-            figure("required_ppb"),
-        ) {
-            let text = reply["detail"].as_str().unwrap_or_default();
-            reply["detail"] = json!(format!(
-                "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
-            ));
+    if reply.get("refusal_object").is_none() {
+        if let Some(object) = refusal_object::try_refusal_object(reason) {
+            reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
         }
     }
 }
@@ -2859,6 +2843,12 @@ fn main() -> io::Result<()> {
         output.write_all(b"\n")?;
         return output.flush();
     }
+    if raw_args.len() == 2 && raw_args[0] == "rules" && raw_args[1] == "--json" {
+        let mut output = io::stdout().lock();
+        output.write_all(rules_table::rules_json(&compute_edition()).as_bytes())?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
     if raw_args.iter().any(|a| a == "--legacy-compat") {
         if raw_args.len() == 1 {
             return run_legacy_compat_cli();
@@ -3005,6 +2995,7 @@ fn main() -> io::Result<()> {
                     "state": "resource_limit",
                     "reason": "E:parse-oversized",
                     "refusal": refusal,
+                    "refusal_object": refusal_object::refusal_object("E:parse-oversized"),
                 }))
                 .unwrap()
             );
@@ -3060,7 +3051,8 @@ fn main() -> io::Result<()> {
     }
     while let Some((line, truncated)) = read_next_json_record(&mut input, LIMIT)? {
         let reply = if truncated {
-            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE})
+            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE,
+                   "refusal_object":refusal_object::refusal_object("record_bytes")})
         } else {
             session.check(&line)
         };
