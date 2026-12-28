@@ -8,15 +8,16 @@ one of the rules below. It is then sorted into exactly one bucket:
 * stays refused: it involves the squarer-circuit option, which is banned;
 * liftable: everything else.
 
-Usage: greening_counts.py [MAP.json] [--json]
+Usage: greening_counts.py [MAP.json] [--json]  (default: the map under tools/fixtures)
 """
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import sys
 
-DEFAULT_MAP = "/Users/joshua/Desktop/Resource_Lab/campaigns/ForShor2.0/compat_matrix_before_after/after_compat_map.json"
+DEFAULT_MAP = str(Path(__file__).resolve().parent / "fixtures" / "after_compat_map.json")
 
 # Input key (the map's `refusalClass`) -> descriptive category name.
 CATEGORIES = {
@@ -68,9 +69,12 @@ def derive(m: dict) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    args = [a for a in argv if not a.startswith("--")]
-    r = derive(load(args[0] if args else DEFAULT_MAP))
-    if "--json" in argv:
+    ap = argparse.ArgumentParser(description=__doc__.split("Usage:")[0])
+    ap.add_argument("map", nargs="?", default=DEFAULT_MAP)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    r = derive(load(args.map))
+    if args.json:
         print(json.dumps(r, indent=2, sort_keys=True))
         return 0
     print(f"refused by these rules: {r['refused_by_these_rules']}")

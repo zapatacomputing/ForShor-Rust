@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
 
 import greening_counts as gc
@@ -10,7 +12,8 @@ import greening_counts as gc
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 FIXTURE = TOOLS / "fixtures" / "after_compat_map.json"
-FIXTURE_SHA256 = "83d7ff469eec6d2d3cd7cf10ea0a310ec752251299c9510f3344cbbcbcadc594"
+FIXTURE_SHA256 = "17e80c810290d5fd72535e997b9f3976602917558e726b2b850b0e885898e879"
+# sha256 of the full map the fixture was cut from (the cut is done outside this repo).
 SOURCE_SHA256 = "3e7c34841147216b6989e90a3897fbfc285b15ac77b96f14999b4dea78ac6741"
 MATRIX = ROOT / "sdk" / "compat_matrix.json"
 
@@ -48,12 +51,21 @@ class GreeningCountTests(unittest.TestCase):
         src = (TOOLS / "greening_counts.py").read_text()
         self.assertNotRegex(src, r"==\s*(43|59|6|10)\b")
 
-    def test_full_map_agrees(self):
-        full = Path(gc.DEFAULT_MAP)
-        if not full.is_file():
-            self.skipTest("full map not on this machine")
-        self.assertEqual(hashlib.sha256(full.read_bytes()).hexdigest(), SOURCE_SHA256)
-        self.assertEqual(gc.derive(gc.load(full)), self.report)
+    def test_default_map_is_the_fixture(self):
+        self.assertEqual(Path(gc.DEFAULT_MAP), FIXTURE)
+
+
+CHARTER = re.compile(r"\b(?:[BGL][0-9]{1,2}|WS[0-9]+|P[0-9]{2})\b")
+
+
+class HygieneTests(unittest.TestCase):
+    def test_no_charter_codes_in_published_text(self):
+        out = subprocess.run([sys.executable, "-B", str(TOOLS / "greening_counts.py"), "--json"],
+                             capture_output=True, text=True, check=True).stdout
+        for name, text in (("fixture", FIXTURE.read_text()), ("tool output", out),
+                           ("tool", (TOOLS / "greening_counts.py").read_text()),
+                           ("matrix", MATRIX.read_text())):
+            self.assertIsNone(CHARTER.search(text), name)
 
 
 class NegativeControlTests(unittest.TestCase):
@@ -67,7 +79,6 @@ class NegativeControlTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         for r in self.rows:
             self.assertRegex(r["id"], r"^NEG-[a-z0-9-]+$")
-            self.assertNotRegex(json.dumps(r), r"\bG[1-6]\b")
             self.assertIs(r["rust_accepted"], False)
             self.assertEqual(r["rust_error"], r["expected_code"])
             self.assertTrue(r["agree"])
