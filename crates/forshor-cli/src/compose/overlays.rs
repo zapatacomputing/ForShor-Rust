@@ -3223,6 +3223,11 @@ fn apply_design_wide_leaf(
                 "rounding_ppb_ceil": rounding_ppb,
                 "rounding_units60": rounding_units60.to_string(),
                 "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
+                // Controlled sites keep an exact global phase: the kickback is built from
+                // temporary ANDs that carry their terminal S, so no -i is left on the control.
+                // If a -i were ever proved, the fix would be S = diag(1, i) at 0 T and no Q,
+                // reported as `phase_fix` instead of this key.
+                "global_phase": "exact",
                 "cost_basis": cost_basis
             })),
             rounding_ppb,
