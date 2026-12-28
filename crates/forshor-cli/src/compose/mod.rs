@@ -1184,20 +1184,21 @@ mod slot3_tests {
         assert_eq!(out["reason"], "measure_under_control");
     }
 
+    /// The same hwp leaf and sites as the refused measured request, with `measured_uncompute = false` (the
+    /// coherent uncompute), under the semiclassical readout: it prices, and the whole reply equals v1.1.0's apart
+    /// from `edition` and the additive `detail` / `refusal_object`. v1.1.0 never prices a measured hwp leaf, so
+    /// there is no measured price to compare. Set `FORSHOR_V110_BIN` to the v1.1.0 binary; without it the test
+    /// is skipped.
     #[test]
-    fn hwp_measured_same_site_semiclassical_priced() {
-        // The same leaf and sites with the coherent uncompute prices under the semiclassical readout, and its
-        // price is the one v1.1.0 gave.
+    fn hwp_unmeasured_same_site_semiclassical_priced_as_v110() {
+        let Some(bin) = std::env::var_os("FORSHOR_V110_BIN") else {
+            eprintln!("skipped: set FORSHOR_V110_BIN to the v1.1.0 forshor binary");
+            return;
+        };
         let mut session = forshor_product::Session::default();
         let req = hwp_request(Some("hrs"), false, "semiclassical");
-        let now = evaluate(&req, &mut session).expect("priced");
+        let mut now = evaluate(&req, &mut session).expect("priced");
         assert_eq!(now["ok"], true);
-        let bin = std::env::var("FORSHOR_V110_BIN").unwrap_or_else(|_| {
-            "/Users/joshua/Desktop/ForShor_Release_Train/repos/ws0/out-v110/forshor".to_owned()
-        });
-        if !std::path::Path::new(&bin).exists() {
-            panic!("v1.1.0 binary not found at {bin}; set FORSHOR_V110_BIN");
-        }
         let mut child = std::process::Command::new(&bin)
             .arg("--clean")
             .stdin(std::process::Stdio::piped())
@@ -1206,12 +1207,15 @@ mod slot3_tests {
             .expect("spawn v1.1.0");
         std::io::Write::write_all(&mut child.stdin.take().unwrap(), req.to_string().as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
-        let old: Value = serde_json::from_slice(&out.stdout).expect("v1.1.0 reply");
+        let mut old: Value = serde_json::from_slice(&out.stdout).expect("v1.1.0 reply");
         assert_eq!(old["ok"], true);
-        assert_eq!(
-            serde_json::to_string(&now["evaluations"]).unwrap(),
-            serde_json::to_string(&old["evaluations"]).unwrap()
-        );
+        for v in [&mut now, &mut old] {
+            let o = v.as_object_mut().unwrap();
+            for k in ["edition", "detail", "refusal_object"] {
+                o.remove(k);
+            }
+        }
+        assert_eq!(serde_json::to_string(&now).unwrap(), serde_json::to_string(&old).unwrap());
     }
 
     #[test]

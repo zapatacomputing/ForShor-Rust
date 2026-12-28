@@ -595,3 +595,12 @@ fn refusal_aliases_resolve_to_one_rule() {
     // An alias is not a row of its own, so the printed table lists the rule once.
     assert!(RULES.iter().all(|r| !r.id.starts_with("E:effect-meas") && r.id != "E:measure-under-control"));
 }
+
+#[test]
+fn non_hwp_emitter_code_gets_the_generic_message() {
+    // `E:measure-under-control` is emitted by the circuit, window, subroutine, modmul and lookup validators.
+    let r = find_rule("E:measure-under-control").unwrap();
+    assert_eq!(r.message, "A measurement sits under a control, which a coherent circuit cannot do.");
+    assert!(r.fix.starts_with("Move the measurement outside the controlled part"), "{}", r.fix);
+    assert!(std::ptr::eq(r, find_rule("E:effect-meas-under-ctrl").unwrap()));
+}
