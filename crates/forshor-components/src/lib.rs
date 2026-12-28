@@ -5,11 +5,20 @@
 pub mod design_spec_traits;
 pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};
 
+pub mod lookup_encoding_slot;
+pub use lookup_encoding_slot::*;
+
+pub mod modmul_slot;
+pub use modmul_slot::*;
+
 pub mod node_cost;
 pub use node_cost::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 
 pub mod quantum_subroutine;
 pub use quantum_subroutine::*;
+
+pub mod window_schedule_slot;
+pub use window_schedule_slot::*;
 
 pub mod universal_traits;
 pub use universal_traits::{
