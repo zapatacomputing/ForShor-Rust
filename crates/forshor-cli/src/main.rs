@@ -2242,6 +2242,15 @@ impl Session {
             json::attach_unknown_field_diagnostic(&mut reply);
             return Ok(reply);
         }
+        // One pricer: a product design's published qubit count and base T are the
+        // design fold's, over the tree this request decodes to.
+        if let Some(board_kind) = match kind {
+            0 => Some(design::Board::Pp),
+            1 => Some(design::Board::Ptp),
+            _ => None,
+        } {
+            design::price_pp::reprice_product(&request, &mut product, board_kind)?;
+        }
         let mut plan = match methods::resolve(&choices, kind, &product, request["overflow"] == "shave")
         {
             Ok(p) => p,
