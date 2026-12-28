@@ -529,6 +529,25 @@ pub fn weighted_total(items: &[LedgerItem], p: Pool) -> (r: Option<[u8; 60]>)
     Some(acc)
 }
 
+/// The first column below sixty that holds a nonzero digit, or sixty.
+fn first_nonzero_below_60(buf: &[u8; 120]) -> (r: usize)
+    ensures
+        r <= 60,
+        forall|m: int| 0 <= m < r ==> buf@[m] == 0,
+        r < 60 ==> buf@[r as int] != 0,
+{
+    let mut j: usize = 0;
+    while j < 60 && buf[j] == 0
+        invariant
+            j <= 60,
+            forall|m: int| 0 <= m < j ==> buf@[m] == 0,
+        decreases 60 - j,
+    {
+        j += 1;
+    }
+    j
+}
+
 /// A bound held in units of 2^-128, re-expressed in units of 10^-60 and
 /// rounded up once. `x` holds the count of 2^-128 units as sixty digits;
 /// `None` when the count or its conversion reaches one.
@@ -595,38 +614,28 @@ pub fn round_up_2neg128(x: &[u8; 60]) -> (r: Option<[u8; 60]>)
     }
 
     // The quotient's own sixty digits: anything above them is at least one.
-    let mut j: usize = 0;
-    while j < 60
-        invariant
-            j <= 60, digits(buf@),
-            scaled == value(x@, 0) * radix(60),
-            inexact == (rest > 0), rest < pow2(128),
-            pow2(128) * value(buf@, 0) + rest == scaled,
-            forall|m: int| 0 <= m < j ==> buf@[m] == 0,
-        decreases 60 - j,
-    {
-        if buf[j] != 0 {
-            proof {
-                pow2_pos(128);
-                value_ge_digit(buf@, j as int);
-                radix_ge(60, (119 - j) as nat);
-                radix_pos((119 - j) as nat);
-                let w = radix((119 - j) as nat);
-                assert(buf@[j as int] as nat * w >= w) by (nonlinear_arith)
-                    requires buf@[j as int] >= 1, w > 0;
-                assert(value(buf@, 0) >= radix(60));
-                refuse_above_one(scaled, rest, value(buf@, 0));
-                assert(scaled == value(x@, 0) * radix(60));
-                assert forall|q: nat|
-                    #[trigger] is_ceil(q, value(x@, 0) * radix(60), pow2(128))
-                    implies q >= radix(60) by {
-                    assert(is_ceil(q, scaled, pow2(128)));
-                }
+    let j = first_nonzero_below_60(&buf);
+    if j < 60 {
+        proof {
+            pow2_pos(128);
+            value_ge_digit(buf@, j as int);
+            radix_ge(60, (119 - j) as nat);
+            radix_pos((119 - j) as nat);
+            let w = radix((119 - j) as nat);
+            assert(buf@[j as int] as nat * w >= w) by (nonlinear_arith)
+                requires buf@[j as int] >= 1, w > 0;
+            assert(value(buf@, 0) >= radix(60));
+            refuse_above_one(scaled, rest, value(buf@, 0));
+            assert(scaled == value(x@, 0) * radix(60));
+            assert forall|q: nat|
+                #[trigger] is_ceil(q, value(x@, 0) * radix(60), pow2(128))
+                implies q >= radix(60) by {
+                assert(is_ceil(q, scaled, pow2(128)));
             }
-            return None;
         }
-        j += 1;
+        return None;
     }
+    assert(forall|m: int| 0 <= m < 60 ==> buf@[m] == 0);
     let mut out = [0u8; 60];
     let mut m: usize = 0;
     while m < 60
