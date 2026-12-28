@@ -9,6 +9,9 @@
 
 pub mod fs5;
 pub mod memory_dag;
+pub mod windowed;
+
+pub use windowed::{block_is_complete as windowed_block_is_complete, WINDOWED_BLOCK};
 
 pub use fs5::{
     read_regular_file_checked, sha256_hex, Fs5CacheEntry, Fs5DagCache, Fs5DagCache as DagCache,

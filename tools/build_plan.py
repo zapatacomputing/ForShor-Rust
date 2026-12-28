@@ -126,6 +126,8 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),
     ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
     ('forshor-provider-lookup-anf', 'providers/forshor-provider-lookup-anf', 'forshor_provider_lookup_anf'),
+    ('forshor-provider-pinned-site', 'providers/forshor-provider-pinned-site', 'forshor_provider_pinned_site'),
+    ('forshor-provider-windowed-modexp', 'providers/forshor-provider-windowed-modexp', 'forshor_provider_windowed_modexp'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

@@ -74,6 +74,9 @@ members = [
     # Layer-2 lookup providers (2)
     "providers/forshor-provider-merged-window",
     "providers/forshor-provider-lookup-anf",
+    # Layer-2 windowed modular exponentiation (2)
+    "providers/forshor-provider-pinned-site",
+    "providers/forshor-provider-windowed-modexp",
     # Layer-2 phase & trace providers (3)
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",

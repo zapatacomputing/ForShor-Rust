@@ -145,8 +145,12 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-lookup-anf",
+ "forshor-provider-merged-window",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
+ "forshor-provider-pinned-site",
+ "forshor-provider-windowed-modexp",
  "forshor-receipt",
  "forshor-schema",
  "forshor_legacy_compat",
@@ -322,6 +326,29 @@ name = "forshor-provider-phase-ext"
 version = "0.1.0"
 dependencies = [
  "forshor-components",
+]
+
+[[package]]
+name = "forshor-provider-pinned-site"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-schema",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-windowed-modexp"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-windowed",
+ "forshor-schema",
+ "num-bigint",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
