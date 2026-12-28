@@ -3,7 +3,7 @@
 
 Enforces:
   - Extern digest verification: Records SHA-256 of every `.rlib` extern input + target identity in `build.json`
-    and verifies all 56 product crates (66-crate canonical workspace) against `graph.verify_product_build` before publishing.
+    and verifies all 56 product crates (67-crate canonical workspace) against `graph.verify_product_build` before publishing.
   - Transactional publication: Compiles strictly in a unique private temp staging directory, automatically
     discards staging outputs on ANY failure/signal, and publishes `forshor` + `build.json`
     to the public output path ONLY via atomic `os.replace()` after all checks succeed.
@@ -279,7 +279,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             "dep_info": _parse_dep_info(cli_dep, stage), "dep_info_sha256": bp.sha(cli_dep),
         }
 
-        # 4. Adverse Verus proof-mutation battery (ALL 17 Verus crates)
+        # 4. Adverse Verus proof-mutation battery (ALL 18 Verus crates)
         mut_steps, mut_by_crate = mutants.run_mutants(stage, verus_dir, flags, env) if adverse else ([], {})
         steps.extend(mut_steps)
 
