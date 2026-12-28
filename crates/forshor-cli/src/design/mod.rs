@@ -80,18 +80,34 @@ pub fn run(out: Output, stdin: &[u8]) -> (Value, bool) {
         Ok(t) => t,
         Err(r) => return (refusal_doc(schema, &r), false),
     };
-    let (tokens, nodes) = match tree.to_tokens() {
-        Ok(x) => x,
-        Err(r) => return (refusal_doc(schema, &r), false),
-    };
+    match render(out, &tree) {
+        Ok(doc) => (doc, true),
+        Err(r) => (refusal_doc(schema, &r), false),
+    }
+}
+
+/// Renders a decoded tree as the selected output. Both outputs carry the same `tokens_sha256`.
+pub fn render(out: Output, tree: &DesignTree) -> Result<Value, Refusal> {
+    let (tokens, nodes) = tree.to_tokens()?;
     let sha = tokens_sha256(&tokens);
-    let doc = match out {
+    Ok(match out {
         Output::Json => json!({"schema": DESIGN_TREE_SCHEMA, "ok": true, "tree": tree, "tokens_sha256": sha}),
         Output::Tokens => json!({
             "schema": TOKENS_SCHEMA, "ok": true, "tokens": tokens, "nodes": nodes, "tokens_sha256": sha,
         }),
+    })
+}
+
+/// The reply to a request larger than MAX_FRAME_BYTES.
+pub fn oversize_doc(out: Output) -> Value {
+    let schema = match out {
+        Output::Json => DESIGN_TREE_SCHEMA,
+        Output::Tokens => TOKENS_SCHEMA,
     };
-    (doc, true)
+    let r = Refusal::new("E:parse-oversized", RefusalClass::Limit, "request exceeds MAX_FRAME_BYTES");
+    let mut doc = refusal_doc(schema, &r);
+    doc["state"] = json!("resource_limit");
+    doc
 }
 
 #[cfg(test)]
@@ -134,7 +150,10 @@ mod tests {
     fn sha_is_over_little_endian_u32_bytes() {
         let expect = format!("{:x}", Sha256::digest([1u8, 0, 0, 0, 2, 0, 0, 0]));
         assert_eq!(tokens_sha256(&[1, 2]), expect);
-        // both outputs of one tree agree (the tree is built directly: no board decodes yet)
+    }
+
+    #[test]
+    fn both_outputs_of_one_tree_agree() {
         let tree = DesignTree {
             schema: DESIGN_TREE_SCHEMA.into(),
             geometry: None,
@@ -148,7 +167,25 @@ mod tests {
                 })],
             },
         };
-        let (toks, _) = tree.to_tokens().unwrap();
-        assert_eq!(tokens_sha256(&toks), tokens_sha256(&toks));
+        let j = render(Output::Json, &tree).unwrap();
+        let t = render(Output::Tokens, &tree).unwrap();
+        assert_eq!(j["tokens_sha256"], t["tokens_sha256"]);
+        assert_eq!(j["tokens_sha256"], json!(tokens_sha256(&t["tokens"].as_array().unwrap().iter()
+            .map(|x| x.as_u64().unwrap() as u32).collect::<Vec<_>>())));
+        assert_eq!((j["schema"].as_str(), j["ok"].as_bool()), (Some(DESIGN_TREE_SCHEMA), Some(true)));
+        assert_eq!((t["schema"].as_str(), t["ok"].as_bool()), (Some(TOKENS_SCHEMA), Some(true)));
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys(&j), ["ok", "schema", "tokens_sha256", "tree"].map(String::from).into());
+        assert_eq!(keys(&t), ["nodes", "ok", "schema", "tokens", "tokens_sha256"].map(String::from).into());
+        assert_eq!(t["tokens"], json!([1, 1, 0, 0]));
+        assert_eq!(t["nodes"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn oversize_is_a_limit_refusal() {
+        let d = oversize_doc(Output::Tokens);
+        assert_eq!((d["ok"].as_bool(), d["state"].as_str()), (Some(false), Some("resource_limit")));
+        assert_eq!(d["refusal"]["class"], "LIMIT");
+        assert_eq!(d["schema"], TOKENS_SCHEMA);
     }
 }
