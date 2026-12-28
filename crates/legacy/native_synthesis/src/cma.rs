@@ -54,7 +54,7 @@ fn choose_window(
         for (n, count, weighted) in groups {
             let mut next = Vec::new();
             // At g < bound-W the rounding term alone exceeds one turn.
-            for g in (n - 2 - drop).saturating_sub(width)..=*n + 64 - drop {
+            for g in n.saturating_sub(2 + drop + width)..=*n + 64 - drop {
                 let units = (weighted >> g) + (N::from(g.div_ceil(2) * *count) << shift);
                 if units > cap {
                     continue;
@@ -126,7 +126,7 @@ fn choose_window_convex(
         let mut feasible = true;
         for (n, count, weighted) in groups {
             let mut pts: Vec<(u64, N, u64)> = Vec::new();
-            for g in (n - 2 - drop).saturating_sub(width)..=*n + 64 - drop {
+            for g in n.saturating_sub(2 + drop + width)..=*n + 64 - drop {
                 let units = (weighted >> g) + (N::from(g.div_ceil(2) * *count) << shift);
                 let ands = tariffs::cma_rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
                 pts.push((ands, units, g));
@@ -252,9 +252,9 @@ fn choose_window_dispatch(
 }
 
 /// Optimize worst-case CMA `(W, G)` over arbitrary leaf bit-widths
-/// `n = sum of the operand widths -> count`.  Each operand contributes its own
-/// sign bit, so a leaf's product is bounded by `2^(n - operands)`: `drop` is
-/// that exact shift bound, one less than the operand count.
+/// `n = sum of the operand widths -> count`.  Each operand spends one bit on
+/// its sign, so a leaf's product satisfies `|P| <= 2^(n - operands)`: the
+/// exact shift bound, with `drop = operands - 2` (0 on a pair, 1 on a triple).
 /// Runs stock `4..=64` first, extending up to `W = 256` for tight `max_error < 1e-8`.
 pub(super) fn choose_by_total_bits(
     shapes_by_n: &BTreeMap<u64, u64>,
@@ -328,25 +328,26 @@ fn choose(shapes: &Shapes, per_shape: bool, claim: &N, triple: bool) -> Result<(
     choose_by_total_bits(&by_n, per_shape, claim, sides - 2)
 }
 
-/// The signed shell's own workspace at one leaf of operand width `w`: the
-/// product register(s) and, on top of them, the sliding row window and its
-/// carries (`2w + 1` at equal widths).  A triple leaf holds `p1 = x y` while
-/// `p2 = p1 z` is formed.
-fn signed_hold(w: u64, triple: bool) -> u64 {
+/// A leaf above the cutoff keeps paying rotations: it is the board's own
+/// leaf circuit, so it holds that leaf's need (`single::triple_need` on a
+/// triple leaf; the pair keeps its historical `4w + 1`).
+fn wide_hold(w: u64, triple: bool) -> u64 {
     if triple {
-        2 * w + (3 * w + (2 * w + 1))
+        single::triple_need(w)
     } else {
         4 * w + 1
     }
 }
 
-/// The same leaf with its rotations replaced by catalytic rows: the shell's
-/// registers stay live while the rows run, and the rows hold the gradient
-/// add's `W - 2` carries instead of the row window.  The gradient itself is
-/// disjoint from the leaf and charged once beside it.
-fn cma_hold(w: u64, triple: bool, gradient: u64) -> u64 {
-    let products = if triple { 2 * w + 3 * w } else { 2 * w };
-    products + (2 * w + 1).max(gradient - 2)
+/// A catalytic leaf: `tariffs::cma_leaf_need` (the shell's product registers
+/// live while the rows hold the gradient add's carries; the gradient itself is
+/// disjoint and charged once beside the leaf).
+fn cma_hold(w: u64, triple: bool, gradient: u64) -> Result<u64> {
+    let w = u32::try_from(w).map_err(|_| "CMA leaf width")?;
+    if gradient > 4096 {
+        return Err("CMA gradient width".into());
+    }
+    Ok(tariffs::cma_leaf_need(w, w, w, triple, gradient))
 }
 
 /// `cfg` is the run's rotation pool (delta / 2): the claim is an absolute
@@ -390,7 +391,7 @@ pub(super) fn price(
             Rates::new_in(cfg, &share, r, Precision::Cma)?.rate(rest)?
         };
         let t = base as f64 + r as f64 * rate;
-        let peak = layout.peak(|w| signed_hold(w, triple));
+        let peak = layout.peak(|w| wide_hold(w, triple));
         let q = layout.registers + peak + u64::from(r > 0 && channel(rest));
         return answer_in(
             cfg,
@@ -427,13 +428,11 @@ pub(super) fn price(
     let saved = single::saving(&cat, triple);
     let cost = base.checked_sub(saved).ok_or("CMA shell savings")? + 4 * plan.ands;
     let t = cost as f64 + r as f64 * rate + prep_cost;
-    let peak = layout.peak(|w| {
-        if cat.contains_key(&w) {
-            cma_hold(w, triple, plan.width)
-        } else {
-            signed_hold(w, triple)
-        }
-    });
+    let holds = cat
+        .keys()
+        .map(|&w| Ok((w, cma_hold(w, triple, plan.width)?)))
+        .collect::<Result<BTreeMap<u64, u64>>>()?;
+    let peak = layout.peak(|w| holds.get(&w).copied().unwrap_or_else(|| wide_hold(w, triple)));
     let q = layout.registers + plan.width + peak + u64::from(r > 0 && channel(rest));
     answer_in(
         cfg,

@@ -83,6 +83,10 @@ CMA_ROWS_MUTANTS = [
     ("cma-rows-len-off-by-one", "let len = (tail + 1) / 2;", "let len = (tail + 2) / 2;"),
     ("cma-rows-span-off-by-one", "let span = width.saturating_sub(2);", "let span = width.saturating_sub(1);"),
     ("cma-rows-whole-exec-off-by-one", "let whole = guards / 2 + 1;", "let whole = guards / 2 + 2;"),
+    ("cma-need-window-off-by-one", "let window = 2*z + 1;", "let window = 2*z;"),
+    ("cma-need-triple-drops-p1", "let products = if triple { (x + y) + (x + y + z) } else { x + z };",
+     "let products = if triple { x + y + z } else { x + z };"),
+    ("cma-need-carries-off-by-one", "let carries = gradient.saturating_sub(2);", "let carries = gradient.saturating_sub(3);"),
 ]
 
 SLICED_SCRATCH_MUTANTS = [

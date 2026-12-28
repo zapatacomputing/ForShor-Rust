@@ -174,6 +174,27 @@ pub fn triple_leaf_need(x: u32, y: u32, z: u32) -> (q: u64)
     xy + xy + z + 2*(if xy > z { xy } else { z })
 }
 
+// The workspace of one constant-multiply-accumulate leaf beyond its operand
+// registers and the shared gradient (which is disjoint and charged once):
+// the signed shell's product registers (x*z on a pair; p1 = x*y held while
+// p2 = p1*z on a triple) stay live while the rows run, and the larger of the
+// shell's (z+1)-bit row window with its z carries and the gradient add's
+// gradient-2 carries sits on top. Measured on the circuit by oracle/sim/cma.py.
+pub open spec fn cma_need(x: int, y: int, z: int, triple: bool, gradient: int) -> int {
+    (if triple { (x + y) + (x + y + z) } else { x + z }) + max2(2*z + 1, clipped(gradient - 2))
+}
+
+pub fn cma_leaf_need(x: u32, y: u32, z: u32, triple: bool, gradient: u64) -> (q: u64)
+    requires gradient <= 4096,
+    ensures q == cma_need(x as int, y as int, z as int, triple, gradient as int),
+{
+    let (x, y, z) = (x as u64, y as u64, z as u64);
+    let products = if triple { (x + y) + (x + y + z) } else { x + z };
+    let window = 2*z + 1;
+    let carries = gradient.saturating_sub(2);
+    products + if window > carries { window } else { carries }
+}
+
 // The rows of one constant-multiply-accumulate leaf, worst case over the turn.
 // A row adds a sign-extended shift of the product into the top of a width-bit
 // gradient register with a Gidney ripple adder; the slice's own top wire is the

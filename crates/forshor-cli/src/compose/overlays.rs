@@ -2045,7 +2045,9 @@ fn cma_pareto(mut plans: Vec<CmaPlan>) -> Vec<CmaPlan> {
 
 /// One census row of the catalytic leaf: the operand widths of a leaf shape
 /// (two on a PhaseProduct leaf, three on a PhaseTripleProduct leaf) and how
-/// many of them the design calls.
+/// many of them the design calls. The full board carries pair leaves only, so
+/// its call site builds `pair` shapes; the three-operand bound is scaffolding
+/// pinned by the unit test `cma_shape_triple_bound`.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CmaShape {
     pub widths: [u32; 3],
@@ -2071,7 +2073,7 @@ impl CmaShape {
     }
 
     /// The exact shift bound on the product: each operand spends one bit on
-    /// its sign, so |P| < 2^(bits - operands + 1).
+    /// its sign, so |P| <= 2^(bits - operands); `drop = operands - 2`.
     fn drop(&self) -> u64 {
         u64::from(self.operands) - 2
     }
@@ -2148,7 +2150,7 @@ fn optimize_cma_shapes(
         for &(n, count, ref weighted) in &groups {
             let mut next = Vec::new();
             let drop = drop_of(n);
-            let lo_g = (n - 2 - drop).saturating_sub(width);
+            let lo_g = n.saturating_sub(2 + drop + width);
             let mut min_u: Option<Nat> = None;
             let mut dominated_streak = 0u32;
             for g in lo_g..=n + 63 - drop {
@@ -3553,5 +3555,20 @@ mod tests {
             take_nat(Nat::from(4u8), &Nat::from(3u8)),
             Err("overlay_census_exceeds_charge")
         );
+    }
+
+    // The three-operand census row: the same product width with one more
+    // operand has a product half as large (|P| <= 2^(bits - operands)), so
+    // its rounding never needs more rows; one width cannot carry two bounds.
+    #[test]
+    fn cma_shape_triple_bound() {
+        let pair = CmaShape::pair(69, 69, 100).unwrap();
+        let triple = CmaShape { widths: [46, 46, 46], operands: 3, count: 100 };
+        assert_eq!((pair.bits(), pair.drop()), (138, 0));
+        assert_eq!((triple.bits(), triple.drop()), (138, 1));
+        let (p, ..) = optimize_cma_shapes(&[pair], false, "1e-3").unwrap();
+        let (t, ..) = optimize_cma_shapes(&[triple], false, "1e-3").unwrap();
+        assert!(t.ands <= p.ands);
+        assert_eq!(optimize_cma_shapes(&[pair, triple], true, "1e-3").err(), Some("leaf_selector"));
     }
 }

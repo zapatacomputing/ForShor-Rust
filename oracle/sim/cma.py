@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from .rsim import ALLOC, AND, ANDI, CX, FREE, PH, X, Circ, bits, inverse, twos
+from .rsim import ALLOC, AND, ANDI, CX, FREE, PH, X, Circ, inverse
 from .adders import add_into
 
 # Clifford phase gates: no T, so `rsim.counts` ignores them; `run` below
@@ -84,11 +84,6 @@ def run(ops, init, start=0):
         else:
             raise AssertionError(f"unknown op {k}")
     return st, coef, sign
-
-
-def _invert(ops):
-    """`rsim.inverse`, extended over the self-inverse Clifford phase gates."""
-    return [o for o in inverse(ops)]
 
 
 # ---------------------------------------------------------------- the rows
@@ -165,7 +160,6 @@ def build_row(C: Circ, p, sl, t: int, d: int) -> None:
 
 def build_rows(C: Circ, p, cat, G: int, rows) -> None:
     """Every live row of one leaf, on the shared ``W``-wire gradient."""
-    W = len(cat)
     for j, d in rows:
         s = j - G
         lo = max(s, 0)
@@ -240,7 +234,7 @@ def build_cma_leaf(widths, W: int, G: int, rows, adder="gidney"):
         held = [p1]
     compute = C.block(start)
     build_rows(C, p, cat, G, rows)
-    C.extend(_invert(compute))
+    C.extend(inverse(compute))  # the shells hold no Clifford phase gate
     for reg in held:
         C.free(reg)
     return C, regs, cat, p

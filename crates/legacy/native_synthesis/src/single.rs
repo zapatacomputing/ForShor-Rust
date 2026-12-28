@@ -103,7 +103,7 @@ fn signed_need(x: u64, z: u64) -> u64 {
 }
 
 // PTP leaf on equal widths w: p1 = x*y (2w) held while p2 = p1*z is formed.
-fn triple_need(w: u64) -> u64 {
+pub(super) fn triple_need(w: u64) -> u64 {
     2 * w + product_need(2 * w, w)
 }
 
@@ -303,7 +303,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         if triple {
             // The ancilla-free triple walk's register kicks are priced by the
             // walk itself (`kick_form: b2r`); there is no second pricer here.
-            return Err("unsupported synthesis route: shave, scratch negation or sliced add".into());
+            return Err("cma leaf on an ancilla-free PhaseTripleProduct walk is not offered".into());
         }
         return cma::price_shave(req, p, leaf, cfg);
     }
