@@ -62,7 +62,7 @@ impl NodeCostProvider for Double {
         self.id
     }
     fn shape(&self, _node: &Node) -> Result<NodeShape, Refusal> {
-        Ok(NodeShape { rotations: self.rotations, group: Some("g".into()) })
+        Ok(NodeShape { rotations: self.rotations, group: Some("g".into()), ..NodeShape::default() })
     }
     fn price(&self, _node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal> {
         self.log.lock().unwrap().push((self.id, ctx.clone()));

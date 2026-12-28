@@ -171,14 +171,14 @@ fn public_messages_have_no_audit_codes() {
     // Negative controls: the gate has teeth.
     // Built from pieces so that this file itself carries no such labels.
     let bad_texts = [
-        ["see F", "-02 for details"].concat(),
-        ["L1", "-C04 failed"].concat(),
+        "see Y-02 for details".to_string(),
+        "X9-Z99 failed".to_string(),
         ["the wa", "ve of fixes"].concat(),
         ["in pha", "se1 only"].concat(),
         ["after gree", "ning"].concat(),
         ["one la", "ne of the run"].concat(),
-        ["W", "S5 owns this"].concat(),
-        "audit C04 says".to_string(),
+        "QQ5 owns this".to_string(),
+        "audit Z77 says".to_string(),
     ];
     for bad in &bad_texts {
         assert!(message_hygiene_violation(bad).is_some(), "{bad}");

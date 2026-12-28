@@ -78,8 +78,12 @@ pub enum Connector {
     Adj,
     Repeat { count: u64 },
     Par,
-    /// `arity` is the number of children, own part first (at least 2); `frame`
-    /// is the growth-bit reserve held for the whole node.
+    /// A band node. `arity` is the number of children, its own part first (at
+    /// least 2). `frame` is the dx + dz workspace the node holds for its whole
+    /// run: the growth bits of its operands (k copies of the working width less
+    /// the operand width, summed over the sides), resident under its own part and
+    /// under every checkpoint call. So peak = max(peak of the children) + frame
+    /// and live = max(live of the children) + frame; child 0's peak excludes it.
     TreeNode { arity: u8, frame: u64 },
     WindowStep { windows: u64 },
     Module { slot: String },

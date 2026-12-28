@@ -2187,7 +2187,19 @@ impl Session {
         }
         let request_data = bytes(&request);
         // Kick forms size their catalyst and B3 sites against the run's delta.
-        let mut product = if delta.is_default_one_percent() {
+        let mut product = if kind == 0 {
+            // The PhaseProduct board prices through the one design pricer.
+            let budget = forshor_schema::rational::Rational::new(delta.num.clone(), delta.den.clone())
+                .map_err(|_| "rational_zero_denominator")?;
+            let (reply, _) = design::price_pp::product_reply(
+                &mut self.product,
+                &request,
+                &request_data,
+                &budget,
+                delta.is_default_one_percent(),
+            )?;
+            reply
+        } else if delta.is_default_one_percent() {
             self.product.check(&request_data)
         } else {
             self.product.check_at(&request_data, &delta.num, &delta.den)
@@ -2243,15 +2255,6 @@ impl Session {
             });
             json::attach_unknown_field_diagnostic(&mut reply);
             return Ok(reply);
-        }
-        // One pricer: a product design's published qubit count and base T are the
-        // design fold's, over the tree this request decodes to.
-        if let Some(board_kind) = match kind {
-            0 => Some(design::Board::Pp),
-            1 => Some(design::Board::Ptp),
-            _ => None,
-        } {
-            design::price_pp::reprice_product(&request, &mut product, board_kind)?;
         }
         let mut plan = match methods::resolve(&choices, kind, &product, request["overflow"] == "shave")
         {
@@ -2862,7 +2865,7 @@ fn main() -> io::Result<()> {
     }
     if raw_args.first().map(String::as_str) == Some("design-tree") {
         let Some(out) = design::parse_flags(&raw_args[1..]) else {
-            eprintln!("usage: forshor design-tree [--json | --tokens] < request");
+            eprintln!("usage: forshor design-tree [--json | --tokens | --route] < request");
             std::process::exit(2);
         };
         let mut raw = Vec::new();

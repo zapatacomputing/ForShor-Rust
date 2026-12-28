@@ -95,6 +95,162 @@ pub fn limited(reason: &str) -> Value {
 pub struct Session {
     cache: BTreeMap<Vec<u8>, Rc<CheckedTable>>,
     delta: Option<(u128, u128)>,
+    /// Set while the PhaseProduct board's own entry checks a request (see
+    /// [`Session::check_pp_board`]).
+    pp_board: bool,
+}
+
+/// Entry hook of the census pricing a board has left for the design pricer.
+/// Under the `trap-legacy-fold` feature it panics, so a test run proves that
+/// no request of that board still reaches it.
+#[cfg(feature = "trap-legacy-fold")]
+fn trap_legacy_fold(site: &str) -> ! {
+    panic!("LEGACY_FOLD_REACHED(forshor_product): {}", site);
+}
+
+#[cfg(not(feature = "trap-legacy-fold"))]
+#[inline]
+fn trap_legacy_fold(_site: &str) {}
+
+/// Why a request is not priced by the design pricer in this release: an option
+/// whose design-tree decoder has not landed. `None` for a design it prices: an
+/// uncontrolled, unmasked PhaseProduct grow design without a forest, a slice
+/// policy or a modular-multiplier score.
+fn fold_gap(req: &Request) -> Option<&'static str> {
+    Some(if req.triple() {
+        "a product of three registers keeps its census price in this release"
+    } else if req.has_forest() {
+        "a product forest has no design tree yet"
+    } else if req.slice_policy.is_some() {
+        "a slice policy has no design tree yet"
+    } else if req.controlled || req.control.is_some() || req.masked {
+        "a controlled or masked product has no design tree yet"
+    } else if !matches!(req.overflow, wire::OverflowSpec::Uniform(wire::Overflow::Grow)) {
+        "only a grow design has a design tree so far"
+    } else if req.pp_modmul_score {
+        "a product scored as a modular multiplier has no design tree yet"
+    } else {
+        return None;
+    })
+}
+
+enum PlanDoc {
+    Standard(plan::Plan),
+    Extended(extended::ExtendedParts),
+}
+
+/// A validated design before pricing: everything of its reply except the
+/// priced fields of its bill and the digest taken over them.
+pub struct Structure {
+    plan: PlanDoc,
+    /// Standard designs: the reply without the plan's fields and digest.
+    reply: Value,
+    normalized: Vec<u8>,
+    raw_sha256: String,
+}
+
+/// What [`Session::structure`] makes of a request.
+pub enum Structured {
+    /// A design the design pricer prices.
+    Design(Structure),
+    /// An option the design pricer does not price yet; the reason.
+    OptionGap(&'static str),
+    /// The validator's refusal, exactly as [`Session::check`] gives it.
+    Reply(Value),
+}
+
+impl Structure {
+    /// The validated design as a decoder reads it: the reply with the plan's
+    /// graph, widths and labels, before pricing.
+    pub fn view(&self) -> Value {
+        let mut view = match &self.plan {
+            PlanDoc::Standard(plan) => {
+                let mut v = self.reply.clone();
+                if let (Value::Object(doc), Ok(Value::Object(fields))) = (&mut v, serde_json::to_value(plan)) {
+                    doc.extend(fields);
+                }
+                v
+            }
+            PlanDoc::Extended(parts) => {
+                let mut v = parts.reply.clone();
+                if let (Value::Object(doc), Value::Object(fields)) = (&mut v, parts.plan_doc.clone()) {
+                    doc.extend(fields);
+                }
+                v
+            }
+        };
+        view["raw_sha256"] = Value::String(self.raw_sha256.clone());
+        view["profile"] = Value::String(PROFILE.to_owned());
+        view
+    }
+
+    /// Completes the reply with the priced fields of the bill (`T`, `T_label`,
+    /// `Q`, `base_T`, `toffoli`, `and`, `rotations`, `leaves`) and digests the
+    /// finished plan. The same bill gives the same bytes as [`Session::check`].
+    pub fn finish(self, priced: serde_json::Map<String, Value>) -> Value {
+        let raw_sha256 = self.raw_sha256;
+        let result = match self.plan {
+            PlanDoc::Standard(mut plan) => {
+                if let Value::Object(bill) = &mut plan.resources {
+                    bill.extend(priced);
+                }
+                standard_reply(self.reply, &self.normalized, plan)
+            }
+            PlanDoc::Extended(mut parts) => {
+                if let Value::Object(bill) = &mut parts.plan_doc["resources"] {
+                    bill.extend(priced);
+                }
+                extended::finish_parts(parts)
+            }
+        };
+        let mut reply = match result {
+            Ok(reply) => reply,
+            Err(e) => refusal_reply(e),
+        };
+        reply["raw_sha256"] = Value::String(raw_sha256);
+        reply["profile"] = Value::String(PROFILE.to_owned());
+        reply
+    }
+}
+
+/// The digest of a plan and the standard reply around it.
+fn standard_reply(mut reply: Value, normalized: &[u8], plan: plan::Plan) -> Outcome<Value> {
+    let mut hasher = Sha256::new();
+    hasher.update(PROFILE.as_bytes());
+    hasher.update([0]);
+    hasher.update(normalized);
+    hasher.update([0]);
+    serde_json::to_writer(&mut hasher, &plan).map_err(|_| Error::Limit("plan_encoding"))?;
+    reply["plan_sha256"] = Value::String(format!("{:x}", hasher.finalize()));
+    let projection = serde_json::to_value(&plan).map_err(|_| Error::Limit("plan_encoding"))?;
+    if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, projection) {
+        doc.extend(fields);
+    } else {
+        return Err(Error::Disagreement);
+    }
+    Ok(reply)
+}
+
+fn stamp(mut reply: Value, raw_sha256: String) -> Value {
+    reply["raw_sha256"] = Value::String(raw_sha256);
+    reply["profile"] = Value::String(PROFILE.to_owned());
+    reply
+}
+
+fn refusal_reply(e: Error) -> Value {
+    match e {
+        Error::Refused(reason) => json!({"ok":false,"state":"refused","reason":reason}),
+        Error::Unsupported(reason) => json!({"ok":false,"state":"unsupported","reason":reason}),
+        Error::Limit(reason) => limited(reason),
+        Error::Disagreement => json!({"ok":false,"state":"execution_error","reason":"independent_replay"}),
+    }
+}
+
+/// How far `evaluate` takes a request.
+enum Evaluated {
+    Reply(Value),
+    Gap(&'static str),
+    Design(PlanDoc, Value, Vec<u8>),
 }
 
 struct CheckedTable {
@@ -175,45 +331,6 @@ pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
     Ok(out)
 }
 
-/// A census count, written either as a JSON number or as a decimal string.
-fn census_count(value: &Value) -> Option<BigUint> {
-    match value {
-        Value::Number(n) => n.as_u64().map(BigUint::from),
-        Value::String(s) => s.parse().ok(),
-        _ => None,
-    }
-}
-
-fn gcd(mut a: BigUint, mut b: BigUint) -> BigUint {
-    while !b.is_zero() {
-        let r = a % &b;
-        a = b;
-        b = r;
-    }
-    a
-}
-
-/// Attaches the exact Ross-Selinger T of the census as the reduced rational
-/// `"p/q"`, beside the f64 `T` fit it rounds (which is left untouched). Only
-/// where the census carries both a base T and a rotation count.
-fn attach_t_exact(reply: &mut Value) {
-    let resources = &reply["resources"];
-    let (Some(base), Some(rotations)) = (
-        census_count(&resources["base_T"]),
-        census_count(&resources["rotations"]),
-    ) else {
-        return;
-    };
-    let (num, den, _) = extended::exact_rs_total_t_rat(&base, &rotations);
-    let g = gcd(num.clone(), den.clone());
-    let (num, den) = if g.is_zero() {
-        (num, den)
-    } else {
-        (&num / &g, &den / &g)
-    };
-    reply["t_exact"] = Value::String(format!("{num}/{den}"));
-}
-
 impl Session {
     /// `check` at an explicit failure budget `delta = num/den`: kick forms
     /// size their catalyst and B3 site count against it. A fraction wider
@@ -221,39 +338,69 @@ impl Session {
     /// a wider catalyst: never a cheaper circuit).
     pub fn check_at(&mut self, input: &[u8], num: &BigUint, den: &BigUint) -> Value {
         self.delta = delta_u128(num, den);
-        let mut reply = self.check(input);
+        let reply = self.check(input);
         self.delta = None;
-        attach_t_exact(&mut reply);
         reply
+    }
+
+    /// `check` for the PhaseProduct board's own entry, at `delta` when given.
+    /// The board prices its designs with the design pricer; this census path
+    /// remains for the options that pricer does not cover yet, and it is
+    /// trapped (`trap-legacy-fold`) for every design it does cover.
+    pub fn check_pp_board(&mut self, input: &[u8], delta: Option<(&BigUint, &BigUint)>) -> Value {
+        self.pp_board = true;
+        let reply = match delta {
+            None => self.check(input),
+            Some((num, den)) => self.check_at(input, num, den),
+        };
+        self.pp_board = false;
+        reply
+    }
+
+    /// Validates a request up to its bill: a design the design pricer prices
+    /// comes back unpriced ([`Structure::finish`] completes it); an option it
+    /// does not price yet, or a refusal, says so.
+    pub fn structure(&mut self, input: &[u8]) -> Structured {
+        if input.len() > MAX_RECORD {
+            return Structured::Reply(limited("record_bytes"));
+        }
+        let raw_sha256 = digest(input);
+        match self.evaluate(input, false) {
+            Ok(Evaluated::Design(plan, reply, normalized)) => {
+                Structured::Design(Structure { plan, reply, normalized, raw_sha256 })
+            }
+            Ok(Evaluated::Gap(reason)) => Structured::OptionGap(reason),
+            Ok(Evaluated::Reply(_)) | Err(Error::Disagreement) => {
+                Structured::Reply(stamp(refusal_reply(Error::Disagreement), raw_sha256))
+            }
+            Err(e) => Structured::Reply(stamp(refusal_reply(e), raw_sha256)),
+        }
     }
 
     pub fn check(&mut self, input: &[u8]) -> Value {
         if input.len() > MAX_RECORD {
             return limited("record_bytes");
         }
-        let mut reply = match self.evaluate(input) {
-            Ok(result) => result,
-            Err(Error::Refused(reason)) => json!({"ok":false,"state":"refused","reason":reason}),
-            Err(Error::Unsupported(reason)) => {
-                json!({"ok":false,"state":"unsupported","reason":reason})
-            }
-            Err(Error::Limit(reason)) => limited(reason),
-            Err(Error::Disagreement) => {
-                json!({"ok":false,"state":"execution_error","reason":"independent_replay"})
-            }
+        let reply = match self.evaluate(input, true) {
+            Ok(Evaluated::Reply(result)) => result,
+            Ok(_) => refusal_reply(Error::Disagreement),
+            Err(e) => refusal_reply(e),
         };
-        reply["raw_sha256"] = Value::String(digest(input));
-        reply["profile"] = Value::String(PROFILE.to_owned());
-        reply
+        stamp(reply, digest(input))
     }
 
-    fn evaluate(&mut self, input: &[u8]) -> Outcome<Value> {
+    fn evaluate(&mut self, input: &[u8], census: bool) -> Outcome<Evaluated> {
         if input.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err(Error::Refused("json_object"));
         }
         let req: Request = serde_json::from_slice(input).map_err(|_| Error::Refused("schema"))?;
         if req.ptp_squarer_a2z {
             return Err(Error::Refused(A2Z_REFUSAL));
+        }
+        if !census {
+            if let Some(reason) = fold_gap(&req) {
+                return Ok(Evaluated::Gap(reason));
+            }
         }
         let standard = req.is_standard_b15();
         if standard {
@@ -354,10 +501,19 @@ impl Session {
             keys.push(key.clone());
             next_cache.insert(key, entry);
         }
+        if census && self.pp_board && fold_gap(&req).is_none() {
+            trap_legacy_fold("forshor_product::Session::evaluate census branch of a design the design pricer prices");
+        }
         if !standard {
-            let reply = extended::evaluate(&req, &tables, &thresholds, built, &total, self.delta)?;
+            let parts = extended::evaluate_parts(&req, &tables, &thresholds, built, &total, self.delta, census)?;
+            if census {
+                let reply = extended::finish_parts(parts)?;
+                self.cache = next_cache;
+                return Ok(Evaluated::Reply(reply));
+            }
             self.cache = next_cache;
-            return Ok(reply);
+            let normalized = parts.normalized.clone();
+            return Ok(Evaluated::Design(PlanDoc::Extended(parts), Value::Null, normalized));
         }
         // Do not trust a hit or a claimed digest. The same final verifier sees
         // every band, including unreachable and repeated definitions.
@@ -378,18 +534,12 @@ impl Session {
                 })
             })
             .collect::<Outcome<Vec<_>>>()?;
-        let plan = plan::build(&req, &tables, &thresholds, &evidence)?;
+        let plan = plan::build(&req, &tables, &thresholds, &evidence, census)?;
         let normalized = serde_json::to_vec(&req).map_err(|_| Error::Limit("request_encoding"))?;
-        let mut hasher = Sha256::new();
-        hasher.update(PROFILE.as_bytes());
-        hasher.update([0]);
-        hasher.update(&normalized);
-        hasher.update([0]);
-        serde_json::to_writer(&mut hasher, &plan).map_err(|_| Error::Limit("plan_encoding"))?;
         let table_ids: Vec<_> = tables.iter().map(|t| &t.tag).collect();
         let general: Vec<_> = tables.iter().map(|t| t.general).collect();
         let certificates: Vec<_> = tables.iter().map(|t| t.certified).collect();
-        let mut reply = json!({
+        let reply = json!({
             "ok":true, "state":"structural", "mode":req.mode, "overflow":req.overflow,
             "route_scope":if req.shave() && req.single_tree().is_some() { "internal_tree_shave_only" } else { "product_structure" },
             "tree":req.single_tree().is_some(), "scratch_negation":req.scratch_negation, "sliced_add":req.sliced_add,
@@ -397,18 +547,17 @@ impl Session {
             "column_proofs":certificates,
             "table_evidence":if certificates.iter().all(|v| *v) { "verified_matrix_and_columns" } else { "verified_matrix" },
             "matrix_proofs":tables.len(),
-            "design_sha256":digest(&normalized), "plan_sha256":format!("{:x}",hasher.finalize()),
+            "design_sha256":digest(&normalized),
             "metrics":{"tables_built":built,"tables_reused":tables.len()-built,
                        "word_cells":total.small,"bigint_cells":total.wide}
         });
-        let projection = serde_json::to_value(&plan).map_err(|_| Error::Limit("plan_encoding"))?;
-        if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, projection) {
-            doc.extend(fields);
-        } else {
-            return Err(Error::Disagreement);
+        if census {
+            let reply = standard_reply(reply, &normalized, plan)?;
+            self.cache = next_cache;
+            return Ok(Evaluated::Reply(reply));
         }
         self.cache = next_cache;
-        Ok(reply)
+        Ok(Evaluated::Design(PlanDoc::Standard(plan), reply, normalized))
     }
 }
 
