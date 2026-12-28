@@ -415,7 +415,7 @@ class LoadFreePtpLeafPBloq(VerifiedBloqBase):
         if self.controlled and not self.apply_minus_i_cancel:
             raise SubroutineIrValidationError(
                 "E:global-phase-minus-i",
-                "controlled LoadFreePtpLeafPBloq requires S† (-i) phase-kickback cancellation",
+                "controlled LoadFreePtpLeafPBloq requires the S = diag(1, i) phase fixup",
             )
 
     @property
@@ -455,7 +455,7 @@ class LoadFreePtpLeafPBloq(VerifiedBloqBase):
         counts[And().adjoint()] += ands
         counts[TGate()] += sites
         if self.controlled and self.apply_minus_i_cancel:
-            counts[SGate().adjoint()] += 1
+            counts[SGate()] += 1
         return counts
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
