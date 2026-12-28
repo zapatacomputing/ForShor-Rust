@@ -1,0 +1,435 @@
+//! Declared sampler for randomised rotation protocols, and the pinned mixed-fallback table.
+//!
+//! A mixed-fallback rotation site runs one component of an exact dyadic mixture, drawn fresh per
+//! site and shot. Every weight is `p / 2^m`, so ONE uniform integer of `draw_bits` bits selects a
+//! component with exactly its weight (no sampling error term). The width comes from the pinned
+//! table (`klmpp-mixed-v1.json`, byte-identical to `data/synthesis/`, pinned in
+//! `data/synthesis/pin.json`), never from a cap.
+//!
+//! Sections are independent: the sampler declaration, then the table and its lookups.
+//! Exact integer and rational arithmetic only.
+#![forbid(unsafe_code)]
+
+use num_bigint::{BigInt, BigUint};
+use num_traits::{One, Zero};
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+
+use crate::envelope::{Refusal, RefusalClass};
+use crate::rotation_pricing::{parse_sampled_mean_ratio, BigRat};
+
+// ---------------------------------------------------------------- sampler declaration
+
+/// How a randomised site draws its component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplerKind {
+    /// One uniform integer `u` in `[0, 2^draw_bits)` per site and shot; component `i` is chosen
+    /// iff `2^draw_bits * (w_0 + ... + w_{i-1}) <= u < 2^draw_bits * (w_0 + ... + w_i)`.
+    ExactDyadicUniform,
+}
+
+/// The sampler a randomised site declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SamplerDecl {
+    pub kind: SamplerKind,
+    pub draw_bits: u16,
+}
+
+fn sampler_refusal(reason: impl Into<String>) -> Refusal {
+    Refusal::new("E:sampler", RefusalClass::Rejection, reason)
+}
+
+/// `m` with `w = p / 2^m` in lowest terms and `0 < w <= 1`, else `None`.
+fn dyadic_exponent(w: &BigRat) -> Option<u64> {
+    if !w.is_positive() || w.cmp_rat(&BigRat::one()) == Ordering::Greater || w.den.count_ones() != 1 {
+        return None;
+    }
+    Some(w.den.bits() - 1)
+}
+
+impl SamplerDecl {
+    pub fn exact_dyadic(draw_bits: u16) -> Self {
+        Self { kind: SamplerKind::ExactDyadicUniform, draw_bits }
+    }
+
+    /// The declaration for a mixed site at diamond precision `eps_dia`, from the pinned table.
+    /// `None` when the precision is finer than every row (the site is priced as a direct word).
+    pub fn for_eps(eps_dia: &BigRat) -> Option<Self> {
+        try_draw_bits_for(eps_dia).ok().flatten().map(Self::exact_dyadic)
+    }
+
+    /// Whether `w` is `p / 2^m` with `0 < w <= 1` and `m <= draw_bits`.
+    pub fn admits_weight(&self, w: &BigRat) -> bool {
+        dyadic_exponent(w).map_or(false, |m| m <= u64::from(self.draw_bits))
+    }
+
+    /// The component an integer draw selects: weights must be admitted and sum to exactly 1,
+    /// and `draw < 2^draw_bits`. Component `i` is selected by exactly `w_i * 2^draw_bits` draws.
+    pub fn select(&self, weights: &[BigRat], draw: &BigUint) -> Result<usize, Refusal> {
+        let b = u64::from(self.draw_bits);
+        let range = BigUint::one() << b;
+        if *draw >= range {
+            return Err(sampler_refusal(format!("draw does not fit in {b} bits")));
+        }
+        let mut cum = BigUint::zero();
+        let mut pick = None;
+        for (i, w) in weights.iter().enumerate() {
+            if !self.admits_weight(w) {
+                return Err(sampler_refusal(format!("weight {i} is not p/2^m with m <= {b}")));
+            }
+            // w * 2^b is an integer because den = 2^m with m <= b
+            cum += (w.num.magnitude() << b) / &w.den;
+            if pick.is_none() && *draw < cum {
+                pick = Some(i);
+            }
+        }
+        if cum != range {
+            return Err(sampler_refusal("weights do not sum to exactly 1"));
+        }
+        pick.ok_or_else(|| sampler_refusal("no component selected"))
+    }
+}
+
+// ---------------------------------------------------------------- pinned mixed-fallback table
+//
+// One row per grid precision eps = 10^-k. `mean_T` (equal, byte for byte, to the `mixed` row of
+// `sampled_mean_v1.json`) is the only column that prices a site; the other columns are the
+// sampler width and certificates. The panel edges come from the rows present: finer rows
+// (k = 16..60) merge in off-line in `tools/build_klmpp_mixed_table.py` as a new embedded file,
+// with no code change here; the parser refuses a duplicate k.
+
+pub const KLMPP_MIXED_SCHEMA: &str = "forshor.klmpp_mixed/v1";
+pub const KLMPP_MIXED_TABLE_JSON: &str = include_str!("klmpp-mixed-v1.json");
+
+/// One row of the mixed-fallback table, every value exact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KlmppMixedRow {
+    pub k: u32,
+    pub k_grid: BigRat,
+    /// The sampled mean expected T; the only priced column.
+    pub mean_t: BigRat,
+    /// Upper end of the 95% bootstrap interval of the mean (evidence only).
+    pub expected_t_hi: BigRat,
+    /// Largest per-angle certified upper end of expected T (evidence only).
+    pub expected_t_max: BigRat,
+    /// Largest certified diamond distance of one component run without re-drawing.
+    pub max_component_distance: BigRat,
+    pub draw_bits: u16,
+    /// Largest certified diamond distance of an averaged channel; strictly below `k_grid`.
+    pub certified_max: BigRat,
+}
+
+#[allow(non_snake_case)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KlmppMixedRowRaw {
+    k_grid: String,
+    mean_T: String,
+    expected_T_hi: String,
+    expected_T_max: String,
+    max_component_distance: String,
+    draw_bits: u16,
+    certified_max: String,
+}
+
+#[derive(Deserialize)]
+struct KlmppMixedTableRaw {
+    schema: String,
+    n_angles: u32,
+    rows: Vec<KlmppMixedRowRaw>,
+}
+
+fn table_refusal(reason: impl Into<String>) -> Refusal {
+    Refusal::new("E:klmpp-mixed-table", RefusalClass::Rejection, reason)
+}
+
+/// `k` with `eps == 10^-k`.
+fn grid_k(eps: &BigRat) -> Option<u32> {
+    if eps.num != BigInt::one() {
+        return None;
+    }
+    let ten = BigUint::from(10u32);
+    let mut p = BigUint::one();
+    let mut k = 0u32;
+    while p < eps.den {
+        p *= &ten;
+        k += 1;
+    }
+    (p == eps.den && k > 0).then_some(k)
+}
+
+/// Parse and validate the table: schema, grid rows, unique k, certificates strictly below eps,
+/// positive values, `mean_T <= expected_T_max`, `draw_bits >= 1`. Rows come back sorted by k.
+pub fn parse_klmpp_mixed_table(json: &str) -> Result<Vec<KlmppMixedRow>, Refusal> {
+    let raw: KlmppMixedTableRaw = serde_json::from_str(json)
+        .map_err(|e| table_refusal(format!("unreadable mixed-fallback table: {e}")))?;
+    if raw.schema != KLMPP_MIXED_SCHEMA {
+        return Err(table_refusal(format!("unknown table schema {:?}", raw.schema)));
+    }
+    if raw.n_angles == 0 {
+        return Err(table_refusal("mixed-fallback table averages zero angles"));
+    }
+    let mut rows: Vec<KlmppMixedRow> = Vec::with_capacity(raw.rows.len());
+    for r in raw.rows {
+        let k_grid = parse_sampled_mean_ratio(&r.k_grid)?;
+        let k = grid_k(&k_grid)
+            .ok_or_else(|| table_refusal(format!("k_grid {} is not 10^-k", r.k_grid)))?;
+        let row = KlmppMixedRow {
+            k,
+            k_grid,
+            mean_t: parse_sampled_mean_ratio(&r.mean_T)?,
+            expected_t_hi: parse_sampled_mean_ratio(&r.expected_T_hi)?,
+            expected_t_max: parse_sampled_mean_ratio(&r.expected_T_max)?,
+            max_component_distance: parse_sampled_mean_ratio(&r.max_component_distance)?,
+            draw_bits: r.draw_bits,
+            certified_max: parse_sampled_mean_ratio(&r.certified_max)?,
+        };
+        let positive = [&row.mean_t, &row.expected_t_hi, &row.expected_t_max, &row.max_component_distance, &row.certified_max]
+            .iter()
+            .all(|v| v.is_positive());
+        if !positive {
+            return Err(table_refusal(format!("row k = {k} has a non-positive value")));
+        }
+        if row.certified_max.cmp_rat(&row.k_grid) != Ordering::Less {
+            return Err(table_refusal(format!("row k = {k}: certified_max is not strictly below k_grid")));
+        }
+        if row.mean_t.cmp_rat(&row.expected_t_max) == Ordering::Greater {
+            return Err(table_refusal(format!("row k = {k}: mean_T exceeds expected_T_max")));
+        }
+        if row.draw_bits == 0 {
+            return Err(table_refusal(format!("row k = {k} declares zero draw bits")));
+        }
+        if rows.iter().any(|x| x.k == k) {
+            return Err(table_refusal(format!("duplicate row k = {k}")));
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err(table_refusal("mixed-fallback table has no rows"));
+    }
+    rows.sort_by_key(|r| r.k);
+    Ok(rows)
+}
+
+/// Grid rule: the row with the largest `k_grid <= eps` (the finer row, never the coarser).
+/// A site coarser than every row uses the coarsest row; `None` when finer than every row.
+pub fn lookup_klmpp_mixed<'a>(rows: &'a [KlmppMixedRow], eps: &BigRat) -> Result<Option<&'a KlmppMixedRow>, Refusal> {
+    if !eps.is_positive() {
+        return Err(table_refusal("rotation precision must be positive"));
+    }
+    let mut best: Option<&KlmppMixedRow> = None;
+    for r in rows {
+        if r.k_grid.cmp_rat(eps) != Ordering::Greater
+            && best.map_or(true, |b| r.k_grid.cmp_rat(&b.k_grid) == Ordering::Greater)
+        {
+            best = Some(r);
+        }
+    }
+    Ok(best)
+}
+
+/// Draw bits for `eps` over `rows`: the selected row's `draw_bits`, raised to the largest
+/// `draw_bits` of any coarser row so the width never shrinks as eps gets finer (a wider draw
+/// still selects every dyadic weight exactly). `None` when eps is finer than every row.
+pub fn lookup_draw_bits(rows: &[KlmppMixedRow], eps: &BigRat) -> Result<Option<u16>, Refusal> {
+    Ok(lookup_klmpp_mixed(rows, eps)?.map(|sel| {
+        rows.iter()
+            .filter(|r| r.k_grid.cmp_rat(&sel.k_grid) != Ordering::Less)
+            .map(|r| r.draw_bits)
+            .max()
+            .unwrap_or(sel.draw_bits)
+    }))
+}
+
+/// The embedded, pinned table.
+pub fn klmpp_mixed_rows() -> Result<&'static [KlmppMixedRow], Refusal> {
+    static ROWS: std::sync::OnceLock<Result<Vec<KlmppMixedRow>, Refusal>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| parse_klmpp_mixed_table(KLMPP_MIXED_TABLE_JSON))
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
+/// The embedded table's row for `eps` (grid rule of [`lookup_klmpp_mixed`]).
+pub fn klmpp_mixed_row(eps: &BigRat) -> Result<Option<&'static KlmppMixedRow>, Refusal> {
+    lookup_klmpp_mixed(klmpp_mixed_rows()?, eps)
+}
+
+/// Draw bits for a mixed site at `eps_dia` from the embedded table; `Ok(None)` when finer than
+/// every row.
+pub fn try_draw_bits_for(eps_dia: &BigRat) -> Result<Option<u16>, Refusal> {
+    lookup_draw_bits(klmpp_mixed_rows()?, eps_dia)
+}
+
+/// Draw bits for a mixed site at `eps_dia`: derived from the table row that eps rounds down to,
+/// monotone in eps, never capped. Returns 0 (no draw) when there is no mixed row for eps (finer
+/// than every row, or eps not positive): such a site is priced as a direct word.
+pub fn draw_bits_for(eps_dia: &BigRat) -> u16 {
+    try_draw_bits_for(eps_dia).ok().flatten().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rotation_pricing::{sampled_mean_t, RotationMode, SAMPLED_MEAN_TABLE_JSON};
+
+    fn pow10(k: u32) -> BigRat {
+        BigRat::from_biguints(BigUint::one(), BigUint::from(10u32).pow(k)).unwrap()
+    }
+
+    fn rat(s: &str) -> BigRat {
+        parse_sampled_mean_ratio(s).unwrap()
+    }
+
+    fn dyadic(p: u64, m: u64) -> BigRat {
+        BigRat::from_biguints(BigUint::from(p), BigUint::one() << m).unwrap()
+    }
+
+    fn row_json(k_grid: &str, cert: &str, bits: u16) -> String {
+        format!(
+            r#"{{"k_grid":"{k_grid}","mean_T":"26/1","expected_T_hi":"27/1","expected_T_max":"33/1","max_component_distance":"1/1000000","draw_bits":{bits},"certified_max":"{cert}"}}"#
+        )
+    }
+
+    fn table_json(rows: &[String]) -> String {
+        format!(r#"{{"schema":"forshor.klmpp_mixed/v1","n_angles":2048,"rows":[{}]}}"#, rows.join(","))
+    }
+
+    #[test]
+    fn draw_bits_scale_below_1e12() {
+        let r = BigRat::from_u128(28, 100_000_000_000_000).unwrap();
+        assert_eq!(draw_bits_for(&r), 176);
+        assert_eq!(draw_bits_for(&pow10(12)), 168);
+        assert_eq!(draw_bits_for(&pow10(15)), 188);
+        // between rows the width comes from the finer row, never a cap
+        assert_eq!(draw_bits_for(&BigRat::from_u128(5, 1_000_000_000_000).unwrap()), 168);
+    }
+
+    #[test]
+    fn draw_bits_monotone_and_out_of_panel() {
+        let mut last = 0u16;
+        for k in 1..=15u32 {
+            let b = draw_bits_for(&pow10(k));
+            assert!(b >= last, "k = {k}: {b} < {last}");
+            assert!(b > 0);
+            last = b;
+        }
+        assert_eq!(draw_bits_for(&pow10(16)), 0);
+        assert_eq!(try_draw_bits_for(&pow10(16)).unwrap(), None);
+        assert_eq!(SamplerDecl::for_eps(&pow10(16)), None);
+        assert!(try_draw_bits_for(&BigRat::zero()).is_err());
+    }
+
+    #[test]
+    fn draw_bits_derived_from_rows_not_capped() {
+        // a later finer row raises the width with no code change
+        let rows = parse_klmpp_mixed_table(&table_json(&[
+            row_json("1/1000000000000", "1/1000000000001", 168),
+            row_json("1/10000000000000000000000000000000000000000000000000000000000", "1/100000000000000000000000000000000000000000000000000000000000", 400),
+        ]))
+        .unwrap();
+        assert_eq!(lookup_draw_bits(&rows, &pow10(12)).unwrap(), Some(168));
+        assert_eq!(lookup_draw_bits(&rows, &pow10(40)).unwrap(), Some(400)); // rounds down to the finer row
+        assert_eq!(lookup_draw_bits(&rows, &pow10(58)).unwrap(), Some(400));
+        assert_eq!(lookup_draw_bits(&rows, &pow10(59)).unwrap(), None);
+        // a finer row with fewer bits never lowers the width
+        let rows = parse_klmpp_mixed_table(&table_json(&[
+            row_json("1/1000", "1/1001", 120),
+            row_json("1/10000", "1/10001", 110),
+        ]))
+        .unwrap();
+        assert_eq!(lookup_draw_bits(&rows, &pow10(4)).unwrap(), Some(120));
+    }
+
+    #[test]
+    fn mean_t_matches_sampled_mean_table() {
+        let sm: serde_json::Value = serde_json::from_str(SAMPLED_MEAN_TABLE_JSON).unwrap();
+        let mixed: serde_json::Value = serde_json::from_str(KLMPP_MIXED_TABLE_JSON).unwrap();
+        for k in 4..=15u32 {
+            let row = klmpp_mixed_row(&pow10(k)).unwrap().unwrap();
+            assert_eq!(row.k, k);
+            assert_eq!(row.mean_t, sampled_mean_t(RotationMode::Mixed, &pow10(k)).unwrap().mean_T);
+            // byte for byte: the same string in both files
+            let want = sm["rows"].as_array().unwrap().iter()
+                .find(|r| r["mode"] == "mixed" && r["k"] == k).unwrap()["mean_T"].clone();
+            let got = mixed["rows"].as_array().unwrap().iter()
+                .find(|r| r["k_grid"] == format!("1/{}", BigUint::from(10u32).pow(k))).unwrap()["mean_T"].clone();
+            assert_eq!(got, want, "k = {k}");
+        }
+        assert_eq!(klmpp_mixed_row(&pow10(12)).unwrap().unwrap().mean_t.to_decimal_string(10), "26.1179467074");
+    }
+
+    #[test]
+    fn certified_strictly_below_tolerance() {
+        let rows = klmpp_mixed_rows().unwrap();
+        assert_eq!(rows.len(), 12);
+        for r in rows {
+            assert!(r.certified_max.cmp_rat(&r.k_grid).is_lt(), "k = {}", r.k);
+        }
+        let r12 = klmpp_mixed_row(&pow10(12)).unwrap().unwrap();
+        assert_eq!(r12.k, 12);
+        assert!(r12.certified_max.to_decimal_string(20).starts_with("0.0000000000009997124"));
+        // a row at or above its tolerance is refused
+        let bad = table_json(&[row_json("1/1000000000000", "1/1000000000000", 168)]);
+        assert!(parse_klmpp_mixed_table(&bad).is_err());
+    }
+
+    #[test]
+    fn evidence_columns_never_price() {
+        let r12 = klmpp_mixed_row(&pow10(12)).unwrap().unwrap();
+        assert_eq!(r12.expected_t_hi.to_decimal_string(4), "26.1889");
+        assert_eq!(r12.expected_t_max.to_decimal_string(2), "33.30");
+        assert!(r12.mean_t.cmp_rat(&r12.expected_t_hi).is_lt());
+        assert!(r12.max_component_distance.cmp_rat(&r12.certified_max).is_gt());
+    }
+
+    #[test]
+    fn weights_exact_dyadic() {
+        let d = SamplerDecl::for_eps(&pow10(12)).unwrap();
+        assert_eq!(d, SamplerDecl { kind: SamplerKind::ExactDyadicUniform, draw_bits: 168 });
+        assert!(d.admits_weight(&dyadic(1, 168)));
+        assert!(d.admits_weight(&dyadic(3, 2)));
+        assert!(d.admits_weight(&BigRat::one()));
+        assert!(!d.admits_weight(&dyadic(1, 169)));
+        assert!(!d.admits_weight(&rat("1/3")));
+        assert!(!d.admits_weight(&BigRat::zero()));
+        assert!(!d.admits_weight(&rat("5/4")));
+        assert!(!d.admits_weight(&rat("-1/2")));
+    }
+
+    #[test]
+    fn one_uniform_integer_selects_exactly() {
+        let d = SamplerDecl::exact_dyadic(3);
+        let w = [dyadic(1, 2), dyadic(1, 3), dyadic(3, 3), dyadic(1, 2)];
+        // counts of draws per component over all 8 integers equal w_i * 8
+        let mut counts = [0u32; 4];
+        for u in 0u32..8 {
+            counts[d.select(&w, &BigUint::from(u)).unwrap()] += 1;
+        }
+        assert_eq!(counts, [2, 1, 3, 2]);
+        assert!(d.select(&w, &BigUint::from(8u32)).is_err());
+        assert!(d.select(&w[..3], &BigUint::zero()).is_err()); // sums to 3/4
+        assert!(SamplerDecl::exact_dyadic(2).select(&w, &BigUint::zero()).is_err()); // 1/8 needs 3 bits
+    }
+
+    #[test]
+    fn table_parse_refusals() {
+        let ok = row_json("1/1000", "1/1001", 100);
+        assert!(parse_klmpp_mixed_table(&table_json(&[ok.clone()])).is_ok());
+        assert!(parse_klmpp_mixed_table(&table_json(&[ok.clone(), ok.clone()])).is_err()); // duplicate k
+        assert!(parse_klmpp_mixed_table(&table_json(&[row_json("2/1000", "1/1001", 100)])).is_err());
+        assert!(parse_klmpp_mixed_table(&table_json(&[row_json("1/1024", "1/2048", 100)])).is_err());
+        assert!(parse_klmpp_mixed_table(&table_json(&[row_json("1/1000", "1/1001", 0)])).is_err());
+        assert!(parse_klmpp_mixed_table(&table_json(&[])).is_err());
+        let extra = ok.replacen('{', r#"{"k":3,"#, 1);
+        assert!(parse_klmpp_mixed_table(&table_json(&[extra])).is_err()); // unknown field
+        let schema = table_json(&[ok]).replace("klmpp_mixed/v1", "klmpp_mixed/v0");
+        assert!(parse_klmpp_mixed_table(&schema).is_err());
+    }
+
+    #[test]
+    fn sampler_decl_serializes_snake_case() {
+        let s = serde_json::to_string(&SamplerDecl::exact_dyadic(168)).unwrap();
+        assert_eq!(s, r#"{"kind":"exact_dyadic_uniform","draw_bits":168}"#);
+    }
+}

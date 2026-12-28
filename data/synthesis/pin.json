@@ -60,5 +60,34 @@
    "results/rows.csv.gz": "ad17288879a0a5e2883c30a6df4c3f363085844d11822c47f44a42d28b33d027",
    "results/summary.csv": "bea9d79b4c34ebb7968a050a847bb4f1f879342bdd45c46471e433097355ecd3"
   }
+ },
+ "klmppMixed": {
+  "file": "klmpp-mixed-v1.json",
+  "schema": "forshor.klmpp_mixed/v1",
+  "fileSha256": "e052c33aacea3e47c1f7840528aca65ded973c028b9b80c989b13533fdaceb1d",
+  "sampledMeanSha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d",
+  "sourceSha256": {
+   "SHA256SUMS": "4f6660bc6b5fc54cf0d7838f861b457fa876c8fd4aa95fa19d6080b897ed5b03",
+   "protocols.zip": "f2d5d66378bea77173594c6250d3ab098ccca5b0b0a83dd7f313345e8e3f56f5",
+   "results/rows.csv.gz": "ad17288879a0a5e2883c30a6df4c3f363085844d11822c47f44a42d28b33d027",
+   "results/summary.csv": "bea9d79b4c34ebb7968a050a847bb4f1f879342bdd45c46471e433097355ecd3",
+   "klmpp-fast/bench/run.py": "a58786f5864ec9137cdb0a60a7ac79b4b76d98704be66ef7217cd1fb26d82871",
+   "klmpp-fast/bench/valid.json": "3fefde3977e03b0875205589053a29cb28d3c81cf12b1e6966f07bb5f57d3f51",
+   "klmpp-fast/src/klmpp_synth/__init__.py": "7fed02c8ce9807f5a1f9f8af6279ad0cea7fe1966b2c721d37043e29caa4b852",
+   "klmpp-fast/src/klmpp_synth/__main__.py": "935a1c1166b0c1ea35a82256345000bf2c73ded718d77773bc27a71ecce28f7d",
+   "klmpp-fast/src/klmpp_synth/angles.py": "515c9cc1aade5a1f07150170516c7e47be3e26884a7bff3b61a350d96f9403b6",
+   "klmpp-fast/src/klmpp_synth/cli.py": "012139334605e80f87a9cd645da71d578cc377225ce16538abb5ad5f740cdc87",
+   "klmpp-fast/src/klmpp_synth/exact/__init__.py": "b201958808a03683dc830cd3647ed9e78cd3934d1fbd7ab6ee7bd20345bcbada",
+   "klmpp-fast/src/klmpp_synth/exact/certify.py": "4260cd3dd54780100a7a0cc9dd20c2c0b93c5e83f8e3c8e5d1a65df1e5f0eab3",
+   "klmpp-fast/src/klmpp_synth/exact/ring.py": "a30e5159c2f975fc7a26d740a7634cd36c93b47e975d13f2166cb589f9424db1",
+   "klmpp-fast/src/klmpp_synth/exact/words.py": "c0be0b7a1df31b62ab7e60ea196086f16aa0e860bb0df23c9c420b68caa7e7a8",
+   "klmpp-fast/src/klmpp_synth/synth/__init__.py": "ac2709f9b5d4652954d5c96e2445cdaa5461e82d6a12794df3287e30571a44b2",
+   "klmpp-fast/src/klmpp_synth/synth/common.py": "c47a3f33220b5e959e36157f25cf597212e75f57ae2b9740c539f992527f0647",
+   "klmpp-fast/src/klmpp_synth/synth/fallback.py": "212a64217885dc6f48e5acef02802e3c96fd4d037fa5ca2b469d06a7b4e6eb1b",
+   "klmpp-fast/src/klmpp_synth/synth/mixed.py": "52794e21f5884dd3a87b53b4a93c48f4b9958e48e3fbe1565c7544243e603428",
+   "klmpp-fast/src/klmpp_synth/synth/rs.py": "f0e4db17dcfdc452f052f339538b6860f255ad7b78b984bac4728a5da20e8ea9",
+   "klmpp-fast/tests/data/pilot_subset.json": "d4e70de04244e150bc3ec8e328914a2e42ac2a490d515c9669fd577738d7a2c6",
+   "results/validation.txt": "03e87f07abf5a6f3ea81df32697df9678f8304920711b916c963ed34cbfffa63"
+  }
  }
 }
