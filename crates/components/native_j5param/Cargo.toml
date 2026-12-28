@@ -16,3 +16,4 @@ sha2 = "0.10"
 forshor-schema = { path = "../../forshor-schema" }
 forshor_product = { path = "../../product/forshor_product" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
+tariffs = { path = "../../kernel/tariffs" }

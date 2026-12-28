@@ -143,6 +143,37 @@ pub fn leaf_need(x: u32, z: u32, signed: bool) -> (q: u64)
     }
 }
 
+// The `signed_product` shell as ONE circuit, and the only place it is priced:
+// rows AND(x_i, z) added into a sliding (z+1)-bit window with sign extension,
+// the top (sign) row subtracted, one rotation per product bit, inverted.
+// Measured gate by gate in oracle/sim/leaves.py (`signed_shell`): 4*x*z
+// Toffoli-class units, x+z rotations, `signed_need` clean qubits while it runs.
+// An ancilla-free (shave) walk that selects this leaf puts it where the plain
+// walk taps the grid, so the walk charges these three numbers and nothing else.
+// A width outside 1..=MAX_SHELL has no shell: the caller must refuse, never price 0.
+pub open spec fn shell_units(x: int, z: int) -> int { 4*x*z }
+
+pub const MAX_SHELL: u32 = 1048576;
+
+pub fn signed_shell(x: u32, z: u32) -> (r: Option<(u64, u64, u64)>)
+    ensures
+        r.is_none() <==> (x == 0 || z == 0 || x > MAX_SHELL || z > MAX_SHELL),
+        r.is_some() ==> ({
+            let r = r.unwrap();
+            &&& r.0 == shell_units(x as int, z as int)
+            &&& r.1 == x + z
+            &&& r.2 == signed_need(x as int, z as int)
+        }),
+{
+    if x == 0 || z == 0 || x > MAX_SHELL || z > MAX_SHELL { return None; }
+    let (a, b) = (x as u64, z as u64);
+    assert(a*b <= 1099511627776) by(nonlinear_arith)
+        requires 1 <= a <= 1048576, 1 <= b <= 1048576;
+    let units = a*b;
+    assert(4*units == 4*a*b) by(nonlinear_arith) requires units == a*b;
+    Some((4*units, a + b, leaf_need(x, z, true)))
+}
+
 pub fn triple_leaf_need(x: u32, y: u32, z: u32) -> (q: u64)
     ensures q == triple_need(x as int, y as int, z as int),
 {

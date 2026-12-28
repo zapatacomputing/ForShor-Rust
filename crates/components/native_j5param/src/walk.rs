@@ -130,10 +130,10 @@ impl Walk {
         })
     }
 
-    /// Replace every grid leaf's phase taps by the `signed_product` shell
-    /// (oracle CIRCUITS.md (b)): 4·x·z Toffoli-class units (16·x·z T),
-    /// x+z rotations and min(x+3z, z+3x)+1 clean ancillas. The walk's leaf is
-    /// the signed product of its operands, which is what the shell computes.
+    /// Replace every grid leaf's phase taps by the `signed_product` shell,
+    /// priced by the one shell law (`tariffs::signed_shell`, oracle CIRCUITS.md
+    /// (b)). The walk's leaf is the signed product of its operands, which is
+    /// what the shell computes.
     pub fn with_signed_leaf(mut self) -> Self {
         self.signed_leaf = true;
         self
@@ -194,10 +194,10 @@ impl Walk {
                 counts.include(self.child(left.child, right.child, left.signed)?, 1)?;
             }
         } else if self.signed_leaf {
-            let (xx, zz) = (u64::from(x), u64::from(z));
-            counts.tof = 4 * xx * zz;
-            counts.rz = xx + zz;
-            counts.need = (xx + 3 * zz).min(zz + 3 * xx) + 1;
+            let (tof, rz, need) = tariffs::signed_shell(x, z).ok_or("signed shell width")?;
+            counts.tof = tof;
+            counts.rz = rz;
+            counts.need = need;
             counts.nl = 1;
         } else {
             counts.phase(taps(x, z))?;

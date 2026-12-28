@@ -1400,6 +1400,79 @@ fn overlay_leaf_bill(
     apply_delta_rescaling(bill, binding, delta)
 }
 
+/// A `signed_product` leaf on a standalone ancilla-free (shave) module.
+///
+/// There is one shave walk and one Q law for this choice: `native_borrow`'s
+/// `signed_shave_product` runs the walk with every grid leaf replaced by the
+/// shell (`tariffs::signed_shell`, the same law the full board's ledger
+/// charges) and returns that circuit's charge beside the same walk's plain
+/// charge. The difference goes onto the product's own `resources`, so the
+/// board reports the shell's circuit instead of pricing the selection a second
+/// way, and keeps whatever it charges beside the walk. Clean qubits beyond
+/// the operands are `max(adder_need, leaf_need)`: a shell and an adder never
+/// run at the same time, so the board adds only what the shell needs beyond
+/// the adders the plain Q already holds.
+fn shave_signed_product_resources(binding: &Value, product: &Value) -> Result<Option<Value>> {
+    let request = &binding["request"];
+    if request["overflow"] != "shave"
+        || request["mode"] != "PhaseProduct"
+        || binding["submitted"]["submitted_phase_leaf"]["form"] != "signed_product"
+    {
+        return Ok(None);
+    }
+    let resources = &product["resources"];
+    let width = product["width"]
+        .as_u64()
+        .and_then(|w| u32::try_from(w).ok())
+        .ok_or("shave_signed_walk")?;
+    // A masked control gates the product, not the walk's grid leaves.
+    let controlled = resources["controlled"] == true && resources["masked"] != true;
+    let walk = native_borrow::signed_shave_product(request, width, width, controlled)
+        .map_err(|_| "shave_signed_walk")?;
+    let field = |key: &str| walk[key].as_u64().ok_or("shave_signed_walk");
+    let plain_q = resources["Q"].as_u64().ok_or("shave_signed_walk")?;
+    // The plain Q already holds the walk's adders; only the excess is new.
+    let extra = field("leaf_need")?.saturating_sub(field("adder_need")?);
+    // What the shells cost is the one walk's own difference, added to the
+    // product's plain charge: everything the board charges beside the walk
+    // (a masked control, say) stays exactly as it was.
+    let shift = |charged: &Value, signed: &str, plain: &str| -> Result<Value> {
+        let charged = strict_u64_value(charged).map_err(|_| "shave_signed_walk")?;
+        let delta = i128::from(field(signed)?) - i128::from(field(plain)?);
+        let out = i128::from(charged) + delta;
+        u64::try_from(out).map(Value::from).map_err(|_| "shave_signed_walk")
+    };
+    let base = shift(&resources["base"], "base_T", "plain_base_T")?;
+    let rotations = shift(
+        &resources["counts"]["rotation"],
+        "rotations",
+        "plain_rotations",
+    )?;
+    let mut swapped = product.clone();
+    let res = swapped
+        .get_mut("resources")
+        .and_then(Value::as_object_mut)
+        .ok_or("shave_signed_walk")?;
+    res.insert("Q".into(), json!(plain_q + extra));
+    res.insert("base".into(), base);
+    res.insert(
+        "signed_shell".into(),
+        json!({
+            "extra_Q": extra,
+            "leaf_need": walk["leaf_need"],
+            "adder_need": walk["adder_need"],
+            "leaf_calls": walk["leaf_calls"],
+            "leaf_census": walk["leaf_census"],
+            "walk": "one_shave_walk"
+        }),
+    );
+    res.get_mut("counts")
+        .and_then(Value::as_object_mut)
+        .ok_or("shave_signed_walk")?
+        .insert("rotation".into(), rotations);
+    Ok(Some(swapped))
+}
+
 /// A choice whose own construction divides the run's pool (a primitive, the
 /// uniform leaf, the catalytic `cma` leaf with its gradient preparation): it
 /// is derived at the run's delta, never priced at 1e-2 and rescaled, because a
@@ -1441,6 +1514,8 @@ pub fn calculate_with_delta(
         {
             return Ok(("native_synthesis", overlay_leaf_bill(binding, product, lv, delta)?));
         }
+        let signed_walk = shave_signed_product_resources(binding, product)?;
+        let product = signed_walk.as_ref().unwrap_or(product);
         let is_primitive = is_uniform_or_primitive(choices);
         let mut bill = if is_primitive && non_default_delta {
             native_synthesis::derive_with_delta(

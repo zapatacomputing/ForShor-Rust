@@ -15,5 +15,6 @@ serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
 forshor_product = { path = "../../product/forshor_product" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
+tariffs = { path = "../../kernel/tariffs" }
 native_synthesis = { path = "../native_synthesis" }
 legacy_shared = { path = "../legacy_shared" }

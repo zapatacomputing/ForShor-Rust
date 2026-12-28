@@ -13,6 +13,8 @@ import subprocess
 
 import pytest
 
+from sim.leaves import priced_signed_leaf
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(os.path.dirname(HERE), "fixtures")
 SIGNED = {"form": "signed_product", "schema": "forshor.phase-leaf/v1"}
@@ -45,6 +47,77 @@ def _fixture(name):
 
 def _parts(inst):
     return {p["role"]: p for p in inst["ledger"]["parts"]}
+
+
+# The starter PhaseProduct bands, run ancilla-free (`overflow: "shave"`).
+STARTER_PP = {
+    "mode": "PhaseProduct", "exact_widths": True, "scratch_negation": False,
+    "overflow": "shave",
+    "bands": [{
+        "k": 3, "threshold": 81,
+        "points": [[False, 0], [False, 1], [True, 0], [False, -1], [False, -2]],
+        "ops": [[3, 1, 2, 0, 0], [3, 1, 0, 0, 0], [4, 0], [4, 1], [4, 2], [2, 1],
+                [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [3, 0, 1, 0, 0], [3, 1, 0, 0, 0],
+                [3, 1, 2, 0, 1], [4, 0], [4, 1], [2, 1], [3, 1, 2, 0, 1], [0, 0, 1],
+                [3, 0, 1, 0, 0], [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [1, 1, 1]]}],
+}
+PLAIN_SHAVE_T = 284352171.1491191           # pp, STARTER_PP, no leaf selected
+
+
+def test_shave_signed_leaf_is_not_a_noop():
+    """`overflow: shave` + a `signed_product` leaf builds the signed shell at
+    every grid leaf of the walk, so it cannot cost what plain shave costs.
+
+    The charge is the one shell law measured in oracle/sim (16*x*z T, x+z
+    rotations, `4w+1` clean qubits at x = z = w), applied to the walk's own leaf
+    census, and the product board and the full board charge it the same way."""
+    plain = _run({"board": "pp", "request": copy.deepcopy(STARTER_PP)})
+    assert plain["ok"] is True, plain.get("reason")
+    assert plain["bill"]["T"] == PLAIN_SHAVE_T
+    signed = _run({"board": "pp", "request": copy.deepcopy(STARTER_PP),
+                   "submitted": {"submitted_phase_leaf": SIGNED}})
+    assert signed["ok"] is True, signed.get("reason")
+    assert signed["bill"]["T"] != PLAIN_SHAVE_T, "the selected leaf changed nothing"
+
+    # Exactly the one-walk law over the walk's own census (integers, not T).
+    attribution = signed["bill"]["attribution"]
+    census = attribution["leaf_census"]
+    base_delta = rot_delta = 0
+    need = 0
+    for shape, calls in census.items():
+        controlled = shape.endswith("c")
+        wx, wz = (int(v) for v in shape.rstrip("c").split("x"))
+        law = priced_signed_leaf(wx, wz)
+        taps = wx * wz                                   # the leaf's phase taps
+        base_delta += calls * (law["T"] - (8 * taps if controlled else 0))
+        rot_delta += calls * (law["rotations"] * (2 if controlled else 1)
+                              - taps * (5 if controlled else 3))
+        # the shell's measured clean qubits (oracle CIRCUITS.md 3(b))
+        need = max(need, min(wx + 3 * wz, wz + 3 * wx) + 1)
+    assert int(attribution["base_T"]) == int(plain["bill"]["base"]) + base_delta
+    assert int(attribution["rotations"]) == \
+        int(plain["bill"]["counts"]["rotation"]) + rot_delta
+    assert int(attribution["leaf_need"]) == need
+    # One Q law: the shell and an adder never run together, so the board adds
+    # only what the shell needs beyond the adder carries the plain Q holds.
+    adder = int(attribution["adder_need"])
+    assert signed["bill"]["Q"] == plain["bill"]["Q"] + max(0, need - adder)
+
+    # The same module on the full board: the same shell law, in the walk's own
+    # currency. Every tap the shell replaces (CP uncontrolled, CCP controlled)
+    # becomes 4 Toffoli-class units, on both boards.
+    def full(sub):
+        reply = _run({"board": "full", "experiment": True,
+                      "request": copy.deepcopy(_fixture("af_n2048.json")["modules"]["pp_entry"]),
+                      "submitted": sub})
+        assert reply["ok"] is True, reply.get("reason")
+        return reply["bill"]
+    f0, f1 = full({}), full({"submitted_phase_leaf": SIGNED})
+    c0, c1 = f0["shaveCensus"], f1["shaveCensus"]
+    removed = (int(c0["CP"]) - int(c1["CP"])) + (int(c0["CCP"]) - int(c1["CCP"]))
+    assert removed > 0
+    assert int(c1["TOF"]) - int(c0["TOF"]) == 4 * removed
+    assert f1["Q"] > f0["Q"]
 
 
 def test_catalytic_cutoff_is_priced():

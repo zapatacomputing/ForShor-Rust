@@ -1008,6 +1008,23 @@ mod tests {
                 json!({"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "cma", "max_error": "25e-5"}}),
             ] {
                 let binding = json!({"board": "pp", "request": req, "submitted": sub});
+                let mut product = product.clone();
+                // An ancilla-free signed leaf is priced by the one shave walk,
+                // whose base, rotations and workspace the caller puts in
+                // `resources`; without them there is nothing to report here.
+                if overflow == "shave" && sub["submitted_phase_leaf"]["form"] == "signed_product" {
+                    assert_eq!(
+                        derive(&binding, &product, None).unwrap_err(),
+                        "missing signed shell walk"
+                    );
+                    product["resources"]["base"] = json!(20_000_000);
+                    product["resources"]["counts"]["rotation"] = json!(1_500_000);
+                    product["resources"]["Q"] = json!(4096 + 53);
+                    product["resources"]["signed_shell"] =
+                        json!({"extra_Q": 53, "leaf_need": 53, "adder_need": 0,
+                               "leaf_calls": 6561, "leaf_census": {"13x13": 6561},
+                               "walk": "one_shave_walk"});
+                }
                 let res = derive(&binding, &product, None)
                     .unwrap_or_else(|e| panic!("pp ({overflow},{sliced},{scratch}) {sub}: {e}"));
                 assert!(res["T"].as_f64().unwrap() > 0.0);

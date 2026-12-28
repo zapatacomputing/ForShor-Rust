@@ -1317,6 +1317,71 @@ fn ledger_with_ext(
     Ok(out)
 }
 
+/// The leaf census of a walk, as `{"<wx>x<wz>": calls}` (controlled leaves
+/// marked `c`): evidence for the shells the one law was charged on.
+fn census_json(counts: &OptCounts) -> Value {
+    counts
+        .leaf_census
+        .iter()
+        .map(|(&(x, z, ctrl), &calls)| {
+            (
+                format!("{x}x{z}{}", if ctrl { "c" } else { "" }),
+                Value::from(calls),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// The ONE ancilla-free (shave) walk with every grid leaf replaced by the
+/// `signed_product` shell, for a standalone PhaseProduct board.
+///
+/// This is the same walk, with the same leaf law (`tariffs::signed_shell`) and
+/// the same node options (`resolve_cfg`), that the full board's ledger runs: a
+/// board that offers the signed leaf on a shave module calls it instead of
+/// pricing the choice a second way. Clean qubits beyond the operands are
+/// `max(adder_need, leaf_need)`: a shell and an adder never run together.
+pub fn signed_shave_product(request: &Value, x: u32, z: u32, controlled: bool) -> Result<Value> {
+    let (cfg, _) = resolve_cfg(request)?;
+    if cfg.kick_form != KickForm::None {
+        // A kick form already decides how the walk's rotations are made; the
+        // shell under a kick form is a different circuit and is not offered here.
+        return Err("phase leaf beside kick_form".into());
+    }
+    if request["mode"] != "PhaseProduct"
+        || request["overflow"] != "shave"
+        || request.get("tree").is_some()
+    {
+        return Err("signed shell requires exact shave PP bands".into());
+    }
+    let bands = request["bands"]
+        .as_array()
+        .filter(|b| (1..=4096).contains(&b.len()))
+        .ok_or("invalid band count")?
+        .iter()
+        .map(OptBand::parse)
+        .collect::<Result<Vec<_>>>()?;
+    let mut walk = CfgWalk::new(bands.clone(), cfg).with_signed_leaf(true);
+    let counts = walk.product(x, z, true, true, controlled)?;
+    let (base, rotations) = counts.charge()?;
+    // The same walk without the leaf: what the shell costs is the difference
+    // between the two, so a board that adds anything else to the plain product
+    // (a masked control, say) keeps it and charges the shell exactly once.
+    let plain = CfgWalk::new(bands, cfg).product(x, z, true, true, controlled)?;
+    let (plain_base, plain_rotations) = plain.charge()?;
+    Ok(json!({
+        "base_T": base,
+        "rotations": rotations,
+        "plain_base_T": plain_base,
+        "plain_rotations": plain_rotations,
+        "adder_need": counts.adder_need,
+        "leaf_need": counts.leaf_need,
+        "workspace": counts.adder_need.max(counts.leaf_need),
+        "leaf_calls": counts.leaves,
+        "leaf_census": census_json(&counts)
+    }))
+}
+
 /// Price a standalone PP or PTP ancilla-free request under explicit `NodeCfg`.
 pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
     let mut patched = request.clone();
@@ -1362,6 +1427,64 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The product board's signed-leaf entry and the full board's ledger are
+    /// ONE walk with ONE leaf law: the same `CfgWalk` with the same node
+    /// options and the same `tariffs::signed_shell` leaf. Pricing the same
+    /// module both ways gives the same Cost, and the shell's charge is the law
+    /// applied to the walk's own leaf census -- never a second formula.
+    #[test]
+    fn both_boards_price_the_signed_shell_through_one_walk() {
+        let req = pp_k2_request();
+        let (w, ctrl) = (64u32, false);
+        let board = signed_shave_product(&req, w, w, ctrl).expect("product board walk");
+
+        // The full board's route: the leaf is selected on the request, the walk
+        // is built from `resolve_cfg`, and the same rectangle is priced.
+        let mut design = req.clone();
+        design["phase_leaf"] = json!({"form": "signed_product"});
+        let (cfg, leaf) = resolve_cfg(&design).expect("design leaf");
+        assert!(leaf.signed);
+        let bands: Vec<OptBand> = design["bands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(OptBand::parse)
+            .collect::<Result<_>>()
+            .unwrap();
+        let mut walk = CfgWalk::new(bands, cfg).with_signed_leaf(leaf.signed);
+        let counts = walk.product(w, w, true, true, ctrl).expect("design walk");
+        let (base, rotations) = counts.charge().unwrap();
+        assert_eq!(board["base_T"], json!(base));
+        assert_eq!(board["rotations"], json!(rotations));
+        assert_eq!(board["workspace"], json!(counts.adder_need.max(counts.leaf_need)));
+
+        // The same walk without the leaf, charged by the one shell law over its
+        // own census, reproduces the signed charge exactly.
+        let mut plain_walk = CfgWalk::new(
+            design["bands"].as_array().unwrap().iter().map(OptBand::parse).collect::<Result<_>>().unwrap(),
+            cfg,
+        );
+        let plain = plain_walk.product(w, w, true, true, ctrl).expect("plain walk");
+        let (plain_base, plain_rot) = plain.charge().unwrap();
+        assert_eq!(plain.leaf_census, counts.leaf_census, "one walk, one census");
+        let (mut base_delta, mut rot_delta, mut need) = (0i128, 0i128, 0u64);
+        for (&(x, z, c), &calls) in &counts.leaf_census {
+            let (tof, rot, leaf_need) = tariffs::signed_shell(x, z).unwrap();
+            let (calls, pairs) = (i128::from(calls), i128::from(x) * i128::from(z));
+            // The shell's Toffoli-class units replace the leaf's taps: an
+            // uncontrolled tap is 3 rotations and no T, a controlled one is
+            // 2 Toffoli-class units and 5 rotations.
+            base_delta += calls * (4 * i128::from(tof) - if c { 8 * pairs } else { 0 });
+            rot_delta += calls
+                * (i128::from(rot) * if c { 2 } else { 1 } - pairs * if c { 5 } else { 3 });
+            need = need.max(leaf_need);
+        }
+        assert_eq!(i128::from(base), i128::from(plain_base) + base_delta);
+        assert_eq!(i128::from(rotations), i128::from(plain_rot) + rot_delta);
+        assert_eq!(board["leaf_need"], json!(need));
+        assert!(base > plain_base && rotations < plain_rot, "the shell is not a no-op");
+    }
 
     fn pp_k2_request() -> Value {
         json!({

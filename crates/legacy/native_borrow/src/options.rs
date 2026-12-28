@@ -90,6 +90,9 @@ pub struct OptCounts {
     pub crz: u64,
     /// Clean qubits the widest signed-product leaf shell holds (a maximum).
     pub leaf_need: u32,
+    /// Grid leaves this walk runs, by `(wx, wz, controlled)`: the census the
+    /// signed-product shells are charged on (evidence, never a second price).
+    pub leaf_census: BTreeMap<(u32, u32, bool), u64>,
 }
 
 impl OptCounts {
@@ -118,6 +121,10 @@ impl OptCounts {
         }
         for (&k, &v) in &other.kick_regs {
             let entry = self.kick_regs.entry(k).or_insert(0);
+            *entry = add(*entry, v)?;
+        }
+        for (&k, &v) in &other.leaf_census {
+            let entry = self.leaf_census.entry(k).or_insert(0);
             *entry = add(*entry, v)?;
         }
         Ok(())
@@ -536,10 +543,10 @@ impl CfgWalk {
     }
 
     /// Replace every grid leaf's phase taps by the `signed_product` shell, as
-    /// `native_j5param::walk::Walk::with_signed_leaf` does for composed designs:
-    /// 4·x·z Toffolis, x+z rotations (their controlled form when the leaf is
-    /// controlled: the product is computed uncontrolled and only the final Rz
-    /// layer is controlled) and min(x+3z, z+3x)+1 clean ancillas. Under a kick
+    /// `native_j5param::walk::Walk::with_signed_leaf` does for composed designs,
+    /// by the one shell law (`tariffs::signed_shell`): its rotations take their
+    /// controlled form when the leaf is controlled (the product is computed
+    /// uncontrolled and only the final Rz layer is controlled). Under a kick
     /// form each shell rotation is one kick site.
     pub fn with_signed_leaf(mut self, signed: bool) -> Self {
         self.signed_leaf = signed;
@@ -551,14 +558,12 @@ impl CfgWalk {
         if wx == 0 || wz == 0 {
             return Ok(c);
         }
+        c.leaf_census.insert((wx, wz, ctrl), 1);
         if self.signed_leaf {
-            let (x, z) = (u64::from(wx), u64::from(wz));
-            let rotations = x + z;
-            c.tof = 4u64
-                .checked_mul(x)
-                .and_then(|v| v.checked_mul(z))
-                .ok_or("signed leaf overflow")?;
-            c.leaf_need = u32::try_from((x + 3 * z).min(z + 3 * x) + 1).map_err(|_| "signed leaf need")?;
+            let (tof, rotations, need) =
+                tariffs::signed_shell(wx, wz).ok_or("signed leaf overflow")?;
+            c.tof = tof;
+            c.leaf_need = u32::try_from(need).map_err(|_| "signed leaf need")?;
             if self.cfg.kick_form != KickForm::None {
                 c.kick_sites = rotations;
                 if ctrl {

@@ -132,9 +132,10 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     Ok(reply("leaf", tof, ands + ctrl_ands(rot), rot, ctrl_q(need, wx + wz), circuit))
                 }
                 "signed" => {
-                    let rot = wx + wz;
-                    let need = tariffs::leaf_need(wx as u32, wz as u32, true);
-                    Ok(reply("leaf", 4 * wx * wz, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
+                    // The one shell law, as both shave walks charge it.
+                    let (tof, rot, need) =
+                        tariffs::signed_shell(wx as u32, wz as u32).ok_or("component_width")?;
+                    Ok(reply("leaf", tof, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
                 }
                 "triple" => {
                     let wy = width(obj, "wy")?;

@@ -138,25 +138,6 @@ fn census(p: &V, triple: bool, r: u64) -> Result<Shapes> {
     Ok(shapes)
 }
 
-fn shave_census(p: &V) -> Result<Shapes> {
-    let mut shapes = Shapes::new();
-    for node in p["nodes"].as_array().ok_or("nodes")? {
-        if node[1] != -1 {
-            continue;
-        }
-        let width = nat(&node[0])?;
-        let count = nat_or_str(&node[3])?;
-        if !(1..=2048).contains(&width) || count == 0 {
-            return Err("leaf shape".into());
-        }
-        *shapes.entry(width).or_insert(0) += count;
-    }
-    if shapes.is_empty() {
-        return Err("empty shave leaf census".into());
-    }
-    Ok(shapes)
-}
-
 pub(super) fn saving(shapes: &Shapes, triple: bool) -> u64 {
     shapes
         .iter()
@@ -285,16 +266,24 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
             );
         }
         if m == SIGNED {
-            let shapes = shave_census(p)?;
-            let extra = shapes.keys().map(|&w| 2 * w + 1).max().unwrap_or(0);
+            // No price lives here: the one shave walk has already built the
+            // signed shell at every grid leaf and charged it, and `resources`
+            // carries that circuit's base T, rotations and qubits. This reports
+            // them; a `resources` without the walk's evidence is refused rather
+            // than charged as if the selection changed nothing.
+            let walk = &resources["signed_shell"];
+            let extra = walk["extra_Q"].as_u64().ok_or("missing signed shell walk")?;
             return answer_in(
                 cfg,
-                q + extra,
+                q,
                 t,
                 false,
                 json!({
-                    "method": m, "overflow": "shave", "shapes": shapes, "shell_saving_T": 0,
-                    "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit
+                    "method": m, "overflow": "shave", "shell_saving_T": 0,
+                    "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit,
+                    "leaf_need": walk["leaf_need"], "adder_need": walk["adder_need"],
+                    "leaf_calls": walk["leaf_calls"], "leaf_census": walk["leaf_census"],
+                    "walk": walk["walk"]
                 }),
                 &cfg.pool,
                 r,
