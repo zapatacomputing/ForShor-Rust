@@ -1,3 +1,4 @@
+use forshor_schema::geometry::MAX_RATIONAL_CHARS;
 use forshor_schema::budget::ErrorUnit;
 use forshor_schema::rational::Rational;
 use num_bigint::BigUint;
@@ -32,9 +33,10 @@ fn new_rejects_zero_den_and_reduces() {
 
 #[test]
 fn parse_length_cap() {
-    let ok = format!("1{}/1", "0".repeat(2047));
+    let half = MAX_RATIONAL_CHARS / 2;
+    let ok = format!("1{}/1", "0".repeat(half - 1));
     assert!(Rational::parse(&ok).is_ok());
-    let bad = format!("1{}/1", "0".repeat(2048));
+    let bad = format!("1{}/1", "0".repeat(half));
     assert!(Rational::parse(&bad).is_err());
 }
 
