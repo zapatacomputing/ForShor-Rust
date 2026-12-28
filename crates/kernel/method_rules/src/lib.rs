@@ -6,16 +6,26 @@ use vstd::prelude::*;
 verus! {
 
 // Boards: 0 PP, 1 PTP, 2 order finding. Data arity is independent of a
-// participant's board name. A tree on the triple route is never a PP input.
+// participant's board name. The product options (tree, sliced adds, shave)
+// price on both product boards; scratch negation is a product-board option.
 pub fn board_ok(board:u8, triple:bool, tree:bool, scratch_negation:bool, sliced:bool, shave:bool)
     -> (ok:bool)
-    ensures ok <==> (board <= 2 && (triple == (board==1)) && !(triple && tree)
-        && !(board==2 && scratch_negation) && !(scratch_negation && sliced)
-        && !(shave && (tree || scratch_negation || sliced))),
+    ensures ok <==> (board <= 2 && (triple == (board==1)) && !(board==2 && scratch_negation)),
 {
-    if board>2 || triple != (board==1) || triple && tree {return false;}
-    if scratch_negation && (board==2 || sliced) {return false;}
-    !shave || (!tree && !scratch_negation && !sliced)
+    let _ = (tree, sliced, shave);
+    if board>2 || triple != (board==1) {return false;}
+    !(board==2 && scratch_negation)
+}
+
+// An ancilla-free walk on every node has no adds to slice and no negation to
+// hold in scratch: both fields are dropped, so the same circuit has one
+// spelling. A walk with any growing node keeps them for those nodes.
+pub fn canonical_shave_fields(all_shave:bool, scratch:bool, sliced:bool) -> (r:(bool, bool))
+    ensures
+        all_shave ==> (r.0 == false && r.1 == false),
+        !all_shave ==> (r.0 == scratch && r.1 == sliced),
+{
+    if all_shave {(false, false)} else {(scratch, sliced)}
 }
 
 // Tags: 0 absent, 1 explicit Ross–Selinger, 2 fallback, 3 mixed, 4 direct.
@@ -338,13 +348,11 @@ pub fn assemble(bases:&[u64], rotations:&[u64], iqft:usize, rounds:u64,
 // Board codes 0..=5 (0 = PP, 1 = PTP, 2..=5 = order-finding / multi-register schedules).
 pub fn board_ok_v2(board:u8, triple:bool, tree:bool, scratch_negation:bool, sliced:bool, shave:bool)
     -> (ok:bool)
-    ensures ok <==> (board <= 5 && (triple == (board==1)) && !(triple && tree)
-        && !(board>=2 && scratch_negation) && !(scratch_negation && sliced)
-        && !(shave && (tree || scratch_negation || sliced))),
+    ensures ok <==> (board <= 5 && (triple == (board==1)) && !(board>=2 && scratch_negation)),
 {
-    if board>5 || triple != (board==1) || triple && tree {return false;}
-    if scratch_negation && (board>=2 || sliced) {return false;}
-    !shave || (!tree && !scratch_negation && !sliced)
+    let _ = (tree, sliced, shave);
+    if board>5 || triple != (board==1) {return false;}
+    !(board>=2 && scratch_negation)
 }
 
 // Multi-register live width: coherent allocates all `total_rounds` exponent wires;

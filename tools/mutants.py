@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (205 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (210 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +33,17 @@ LEGACY_RULES_MUTANTS = [
     ("accept-whole", "d>1 && d<n && n%d==0", "d>1 && d<=n && n%d==0"),
     ("skip-minimality", "(!strict || minimal) && proper_divisor(n,d)", "proper_divisor(n,d)"),
     ("drop-probability", "Some(sum+next)", "Some(sum)"),
+    # The product options price on both product boards: re-inserting any
+    # lifted refusal, or dropping the arity or the shave spelling rule, fails.
+    ("board-refuses-triple-tree", "if board>2 || triple != (board==1) {return false;}",
+     "if board>2 || triple != (board==1) || triple && tree {return false;}"),
+    ("board-refuses-shave-tree", "    !(board==2 && scratch_negation)\n}",
+     "    !(board==2 && scratch_negation) && !(shave && tree)\n}"),
+    ("board-refuses-scratch-sliced", "    !(board==2 && scratch_negation)\n}",
+     "    !(board==2 && scratch_negation) && !(scratch_negation && sliced)\n}"),
+    ("board-drops-arity", "if board>2 || triple != (board==1) {return false;}",
+     "if board>2 {return false;}"),
+    ("shave-fields-kept", "if all_shave {(false, false)} else {(scratch, sliced)}", "(scratch, sliced)"),
 ]
 
 U1_RULES_MUTANTS = [

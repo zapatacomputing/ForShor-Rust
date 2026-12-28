@@ -227,7 +227,6 @@ impl Session {
                 0 => (),
                 1 => return Err(Error::Unsupported("scan_profile")),
                 2 => return Err(Error::Refused("ptp_tree")),
-                3 => return Err(Error::Refused("sliced_options")),
                 _ => return Err(Error::Refused("shave_options")),
             }
         }
@@ -1274,6 +1273,165 @@ mod tests {
             let r = s.check(&serde_json::to_vec(&json!({"mode": mode, "bands": [band]})).unwrap());
             assert_eq!(r["ok"], true);
             assert!(r.get("inv_cert_proofs").is_none());
+        }
+    }
+
+    // The starter PhaseProduct band (k = 3): five of its adds carry a shift
+    // of one, so a sliced add is a different circuit from the plain one.
+    fn pp_starter_band() -> Value {
+        json!({
+            "k": 3, "threshold": 81,
+            "points": [[false, 0], [false, 1], [true, 0], [false, -1], [false, -2]],
+            "ops": [[3, 1, 2, 0, 0], [3, 1, 0, 0, 0], [4, 0], [4, 1], [4, 2], [2, 1],
+                    [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [3, 0, 1, 0, 0], [3, 1, 0, 0, 0],
+                    [3, 1, 2, 0, 1], [4, 0], [4, 1], [2, 1], [3, 1, 2, 0, 1], [0, 0, 1],
+                    [3, 0, 1, 0, 0], [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [1, 1, 1]]
+        })
+    }
+
+    fn check(s: &mut Session, req: Value) -> Value {
+        s.check(&serde_json::to_vec(&req).unwrap())
+    }
+
+    fn big(v: &Value) -> BigUint {
+        match v {
+            Value::String(t) => t.parse().unwrap(),
+            other => BigUint::from(other.as_u64().unwrap()),
+        }
+    }
+
+    #[test]
+    fn ptp_tree_split_prices() {
+        let mut s = Session::default();
+        let r = check(&mut s, json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()],
+                                     "tree": [2, 0, 4, 0, 1, 1, 1]}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["tree"], true);
+    }
+
+    #[test]
+    fn ptp_shave_tree_prices() {
+        let mut s = Session::default();
+        let r = check(&mut s, json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()],
+                                     "overflow": "shave", "tree": [2, 0, 4, 0, 1, 1, 1]}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["tree"], true);
+    }
+
+    #[test]
+    fn pp_shave_tree_prices() {
+        // Every node shaved: the uniform walk and the walk naming each node
+        // "shave" are one circuit.
+        let mut s = Session::default();
+        let tree = json!([2, 0, 3, 0, 1, 1]);
+        let uniform = check(&mut s, json!({"mode": "PhaseProduct", "bands": [pp_k2_band()],
+                                           "overflow": "shave", "tree": tree}));
+        assert_eq!(uniform["ok"], true, "{uniform}");
+        let named = check(&mut s, json!({"mode": "PhaseProduct", "bands": [pp_k2_band()],
+                                         "overflow": ["shave", "shave", "shave", "shave"],
+                                         "tree": tree, "widths": [2048, 2048]}));
+        assert_eq!(named["ok"], true, "{named}");
+        assert_eq!(named["resources"]["grow_nodes"], 0);
+        assert!(named["resources"]["shave_nodes"].as_u64().unwrap() > 0);
+        assert_eq!(named["resources"]["base_T"], uniform["resources"]["base"].to_string());
+        assert_eq!(named["resources"]["rotations"], uniform["resources"]["counts"]["rotation"].to_string());
+        assert_eq!(named["resources"]["Q"], uniform["resources"]["Q"]);
+    }
+
+    #[test]
+    fn sliced_scratch_prices_both_boards() {
+        // Side operations run one after another: the add's carries are never
+        // live beside the scratch register, so the node holds the larger of
+        // the two (`tariffs::sliced_scratch_peak(.., false)`) and the two
+        // options' Toffoli/AND counts add.
+        let mut s = Session::default();
+        for (mode, band) in [("PhaseProduct", pp_starter_band()), ("PhaseTripleProduct", ptp_k2_band())] {
+            let mut res = Vec::new();
+            for (sliced, scratch) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut req = json!({"mode": mode, "bands": [band.clone()], "scratch_negation": scratch});
+                if sliced {
+                    req["sliced_add"] = json!(true);
+                }
+                let r = check(&mut s, req);
+                assert_eq!(r["ok"], true, "{mode} sliced={sliced} scratch={scratch}: {r}");
+                res.push(r["resources"].clone());
+            }
+            for field in ["toffoli", "and", "base_T"] {
+                let f = |i: usize| big(&res[i][field]);
+                assert_eq!(f(3) + f(0), f(1) + f(2), "{mode} {field}");
+            }
+            assert_eq!(res[3]["rotations"], res[2]["rotations"]);
+            assert_eq!(res[3]["Q"], res[2]["Q"], "{mode}");
+        }
+    }
+
+    #[test]
+    fn per_node_mixed_overflow_keeps_sliced_on_grow_nodes() {
+        // A growing root over shaved leaves: the root's adds are sliced. Each
+        // of the two operand sides saves the Cuccaro difference
+        // (`tariffs::add_circuit`) of every shifted add at the root's width.
+        let mut s = Session::default();
+        let req = json!({"mode": "PhaseProduct", "bands": [pp_starter_band()], "widths": [64, 64],
+                         "tree": [2, 0, 5, 0, 0, 0, 0, 0],
+                         "overflow": ["grow", "shave", "shave", "shave", "shave", "shave"]});
+        let plain = check(&mut s, req.clone());
+        let mut sreq = req.clone();
+        sreq["sliced_add"] = json!(true);
+        let sliced = check(&mut s, sreq);
+        assert_eq!(plain["ok"], true, "{plain}");
+        assert_eq!(sliced["ok"], true, "{sliced}");
+        assert_eq!(sliced["resources"]["grow_nodes"], 1);
+        assert_eq!(sliced["resources"]["shave_nodes"], 5);
+        let shifted: u64 = pp_starter_band()["ops"].as_array().unwrap().iter()
+            .filter(|op| op[0] == 3)
+            .map(|op| {
+                let shift = op[4].as_u64().unwrap() as u32;
+                tariffs::add_circuit(22, shift, false, false).0 - tariffs::add_circuit(22, shift, true, false).0
+            })
+            .sum();
+        assert_eq!(shifted, 8);
+        let saved = big(&plain["resources"]["and"]) - big(&sliced["resources"]["and"]);
+        assert_eq!(saved, BigUint::from(2 * shifted));
+        assert_eq!(plain["resources"]["rotations"], sliced["resources"]["rotations"]);
+    }
+
+    #[test]
+    fn shave_exact_widths_false_still_refused() {
+        let mut s = Session::default();
+        for (mode, band) in [("PhaseProduct", pp_k2_band()), ("PhaseTripleProduct", ptp_k2_band())] {
+            for overflow in [json!("shave"), json!(["grow", "shave"])] {
+                let r = check(&mut s, json!({"mode": mode, "bands": [band.clone()],
+                                             "overflow": overflow, "exact_widths": false}));
+                assert_eq!(r["ok"], false, "{mode} {overflow}: {r}");
+                assert_eq!(r["reason"], "shave_options");
+            }
+        }
+    }
+
+    #[test]
+    fn shave_walk_takes_one_spelling() {
+        // A walk with no growing node arrives with `sliced_add` and
+        // `scratch_negation` already dropped; the product never prices a
+        // second spelling of it.
+        let mut s = Session::default();
+        for field in ["sliced_add", "scratch_negation"] {
+            for overflow in [json!("shave"), json!(["shave"])] {
+                let mut req = json!({"mode": "PhaseProduct", "bands": [pp_k2_band()], "overflow": overflow});
+                req[field] = json!(true);
+                let r = check(&mut s, req);
+                assert_eq!(r["reason"], "shave_options", "{field} {overflow}: {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn ptp_bad_arity_refused() {
+        let mut s = Session::default();
+        for overflow in ["grow", "shave"] {
+            let r = check(&mut s, json!({"mode": "PhaseTripleProduct", "bands": [ptp_k2_band()],
+                                         "overflow": overflow, "tree": [2, 0, 3, 0, 1, 1]}));
+            assert_eq!(r["ok"], false);
+            assert_eq!(r["reason"], "tree");
         }
     }
 }

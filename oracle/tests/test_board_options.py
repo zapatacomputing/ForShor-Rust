@@ -342,3 +342,164 @@ def test_all_catalytic_cma_full_board_is_one_circuit(max_error):
     assert check["ok"] is True
     rotations = int(reply["bill"].get("rotations", 0))
     assert check["bill_T"] <= check["ir_T"] <= check["bill_T"] + max(rotations, 4)
+
+
+# ---- one option menu on both product boards ----
+
+# The starter PhaseTripleProduct band (k = 4): its adds carry shifts, so a
+# sliced add is a different circuit from the plain one.
+STARTER_PTP_BAND = {
+    "k": 4, "threshold": 520,
+    "points": [[False, 0], [False, 1], [False, -1], [True, 0], [True, 2], [True, -2],
+               [False, 2], [False, -2], [False, -4], [False, 4]],
+    "ops": [[3, 2, 0, 0, 0], [3, 1, 3, 0, 0], [3, 1, 2, 0, 0], [2, 2], [0, 2, 1], [3, 2, 1, 0, 0],
+            [2, 2], [4, 0], [4, 1], [4, 2], [4, 3], [2, 2], [3, 2, 1, 0, 0], [3, 2, 3, 1, 2],
+            [3, 2, 3, 0, 0], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0], [0, 1, 1], [3, 1, 2, 0, 0],
+            [0, 2, 1], [3, 2, 3, 0, 1], [3, 2, 3, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1],
+            [4, 2], [2, 2], [3, 2, 1, 0, 0], [1, 2, 2], [3, 1, 2, 0, 2], [3, 1, 2, 0, 1],
+            [0, 2, 2], [3, 2, 0, 1, 4], [3, 2, 0, 0, 0], [3, 1, 3, 0, 4], [3, 1, 3, 1, 0],
+            [1, 1, 1], [3, 1, 0, 1, 4], [3, 1, 0, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1],
+            [4, 2], [0, 2, 1], [3, 2, 1, 0, 2], [3, 2, 1, 0, 1], [1, 2, 3], [0, 1, 1],
+            [3, 1, 2, 1, 2], [3, 1, 2, 0, 0], [0, 1, 2], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0],
+            [3, 2, 3, 0, 3], [3, 2, 3, 0, 2], [0, 2, 2], [3, 2, 0, 1, 2], [3, 2, 0, 0, 0],
+            [3, 1, 3, 0, 5], [3, 1, 3, 0, 4], [2, 1], [4, 1], [4, 2], [2, 1], [3, 1, 2, 0, 0],
+            [1, 1, 3], [3, 2, 1, 1, 2], [3, 2, 0, 1, 0], [1, 2, 4], [3, 1, 3, 1, 4]],
+}
+K2_PTP_BAND = {
+    "threshold": 14, "k": 2,
+    "points": [[False, 0], [True, 0], [False, 1], [False, -1]],
+    "ops": [[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0], [3, 0, 1, 1, 0], [4, 0],
+            [3, 0, 1, 0, 0]],
+}
+K2_PP_BAND = {
+    "threshold": 14, "k": 2,
+    "points": [[False, 0], [False, -1], [False, 1]],
+    "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0],
+            [4, 0], [3, 0, 1, 1, 0]],
+}
+
+
+def _board(board, request, submitted=None):
+    return _run({"board": board, "request": request, "submitted": submitted or {}})
+
+
+def _priced(reply, what):
+    assert reply["ok"] is True, f"{what}: {reply.get('stage')}/{reply.get('reason')}"
+    return reply
+
+
+def _ptp(**kw):
+    return dict({"mode": "PhaseTripleProduct", "bands": [copy.deepcopy(K2_PTP_BAND)]}, **kw)
+
+
+def test_ptp_tree_split_prices():
+    reply = _priced(_board("ptp", _ptp(tree=[2, 0, 4, 0, 1, 1, 1])), "ptp tree")
+    assert reply["product"]["tree"] is True
+    plain = _priced(_board("ptp", _ptp()), "ptp bands")
+    assert reply["bill"]["Q"] != plain["bill"]["Q"] or reply["bill"]["T"] != plain["bill"]["T"]
+
+
+def test_ptp_shave_tree_prices():
+    reply = _priced(_board("ptp", _ptp(overflow="shave", tree=[2, 0, 4, 0, 1, 1, 1])),
+                    "ptp shave tree")
+    assert reply["product"]["tree"] is True
+
+
+def test_pp_shave_tree_prices():
+    req = {"mode": "PhaseProduct", "bands": [copy.deepcopy(K2_PP_BAND)],
+           "overflow": "shave", "tree": [2, 0, 3, 0, 1, 1]}
+    reply = _priced(_board("pp", req), "pp shave tree")
+    assert reply["product"]["tree"] is True
+    # Every node of the walk is shaved: the same tree with every node named
+    # "shave" is the same circuit.
+    per_node = dict(req, overflow=["shave", "shave", "shave", "shave"])
+    named = _priced(_board("pp", per_node), "pp shave tree per node")
+    assert named["bill"]["grow_nodes"] == 0
+    assert named["bill"]["Q"] == reply["bill"]["Q"]
+    assert int(named["bill"]["base_T"]) == int(reply["bill"]["base"])
+    assert named["bill"]["T"] == reply["bill"]["T"]
+
+
+@pytest.mark.parametrize("board", ["pp", "ptp"])
+def test_sliced_scratch_prices_both_boards(board):
+    """Side operations run one after another, so the sliced add's carries are
+    never live beside the scratch register: the node's own workspace is the
+    larger of the two (the sequential law, `sliced_scratch_peak(.., false)`),
+    and the Toffoli/AND counts of the two options add."""
+    if board == "pp":
+        base = dict(copy.deepcopy(STARTER_PP), overflow="grow", adder="cuccaro")
+    else:
+        base = {"mode": "PhaseTripleProduct", "exact_widths": True, "overflow": "grow",
+                "scratch_negation": False, "bands": [copy.deepcopy(STARTER_PTP_BAND)]}
+    bills = {}
+    for name, extra in [("plain", {}), ("sliced", {"sliced_add": True}),
+                        ("scratch", {"scratch_negation": True}),
+                        ("both", {"sliced_add": True, "scratch_negation": True})]:
+        bills[name] = _priced(_board(board, dict(base, **extra)), name)["bill"]
+    for field in ("toffoli", "and", "base_T"):
+        delta_sliced = int(bills["sliced"][field]) - int(bills["plain"][field])
+        assert int(bills["both"][field]) - int(bills["scratch"][field]) == delta_sliced, field
+    assert bills["both"]["rotations"] == bills["scratch"]["rotations"]
+    # A Cuccaro carry register (one ancilla) never exceeds the scratch register
+    # (width + 1), so the sequential peak is the scratch negation's.
+    assert bills["both"]["Q"] == bills["scratch"]["Q"]
+
+
+def _digest(request, submitted=None):
+    doc = {"board": "pp", "request": request, "submitted": submitted or {}}
+    p = subprocess.run([_bin(), "program-digest"], input=json.dumps(doc).encode(),
+                       capture_output=True, timeout=600)
+    reply = json.loads(p.stdout.decode().strip().splitlines()[-1])
+    assert reply.get("schema") == "forshor.program_digest/v1", reply
+    return reply["digest"]
+
+
+def test_canonical_shave_fields_same_digest():
+    shave = copy.deepcopy(STARTER_PP)
+    sliced = dict(copy.deepcopy(STARTER_PP), sliced_add=True)
+    both = dict(copy.deepcopy(STARTER_PP), sliced_add=True, scratch_negation=True)
+    assert _digest(sliced) == _digest(shave)
+    assert _digest(both) == _digest(shave)
+    a = _priced(_board("pp", shave), "shave")
+    b = _priced(_board("pp", sliced), "shave + sliced_add")
+    c = _priced(_board("pp", both), "shave + sliced_add + scratch_negation")
+    for r in (b, c):
+        assert r["binding_sha256"] == a["binding_sha256"]
+        assert r["bill"] == a["bill"]
+        assert r["product"] == a["product"]
+    assert "canonicalised" not in a["resolved"]
+    assert b["resolved"]["canonicalised"] == ["sliced_add"]
+    assert c["resolved"]["canonicalised"] == ["sliced_add", "scratch_negation"]
+
+
+def test_per_node_mixed_overflow_keeps_sliced_on_grow_nodes():
+    """A growing root over shaved leaves: the root's adds are sliced, and the
+    difference is the oracle's Cuccaro adder difference on each of the two
+    operand sides (`sim.adders.adder_cost`), whatever the root's width."""
+    from sim.adders import adder_cost
+    req = dict(copy.deepcopy(STARTER_PP), adder="cuccaro", widths=[64, 64],
+               tree=[2, 0, 5, 0, 0, 0, 0, 0],
+               overflow=["grow", "shave", "shave", "shave", "shave", "shave"])
+    plain = _priced(_board("pp", req), "mixed")["bill"]
+    sliced = _priced(_board("pp", dict(req, sliced_add=True)), "mixed + sliced")["bill"]
+    assert (sliced["grow_nodes"], sliced["shave_nodes"]) == (1, 5)
+    adds = [op for op in STARTER_PP["bands"][0]["ops"] if op[0] == 3]
+    for cw in (8, 22, 64):
+        saved = sum(adder_cost(cw, "cuccaro", op[4], False)[0]
+                    - adder_cost(cw, "cuccaro", op[4], True)[0] for op in adds)
+        assert int(plain["and"]) - int(sliced["and"]) == 2 * saved
+    assert sliced["rotations"] == plain["rotations"]
+
+
+def test_shave_exact_widths_false_still_refused():
+    # A scanned-width walk is a different circuit; it has no shave pricing.
+    req = dict(copy.deepcopy(STARTER_PP), exact_widths=False)
+    for board, r in (("pp", req), ("ptp", _ptp(overflow="shave", exact_widths=False))):
+        reply = _board(board, r)
+        assert reply["ok"] is False, board
+
+
+def test_ptp_bad_arity_refused():
+    reply = _board("ptp", _ptp(tree=[2, 0, 3, 0, 1, 1]))
+    assert reply["ok"] is False
+    assert reply["reason"] == "tree"
