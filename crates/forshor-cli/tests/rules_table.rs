@@ -353,6 +353,10 @@ const GENERIC_PHRASES: &[&str] = &[
     "the reply lists the accepted fields",
     "this names, then run it again",
 ];
+/// Phrases that only the fix may not use (a message may say the value is outside its accepted range).
+const GENERIC_FIX_PHRASES: &[&str] = &["accepted range", "positive whole number within the width of the design"];
+/// The published fix of the maintainer-only checks of the submission tools.
+const MAINTAINER_SENTENCE: &str = "Change nothing. Report the message to the maintainers.";
 const INTERNAL_SENTENCE: &str = "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers.";
 
 #[test]
@@ -360,6 +364,9 @@ fn no_generic_phrase_in_any_fix() {
     for r in RULES {
         for p in GENERIC_PHRASES {
             assert!(!r.fix.contains(p) && !r.message.contains(p), "{}: {p}", r.id);
+        }
+        for p in GENERIC_FIX_PHRASES {
+            assert!(!r.fix.contains(p), "{}: {p}", r.id);
         }
         assert!(!r.fix.contains("UNSURE"), "{}", r.id);
     }
@@ -375,4 +382,17 @@ fn setting_rows_name_a_field_or_are_internal_checks() {
         }
     }
     assert!(setting_rows > 100, "{setting_rows}");
+}
+
+#[test]
+fn no_template_fix_is_shared_by_twenty_rows() {
+    let mut count: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for r in RULES {
+        if r.fix != INTERNAL_SENTENCE && r.fix != MAINTAINER_SENTENCE {
+            *count.entry(r.fix).or_default() += 1;
+        }
+    }
+    for (fix, n) in &count {
+        assert!(*n < 20, "{n} rows share the fix {fix:?}");
+    }
 }
