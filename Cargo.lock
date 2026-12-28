@@ -102,6 +102,13 @@ name = "exact_budget"
 version = "0.1.0"
 
 [[package]]
+name = "exact_ledger"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "f2_phase_verus"
 version = "0.1.0"
 dependencies = [
@@ -223,6 +230,7 @@ name = "forshor-cost"
 version = "0.1.0"
 dependencies = [
  "design_fold",
+ "exact_ledger",
  "forshor-components",
  "forshor-kernel-op-ir",
  "forshor-schema",

@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (179 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (186 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -331,12 +331,37 @@ DESIGN_FOLD_MUTANTS = [
 ]
 
 
+EXACT_LEDGER_MUTANTS = [
+    ("ledger-compare-not-strict",
+     "        if x < y {\n            lt = true;\n        } else if x > y {\n            lt = false;\n        }",
+     "        if x <= y {\n            lt = true;\n        } else {\n            lt = false;\n        }"),
+    ("ledger-half-weight-dropped",
+     "        let term = if weighs_half(unit, p) {\n            half_ceil60(&units)\n        } else {",
+     "        let term = if false {\n            half_ceil60(&units)\n        } else {"),
+    ("ledger-half-rounds-down",
+     "    let (out, bit) = halve::<60>(d);\n    if bit == 0 {",
+     "    let (out, bit) = halve::<60>(d);\n    if bit <= 1 {"),
+    ("ledger-item-omitted",
+     "            Some(next) => acc = next,",
+     "            Some(next) => acc = acc,"),
+    ("ledger-pool-swapped",
+     "        Pool::HalfDelta => {\n            d[2] = 5;",
+     "        Pool::HalfDelta => {\n            d[1] = 1;"),
+    ("ledger-dyadic-truncates",
+     "        if bit == 1 {\n            inexact = true;\n        }",
+     "        if bit == 1 {\n            inexact = false;\n        }"),
+    ("ledger-dyadic-digit-rounds-up",
+     "        let digit = cur / 2;",
+     "        let digit = (cur + 1) / 2;"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 18 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -365,6 +390,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
         ("design_fold", "kernel/design_fold/src/lib.rs", cmd("design_fold"), DESIGN_FOLD_MUTANTS),
+        ("exact_ledger", "kernel/exact_ledger/src/lib.rs", cmd("exact_ledger"), EXACT_LEDGER_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

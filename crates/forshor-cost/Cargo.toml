@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 design_fold = { path = "../kernel/design_fold" }
+exact_ledger = { path = "../kernel/exact_ledger" }
 forshor-components = { path = "../forshor-components" }
 forshor-kernel-op-ir = { path = "../kernel/forshor-kernel-op-ir" }
 forshor-schema = { path = "../forshor-schema" }

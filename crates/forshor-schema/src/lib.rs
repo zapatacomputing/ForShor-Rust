@@ -18,7 +18,7 @@ pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
 
-pub use budget::ErrorUnit;
+pub use budget::{BudgetRule, ErrorUnit, Weight};
 pub use rational::Rational;
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,
