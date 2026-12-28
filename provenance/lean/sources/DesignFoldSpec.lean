@@ -5,13 +5,17 @@ import DesignFoldCore
 
 A Lean 4 mirror of the specification layer of the Verus kernel
 `crates/kernel/design_fold` (`src/grammar.rs`): the preorder token grammar, the
-composition law (Par MAX law, tree-node frame, repeat multiplier), the fold, the
+composition law (Par max law, tree-node frame, repeat multiplier), the fold, the
 single root-level rounding, and the occurrence count.
 
 The mirror is written over the types of the Charon/Aeneas extraction
 `DesignFoldCore.lean` (`design_fold.NodeCost`, `design_fold.FoldOut`,
 `design_fold.fold`, `design_fold.occurrences`), and the reading functions
 `ofTokens`, `ofCosts`, `ofOut` carry the extraction's machine values into it.
+
+The parser-shaped grammar here is intended to agree with the Verus predicate
+`grammar::one`; that equivalence is not yet proved, so `grammarOne` is this
+file's own reading of the token grammar, not a restatement of `grammar::one`.
 
 What this file proves: the connector laws, as laws of the composition the fold
 performs. The equivalence theorems between `design_fold.fold` and `specFold`
@@ -66,7 +70,7 @@ def header (n : Nat) (t : List Nat) (i : Nat) : Prop :=
     ((tag = 5 ∨ tag = 7) → 1 ≤ aux t i) ∧
     (tag = 6 → 2 ≤ (t[i+1]?).getD 0)
 
-/-! ### The composition law (mirror of `grammar::{combine, finish}`, rulings R2-R4) -/
+/-! ### The composition law (mirror of `grammar::{combine, finish}`) -/
 
 /-- The five totals a subtree carries (`grammar::Cost4`); `dep` is connector nesting. -/
 structure C4 where
@@ -144,6 +148,10 @@ def forestCost (n : Nat) (t : List Nat) (c : List NC) :
 
 end
 
+/-- Fuel for the parsers: each nesting level spends two units (one tree call, one forest call),
+and a one-token header (Adj) nests with one token, so `2 * length + 2` covers every tree. -/
+def fuelFor (t : List Nat) : Nat := 2 * t.length + 2
+
 /-! ### Structural validity, independent of the cost values -/
 
 mutual
@@ -174,11 +182,11 @@ end
 
 /-- The whole slice is exactly one tree, with no tokens left over. -/
 def grammarOne (n : Nat) (t : List Nat) : Prop :=
-  parseTree n t 0 t.length = some t.length
+  parseTree n t 0 (fuelFor t) = some t.length
 
 /-- Connector nesting of the whole slice, `0` when it is not one tree. -/
 def treeDepth (n : Nat) (t : List Nat) (c : List NC) : Nat :=
-  match treeCost n t c 0 t.length with
+  match treeCost n t c 0 (fuelFor t) with
   | some (v, _) => v.dep
   | none        => 0
 
@@ -198,13 +206,15 @@ structure FSpec where
 def fits (v : C4) : Prop :=
   v.t_num ≤ 2 ^ 128 - 1 ∧ v.toffoli ≤ 2 ^ 128 - 1 ∧ v.peak ≤ 2 ^ 64 - 1 ∧ v.live ≤ 2 ^ 64 - 1
 
-/-- The specification `fold` meets; `none` exactly on overflow (`grammar::spec_fold`). -/
+instance (v : C4) : Decidable (fits v) := by unfold fits; infer_instance
+
+/-- The specification `fold` meets (`grammar::spec_fold`): `none` when the slice is not one tree
+or when a total does not fit the machine types. -/
 def specFold (t : List Nat) (c : List NC) (den : Nat) : Option FSpec :=
-  match treeCost c.length t c 0 t.length with
+  match treeCost c.length t c 0 (fuelFor t) with
   | none => none
   | some (v, e) =>
-    if e = t.length ∧ v.t_num ≤ 2 ^ 128 - 1 ∧ v.toffoli ≤ 2 ^ 128 - 1 ∧
-        v.peak ≤ 2 ^ 64 - 1 ∧ v.live ≤ 2 ^ 64 - 1 then
+    if e = t.length ∧ fits v then
       some ⟨v.t_num, ceilDiv v.t_num den, v.toffoli, v.peak, v.live⟩
     else none
 
@@ -213,7 +223,7 @@ def indicator (n j : Nat) : List NC :=
   (List.range n).map (fun i => ⟨if i = j then 1 else 0, 0, 0, 0⟩)
 
 def specOcc (n : Nat) (t : List Nat) (j : Nat) : Nat :=
-  match treeCost n t (indicator n j) 0 t.length with
+  match treeCost n t (indicator n j) 0 (fuelFor t) with
   | some (v, _) => v.t_num
   | none        => 0
 
@@ -225,10 +235,10 @@ def ofCosts (s : Slice NodeCost) : List NC :=
 def ofOut (o : FoldOut) : FSpec :=
   ⟨o.t_num.val, o.t_ceil.val, o.toffoli.val, o.peak.val, o.live.val⟩
 
-/-! ### The connector laws (rulings R2-R4) -/
+/-! ### The connector laws -/
 
 
-/-- R2 (Par = MAX law), on the composition law the fold uses. -/
+/-- The Par max law, on the composition law the fold uses. -/
 theorem spec_par_peak_max (a b : C4) :
     (combine 2 a b).peak = max (a.peak + b.live) (b.peak + a.live) ∧
     (combine 2 a b).live = a.live + b.live ∧
@@ -242,13 +252,13 @@ theorem spec_seq_peak_max (tag : Nat) (h : tag ≠ 2) (a b : C4) :
     (combine tag a b).live = max a.live b.live := by
   simp [combine, h]
 
-/-- R4: Ctrl, Adj, Module and Overlay are the identity on all four fields. -/
+/-- The identity connectors: Ctrl, Adj, Module and Overlay are the identity on all four fields. -/
 theorem spec_overlay_identity (tag x : Nat) (h3 : tag = 3 ∨ tag = 4 ∨ tag = 8 ∨ tag = 9) (a : C4) :
     (finish tag x a).t_num = a.t_num ∧ (finish tag x a).toffoli = a.toffoli ∧
     (finish tag x a).peak = a.peak ∧ (finish tag x a).live = a.live := by
   rcases h3 with h | h | h | h <;> subst h <;> simp [finish]
 
-/-- R3: a tree node adds its frame to the peak and to the live width. -/
+/-- The tree-node frame: a tree node adds its frame to the peak and to the live width. -/
 theorem spec_treenode_peak (x : Nat) (a : C4) :
     (finish 6 x a).peak = a.peak + x ∧ (finish 6 x a).live = a.live + x ∧
     (finish 6 x a).t_num = a.t_num ∧ (finish 6 x a).toffoli = a.toffoli := by
