@@ -5,14 +5,20 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
+pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
+pub mod design_tree;
 pub mod envelope;
+pub mod geometry;
 pub mod ingress;
+pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
 
+pub use budget::ErrorUnit;
+pub use rational::Rational;
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,
 };
@@ -25,6 +31,10 @@ pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,
     GadgetDagRequest, GadgetNodeSpec, GadgetOp, ProvenanceTag, Refusal, RefusalClass, WireRole,
     WireSpec, ENVELOPE_V2_SCHEMA, GADGET_DAG_SCHEMA, PROFILE_V2,
+};
+pub use geometry::{
+    GeometryError, OrderFindingGeometry, MAX_EXPONENT_BITS, MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_N,
+    MAX_RATIONAL_CHARS, MAX_ROOT_WIDTH, MAX_SHIFT_BITS, MIN_N, PRIMARY_N,
 };
 pub use ingress::{
     check_schema_version_value, pre_scan_json_object,
@@ -490,3 +500,8 @@ pub fn parse_bases(modulus: BigUint, value: &Value) -> Result<GeneratorSchedule,
     }
     GeneratorSchedule::new(modulus, terms)
 }
+
+pub use design_tree::{
+    Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA, MAX_FOLD_DEPTH, MAX_TREE_NODES,
+    MODULE_SLOTS, OVERLAY_FORMS, OVERLAY_SCOPES,
+};
