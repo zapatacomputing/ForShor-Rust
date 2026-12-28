@@ -7,15 +7,21 @@
 //! XORs, never ANDs. This is exactly the property the order-finding boards need, and the
 //! reason only the N-independent families are priced here:
 //!
-//!   - `rolling_anf`: every monomial of degree `2..=d` over the `a` address bits;
-//!   - `bilinear_anf`: the full monomial basis of each half (`n1` and `a - n1` bits) plus
-//!     `cross_nnz` cross terms;
-//!   - `packed_zero_tail`: the full monomial basis of the `a - skip_prefix_bits`
-//!     significant bits (the prefix is zero at this site by construction).
+//!   - `rolling_anf` at FULL degree: every monomial of degree `2..=a` over the `a`
+//!     address bits, `2^a - a - 1` AND nodes;
+//!   - `bilinear_anf` at FULL cross: the whole monomial basis of each half (`n1` and
+//!     `a - n1` bits) and every one of the `(2^n1 - 1)(2^n2 - 1)` cross terms, which is
+//!     the same `2^a - a - 1` AND nodes in a different build order;
+//!   - `packed_zero_tail` at full degree over the `a - skip_prefix_bits` significant bits
+//!     (the prefix is zero at this site by construction, not by the table's contents).
 //!
-//! A family whose cost follows the table contents (an exhaustive truth table against a
-//! participant-supplied digest, or counts asserted by an external model) depends on the
-//! modulus. It is refused with `anf_n_dependent` and never priced.
+//! A DAG that is narrower than the full basis of its family — `rolling_anf` truncated at
+//! degree `d < a`, or `bilinear_anf` with fewer cross terms than the split has — computes
+//! the window table only if the table happens to have no monomial outside that span, and
+//! whether it does follows from `g^x mod N`. Such a parameter set is therefore priced for
+//! one modulus and not another, and it is refused with `anf_n_dependent`, exactly like a
+//! family whose cost follows the table contents (an exhaustive truth table against a
+//! participant-supplied digest, or counts asserted by an external model).
 //!
 //! This provider BUILDS the DAG, has the Layer-1 Verus kernel `forshor-kernel-anf-window`
 //! check it and count it, and cross-checks the count against the published closed form of
@@ -33,7 +39,9 @@
 use std::collections::BTreeMap;
 
 use forshor_components::{
-    QromLookupProvider, QromLookupRequest, QromLookupVariant, TableFamily, SUBROUTINE_CERT_SCHEMA,
+    table_digest_well_formed, QromLookupProvider, QromLookupRequest, QromLookupVariant, TableFamily,
+    ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
+    SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX, TABLE_DIGEST_MESSAGE,
 };
 use forshor_kernel_anf_window::{
     anf_assurance_ceiling_ok, anf_monomial_dag_check, anf_window_cost_and_liveness_checked,
@@ -46,9 +54,7 @@ use forshor_schema::{
     ErrorChannel, MetricBasis, MetricBasisVec, PhaseVerifierKind, Refusal, RefusalClass,
     RegisterEncoding, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy, WirePolarity,
 };
-use rns_arith_s5_core::{
-    bilinear_anf_lookup_ands, rolling_anf_lookup_ands, unary_shared_lookup_ands,
-};
+use rns_arith_s5_core::{bilinear_anf_lookup_ands, rolling_anf_lookup_ands};
 use sha2::{Digest, Sha256};
 
 pub const LOOKUP_ANF_PROVIDER_ID: &str = "forshor/provider-lookup-anf@1.1.1";
@@ -73,9 +79,9 @@ pub struct RefusalRow {
     pub fix: &'static str,
 }
 
-/// The fix text that names the families whose price does not depend on the modulus.
-pub const N_INDEPENDENT_FIX: &str =
-    "use one of the N-independent families: rolling_anf | bilinear_anf | packed_zero_tail | select_swap | unary_shared";
+/// The fix text that names the families whose price does not depend on the modulus, owned
+/// by the components layer so that every provider refuses this with one wording.
+pub const N_INDEPENDENT_FIX: &str = N_INDEPENDENT_FAMILY_FIX;
 
 /// Every refusal this provider emits, with the class and the fix the rules table shows.
 pub const REFUSAL_ROWS: &[RefusalRow] = &[
@@ -92,9 +98,9 @@ pub const REFUSAL_ROWS: &[RefusalRow] = &[
         fix: "drop require_coherent_control and send the readout the lookup runs under",
     },
     RefusalRow {
-        code: "anf_n_dependent",
+        code: ANF_N_DEPENDENT_CODE,
         class: "rule",
-        message: "the cost of this table family follows the table contents, so it depends on the modulus, and an order-finding board prices no such table",
+        message: ANF_N_DEPENDENT_MESSAGE,
         fix: N_INDEPENDENT_FIX,
     },
     RefusalRow {
@@ -104,16 +110,28 @@ pub const REFUSAL_ROWS: &[RefusalRow] = &[
         fix: "send family rolling_anf, bilinear_anf or packed_zero_tail with the ANF option, or price unary_shared and select_swap on their own lookup option",
     },
     RefusalRow {
+        code: "anf_full_basis_limit",
+        class: "limit",
+        message: "the full monomial basis of this family needs a degree above this option's degree ceiling",
+        fix: "split the window so the ANF address is at most 16 bits, or use another lookup option",
+    },
+    RefusalRow {
+        code: "anf_assurance_promotion",
+        class: "rule",
+        message: "the claimed assurance is above this option's ceiling",
+        fix: "claim at most S3 for this option; the grade is never clamped down for you",
+    },
+    RefusalRow {
         code: "anf_degree_out_of_range",
         class: "rule",
         message: "the declared degree does not bound the monomials of this family",
         fix: "declare a degree of at least 2, at most 16, and at least the degree the family needs",
     },
     RefusalRow {
-        code: "table_digest_malformed",
+        code: TABLE_DIGEST_CODE,
         class: "rule",
-        message: "target_table_sha256 is not 64 lowercase hex characters",
-        fix: "send the table's SHA-256 as 64 lowercase hex characters, or leave the field out",
+        message: TABLE_DIGEST_MESSAGE,
+        fix: TABLE_DIGEST_FIX,
     },
     RefusalRow {
         code: "anf_shape_invalid",
@@ -317,13 +335,17 @@ impl AnfLookupProvider {
         let closed: Option<u64>;
         match req.shape.family {
             TableFamily::RollingAnf => {
+                // a truncated degree spans only the tables whose high-degree monomials
+                // happen to vanish, which follows from the modulus: not priced here
+                if degree < a {
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
+                        format!("rolling_anf truncated at degree {degree} of {a} address bits"),
+                    ));
+                }
                 let bits: Vec<u64> = (0..a).collect();
                 subset_monomials(&mut dag, &bits, degree, &mut budget)?;
-                closed = if degree >= a {
-                    rolling_anf_lookup_ands(a, lanes, payload)
-                } else {
-                    None
-                };
+                closed = rolling_anf_lookup_ands(a, lanes, payload);
             }
             TableFamily::PackedZeroTail => {
                 let p = req.shape.skip_prefix_bits;
@@ -333,13 +355,20 @@ impl AnfLookupProvider {
                         format!("skip_prefix_bits {p} leaves no significant address bit"),
                     ));
                 }
+                if degree < a - p {
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
+                        format!(
+                            "packed_zero_tail truncated at degree {degree} of {} significant bits",
+                            a - p
+                        ),
+                    ));
+                }
                 let bits: Vec<u64> = (0..(a - p)).collect();
                 subset_monomials(&mut dag, &bits, degree, &mut budget)?;
-                closed = if degree >= a - p {
-                    unary_shared_lookup_ands(a - p, lanes, lane_w)
-                } else {
-                    None
-                };
+                // the significant bits carry the same full ANF basis, so the published
+                // ANF closed form is the one that checks this count
+                closed = rolling_anf_lookup_ands(a - p, lanes, payload);
             }
             TableFamily::BilinearAnf => {
                 let n1 = req
@@ -363,11 +392,23 @@ impl AnfLookupProvider {
                 left.extend(subset_monomials(&mut dag, &left_bits, n1, &mut budget)?);
                 let mut right: Vec<u64> = right_bits.clone();
                 right.extend(subset_monomials(&mut dag, &right_bits, n2, &mut budget)?);
+                // every left wire times every right wire: (2^n1 - 1)(2^n2 - 1) terms, the
+                // same basis the full rolling DAG builds in another order
                 let max_cross = left.len().checked_mul(right.len()).unwrap_or(usize::MAX);
                 if (cross as usize) > max_cross {
                     return Err(refuse(
                         "anf_shape_invalid",
                         format!("cross_nnz {cross} exceeds the {max_cross} cross terms of this split"),
+                    ));
+                }
+                if (cross as usize) < max_cross {
+                    // a sparse cross set spans only the tables whose missing cross terms
+                    // happen to vanish, which follows from the modulus
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
+                        format!(
+                            "bilinear_anf with {cross} of the {max_cross} cross terms of this split"
+                        ),
                     ));
                 }
                 let mut made = 0u64;
@@ -422,16 +463,8 @@ impl AnfLookupProvider {
         }
         let under_adj = req.require_adjoint;
         if let Some(digest) = req.shape.target_table_sha256.as_deref() {
-            // the digest is never priced; it is only read well enough to be refused honestly
-            let well_formed = digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if !well_formed {
-                return Err(refuse(
-                    "table_digest_malformed",
-                    format!("{} characters", digest.len()),
-                ));
+            if !table_digest_well_formed(digest) {
+                return Err(refuse(TABLE_DIGEST_CODE, format!("{} characters", digest.len())));
             }
         }
         if !req.shape.family.n_independent() {
@@ -447,10 +480,23 @@ impl AnfLookupProvider {
                 format!("address of {a} bits"),
             ));
         }
+        // the declared degree first: a degree outside 2..=min(16, a) is not a window too
+        // wide for this option, it is a degree that describes no DAG
         if !(2..=MAX_ANF_DEGREE.min(a)).contains(&degree) {
             return Err(refuse(
                 "anf_degree_out_of_range",
                 format!("degree {degree} at {a} address bits"),
+            ));
+        }
+        // only the FULL basis of a family is priced, so the degree ceiling is also the
+        // widest address this option can reach
+        let needed = Self::needed_degree(req, degree);
+        if needed > MAX_ANF_DEGREE {
+            return Err(refuse(
+                "anf_full_basis_limit",
+                format!(
+                    "the full basis over {a} address bits needs degree {needed}, ceiling {MAX_ANF_DEGREE}"
+                ),
             ));
         }
         let payload = req
@@ -467,7 +513,7 @@ impl AnfLookupProvider {
         let kernel_m_and = anf_monomial_dag_check(
             a,
             payload,
-            degree.max(Self::needed_degree(req, degree)),
+            needed,
             &dag.node_id,
             &dag.node_lhs,
             &dag.node_rhs,
@@ -518,11 +564,22 @@ impl AnfLookupProvider {
             TableFamily::BilinearAnf => ANF_WITNESS_BILINEAR_ANF,
             _ => ANF_WITNESS_PACKED_ZERO_TAIL,
         };
-        let claimed = req.claimed_assurance.min(LOOKUP_ANF_CEILING);
+        if req.claimed_assurance > LOOKUP_ANF_CEILING {
+            return Err(refuse(
+                "anf_assurance_promotion",
+                format!(
+                    "claimed {:?}, ceiling {:?}",
+                    req.claimed_assurance, LOOKUP_ANF_CEILING
+                ),
+            ));
+        }
+        // refused above when it is above the ceiling, never silently lowered
+        let claimed = req.claimed_assurance;
         if !anf_assurance_ceiling_ok(
             Self::grade_rank(claimed),
             ANF_CERT_ALGEBRAIC_WITNESS,
             witness,
+            // the DAG this grade rests on was checked by the kernel a few lines above
             true,
             COERCE_TIER_ZERO_FREE,
         ) {
@@ -642,9 +699,19 @@ impl AnfLookupProvider {
     }
 
     /// The degree the family's own monomials reach, which the kernel bound must cover.
+    /// The degree the FULL basis of this family reaches, uncapped: the bound the DAG
+    /// actually needs, so a window too wide for the degree ceiling is refused rather than
+    /// quietly checked against a lower bound.
     fn needed_degree(req: &QromLookupRequest, degree: u64) -> u64 {
+        let a = req.shape.addr_bits;
         match req.shape.family {
-            TableFamily::BilinearAnf => req.shape.addr_bits.min(MAX_ANF_DEGREE),
+            TableFamily::BilinearAnf => a,
+            TableFamily::RollingAnf => degree.max(a),
+            TableFamily::PackedZeroTail => {
+                let p = req.shape.skip_prefix_bits;
+                // the empty-significant-range case is refused by name in build_dag
+                degree.max(if p < a { a - p } else { 0 })
+            }
             _ => degree,
         }
     }
@@ -733,66 +800,113 @@ mod tests {
     /// The price is the count of the DAG the option builds: every monomial of degree
     /// `2..=d` is one AND, and the clean reversible uncompute runs each one again.
     #[test]
-    fn rolling_anf_prices_its_degree_bounded_monomials() {
-        for (a, d) in [(4u64, 2u8), (8, 3), (12, 2), (12, 3)] {
-            let rep = AnfLookupProvider::new()
-                .evaluate_detailed(&request(TableFamily::RollingAnf, a, d, SEMI))
-                .unwrap_or_else(|e| panic!("a = {a}, d = {d}: {e:?}"));
-            let expected: u64 = (2..=u64::from(d)).map(|k| binom(a, k)).sum();
-            assert_eq!(rep.m_and, expected, "a = {a}, d = {d}");
-            assert_eq!(rep.and_pairs, 2 * u128::from(expected));
-            assert_eq!(rep.total_t, 8 * u128::from(expected));
-            assert_eq!(rep.live_q, a + 8 + expected);
-        }
-    }
-
-    /// At full degree the DAG count must equal the published closed form `2^a - a - 1`.
-    #[test]
-    fn rolling_anf_at_full_degree_matches_the_published_closed_form() {
+    fn rolling_anf_prices_the_full_basis_of_its_address() {
         for a in [4u64, 8, 12] {
             let rep = AnfLookupProvider::new()
                 .evaluate_detailed(&request(TableFamily::RollingAnf, a, a as u8, SEMI))
-                .expect("full-degree rolling ANF prices");
-            assert_eq!(rep.m_and, (1u64 << a) - a - 1, "a = {a}");
-            assert_eq!(rep.closed_form_crosscheck, Some((1u64 << a) - a - 1));
+                .unwrap_or_else(|e| panic!("a = {a}: {e:?}"));
+            let expected: u64 = (2..=a).map(|k| binom(a, k)).sum();
+            assert_eq!(rep.m_and, expected, "a = {a}");
+            assert_eq!(expected, (1u64 << a) - a - 1, "the full basis of {a} bits");
+            assert_eq!(rep.and_pairs, 2 * u128::from(expected));
+            assert_eq!(rep.total_t, 8 * u128::from(expected));
+            assert_eq!(rep.live_q, a + 8 + expected);
+            assert_eq!(rep.closed_form_crosscheck, Some(expected));
+        }
+    }
+
+    /// A DAG narrower than the family's full basis computes the window table only if the
+    /// table's missing monomials happen to vanish, which follows from the modulus.
+    #[test]
+    fn a_truncated_rolling_degree_is_refused_as_n_dependent() {
+        for (a, d) in [(4u64, 2u8), (8, 3), (12, 2), (12, 11)] {
+            let err = expect_err(&request(TableFamily::RollingAnf, a, d, SEMI));
+            assert_eq!(err.code, "anf_n_dependent", "a = {a}, d = {d}");
+            assert_eq!(err.class, RefusalClass::Rejection);
+            assert!(err.reason.contains("rolling_anf"), "{}", err.reason);
         }
     }
 
     #[test]
-    fn bilinear_anf_matches_the_published_closed_form() {
-        for (a, n1, cross) in [(8u64, 4u64, 5u64), (8, 4, 0), (12, 6, 20)] {
-            // a bilinear table's cross terms reach degree n1 + n2 = a
+    fn bilinear_anf_at_full_cross_is_the_same_basis_in_another_order() {
+        for (a, n1) in [(4u64, 2u64), (8, 4), (12, 6)] {
+            let n2 = a - n1;
+            let cross = ((1u64 << n1) - 1) * ((1u64 << n2) - 1);
             let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
             req.shape.n1 = Some(n1);
             req.shape.cross_nnz = Some(cross);
             let rep = AnfLookupProvider::new()
                 .evaluate_detailed(&req)
                 .unwrap_or_else(|e| panic!("a = {a}: {e:?}"));
-            let n2 = a - n1;
             let expected = ((1u64 << n1) - n1 - 1) + ((1u64 << n2) - n2 - 1) + cross;
-            assert_eq!(rep.m_and, expected, "a = {a}, n1 = {n1}, cross = {cross}");
+            assert_eq!(rep.m_and, expected, "a = {a}, n1 = {n1}");
+            assert_eq!(expected, (1u64 << a) - a - 1, "the whole basis, split in two");
             assert_eq!(rep.closed_form_crosscheck, Some(expected));
         }
     }
 
     #[test]
-    fn packed_zero_tail_prices_only_its_significant_bits() {
-        let mut req = request(TableFamily::PackedZeroTail, 8, 5, SEMI);
-        req.shape.skip_prefix_bits = 3;
-        let rep = AnfLookupProvider::new()
-            .evaluate_detailed(&req)
-            .expect("packed zero tail prices");
-        assert_eq!(rep.m_and, (1u64 << 5) - 5 - 1);
-        assert_eq!(rep.closed_form_crosscheck, Some((1u64 << 5) - 5 - 1));
+    fn a_sparse_bilinear_cross_set_is_refused_as_n_dependent() {
+        for (a, n1, cross) in [(8u64, 4u64, 5u64), (8, 4, 0), (12, 6, 20)] {
+            let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
+            req.shape.n1 = Some(n1);
+            req.shape.cross_nnz = Some(cross);
+            let err = AnfLookupProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect_err("a sparse cross set is priced for one modulus only");
+            assert_eq!(err.code, "anf_n_dependent", "a = {a}, cross = {cross}");
+            assert!(err.reason.contains("cross terms"), "{}", err.reason);
+        }
     }
 
     #[test]
-    fn an_anf_lookup_at_the_window_ceiling_prices() {
+    fn packed_zero_tail_prices_only_its_significant_bits() {
+        for (a, skip) in [(4u64, 1u64), (8, 3), (12, 6)] {
+            let sig = a - skip;
+            let mut req = request(TableFamily::PackedZeroTail, a, sig as u8, SEMI);
+            req.shape.skip_prefix_bits = skip;
+            let rep = AnfLookupProvider::new()
+                .evaluate_detailed(&req)
+                .unwrap_or_else(|e| panic!("a = {a}, skip = {skip}: {e:?}"));
+            assert_eq!(rep.m_and, (1u64 << sig) - sig - 1);
+            assert_eq!(rep.closed_form_crosscheck, Some((1u64 << sig) - sig - 1));
+        }
+    }
+
+    #[test]
+    fn a_truncated_packed_degree_is_refused_as_n_dependent() {
+        let mut req = request(TableFamily::PackedZeroTail, 8, 3, SEMI);
+        req.shape.skip_prefix_bits = 3;
+        let err = expect_err(&req);
+        assert_eq!(err.code, "anf_n_dependent");
+    }
+
+    /// The widest window this option reaches: the FULL basis is what is priced, and the
+    /// DAG check bounds the degree at 16, so 16 address bits is the ceiling in practice.
+    #[test]
+    fn an_anf_lookup_at_the_full_basis_ceiling_prices() {
         let rep = AnfLookupProvider::new()
-            .evaluate_detailed(&request(TableFamily::RollingAnf, 27, 2, SEMI))
-            .expect("27 address bits price");
-        assert_eq!(rep.m_and, binom(27, 2));
+            .evaluate_detailed(&request(TableFamily::RollingAnf, 16, 16, SEMI))
+            .expect("16 address bits price");
+        assert_eq!(rep.m_and, (1u64 << 16) - 16 - 1);
+        assert_eq!(MAX_ANF_DEGREE, 16);
         assert_eq!(MAX_TABLE_IN_BITS, 27);
+    }
+
+    #[test]
+    fn a_window_whose_full_basis_passes_the_degree_ceiling_is_a_limit_refusal() {
+        for (family, a) in [
+            (TableFamily::RollingAnf, 17u64),
+            (TableFamily::RollingAnf, 27),
+            (TableFamily::BilinearAnf, 20),
+        ] {
+            let mut req = request(family, a, 16, SEMI);
+            req.shape.n1 = Some(a / 2);
+            req.shape.cross_nnz = Some(0);
+            let err = expect_err(&req);
+            assert_eq!(err.code, "anf_full_basis_limit", "{} at {a}", family.as_str());
+            assert_eq!(err.class, RefusalClass::Limit);
+        }
     }
 
     #[test]
@@ -806,8 +920,7 @@ mod tests {
 
     #[test]
     fn anf_n_dependent_refused_with_fix() {
-        let mut req = request(TableFamily::ExhaustiveTruthTable, 8, 3, SEMI);
-        req.claimed_assurance = AssuranceGrade::S5;
+        let req = request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI);
         let err = expect_err(&req);
         assert_eq!(err.code, "anf_n_dependent");
         assert_eq!(err.class, RefusalClass::Rejection);
@@ -823,17 +936,56 @@ mod tests {
         }
     }
 
-    /// The counts the circuit oracle executes (`oracle/tests/test_binary_lookup.py`,
-    /// `PRICED`): two ANDs per monomial of the DAG (Bennett compute and uncompute).
+    /// The counts `oracle/tests/test_binary_lookup.py` executed, as it wrote them.
+    /// Nothing here is typed twice: a drift fails on one side or the other.
+    fn oracle(key: &str) -> u128 {
+        let fixture = include_str!("oracle_counts.json");
+        let needle = format!("\"{key}\":");
+        let at = fixture
+            .find(&needle)
+            .unwrap_or_else(|| panic!("the oracle fixture has no {key}"))
+            + needle.len();
+        let rest = &fixture[at..];
+        let end = rest
+            .find(|c: char| c == ',' || c == '\n' || c == '}')
+            .expect("a value ends");
+        rest[..end].trim().parse().expect("an integer count")
+    }
+
+    /// Parity with the circuit oracle, for every family this option prices: the DAG the
+    /// oracle executed costs two ANDs per monomial (compute and Bennett uncompute).
     #[test]
     fn lookup_oracle_parity() {
-        for (a, degree, m_and) in [(4u64, 2u8, 6u128), (8, 3, 84), (12, 2, 66)] {
-            let rep = AnfLookupProvider::new()
-                .evaluate_detailed(&request(TableFamily::RollingAnf, a, degree, SEMI))
+        let prov = AnfLookupProvider::new();
+        for a in [4u64, 8, 12] {
+            let rep = prov
+                .evaluate_detailed(&request(TableFamily::RollingAnf, a, a as u8, SEMI))
                 .expect("rolling_anf lookup");
-            assert_eq!(u128::from(rep.m_and), m_and, "a = {a}, degree = {degree}");
-            assert_eq!(rep.and_pairs, 2 * m_and, "a = {a}, degree = {degree}");
-            assert_eq!(rep.total_t, 4 * 2 * m_and, "a = {a}, degree = {degree}");
+            assert_eq!(rep.and_pairs, oracle(&format!("rolling_{a}")), "rolling a = {a}");
+            assert_eq!(u128::from(rep.m_and), oracle(&format!("rolling_m_and_{a}")));
+            assert_eq!(rep.total_t, 4 * rep.and_pairs);
+        }
+        for (a, n1) in [(4u64, 2u64), (8, 4), (12, 6)] {
+            let n2 = a - n1;
+            let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
+            req.shape.n1 = Some(n1);
+            req.shape.cross_nnz = Some(((1u64 << n1) - 1) * ((1u64 << n2) - 1));
+            let rep = prov.evaluate_detailed(&req).expect("bilinear_anf lookup");
+            assert_eq!(
+                rep.and_pairs,
+                oracle(&format!("bilinear_{a}_{n1}")),
+                "bilinear a = {a}"
+            );
+        }
+        for (a, skip) in [(4u64, 1u64), (8, 3), (12, 6)] {
+            let mut req = request(TableFamily::PackedZeroTail, a, (a - skip) as u8, SEMI);
+            req.shape.skip_prefix_bits = skip;
+            let rep = prov.evaluate_detailed(&req).expect("packed_zero_tail lookup");
+            assert_eq!(
+                rep.and_pairs,
+                oracle(&format!("packed_{a}_{skip}")),
+                "packed a = {a}, skip = {skip}"
+            );
         }
     }
 
@@ -841,7 +993,7 @@ mod tests {
     fn a_selectively_skipped_table_is_refused_the_same_way() {
         // which prefixes may be skipped follows the table's contents, so the cost of this
         // family depends on the modulus
-        let err = expect_err(&request(TableFamily::SelectiveSkip, 8, 3, SEMI));
+        let err = expect_err(&request(TableFamily::SelectiveSkip, 8, 8, SEMI));
         assert_eq!(err.code, "anf_n_dependent");
         assert_eq!(err.class, RefusalClass::Rejection);
         assert!(err.reason.contains("packed_zero_tail"));
@@ -851,13 +1003,13 @@ mod tests {
     fn a_truth_table_digest_is_read_well_enough_to_refuse_it_honestly() {
         let good = "a".repeat(64);
         let err = expect_err(&with_digest(
-            request(TableFamily::ExhaustiveTruthTable, 8, 3, SEMI),
+            request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI),
             &good,
         ));
         assert_eq!(err.code, "anf_n_dependent", "a well-formed digest reaches the family rule");
         for bad in ["", "ABCD", &"a".repeat(63), &"g".repeat(64)] {
             let err = expect_err(&with_digest(
-                request(TableFamily::ExhaustiveTruthTable, 8, 3, SEMI),
+                request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI),
                 bad,
             ));
             assert_eq!(err.code, "table_digest_malformed", "bad digest {bad:?}");
@@ -866,7 +1018,7 @@ mod tests {
         // a digest on an N-independent family is carried, validated and never priced
         let ok = AnfLookupProvider::new()
             .evaluate_detailed(&with_digest(
-                request(TableFamily::RollingAnf, 8, 3, SEMI),
+                request(TableFamily::RollingAnf, 8, 8, SEMI),
                 &good,
             ))
             .expect("rolling_anf with a well-formed digest");
@@ -875,7 +1027,7 @@ mod tests {
 
     #[test]
     fn counts_asserted_by_an_external_model_are_refused_the_same_way() {
-        let err = expect_err(&request(TableFamily::UnverifiedExternalModel, 8, 3, SEMI));
+        let err = expect_err(&request(TableFamily::UnverifiedExternalModel, 8, 8, SEMI));
         assert_eq!(err.code, "anf_n_dependent");
         assert!(err.reason.contains("rolling_anf"));
     }
@@ -887,6 +1039,7 @@ mod tests {
         }
         assert!(!TableFamily::ExhaustiveTruthTable.n_independent());
         assert!(!TableFamily::UnverifiedExternalModel.n_independent());
+        assert!(!TableFamily::SelectiveSkip.n_independent());
     }
 
     // ------------------------------------------------------- shape and degree
@@ -894,7 +1047,7 @@ mod tests {
     #[test]
     fn a_family_that_is_not_a_monomial_dag_is_refused() {
         for f in [TableFamily::UnaryShared, TableFamily::SelectSwap] {
-            let err = expect_err(&request(f, 8, 3, SEMI));
+            let err = expect_err(&request(f, 8, 8, SEMI));
             assert_eq!(err.code, "anf_family_not_monomial", "{}", f.as_str());
         }
     }
@@ -915,7 +1068,7 @@ mod tests {
 
     #[test]
     fn a_packed_prefix_that_eats_the_address_is_refused() {
-        let mut req = request(TableFamily::PackedZeroTail, 8, 3, SEMI);
+        let mut req = request(TableFamily::PackedZeroTail, 8, 8, SEMI);
         req.shape.skip_prefix_bits = 8;
         let err = expect_err(&req);
         assert_eq!(err.code, "anf_shape_invalid");
@@ -925,7 +1078,7 @@ mod tests {
 
     #[test]
     fn declaring_coherent_control_refused() {
-        let mut req = request(TableFamily::RollingAnf, 8, 3, SEMI);
+        let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
         req.require_coherent_control = true;
         let err = expect_err(&req);
         assert_eq!(err.code, "coherent_control_declared");
@@ -937,7 +1090,7 @@ mod tests {
     #[test]
     fn a_coherent_readout_prices_the_reversible_lookup() {
         let rep = AnfLookupProvider::new()
-            .evaluate_detailed(&request(TableFamily::RollingAnf, 8, 3, COHERENT))
+            .evaluate_detailed(&request(TableFamily::RollingAnf, 8, 8, COHERENT))
             .expect("coherent ANF lookup prices");
         assert!(rep.cert.ty.context.supports_coherent_control);
         assert!(!rep.cert.ty.context.uses_midcircuit_mx);
@@ -948,23 +1101,63 @@ mod tests {
 
     #[test]
     fn every_refusal_this_crate_emits_is_declared() {
-        for code in [
-            "lookup_variant_unsupported",
-            "coherent_control_declared",
-            "anf_n_dependent",
-            "anf_family_not_monomial",
-            "anf_degree_out_of_range",
-            "anf_shape_invalid",
-            "lookup_width_out_of_range",
-            "anf_dag_too_large",
-            "anf_dag_rejected",
-            "anf_assurance_promotion",
-            "cost_overflow",
-        ] {
+        let whole = include_str!("lib.rs");
+        // the pricing code only: the tests below name codes too
+        let src = &whole[..whole.find("#[cfg(test)]").expect("a test module")];
+        let mut emitted: Vec<String> = Vec::new();
+        for (idx, _) in src.match_indices("refuse(") {
+            let arg = src[idx + "refuse(".len()..].trim_start();
+            let code = if let Some(q) = arg.strip_prefix('"') {
+                q[..q.find('"').expect("a closing quote")].to_string()
+            } else {
+                let name: String = arg
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                    .collect();
+                match name.as_str() {
+                    "ANF_N_DEPENDENT_CODE" => ANF_N_DEPENDENT_CODE.to_string(),
+                    "TABLE_DIGEST_CODE" => TABLE_DIGEST_CODE.to_string(),
+                    _ => continue,
+                }
+            };
+            if !emitted.contains(&code) {
+                emitted.push(code);
+            }
+        }
+        assert!(emitted.len() >= 11, "found only {emitted:?}");
+        for code in &emitted {
             assert!(
-                REFUSAL_ROWS.iter().any(|r| r.code == code),
+                REFUSAL_ROWS.iter().any(|r| &r.code == code),
                 "undeclared refusal code {code}"
             );
+        }
+        for r in REFUSAL_ROWS {
+            let reachable =
+                emitted.iter().any(|c| c == r.code) || src.contains(&format!("\"{}\"", r.code));
+            assert!(reachable, "declared but never emitted: {}", r.code);
+        }
+        // the digest row is reachable and shares the components layer's wording
+        assert_eq!(row(TABLE_DIGEST_CODE).fix, forshor_components::TABLE_DIGEST_FIX);
+        assert_eq!(row(ANF_N_DEPENDENT_CODE).fix, N_INDEPENDENT_FAMILY_FIX);
+    }
+
+    #[test]
+    fn an_assurance_claim_above_the_ceiling_is_refused_not_clamped() {
+        for grade in [AssuranceGrade::S4, AssuranceGrade::S5] {
+            let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
+            req.claimed_assurance = grade;
+            let err = expect_err(&req);
+            assert_eq!(err.code, "anf_assurance_promotion", "{grade:?}");
+            assert_eq!(err.class, RefusalClass::Rejection);
+        }
+        for grade in [AssuranceGrade::S0, AssuranceGrade::S3] {
+            let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
+            req.claimed_assurance = grade;
+            let cert = AnfLookupProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect("a claim at or below the ceiling prices");
+            assert_eq!(cert.ty.cert.grade, grade, "the claim is carried, not clamped");
+            assert_eq!(cert.ty.cert.ceiling, LOOKUP_ANF_CEILING);
         }
     }
 

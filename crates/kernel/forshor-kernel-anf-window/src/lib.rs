@@ -465,7 +465,7 @@ pub fn anf_encoding_coercion_tier(
 }
 
 // ============================================================================
-// 3. separation Separation + Additive Workspace & uncompute discipline Coherent-Control Discipline
+// 3. Separation, additive workspace, and the coherent-control uncompute discipline
 // ============================================================================
 
 /// 4. Exact ANF cost & workspace checker enforcing the separation rule, the uncompute rule, and the bridge delta:

@@ -202,6 +202,31 @@ pub enum QromLookupVariant {
     AnfMonomial { degree: u8 },
 }
 
+/// The refusal wording every provider that reads a `TableFamily` shares, so one concept
+/// has one message and one fix wherever it is refused. Providers import these from this
+/// layer; they never import each other.
+pub const ANF_N_DEPENDENT_CODE: &str = "anf_n_dependent";
+pub const ANF_N_DEPENDENT_MESSAGE: &str =
+    "the cost of this table family follows the table contents, so it depends on the modulus, and an order-finding board prices no such table";
+/// The fix text that names the families whose price does not depend on the modulus.
+pub const N_INDEPENDENT_FAMILY_FIX: &str =
+    "use one of the N-independent families: rolling_anf | bilinear_anf | packed_zero_tail | select_swap | unary_shared";
+
+/// The same, for the digest a participant-supplied truth table carries.
+pub const TABLE_DIGEST_CODE: &str = "table_digest_malformed";
+pub const TABLE_DIGEST_MESSAGE: &str = "target_table_sha256 is not 64 lowercase hex characters";
+pub const TABLE_DIGEST_FIX: &str =
+    "send the table's SHA-256 as 64 lowercase hex characters, or leave the field out";
+
+/// True when `digest` is exactly 64 lowercase hex characters. The digest is never priced;
+/// it is only read well enough for a refusal to be honest about it.
+pub fn table_digest_well_formed(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// The family a lookup table belongs to.
 ///
 /// `n_independent()` is the property the order-finding boards depend on: the AND count of
@@ -381,6 +406,10 @@ pub struct UnlookupRequest {
     /// True when the unlookup runs inside the adjoint of its lookup.
     #[serde(default)]
     pub under_adjoint: bool,
+    /// Width of the table register the erase acts on. A measured erase measures that
+    /// register out, so it must be declared; a coherent erase does not need it.
+    #[serde(default)]
+    pub table_width_out: Option<u64>,
 }
 
 impl UnlookupRequest {

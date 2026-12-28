@@ -976,6 +976,56 @@ proof fn lemma_prefix_sum_le_total(xs: Seq<u64>, k: nat)
 // 4. Exact Per-Step & Schedule Peak-Live Q + Redefinition AND/Rot Costing
 // ============================================================================
 
+/// 3b. THE unary-iteration pricer: one table load over an `a`-bit address, as the
+///    circuit is built. Babbush et al. unary iteration splits the top address bit with
+///    one Clifford X (no ancilla, no AND), so the tree has `2^a - 2` AND nodes over a
+///    path of `a - 1` ancillas, and nothing else.
+///
+///    - `measured = true`: Gidney ANDs whose uncompute measures the AND ancilla and
+///      fixes a Clifford -- `2^a - 2` AND pairs. Admissible under coherent control: what
+///      is measured is the tree's own ancilla, never the loaded table.
+///    - `measured = false`: the whole load is run twice, once to write the table and once
+///      to erase it -- `2^(a+1) - 4` AND pairs.
+///
+///    Every merged-window count goes through this function, so one concept has one
+///    pricer. The `unary_shared` family is the same circuit and the same count.
+pub fn unary_iteration_ands(addr_bits: u64, measured: bool) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (
+            (measured ==> (out.unwrap() as nat) == ((pow2(addr_bits as nat) - 2) as nat))
+            && (!measured ==> (out.unwrap() as nat)
+                == 2nat * ((pow2(addr_bits as nat) - 2) as nat))
+        ),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    proof {
+        lemma_shift_u64_eq_pow2(addr_bits);
+        lemma_pow2_mono(addr_bits as nat, 27nat);
+        assert(pow2(27) == 134_217_728nat) by (compute_only);
+    }
+    let tree: u64 = (1u64 << addr_bits) - 2u64;
+    if measured {
+        Some(tree)
+    } else {
+        Some(2u64 * tree)
+    }
+}
+
+/// 3c. The ancilla peak of that same iteration: the path, `a - 1` qubits.
+pub fn unary_iteration_workspace_q(addr_bits: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (out.unwrap() as nat) == ((addr_bits - 1u64) as nat),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    Some(addr_bits - 1u64)
+}
+
 /// 4. Exact per-step merged-window table-redefinition cost, fail-closed on measurement.
 ///    Every count is the AND count of the circuit the step builds.
 ///    Returns `Some((redef_and_pairs, redef_rotations, step_workspace_qubits))`.
@@ -983,9 +1033,13 @@ proof fn lemma_prefix_sum_le_total(xs: Seq<u64>, k: nat)
 ///      and its coherent inverse: `2 * (2^w_in - 2)` AND pairs, `0` rots,
 ///      `(w_in - 1) + w_out` workspace Q (the iteration scratch and the table register).
 ///    - `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` (1): the same load (`2^w_in - 2`) erased by a
-///      measured unlookup whose phase fixup is two half-address loads
-///      (`2^(w_in/2) + 2^((w_in+1)/2) - 4`), `0` rots, `(w_in - 1) + w_out` workspace Q.
-///      Needs `w_in >= 2`, and is refused under coherent control or the adjoint.
+///      measured unlookup whose phase fixup holds the low half of the address one-hot
+///      (`2^(w_in/2)` qubits, `2^(w_in/2) - 2` ANDs) and iterates the high half over it
+///      (`2^((w_in+1)/2) - 2` ANDs), so `2^(w_in/2) + 2^((w_in+1)/2) - 4` AND pairs and
+///      `0` rots. Its workspace is the LARGER of the load's `(w_in - 1) + w_out` and the
+///      fixup's `2^(w_in/2) + (w_in + 1)/2 - 1`, since the table register is measured out
+///      before the fixup runs. Needs `w_in >= 2`, refused under coherent control or the
+///      adjoint.
 ///    - `REDEF_ANF_REDEF` (2): `(if clean { 2 } else { 1 }) * anf_and_nodes` AND pairs,
 ///      `0` rots, `anf_and_nodes + w_out` workspace Q.
 pub fn merged_window_step_redef_cost(
@@ -1020,7 +1074,15 @@ pub fn merged_window_step_redef_cost(
                 (out.unwrap().0 as nat) == ((pow2(table_width_in as nat) - 2) as nat)
                     + ((pow2(((table_width_in as nat) / 2nat))
                         + pow2((((table_width_in as nat) + 1nat) / 2nat)) - 4) as nat)
-                && (out.unwrap().2 as nat) == ((table_width_in - 1u64) as nat) + (table_width_out as nat)
+                // the workspace is the larger of the load's and the fixup's, exactly
+                && (out.unwrap().2 as nat) >= ((table_width_in - 1u64) as nat) + (table_width_out as nat)
+                && (out.unwrap().2 as nat)
+                    >= (pow2(((table_width_in as nat) / 2nat))
+                        + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat
+                && ((out.unwrap().2 as nat) == ((table_width_in - 1u64) as nat) + (table_width_out as nat)
+                    || (out.unwrap().2 as nat)
+                        == (pow2(((table_width_in as nat) / 2nat))
+                            + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat)
             ))
             && (redef_mode == REDEF_ANF_REDEF ==> (
                 (out.unwrap().0 as nat) == (if anf_clean_uncompute { 2nat } else { 1nat }) * (anf_and_nodes as nat)
@@ -1059,14 +1121,16 @@ pub fn merged_window_step_redef_cost(
         return None;
     }
     if redef_mode == REDEF_COHERENT_QROM {
-        proof {
-            lemma_shift_u64_eq_pow2(table_width_in);
-            lemma_pow2_mono(table_width_in as nat, 27nat);
-            assert(pow2(27) == 134_217_728nat) by (compute_only);
-        }
-        let unary: u64 = (1u64 << table_width_in) - 2u64;
-        let ands: u64 = 2u64 * unary;
-        let ws: u64 = (table_width_in - 1u64) + table_width_out;
+        // the one unary-iteration pricer: the load and the load again to erase
+        let ands: u64 = match unary_iteration_ands(table_width_in, false) {
+            Some(v) => v,
+            None => return None,
+        };
+        let path: u64 = match unary_iteration_workspace_q(table_width_in) {
+            Some(v) => v,
+            None => return None,
+        };
+        let ws: u64 = path + table_width_out;
         Some((ands, 0u64, ws))
     } else if redef_mode == REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP {
         let lo: u64 = table_width_in / 2u64;
@@ -1084,9 +1148,18 @@ pub fn merged_window_step_redef_cost(
             lemma_pow2_mono(1nat, lo as nat);
             lemma_pow2_mono(1nat, hi as nat);
         }
-        let lookup_ands: u64 = (1u64 << table_width_in) - 2u64;
+        // the same pricer again: one measured load
+        let lookup_ands: u64 = match unary_iteration_ands(table_width_in, true) {
+            Some(v) => v,
+            None => return None,
+        };
+        // and the fixup: the low half held one-hot, the high half iterated over it
         let fixup_ands: u64 = ((1u64 << lo) + (1u64 << hi)) - 4u64;
-        let ws: u64 = (table_width_in - 1u64) + table_width_out;
+        // the table register is measured out before the fixup runs, so the two
+        // workspaces never coexist: the step holds the larger of them
+        let load_ws: u64 = (table_width_in - 1u64) + table_width_out;
+        let fixup_ws: u64 = ((1u64 << lo) + hi) - 1u64;
+        let ws: u64 = if load_ws >= fixup_ws { load_ws } else { fixup_ws };
         Some((lookup_ands + fixup_ands, 0u64, ws))
     } else {
         let ands: u64 = if anf_clean_uncompute {
@@ -1145,12 +1218,46 @@ pub fn merged_window_unlookup_ands(
         }
         Some(((1u64 << lo) + (1u64 << hi)) - 4u64)
     } else {
+        // erasing coherently is running the same load once more: the one pricer again
+        unary_iteration_ands(table_width_in, true)
+    }
+}
+
+/// 4c. Exact workspace (ancilla peak) of one erase of a `c = table_width_in` bit table,
+///    in qubits, beside the address and the table register:
+///    - coherent inverse of the unary load: the iteration path, `c - 1` qubits;
+///    - measured unlookup: the low half of the address held one-hot (`2^(c/2)` qubits)
+///      and the high half's iteration path (`(c+1)/2 - 1` qubits).
+pub fn merged_window_unlookup_workspace_q(measured: bool, table_width_in: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (
+            (if measured { 2u64 } else { 1u64 }) <= table_width_in
+            && table_width_in <= MAX_TABLE_IN_BITS
+        ),
+        out.is_some() ==> (
+            (measured ==> (out.unwrap() as nat)
+                == (pow2(((table_width_in as nat) / 2nat))
+                    + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat)
+            && (!measured ==> (out.unwrap() as nat) == ((table_width_in - 1u64) as nat))
+        ),
+{
+    let min_in: u64 = if measured { 2u64 } else { 1u64 };
+    if table_width_in < min_in || table_width_in > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    if measured {
+        let lo: u64 = table_width_in / 2u64;
+        let hi: u64 = (table_width_in + 1u64) / 2u64;
         proof {
-            lemma_shift_u64_eq_pow2(table_width_in);
-            lemma_pow2_mono(table_width_in as nat, 27nat);
-            assert(pow2(27) == 134_217_728nat) by (compute_only);
+            lemma_shift_u64_eq_pow2(lo);
+            lemma_pow2_mono(lo as nat, 14nat);
+            assert(pow2(14) == 16_384nat) by (compute_only);
+            assert(pow2(1) == 2nat) by (compute_only);
+            lemma_pow2_mono(1nat, lo as nat);
         }
-        Some((1u64 << table_width_in) - 2u64)
+        Some(((1u64 << lo) + hi) - 1u64)
+    } else {
+        Some(table_width_in - 1u64)
     }
 }
 

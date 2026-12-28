@@ -12,6 +12,7 @@ Gate set
 ``AND(a, b, t)``         Gidney 2018 temporary AND; ``t`` must be a fresh |0>; charged 4 T
 ``ANDinv(a, b, t)``      measured uncompute of an AND; charged 0 T
 ``PHASE(q, coef)``       exp(i * phi * coef) if qubit q is 1 -- one single-qubit rotation
+``CZ(a, b)``             controlled-Z: a sign when both qubits are 1 -- Clifford, 0 T
 ``ALLOC(regs)`` / ``FREE(regs)``  ancilla lifetime; allocation must be |0>, a free must be |0>
 
 Cost convention (the board's own, and Qualtran ``QECGatesCost``):
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 # op tags
 ALLOC, FREE, X, CX, CCX, AND, ANDI, PH = "alloc", "free", "x", "cx", "ccx", "and", "andi", "ph"
+CZ = "cz"
 
 
 class DirtyFree(AssertionError):
@@ -90,6 +92,11 @@ class Circ:
     def ph(self, q, coef):
         self.ops.append((PH, q, coef))
 
+    def cz(self, a, b):
+        """Controlled-Z.  Clifford: no T, counted as a two-qubit Clifford."""
+        assert a != b
+        self.ops.append((CZ, a, b))
+
     def extend(self, ops):
         """Splice a raw op list (e.g. an inverse block) in, keeping live-set bookkeeping."""
         for o in ops:
@@ -140,7 +147,7 @@ def inverse(ops):
 
 def counts(ops, base=0):
     """Gate counts and peak live qubits, obtained by walking the op list."""
-    tof = ands = rot = 0
+    tof = ands = rot = cz = 0
     live = 0
     peak = 0
     for o in ops:
@@ -156,10 +163,13 @@ def counts(ops, base=0):
             ands += 1
         elif k == PH:
             rot += 1
+        elif k == CZ:
+            cz += 1
     return {
         "toffoli": tof,
         "and": ands,
         "rotations": rot,
+        "clifford_cz": cz,
         "T": 4 * (tof + ands),
         "peak": peak,
         "ancilla_peak": peak - base,
@@ -199,6 +209,9 @@ def run(ops, init, start=0):
         elif k == PH:
             if st[o[1]]:
                 phase += o[2]
+        elif k == CZ:
+            if st[o[1]] and st[o[2]]:
+                phase += 1
     return st, phase
 
 

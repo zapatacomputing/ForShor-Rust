@@ -4,13 +4,23 @@
 //! concatenation of disjoint bit slices taken from several registers, instead of one
 //! table per window. The price is the count of the circuit the option builds:
 //!
-//!   - a coherent redefinition loads the table over the merged `c`-bit address and runs
-//!     its coherent inverse: `2 * (2^c - 1)` AND pairs, workspace `c + w_out` qubits;
-//!   - a measured redefinition loads the table (`2^c - 1` AND pairs) and erases it with a
-//!     measured unlookup and a phase fixup (`2^(c/2) - 1` AND pairs). It is admissible
-//!     only when the lookup is NOT under coherent control and NOT under the adjoint;
-//!   - an ANF redefinition bills the monomial DAG of the step (see the ANF lookup
-//!     provider, which owns that construction).
+//!   - a coherent redefinition loads the table over the merged `c`-bit address with one
+//!     unary iteration (`2^c - 2` AND pairs) and erases it by running that load again
+//!     (`2^c - 2` more): `2 * (2^c - 2)` AND pairs, workspace `(c - 1) + w_out` qubits;
+//!   - a measured redefinition loads the table (`2^c - 2` AND pairs) and erases it with a
+//!     measured unlookup whose phase fixup holds the low half of the address one-hot and
+//!     iterates the high half over it (`2^(c/2) + 2^((c+1)/2) - 4` AND pairs). Its
+//!     workspace is the larger of the load's and the fixup's, because the table register
+//!     is measured out before the fixup runs. It is admissible only when the lookup is
+//!     NOT under coherent control and NOT under the adjoint.
+//!
+//! An ANF monomial DAG is NOT priced here: this crate builds no DAG, so it would be
+//! billing a count it cannot check. `MergedRedefinition::AnfRedef` is refused with
+//! `anf_redef_not_built_here` and belongs on the ANF lookup option.
+//!
+//! Only the N-independent table families are priced (the shared rule of the components
+//! layer): a family whose cost follows the table contents depends on the modulus and is
+//! refused with `anf_n_dependent`.
 //!
 //! Every admissibility decision and every count comes from the Layer-1 Verus kernel
 //! `forshor-kernel-merged-window`; this crate only marshals the request and builds the
@@ -24,13 +34,16 @@
 use std::collections::BTreeMap;
 
 use forshor_components::{
-    MergedRedefinition, MergedStep, QromLookupProvider, QromLookupRequest, QromLookupVariant,
-    UnlookupPhaseFixupProvider, UnlookupRequest, UnlookupVariant, SUBROUTINE_CERT_SCHEMA,
+    table_digest_well_formed, MergedRedefinition, MergedStep, QromLookupProvider,
+    QromLookupRequest, QromLookupVariant, UnlookupPhaseFixupProvider, UnlookupRequest,
+    UnlookupVariant, ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
+    SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX, TABLE_DIGEST_MESSAGE,
 };
 use forshor_kernel_merged_window::{
     merged_window_bit_partition_check, merged_window_liveness_and_aliasing_check,
     merged_window_schedule_cost_checked, merged_window_step_live_q_checked,
-    merged_window_step_redef_cost, merged_window_unlookup_ands, LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL,
+    merged_window_step_redef_cost, merged_window_unlookup_ands,
+    merged_window_unlookup_workspace_q, LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL,
     LIVENESS_ERR_DIRTY_REUSE, LIVENESS_ERR_MEASURE_UNDER_CONTROL, LIVENESS_ERR_REGISTER_ALIAS,
     LIVENESS_ERR_REG_ID_RANGE, LIVENESS_OK, PARTITION_ERR_OVERLAP, PARTITION_OK,
     REDEF_ANF_REDEF, REDEF_COHERENT_QROM, REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP,
@@ -138,6 +151,44 @@ pub const REFUSAL_ROWS: &[RefusalRow] = &[
         class: "limit",
         message: "the schedule cost does not fit the exact cost type",
         fix: "shorten the schedule or narrow the windows",
+    },
+    RefusalRow {
+        // one concept, one wording: both lookup providers refuse this with the text the
+        // components layer owns
+        code: ANF_N_DEPENDENT_CODE,
+        class: "rule",
+        message: ANF_N_DEPENDENT_MESSAGE,
+        fix: N_INDEPENDENT_FAMILY_FIX,
+    },
+    RefusalRow {
+        code: TABLE_DIGEST_CODE,
+        class: "rule",
+        message: TABLE_DIGEST_MESSAGE,
+        fix: TABLE_DIGEST_FIX,
+    },
+    RefusalRow {
+        code: "anf_redef_not_built_here",
+        class: "rule",
+        message: "this provider builds no monomial DAG, so it never bills one",
+        fix: "price the ANF monomial DAG on the ANF lookup option (full.modexp.windowed.lookup.anf)",
+    },
+    RefusalRow {
+        code: "lookup_assurance_promotion",
+        class: "rule",
+        message: "the claimed assurance is above this option's ceiling",
+        fix: "claim at most S3 for this option; the grade is never clamped down for you",
+    },
+    RefusalRow {
+        code: "lookup_plan_malformed",
+        class: "rule",
+        message: "the schedule is outside the kernel input bounds",
+        fix: "send at most 65536 steps, each with at most 64 slices and register ids in 1..=65536",
+    },
+    RefusalRow {
+        code: "lookup_measured_width_missing",
+        class: "rule",
+        message: "a measured erase measures the table register, so its width must be declared",
+        fix: "send table_width_out with the measured erase",
     },
 ];
 
@@ -299,6 +350,25 @@ impl MergedWindowProvider {
             ));
         }
         let under_adj = req.require_adjoint;
+        if let Some(digest) = req.shape.target_table_sha256.as_deref() {
+            if !table_digest_well_formed(digest) {
+                return Err(refuse(TABLE_DIGEST_CODE, format!("{} characters", digest.len())));
+            }
+        }
+        // a merged window still reads a table of some family: price only the families
+        // whose circuit, and therefore whose count, is fixed by the geometry alone
+        if !req.shape.family.n_independent() {
+            return Err(refuse(
+                ANF_N_DEPENDENT_CODE,
+                format!("family {}", req.shape.family.as_str()),
+            ));
+        }
+        if req.claimed_assurance > MERGED_WINDOW_CEILING {
+            return Err(refuse(
+                "lookup_assurance_promotion",
+                format!("claimed {:?}, ceiling {:?}", req.claimed_assurance, MERGED_WINDOW_CEILING),
+            ));
+        }
         let plan = req
             .merged
             .as_ref()
@@ -317,6 +387,15 @@ impl MergedWindowProvider {
         let mut addr_bits: Vec<u64> = Vec::with_capacity(plan.steps.len());
 
         for step in &plan.steps {
+            if matches!(step.redefinition, MergedRedefinition::AnfRedef) {
+                return Err(refuse(
+                    "anf_redef_not_built_here",
+                    format!(
+                        "a step declares {} ANF AND nodes this crate never built",
+                        step.anf_and_nodes
+                    ),
+                ));
+            }
             let bits = Self::step_address_bits(step)?;
             if req.shape.addr_bits < 1 || req.shape.addr_bits > MAX_TABLE_IN_BITS {
                 return Err(refuse(
@@ -374,8 +453,8 @@ impl MergedWindowProvider {
                     "the schedule ends with a table still loaded".to_string(),
                 ),
                 _ => (
-                    "lookup_width_out_of_range",
-                    "the schedule is outside the kernel input bounds".to_string(),
+                    "lookup_plan_malformed",
+                    "the kernel rejected the shape of the schedule".to_string(),
                 ),
             };
             return Err(refuse(code, detail));
@@ -386,6 +465,10 @@ impl MergedWindowProvider {
         let mut step_live: Vec<u64> = Vec::with_capacity(plan.steps.len());
         let mut peak_workspace: u64 = 0;
         let mut uses_mx = false;
+        // every mid-circuit measurement the schedule makes: the table register of each
+        // measured step, measured out before its phase fixup runs (a Gidney AND-dagger
+        // is not a mid-circuit measurement of the computation, and is not counted here)
+        let mut measured_qubits: u128 = 0;
         for (idx, step) in plan.steps.iter().enumerate() {
             let (ands, rots, workspace) = merged_window_step_redef_cost(
                 Self::redef_code(step.redefinition),
@@ -410,6 +493,9 @@ impl MergedWindowProvider {
                 MergedRedefinition::MeasuredUnlookupPhaseFixup
             ) {
                 uses_mx = true;
+                measured_qubits = measured_qubits
+                    .checked_add(u128::from(step.table_width_out))
+                    .ok_or_else(|| refuse("cost_overflow", "measured qubits"))?;
             }
             let live = merged_window_step_live_q_checked(plan.persistent_q, workspace, 0)
                 .ok_or_else(|| refuse("cost_overflow", format!("step {idx} live qubits")))?;
@@ -479,7 +565,7 @@ impl MergedWindowProvider {
             t_rot_den: "1".to_string(),
             clifford_1q: 0,
             clifford_2q: 0,
-            meas_mx: if uses_mx { and_pairs } else { 0 },
+            meas_mx: measured_qubits,
             live_q: peak_live_q,
             disjoint_q: peak_live_q,
             forward_extent_q: peak_live_q,
@@ -508,7 +594,8 @@ impl MergedWindowProvider {
             error: ErrorChannel::exact_zero(),
             cost,
             cert: AssuranceCert {
-                grade: req.claimed_assurance.min(MERGED_WINDOW_CEILING),
+                // refused above when it is above the ceiling, never silently lowered
+                grade: req.claimed_assurance,
                 ceiling: MERGED_WINDOW_CEILING,
                 used_fallback: false,
                 kernel_crate: "forshor-kernel-merged-window".to_string(),
@@ -560,9 +647,13 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
         MERGED_WINDOW_PROVIDER_ID
     }
 
-    /// Erase one merged table: either the coherent inverse of the unary load
-    /// (`2^c - 1` AND pairs, admissible under coherent control), or a measured unlookup
-    /// with a phase fixup (`2^(c/2) - 1` AND pairs, never under coherent control).
+    /// Erase one merged table, priced as the circuit it builds:
+    ///   - the coherent inverse of the unary load: `2^c - 2` AND pairs over the `c - 1`
+    ///     qubits of the iteration path, admissible under coherent control;
+    ///   - a measured unlookup: the table register is measured out, and the phase fixup
+    ///     holds the low half of the address one-hot (`2^(c/2)` qubits) while it iterates
+    ///     the high half over it, `2^(c/2) + 2^((c+1)/2) - 4` AND pairs over
+    ///     `2^(c/2) + (c+1)/2 - 1` qubits. Never under coherent control or the adjoint.
     fn evaluate_unlookup(&self, req: &UnlookupRequest) -> Result<SubroutineCert, Refusal> {
         let measured = match req.variant {
             UnlookupVariant::CoherentUnaryAdjoint => false,
@@ -581,6 +672,24 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                 "require_coherent_control is set while the readout is semiclassical",
             ));
         }
+        if req.claimed_assurance > MERGED_WINDOW_CEILING {
+            return Err(refuse(
+                "lookup_assurance_promotion",
+                format!("claimed {:?}, ceiling {:?}", req.claimed_assurance, MERGED_WINDOW_CEILING),
+            ));
+        }
+        // a measured erase measures the table register out: its width is part of the
+        // circuit, so it is declared, never assumed
+        let measured_width = match (measured, req.table_width_out) {
+            (false, _) => 0u64,
+            (true, Some(w)) if w >= 1 => w,
+            (true, _) => {
+                return Err(refuse(
+                    "lookup_measured_width_missing",
+                    format!("erasing a table over {} address bits", req.addr_bits),
+                ))
+            }
+        };
         let ands = merged_window_unlookup_ands(measured, req.addr_bits, under_ctrl, req.under_adjoint)
             .ok_or_else(|| {
                 if measured && (under_ctrl || req.under_adjoint) {
@@ -595,6 +704,19 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                     )
                 }
             })?;
+        // the ancilla peak of that same circuit, from the same kernel
+        let workspace_q = merged_window_unlookup_workspace_q(measured, req.addr_bits)
+            .ok_or_else(|| {
+                refuse(
+                    "lookup_width_out_of_range",
+                    format!("address of {} bits", req.addr_bits),
+                )
+            })?;
+        let live_q = req
+            .addr_bits
+            .checked_add(workspace_q)
+            .and_then(|q| q.checked_add(measured_width))
+            .ok_or_else(|| refuse("cost_overflow", "erase live qubits"))?;
         let bases = MetricBasisVec {
             t_arith: MetricBasis::Basis(CostBasis::Exact),
             t_rot: MetricBasis::Unpriced,
@@ -638,11 +760,11 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                 },
             },
             ancilla: AncillaDiscipline {
-                clean_peak: 0,
-                clean_disjoint: 0,
+                clean_peak: workspace_q,
+                clean_disjoint: workspace_q,
                 dirty_borrowed: 0,
                 catalytic_resident: 0,
-                measured_scratch: if measured { req.addr_bits } else { 0 },
+                measured_scratch: if measured { workspace_q } else { 0 },
                 restoration_verified: true,
             },
             error: ErrorChannel::exact_zero(),
@@ -655,15 +777,17 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
                 t_rot_den: "1".to_string(),
                 clifford_1q: 0,
                 clifford_2q: 0,
-                meas_mx: if measured { u128::from(ands) } else { 0 },
-                live_q: req.addr_bits,
-                disjoint_q: req.addr_bits,
-                forward_extent_q: req.addr_bits,
+                // the mid-circuit measurement is of the table register, once
+                meas_mx: u128::from(measured_width),
+                live_q,
+                disjoint_q: live_q,
+                forward_extent_q: live_q,
                 c_post: "UNPRICED".to_string(),
                 bases,
             },
             cert: AssuranceCert {
-                grade: req.claimed_assurance.min(MERGED_WINDOW_CEILING),
+                // refused above when it is above the ceiling, never silently lowered
+                grade: req.claimed_assurance,
                 ceiling: MERGED_WINDOW_CEILING,
                 used_fallback: false,
                 kernel_crate: "forshor-kernel-merged-window".to_string(),
@@ -681,6 +805,7 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
             plan_sha256: sha256_hex(&bytes),
             notes: vec![
                 format!("and_pairs={ands}"),
+                format!("workspace_q={workspace_q}"),
                 format!("measured={measured}"),
                 format!("under_coherent_control={under_ctrl} (derived from the readout)"),
             ],
@@ -691,6 +816,7 @@ impl UnlookupPhaseFixupProvider for MergedWindowProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forshor_kernel_merged_window::{unary_iteration_ands, unary_iteration_workspace_q};
     use forshor_components::{
         MergedRedefinition, MergedSlice, MergedStep, MergedWindowPlan, QromLookupProvider,
         QromLookupRequest, QromLookupVariant, TableFamily, TableShape, UnlookupPhaseFixupProvider,
@@ -761,6 +887,40 @@ mod tests {
         )])
     }
 
+    /// The counts `oracle/tests/test_binary_lookup.py` executed, as it wrote them.
+    /// Nothing here is typed twice: a drift fails on one side or the other.
+    fn oracle(key: &str) -> u128 {
+        let fixture = include_str!("oracle_counts.json");
+        let needle = format!("\"{key}\":");
+        let at = fixture
+            .find(&needle)
+            .unwrap_or_else(|| panic!("the oracle fixture has no {key}"))
+            + needle.len();
+        let rest = &fixture[at..];
+        let end = rest
+            .find(|c: char| c == ',' || c == '\n' || c == '}')
+            .expect("a value ends");
+        rest[..end].trim().parse().expect("an integer count")
+    }
+
+    fn erase_request(
+        variant: UnlookupVariant,
+        addr_bits: u64,
+        readout: ReadoutTopology,
+    ) -> UnlookupRequest {
+        UnlookupRequest {
+            variant,
+            addr_bits,
+            n1: None,
+            require_coherent_control: false,
+            handles_const_term_under_ctrl: false,
+            claimed_assurance: AssuranceGrade::S3,
+            readout,
+            under_adjoint: false,
+            table_width_out: Some(8),
+        }
+    }
+
     fn code_of(c: u64, p: MergedWindowPlan, r: ReadoutTopology) -> (String, RefusalClass) {
         let err = MergedWindowProvider::new()
             .evaluate_qrom_lookup(&request(c, p, r))
@@ -771,7 +931,7 @@ mod tests {
     // ---------------------------------------------------------------- pricing
 
     /// The merged lookup is priced as the circuit it builds: a unary table load over the
-    /// merged `c`-bit address and its coherent inverse, `2 * (2^c - 1)` AND pairs.
+    /// merged `c`-bit address (`2^c - 2` AND pairs) and the erase that runs it again.
     #[test]
     fn merged_prices_the_unary_load_and_its_inverse() {
         for c in [4u64, 8, 12] {
@@ -789,25 +949,78 @@ mod tests {
         }
     }
 
-    /// The window ceiling: a merged lookup at the widest admissible window prices.
-    /// The counts the circuit oracle executes (`oracle/tests/test_binary_lookup.py`,
-    /// `PRICED`): one unary-iteration load and its coherent inverse, and the measured
-    /// arm's load plus its two half-address fixup loads.
+    /// Parity with the circuit oracle: every count this option serves is the count
+    /// `oracle/sim/lookup.py` executed, read from the fixture the oracle wrote.
     #[test]
     fn lookup_oracle_parity() {
-        for (c, expected) in [(4u64, 2 * ((1u128 << 4) - 2)), (8, 2 * ((1u128 << 8) - 2)), (12, 2 * ((1u128 << 12) - 2))] {
-            let rep = MergedWindowProvider::new()
+        let prov = MergedWindowProvider::new();
+        for c in [4u64, 8, 12] {
+            // the coherent arm: the load and the erase that returns the register to |0>
+            let rep = prov
                 .evaluate_detailed(&request(c, one_step(c, 8), SEMI))
                 .expect("coherent merged lookup");
-            assert_eq!(rep.and_pairs, expected, "coherent, c = {c}");
-            assert_eq!(rep.total_t, 4 * expected, "coherent, c = {c}");
+            assert_eq!(rep.and_pairs, oracle(&format!("coherent_{c}")), "coherent c = {c}");
+            assert_eq!(rep.total_t, 4 * rep.and_pairs);
+            assert_eq!(
+                rep.peak_live_q,
+                64 + oracle(&format!("coherent_workspace_{c}")) as u64,
+                "coherent workspace c = {c}"
+            );
+
+            // the measured arm, at every width
+            let mut p = one_step(c, 8);
+            p.steps[0].redefinition = MergedRedefinition::MeasuredUnlookupPhaseFixup;
+            let rep = prov
+                .evaluate_detailed(&request(c, p, SEMI))
+                .expect("measured merged lookup");
+            assert_eq!(rep.and_pairs, oracle(&format!("measured_{c}")), "measured c = {c}");
+            assert_eq!(
+                rep.peak_live_q,
+                64 + oracle(&format!("measured_workspace_{c}")) as u64,
+                "measured workspace c = {c}"
+            );
+
+            // and both erases on their own
+            let coh = prov
+                .evaluate_unlookup(&erase_request(UnlookupVariant::CoherentUnaryAdjoint, c, COHERENT))
+                .expect("coherent erase");
+            assert_eq!(coh.ty.cost.and_pairs, oracle(&format!("coherent_erase_{c}")));
+            assert_eq!(
+                u128::from(coh.ty.ancilla.clean_peak),
+                oracle(&format!("coherent_erase_workspace_{c}"))
+            );
+            let meas = prov
+                .evaluate_unlookup(&erase_request(UnlookupVariant::MeasuredGeneralSplit, c, SEMI))
+                .expect("measured erase");
+            assert_eq!(meas.ty.cost.and_pairs, oracle(&format!("measured_erase_{c}")));
+            assert_eq!(
+                u128::from(meas.ty.ancilla.clean_peak),
+                oracle(&format!("measured_erase_workspace_{c}"))
+            );
         }
-        let mut p = one_step(8, 8);
-        p.steps[0].redefinition = MergedRedefinition::MeasuredUnlookupPhaseFixup;
-        let rep = MergedWindowProvider::new()
-            .evaluate_detailed(&request(8, p, SEMI))
-            .expect("measured merged lookup");
-        assert_eq!(rep.and_pairs, ((1u128 << 8) - 2) + ((1u128 << 4) + (1u128 << 4) - 4));
+    }
+
+    /// One pricer per concept: the unary iteration the `unary_shared` family and every
+    /// merged step share. The numbers are pinned here and cross-checked against the
+    /// counts the oracle executed, so neither side can drift alone.
+    #[test]
+    fn the_one_unary_iteration_pricer_is_the_built_circuit() {
+        for (a, measured_ands, coherent_ands, path) in
+            [(4u64, 14u64, 28u64, 3u64), (8, 254, 508, 7)]
+        {
+            assert_eq!(unary_iteration_ands(a, true), Some(measured_ands), "a = {a}");
+            assert_eq!(unary_iteration_ands(a, false), Some(coherent_ands), "a = {a}");
+            assert_eq!(unary_iteration_workspace_q(a), Some(path), "a = {a}");
+            // the same numbers the circuit oracle executed
+            assert_eq!(u128::from(measured_ands), oracle(&format!("coherent_erase_{a}")));
+            assert_eq!(u128::from(coherent_ands), oracle(&format!("coherent_{a}")));
+            assert_eq!(u128::from(path), oracle(&format!("coherent_erase_workspace_{a}")));
+            // 2^a - 2, never 2^a - a - 1: the root split is Clifford, the rest are ANDs
+            assert_eq!(measured_ands, (1u64 << a) - 2);
+            assert_eq!(coherent_ands, (1u64 << (a + 1)) - 4);
+        }
+        assert_eq!(unary_iteration_ands(0, true), None);
+        assert_eq!(unary_iteration_ands(28, true), None);
     }
 
     #[test]
@@ -858,16 +1071,11 @@ mod tests {
     #[test]
     fn measured_unlookup_under_coherent_readout_refused() {
         let err = MergedWindowProvider::new()
-            .evaluate_unlookup(&UnlookupRequest {
-                variant: UnlookupVariant::MeasuredGeneralSplit,
-                addr_bits: 8,
-                n1: None,
-                require_coherent_control: false,
-                handles_const_term_under_ctrl: false,
-                claimed_assurance: AssuranceGrade::S3,
-                readout: COHERENT,
-                under_adjoint: false,
-            })
+            .evaluate_unlookup(&erase_request(
+                UnlookupVariant::MeasuredGeneralSplit,
+                8,
+                COHERENT,
+            ))
             .expect_err("measured unlookup is not admissible under coherent control");
         assert_eq!(err.code, "measure_under_control");
     }
@@ -885,7 +1093,8 @@ mod tests {
     }
 
     /// Under a semiclassical readout the measured redefinition is admissible and priced
-    /// as its own circuit: `(2^c - 1)` load ANDs plus `(2^(c/2) - 1)` measured-unlookup ANDs.
+    /// as its own circuit: the `2^c - 2` load ANDs plus the measured erase's
+    /// `2^(c/2) + 2^((c+1)/2) - 4`.
     #[test]
     fn measured_redefinition_under_semiclassical_readout_prices() {
         let mut p = one_step(8, 8);
@@ -999,51 +1208,184 @@ mod tests {
     #[test]
     fn unlookup_variants_price_their_own_circuits() {
         let p = MergedWindowProvider::new();
-        let base = UnlookupRequest {
-            variant: UnlookupVariant::CoherentUnaryAdjoint,
-            addr_bits: 8,
-            n1: None,
-            require_coherent_control: false,
-            handles_const_term_under_ctrl: false,
-            claimed_assurance: AssuranceGrade::S3,
-            readout: COHERENT,
-            under_adjoint: false,
-        };
-        let coherent = p.evaluate_unlookup(&base).expect("adjoint unlookup prices");
+        let coherent = p
+            .evaluate_unlookup(&erase_request(UnlookupVariant::CoherentUnaryAdjoint, 8, COHERENT))
+            .expect("adjoint unlookup prices");
         assert_eq!(coherent.ty.cost.and_pairs, (1u128 << 8) - 2);
+        // the coherent erase holds the iteration path, c - 1 qubits
+        assert_eq!(coherent.ty.ancilla.clean_peak, 7);
+        assert_eq!(coherent.ty.cost.live_q, 8 + 7);
+        assert_eq!(coherent.ty.cost.meas_mx, 0);
 
         let measured = p
-            .evaluate_unlookup(&UnlookupRequest {
-                variant: UnlookupVariant::MeasuredGeneralSplit,
-                readout: SEMI,
-                ..base
-            })
+            .evaluate_unlookup(&erase_request(UnlookupVariant::MeasuredGeneralSplit, 8, SEMI))
             .expect("measured unlookup prices");
         assert_eq!(measured.ty.cost.and_pairs, (1u128 << 4) + (1u128 << 4) - 4);
+        // the low half held one-hot, plus the high half's path
+        assert_eq!(measured.ty.ancilla.clean_peak, (1 << 4) + 4 - 1);
+        assert_eq!(measured.ty.cost.live_q, 8 + ((1 << 4) + 4 - 1) + 8);
+        // the mid-circuit measurement is the table register, not one per AND
+        assert_eq!(measured.ty.cost.meas_mx, 8);
+
+        let no_width = p.evaluate_unlookup(&UnlookupRequest {
+            table_width_out: None,
+            ..erase_request(UnlookupVariant::MeasuredGeneralSplit, 8, SEMI)
+        });
+        assert_eq!(
+            no_width.expect_err("a measured erase declares what it measures").code,
+            "lookup_measured_width_missing"
+        );
     }
 
     // ------------------------------------------------------------- the rules
 
+    // ------------------------------------------- families this option never prices
+
+    #[test]
+    fn a_table_family_whose_cost_follows_the_modulus_is_refused() {
+        for family in [
+            TableFamily::SelectiveSkip,
+            TableFamily::ExhaustiveTruthTable,
+            TableFamily::UnverifiedExternalModel,
+        ] {
+            let mut req = request(8, one_step(8, 8), SEMI);
+            req.shape.family = family;
+            req.shape.target_table_sha256 = Some("a".repeat(64));
+            let err = MergedWindowProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect_err("an N-dependent family prices nowhere");
+            assert_eq!(err.code, "anf_n_dependent", "family {}", family.as_str());
+            assert_eq!(err.class, RefusalClass::Rejection);
+            // the same wording as the ANF option: one concept, one fix
+            for named in [
+                "rolling_anf",
+                "bilinear_anf",
+                "packed_zero_tail",
+                "select_swap",
+                "unary_shared",
+            ] {
+                assert!(err.reason.contains(named), "{}", err.reason);
+            }
+        }
+        // and the N-independent families still price
+        for family in TableFamily::N_INDEPENDENT {
+            let mut req = request(8, one_step(8, 8), SEMI);
+            req.shape.family = family;
+            assert!(
+                MergedWindowProvider::new().evaluate_qrom_lookup(&req).is_ok(),
+                "{} should price",
+                family.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_table_digest_is_refused_before_anything_is_priced() {
+        for bad in ["", "ABCD", &"a".repeat(63), &"g".repeat(64)] {
+            let mut req = request(8, one_step(8, 8), SEMI);
+            req.shape.target_table_sha256 = Some(bad.to_string());
+            let err = MergedWindowProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect_err("a digest is read well enough to refuse it honestly");
+            assert_eq!(err.code, "table_digest_malformed", "digest {bad:?}");
+        }
+    }
+
+    /// This crate builds no monomial DAG, so it never bills one: an `anf_and_nodes` the
+    /// caller asserts (0 by default, which would price a step at no T at all) is refused.
+    #[test]
+    fn an_anf_redefinition_is_refused_rather_than_billed_from_the_request() {
+        for nodes in [0u64, 7, 4096] {
+            let mut p = one_step(8, 8);
+            p.steps[0].redefinition = MergedRedefinition::AnfRedef;
+            p.steps[0].anf_and_nodes = nodes;
+            let (code, class) = code_of(8, p, SEMI);
+            assert_eq!(code, "anf_redef_not_built_here", "nodes = {nodes}");
+            assert_eq!(class, RefusalClass::Rejection);
+            assert!(row("anf_redef_not_built_here")
+                .fix
+                .contains("full.modexp.windowed.lookup.anf"));
+        }
+    }
+
+    // --------------------------------------------------------- assurance claims
+
+    #[test]
+    fn an_assurance_claim_above_the_ceiling_is_refused_not_clamped() {
+        for grade in [AssuranceGrade::S4, AssuranceGrade::S5] {
+            let mut req = request(8, one_step(8, 8), SEMI);
+            req.claimed_assurance = grade;
+            let err = MergedWindowProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect_err("a promotion is refused, never lowered in silence");
+            assert_eq!(err.code, "lookup_assurance_promotion", "{grade:?}");
+
+            let mut er = erase_request(UnlookupVariant::CoherentUnaryAdjoint, 8, COHERENT);
+            er.claimed_assurance = grade;
+            assert_eq!(
+                MergedWindowProvider::new()
+                    .evaluate_unlookup(&er)
+                    .expect_err("the erase refuses it too")
+                    .code,
+                "lookup_assurance_promotion"
+            );
+        }
+        // at or below the ceiling the grade is the claim, carried through untouched
+        for grade in [AssuranceGrade::S0, AssuranceGrade::S3] {
+            let mut req = request(8, one_step(8, 8), SEMI);
+            req.claimed_assurance = grade;
+            let cert = MergedWindowProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect("a claim at or below the ceiling prices");
+            assert_eq!(cert.ty.cert.grade, grade);
+            assert_eq!(cert.ty.cert.ceiling, MERGED_WINDOW_CEILING);
+        }
+    }
+
+    // ------------------------------------------------------------- the rules
+
+    /// Every code this crate can emit, gathered from the code itself rather than a list
+    /// kept by hand: a refusal that is not declared would be a row the rules table misses.
     #[test]
     fn every_refusal_this_crate_emits_is_declared() {
-        for code in [
-            "lookup_width_out_of_range",
-            "measure_under_control",
-            "lookup_register_alias",
-            "lookup_register_id_range",
-            "lookup_dirty_reuse",
-            "lookup_dirty_exit_under_control",
-            "lookup_bit_overlap",
-            "lookup_bit_uncovered",
-            "coherent_control_declared",
-            "lookup_plan_missing",
-            "lookup_variant_unsupported",
-            "cost_overflow",
-        ] {
+        let whole = include_str!("lib.rs");
+        // the pricing code only: the tests below name codes too
+        let src = &whole[..whole.find("#[cfg(test)]").expect("a test module")];
+        let mut emitted: Vec<String> = Vec::new();
+        for (idx, _) in src.match_indices("refuse(") {
+            let rest = &src[idx + "refuse(".len()..];
+            let arg = rest.trim_start();
+            let code = if let Some(q) = arg.strip_prefix('"') {
+                q[..q.find('"').expect("a closing quote")].to_string()
+            } else {
+                // a shared constant: resolve the two this crate uses
+                let name: String = arg
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                    .collect();
+                match name.as_str() {
+                    "ANF_N_DEPENDENT_CODE" => ANF_N_DEPENDENT_CODE.to_string(),
+                    "TABLE_DIGEST_CODE" => TABLE_DIGEST_CODE.to_string(),
+                    _ => continue,
+                }
+            };
+            if !emitted.contains(&code) {
+                emitted.push(code);
+            }
+        }
+        assert!(emitted.len() >= 13, "found only {emitted:?}");
+        for code in &emitted {
             assert!(
-                REFUSAL_ROWS.iter().any(|r| r.code == code),
+                REFUSAL_ROWS.iter().any(|r| &r.code == code),
                 "undeclared refusal code {code}"
             );
+        }
+        // and nothing is declared that the pricing code cannot reach: the liveness codes
+        // are refused through a mapping table, so look for the literal as well
+        for r in REFUSAL_ROWS {
+            let reachable = emitted.iter().any(|c| c == r.code)
+                || src.contains(&format!("\"{}\"", r.code));
+            assert!(reachable, "declared but never emitted: {}", r.code);
         }
     }
 

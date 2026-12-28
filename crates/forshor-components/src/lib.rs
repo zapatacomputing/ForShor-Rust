@@ -15,8 +15,11 @@ pub use universal_traits::{
     MergedRedefinition, MergedSlice, MergedStep, MergedWindowPlan, QromLookupProvider,
     QromLookupRequest, QromLookupVariant, TableFamily, TableShape, TraceVerificationCert,
     TraceVerifierKind, TraceVerifierProvider, TypedSubroutineProvider, UnlookupPhaseFixupProvider,
-    UnlookupRequest, UnlookupVariant, SUBROUTINE_CERT_SCHEMA,
+    UnlookupRequest, UnlookupVariant, ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE,
+    N_INDEPENDENT_FAMILY_FIX, SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX,
+    TABLE_DIGEST_MESSAGE,
 };
+pub use universal_traits::table_digest_well_formed;
 
 use forshor_schema::BoardMetadata;
 

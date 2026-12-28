@@ -64,8 +64,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 |---|---:|
 | Workspace crates (acyclic DAG) | **`69`** (`59` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`183`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
-| Verus `--no-cheating` crates | **`18/18`** (`743` verified checks, `0` errors) |
-| Verus proof-mutation suite | **`177/177` killed (`100.0%`, `0` survivors)** |
+| Verus `--no-cheating` crates | **`18/18`** (`746` verified checks, `0` errors) |
+| Verus proof-mutation suite | **`183/183` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
 | Compiler warnings | **`0`** (`release == cold` bit-for-bit identical binary) |
