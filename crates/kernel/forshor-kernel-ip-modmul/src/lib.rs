@@ -788,7 +788,7 @@ pub fn disjoint_reserve_allocator_cost(
 /// 11. 3-Step Dirty-Adder Bridge:
 ///     Bennett clean uncompute (inside outer `.ctrl` when controlled)
 ///     + unsigned-to-canonical reduction mod `N`
-///     + Clifford `S^\dagger` `-i` phase-kickback cancellation when coherently controlled.
+///     + Clifford `S = diag(1, i)` phase fixup cancelling the `-i` when coherently controlled.
 pub fn b2_dirty_adder_bridge_ok(
     has_bennett_wrap: bool,
     inside_outer_ctrl: bool,
@@ -824,7 +824,7 @@ pub fn b2_dirty_adder_bridge_ok(
 
 /// 12. Exact Dirty-Adder Bridge Cost Checker:
 ///     proves exact `Delta Q = +1` (`live_q == base_q + 1`) and
-///     exact `Delta T = 2 * t_prim + t_copy_cnot + t_compare_sub_mod` (`0` extra T for 1 Clifford `S^\dagger`).
+///     exact `Delta T = 2 * t_prim + t_copy_cnot + t_compare_sub_mod` (`0` extra T for 1 Clifford `S = diag(1, i)`).
 pub fn b2_bridge_cost_checked(
     t_prim: u128,
     t_copy_cnot: u128,

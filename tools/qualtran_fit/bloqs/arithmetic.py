@@ -296,7 +296,10 @@ class TakahashiDirtyBennettBloq(VerifiedBloqBase):
         w = self.width_bits
         if w > 16:
             raise DecomposeTypeError(f"{self} uses call_graph for w > 16")
-        # Clean reversible action plus the S = diag(1, i) fixup (identity on a clean helper)
+        # Clean reversible action plus a billing-matching Clifford S placeholder on a clean
+        # helper (S|0> = |0>, so unobservable here). It is not the fixup circuit itself: the
+        # -i it cancels only arises when the adder is used under a coherent control, where
+        # the fixup is S = diag(1, i) on the control (see the call graph).
         a_out, b_out = bb.add(TtkCleanAdderBloq(w), a=a, b=b)
         if self.apply_minus_i_cancel:
             anc = bb.allocate(1)

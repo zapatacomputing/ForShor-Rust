@@ -22,7 +22,8 @@ for p in (str(TOOLS), str(WS)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from qualtran.bloqs.basic_gates import SGate  # noqa: E402
+from qualtran import BloqBuilder  # noqa: E402
+from qualtran.bloqs.basic_gates import CZ, SGate  # noqa: E402
 from qualtran.resource_counting import QECGatesCost, get_cost_value  # noqa: E402
 
 from qualtran_fit.bloqs.arithmetic import TakahashiDirtyBennettBloq  # noqa: E402
@@ -79,7 +80,7 @@ class SFixupTests(unittest.TestCase):
     def test_s_matrix_is_diag_1_i(self) -> None:
         np.testing.assert_allclose(SGate().tensor_contract(), S_MATRIX, atol=1e-12)
 
-    def test_positive_billed_fixup_restores_ctrl_u(self) -> None:
+    def test_positive_billed_gate_times_hand_built_ctrl_minus_i_u(self) -> None:
         # Small width: U = diagonal phase block on a 2-qubit target.
         u = np.diag(np.exp(1j * np.array([0.3, 1.1, -0.7, 2.0])))
         ctrl_minus_i_u = _ctrl(-1j * u)
@@ -99,6 +100,32 @@ class SFixupTests(unittest.TestCase):
         got = _on_control(sdag, 4) @ _ctrl(-1j * u)
         self.assertFalse(np.allclose(got, _ctrl(u), atol=1e-9))
         np.testing.assert_allclose(got, _ctrl(-u), atol=1e-12)
+
+    def test_contracted_bloq_fixup_restores_ctrl_u(self) -> None:
+        # Real contraction: ctrl(-i Z) = (-i phase on control) then CZ; the billed
+        # fixup gate after it must give CZ = ctrl(Z).  The -i on the control is
+        # diag(1, -i) = S-dagger by construction of the test circuit.
+        def circuit(fix):
+            bb = BloqBuilder()
+            c, t = bb.add_register("c", 1), bb.add_register("t", 1)
+            c = bb.add(SGate().adjoint(), q=c)
+            c, t = bb.add(CZ(), q1=c, q2=t)
+            c = bb.add(fix, q=c)
+            return bb.finalize(c=c, t=t).tensor_contract()
+
+        cz = np.diag([1, 1, 1, -1])
+        for name, bloq in _bloqs().items():
+            (g,) = _fixup_gates(bloq)
+            np.testing.assert_allclose(circuit(g), cz, atol=1e-12, err_msg=name)
+        # negative control: S-dagger leaves ctrl(-Z)
+        self.assertFalse(np.allclose(circuit(SGate().adjoint()), cz, atol=1e-9))
+
+    def test_takahashi_callgraph_s_count_equals_decomposition(self) -> None:
+        b = TakahashiDirtyBennettBloq(3, under_coherent_control=True)
+        cg = sum(v for k, v in dict(b.build_call_graph(None)).items() if k == SGate())
+        dec = sum(1 for bi in b.decompose_bloq().bloq_instances if bi.bloq == SGate())
+        self.assertEqual(cg, dec)
+        self.assertEqual(cg, 1)
 
     def test_takahashi_decomposition_builds_s_not_s_dagger(self) -> None:
         cbloq = TakahashiDirtyBennettBloq(3, under_coherent_control=True).decompose_bloq()
