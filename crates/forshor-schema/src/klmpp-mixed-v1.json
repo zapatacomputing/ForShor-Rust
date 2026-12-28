@@ -1,7 +1,8 @@
 {
- "basis": "mean_T is the measured mean expected T of the panel's mixed protocols at eps = k_grid (the mixed row of sampled_mean_v1.json, byte for byte) and is the only column that prices a site. draw_bits is the largest m over every exact dyadic weight p/2^m, so one uniform integer of draw_bits bits selects a component exactly. certified_max is the largest certified diamond distance of an averaged channel (strictly below k_grid). max_component_distance is the largest certified diamond distance of a single component run without re-drawing. expected_T_max (largest per-angle certified upper end) and expected_T_hi (97.5% point of the panel's bootstrap of the mean, computed exactly) are evidence only.",
+ "basis": "mean_T is the measured mean expected T of the panel's mixed protocols at eps = k_grid (the mixed row of sampled_mean_v1.json, byte for byte) and is the only column that prices a site. draw_bits is the largest m over every exact dyadic weight p/2^m, so one uniform integer of draw_bits bits selects a component exactly; it is the empirical maximum over the pinned panel, not a proven bound, and a protocol needing more bits is refused when selected or emitted, never rounded. certified_max is the largest certified diamond distance of an averaged channel (strictly below k_grid). max_component_distance is the largest certified diamond distance of a single component run without re-drawing, the worst case over every component (a fixed seed may select any); at coarse k it can exceed k_grid. expected_T_max (largest per-angle certified upper end) and expected_T_hi (97.5% point of the panel's bootstrap of the mean, computed exactly) are evidence only.",
  "bootstrap": {
   "generator": "numpy PCG64",
+  "numpy": "2.5.2",
   "point": "39/40",
   "resamples": 10000,
   "seed": 5701

@@ -12,12 +12,19 @@ One row per grid precision eps = 10^-k of the panel's `mixed` protocols (2,048 a
                             equals the mean of the certified upper ends recomputed here. It is the
                             only column that prices a site.
   * draw_bits               the largest m over every weight p/2^m of every angle's protocol: one
-                            uniform integer of draw_bits bits selects a component exactly.
+                            uniform integer of draw_bits bits selects a component exactly. It is the
+                            empirical maximum over the pinned 2,048-angle panel, not a proven bound:
+                            an out-of-panel protocol needing more bits is refused when it is selected
+                            or emitted (the Rust `SamplerDecl::select` / `admits_weight`), never rounded.
   * certified_max           the largest stored certificate (generalised Thm 3.17 bound on the
                             diamond distance of the averaged channel); refused unless < eps.
   * max_component_distance  the largest certified diamond distance of one component alone
                             (one projective word with its fallback word, run without re-drawing),
-                            recomputed from the words by the synthesis kernel's own certifier.
+                            recomputed from the words by the synthesis kernel's own certifier. It is
+                            the worst case over ALL components of all angles: a fixed seed may select
+                            any component, so only the worst case is a sound deterministic bound. At
+                            coarse k it can exceed the site eps (a tiny-weight diagonal word); a fixed
+                            seed then cannot meet the pool and takes the over-pool refusal or fallback.
   * expected_T_max          the largest per-angle certified upper end of expected T (evidence).
   * expected_T_hi           the upper end of the panel's 95% bootstrap interval of mean expected T
                             (evidence): the panel's own resamples (PCG64 seed 5701, 10,000 x 2,048
@@ -35,9 +42,10 @@ write one merged table under a new name (same schema, its own pin entry). The Ru
 a duplicate k.
 
 Usage:
-  python3 tools/build_klmpp_mixed_table.py --panel DIR [--workers N] [--check]
-Environment: FORSHOR_KLMPP_PANEL (panel dir), FORSHOR_KLMPP_ORIGINAL (original klmpp_synth checkout),
-FORSHOR_KLMPP_PYTHON (interpreter with the synthesis dependencies).
+  python3 tools/build_klmpp_mixed_table.py --panel DIR --original DIR [--python PY] [--workers N] [--check]
+  --original DIR (or FORSHOR_KLMPP_ORIGINAL): the original klmpp_synth checkout; required, no default.
+  --python PY (or FORSHOR_KLMPP_PYTHON): interpreter with the synthesis dependencies; default this one.
+  FORSHOR_KLMPP_PANEL: the panel directory.
 """
 from __future__ import annotations
 
@@ -62,7 +70,6 @@ import build_sampled_mean_table as bsm  # noqa: E402  (shared source pins and ex
 SCHEMA = "forshor.klmpp_mixed/v1"
 ORIGINAL_ENV = "FORSHOR_KLMPP_ORIGINAL"
 PYTHON_ENV = "FORSHOR_KLMPP_PYTHON"
-DEFAULT_ORIGINAL = Path.home() / "Desktop/Resource_Lab/tools/klmpp_synth"
 FAST = "klmpp-fast"
 PILOT = f"{FAST}/tests/data/pilot_subset.json"
 VALIDATION = "results/validation.txt"
@@ -78,9 +85,11 @@ BASIS = (
     "mean_T is the measured mean expected T of the panel's mixed protocols at eps = k_grid "
     "(the mixed row of sampled_mean_v1.json, byte for byte) and is the only column that prices a site. "
     "draw_bits is the largest m over every exact dyadic weight p/2^m, so one uniform integer of draw_bits bits "
-    "selects a component exactly. certified_max is the largest certified diamond distance of an averaged channel "
+    "selects a component exactly; it is the empirical maximum over the pinned panel, not a proven bound, and a "
+    "protocol needing more bits is refused when selected or emitted, never rounded. certified_max is the largest certified diamond distance of an averaged channel "
     "(strictly below k_grid). max_component_distance is the largest certified diamond distance of a single "
-    "component run without re-drawing. expected_T_max (largest per-angle certified upper end) and "
+    "component run without re-drawing, the worst case over every component (a fixed seed may select any); "
+    "at coarse k it can exceed k_grid. expected_T_max (largest per-angle certified upper end) and "
     "expected_T_hi (97.5% point of the panel's bootstrap of the mean, computed exactly) are evidence only."
 )
 
@@ -97,33 +106,14 @@ class KernelError(RuntimeError):
 
 # ---------------------------------------------------------------- source pins
 
-def sums_lines(panel: Path) -> dict[str, str]:
-    out = {}
-    for line in (Path(panel) / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            digest, name = line.split(None, 1)
-            out[name.strip()] = digest
-    return out
-
-
 def verify_listed(panel: Path, names) -> dict[str, str]:
-    """SHA-check further panel files against SHA256SUMS (after `bsm.verify_sources` pinned it)."""
-    panel = Path(panel)
-    sums = sums_lines(panel)
-    out = {}
-    for rel in names:
-        if rel not in sums:
-            raise bsm.SourceMismatch(f"{rel} has no SHA256SUMS line")
-        got = bsm.sha256_file(panel / rel)
-        if got != sums[rel]:
-            raise bsm.SourceMismatch(f"{rel} digest {got} != SHA256SUMS {sums[rel]}")
-        out[rel] = got
-    return out
+    """SHA-check further panel files (after `bsm.verify_sources` pinned SHA256SUMS)."""
+    return bsm.check_sums(panel, names)
 
 
 def fast_files(panel: Path) -> list[str]:
     """Every klmpp-fast file the kernel workers import or read."""
-    names = [n for n in sums_lines(panel) if n.startswith(f"{FAST}/src/")]
+    names = [n for n in bsm.read_sums(panel) if n.startswith(f"{FAST}/src/")]
     return sorted(names + [f"{FAST}/bench/run.py", f"{FAST}/bench/valid.json", PILOT])
 
 
@@ -223,6 +213,12 @@ def boot_counts(n: int):
     return m
 
 
+def numpy_version() -> str:
+    import numpy as np
+
+    return np.__version__
+
+
 def bootstrap_hi(hi: dict[int, Fraction], counts) -> Fraction:
     """Exact 97.5% point of the bootstrap of the mean of the per-angle upper ends."""
     import numpy as np
@@ -242,20 +238,27 @@ def bootstrap_hi(hi: dict[int, Fraction], counts) -> Fraction:
 # ---------------------------------------------------------------- kernel workers
 
 def kernel_python() -> str:
-    env = os.environ.get(PYTHON_ENV)
-    if env:
-        return env
-    venv = DEFAULT_ORIGINAL / ".venv/bin/python"
-    return str(venv) if venv.exists() else sys.executable
+    """Interpreter with the synthesis dependencies (mpmath, pygridsynth): FORSHOR_KLMPP_PYTHON or this one."""
+    return os.environ.get(PYTHON_ENV) or sys.executable
 
 
 def original_src() -> Path:
-    return Path(os.environ.get(ORIGINAL_ENV, DEFAULT_ORIGINAL)) / "src"
+    """`src/` of the original klmpp_synth checkout named by FORSHOR_KLMPP_ORIGINAL (no default)."""
+    root = os.environ.get(ORIGINAL_ENV)
+    if not root:
+        raise KernelError(f"set {ORIGINAL_ENV} (or pass --original) to the original klmpp_synth checkout")
+    src = Path(root) / "src"
+    if not (src / "klmpp_synth/__init__.py").is_file():
+        raise KernelError(f"{ORIGINAL_ENV}={root} has no src/klmpp_synth")
+    return src
 
 
 def kernels_available(panel: Path) -> bool:
-    return (original_src() / "klmpp_synth/__init__.py").is_file() and \
-        (Path(panel) / FAST / "src/klmpp_synth/__init__.py").is_file() and Path(kernel_python()).exists()
+    try:
+        original_src()
+    except KernelError:
+        return False
+    return (Path(panel) / FAST / "src/klmpp_synth/__init__.py").is_file() and Path(kernel_python()).exists()
 
 
 def run_worker(src: Path, args: list[str]) -> dict:
@@ -420,6 +423,7 @@ def build(panel, workers: int = 8) -> dict:
                        "pilot_result_sha256": {"klmpp-fast": cmp["fast_sha256"], "original": cmp["original_sha256"]},
                        "validation_record": validation},
             "bootstrap": {"seed": BOOT_SEED, "resamples": BOOT_REPS, "generator": "numpy PCG64",
+                          "numpy": numpy_version(),
                           "point": bsm._s(BOOT_Q)},
             "rows": rows}
 
@@ -438,7 +442,15 @@ def main(argv=None) -> int:
     ap.add_argument("--panel", default=os.environ.get(bsm.PANEL_ENV))
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--check", action="store_true", help="rebuild and compare, write nothing")
+    ap.add_argument("--original", help=f"original klmpp_synth checkout (else {ORIGINAL_ENV}; required)")
+    ap.add_argument("--python", help=f"interpreter with the synthesis dependencies (else {PYTHON_ENV})")
     args = ap.parse_args(argv)
+    if args.original:
+        os.environ[ORIGINAL_ENV] = args.original
+    if args.python:
+        os.environ[PYTHON_ENV] = args.python
+    if not os.environ.get(ORIGINAL_ENV):
+        ap.error(f"--original or {ORIGINAL_ENV} is required")
     if not args.panel:
         ap.error(f"--panel or {bsm.PANEL_ENV} is required")
     table = build(Path(args.panel), args.workers)

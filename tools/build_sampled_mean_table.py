@@ -79,25 +79,39 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def verify_sources(panel: Path) -> dict[str, str]:
-    """Refuse unless SHA256SUMS is the pinned one and every input matches its line."""
-    panel = Path(panel)
-    got = sha256_file(panel / "SHA256SUMS")
-    if got != SUMS_SHA256:
-        raise SourceMismatch(f"SHA256SUMS digest {got} != pinned {SUMS_SHA256}")
+def read_sums(panel: Path) -> dict[str, str]:
+    """The panel's SHA256SUMS lines as {relative path: digest}."""
     sums = {}
-    for line in (panel / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+    for line in (Path(panel) / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         if line.strip():
             digest, name = line.split(None, 1)
             sums[name.strip()] = digest
-    out = {"SHA256SUMS": got}
-    for rel in INPUTS:
+    return sums
+
+
+def check_sums(panel: Path, names) -> dict[str, str]:
+    """SHA-check each named panel file against its SHA256SUMS line; {name: digest}."""
+    panel = Path(panel)
+    sums = read_sums(panel)
+    out = {}
+    for rel in names:
         if rel not in sums:
             raise SourceMismatch(f"{rel} has no SHA256SUMS line")
         got = sha256_file(panel / rel)
         if got != sums[rel]:
             raise SourceMismatch(f"{rel} digest {got} != SHA256SUMS {sums[rel]}")
         out[rel] = got
+    return out
+
+
+def verify_sources(panel: Path) -> dict[str, str]:
+    """Refuse unless SHA256SUMS is the pinned one and every input matches its line."""
+    panel = Path(panel)
+    got = sha256_file(panel / "SHA256SUMS")
+    if got != SUMS_SHA256:
+        raise SourceMismatch(f"SHA256SUMS digest {got} != pinned {SUMS_SHA256}")
+    out = {"SHA256SUMS": got}
+    out.update(check_sums(panel, INPUTS))
     if out["results/summary.csv"] != SUMMARY_SHA256:
         raise SourceMismatch(f"results/summary.csv digest {out['results/summary.csv']} != pinned {SUMMARY_SHA256}")
     return out
