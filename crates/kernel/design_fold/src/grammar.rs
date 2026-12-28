@@ -431,6 +431,29 @@ pub open spec fn ceil_div(a: int, d: int) -> int {
     }
 }
 
+/// What a whole design tree costs, as the fold reports it.
+#[allow(dead_code)]
+pub ghost struct FoldSpec {
+    pub t_num: int,
+    pub t_ceil: int,
+    pub toffoli: int,
+    pub peak: int,
+    pub live: int,
+}
+
+/// The specification `fold` meets: the root cost over the cost table, with the
+/// T count rounded up once, at the root.
+pub open spec fn spec_fold(t: Seq<u32>, c: Seq<NodeCost>, t_den: int) -> FoldSpec {
+    let rc = root_cost(c.len() as int, t, c);
+    FoldSpec {
+        t_num: rc.t_num,
+        t_ceil: ceil_div(rc.t_num, t_den),
+        toffoli: rc.toffoli,
+        peak: rc.peak,
+        live: rc.live,
+    }
+}
+
 /// Every total of the whole tree lands inside the machine types.
 pub open spec fn fits(v: Cost4) -> bool {
     &&& v.t_num <= u128::MAX
