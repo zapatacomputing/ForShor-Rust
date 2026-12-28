@@ -535,12 +535,132 @@
       "rust_error": "E:cache-tampered"
     }
   ],
+  "negative_control_rows": [
+    {
+      "agree": true,
+      "expected_code": "semiclassical_disallows_aqft_params",
+      "id": "NEG-qft-semiclassical-exponent-params",
+      "kind": "negative_control",
+      "request_sha256": "7890f134ac6834f553a4e33bd0a42edd792b773c7893d7b9377546b1d55654ef",
+      "rust_accepted": false,
+      "rust_error": "semiclassical_disallows_aqft_params"
+    },
+    {
+      "agree": true,
+      "expected_code": "seed_not_fresh",
+      "id": "NEG-compose-stale-rng-mixed-rounding",
+      "kind": "negative_control",
+      "request_sha256": "6a018fc9e8a1e45401a8af49a1f1f517da4f21a796869799918721671cb58727",
+      "rust_accepted": false,
+      "rust_error": "seed_not_fresh"
+    },
+    {
+      "agree": true,
+      "expected_code": "seed_not_fresh",
+      "id": "NEG-pp-stale-rng-mixed-rounding",
+      "kind": "negative_control",
+      "request_sha256": "ee9c4195e53e6e62701b3128eb4a6e7535bb1a73557cf6ccf61e90d895605feb",
+      "rust_accepted": false,
+      "rust_error": "seed_not_fresh"
+    },
+    {
+      "agree": true,
+      "expected_code": "seed_not_fresh",
+      "id": "NEG-ptp-stale-rng-mixed-rounding",
+      "kind": "negative_control",
+      "request_sha256": "7e2adc271c22f57289db7c92848aa088f5b1001112bc101296c5e50933a819a1",
+      "rust_accepted": false,
+      "rust_error": "seed_not_fresh"
+    },
+    {
+      "agree": true,
+      "expected_code": "error_pool_exhausted",
+      "id": "NEG-pp-rounding-loss-exceeds-share",
+      "kind": "negative_control",
+      "request_sha256": "b1163a34ad3b27ce207e5798b4718cf0d3334f7a0ea2094700230ffd2afba7bf",
+      "rust_accepted": false,
+      "rust_error": "error_pool_exhausted"
+    },
+    {
+      "agree": true,
+      "expected_code": "measure_under_control",
+      "id": "NEG-compose-measured-uncompute-under-control",
+      "kind": "negative_control",
+      "request_sha256": "b771a65cd2d6a562ae5a83fba43a83faa6c17af056df14fb63c5c405facd4551",
+      "rust_accepted": false,
+      "rust_error": "measure_under_control"
+    },
+    {
+      "agree": true,
+      "expected_code": "measure_under_control",
+      "id": "NEG-compose-measured-uncompute-hrs-comparator",
+      "kind": "negative_control",
+      "request_sha256": "7528c1960281e8a11aee8e260121e5a83da3e4b9a8e03e4daacb47c5f95e1421",
+      "rust_accepted": false,
+      "rust_error": "measure_under_control"
+    },
+    {
+      "agree": true,
+      "expected_code": "shave_options",
+      "id": "NEG-pp-shave-with-sliced-add",
+      "kind": "negative_control",
+      "request_sha256": "fc787616e37a58e7b1f14c0905172afbaf65881a9eca21c9c4079302385d4cd0",
+      "rust_accepted": false,
+      "rust_error": "shave_options"
+    },
+    {
+      "agree": true,
+      "expected_code": "uncovered_shave",
+      "id": "NEG-pp-shave-uncovered",
+      "kind": "negative_control",
+      "request_sha256": "ac73f2740c8a2f3934cf73ccfcd6066af653de8b97677d2c863324e44cbb7145",
+      "rust_accepted": false,
+      "rust_error": "uncovered_shave"
+    },
+    {
+      "agree": true,
+      "expected_code": "uncovered_shave",
+      "id": "NEG-ptp-shave-uncovered",
+      "kind": "negative_control",
+      "request_sha256": "f5b48f0112c7e9fdeaa34402ba28859e1cf655ddc55f5276d600abc7fbdfd8ab",
+      "rust_accepted": false,
+      "rust_error": "uncovered_shave"
+    },
+    {
+      "agree": true,
+      "expected_code": "tree",
+      "id": "NEG-pp-tree-wrong-arity",
+      "kind": "negative_control",
+      "request_sha256": "bcea0609d6dc591be7ecf74b0308e404a558796d698bab4d24b3a7be40d7eecd",
+      "rust_accepted": false,
+      "rust_error": "tree"
+    },
+    {
+      "agree": true,
+      "expected_code": "a2z_not_phase_triple_product",
+      "id": "NEG-ptp-squarer-circuit",
+      "kind": "negative_control",
+      "request_sha256": "4dc6e6c21451db9fcf7db3bd316332588286c9ed0ba83ef48aad33bf349c2eda",
+      "rust_accepted": false,
+      "rust_error": "a2z_not_phase_triple_product"
+    },
+    {
+      "agree": true,
+      "expected_code": "a2z_not_phase_triple_product",
+      "id": "NEG-ptp-squarer-circuit-with-sliced-add",
+      "kind": "negative_control",
+      "request_sha256": "be4c939bfbe539cde06ab475d6e8bdcd4bbb90269cb849ddcaaa1430679cc30f",
+      "rust_accepted": false,
+      "rust_error": "a2z_not_phase_triple_product"
+    }
+  ],
   "parity_summary": {
     "adverse_cases": 59,
     "agreement_pct": 100.0,
     "disagreements": 0,
+    "negative_control_cases": 13,
     "positive_cases": 20,
-    "total_cases": 79
+    "total_cases": 92
   },
   "positive_rows": [
     {
