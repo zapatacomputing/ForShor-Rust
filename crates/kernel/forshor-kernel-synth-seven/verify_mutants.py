@@ -122,10 +122,10 @@ MUTANTS: list[tuple[str, str, str]] = [
     ),
     (
         "b9-drop-minus-i-cancel",
-        "    if sub_site_controlled && !has_s_dag_minus_i_cancel {\n"
+        "    if sub_site_controlled && !has_s_fix_minus_i_cancel {\n"
         "        return ERR_GLOBAL_PHASE_MINUS_I;\n"
         "    }",
-        "    if false && sub_site_controlled && !has_s_dag_minus_i_cancel {\n"
+        "    if false && sub_site_controlled && !has_s_fix_minus_i_cancel {\n"
         "        return ERR_GLOBAL_PHASE_MINUS_I;\n"
         "    }",
     ),

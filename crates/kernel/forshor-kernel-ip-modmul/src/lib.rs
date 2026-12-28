@@ -184,13 +184,13 @@ pub open spec fn b2_bridge_ok_spec(
     has_bennett_wrap: bool,
     inside_outer_ctrl: bool,
     output_canonical_mod_n: bool,
-    has_s_dag_minus_i_cancel: bool,
+    has_s_fix_minus_i_cancel: bool,
     under_coherent_control: bool,
 ) -> bool {
     has_bennett_wrap
         && (!under_coherent_control || inside_outer_ctrl)
         && output_canonical_mod_n
-        && (!under_coherent_control || has_s_dag_minus_i_cancel)
+        && (!under_coherent_control || has_s_fix_minus_i_cancel)
 }
 
 /// 1. Checked modulus width admissibility: `128..=16_384` in production mode,
@@ -793,7 +793,7 @@ pub fn b2_dirty_adder_bridge_ok(
     has_bennett_wrap: bool,
     inside_outer_ctrl: bool,
     output_canonical_mod_n: bool,
-    has_s_dag_minus_i_cancel: bool,
+    has_s_fix_minus_i_cancel: bool,
     under_coherent_control: bool,
 ) -> (code: u8)
     ensures
@@ -801,14 +801,14 @@ pub fn b2_dirty_adder_bridge_ok(
             has_bennett_wrap,
             inside_outer_ctrl,
             output_canonical_mod_n,
-            has_s_dag_minus_i_cancel,
+            has_s_fix_minus_i_cancel,
             under_coherent_control,
         ),
         (code == ERR_DIRTY_GARBAGE_LEAK) ==> (
             !has_bennett_wrap || (under_coherent_control && !inside_outer_ctrl)
         ),
         (code == ERR_NON_CANONICAL_MOD) ==> !output_canonical_mod_n,
-        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (under_coherent_control && !has_s_dag_minus_i_cancel),
+        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (under_coherent_control && !has_s_fix_minus_i_cancel),
 {
     if !has_bennett_wrap || (under_coherent_control && !inside_outer_ctrl) {
         return ERR_DIRTY_GARBAGE_LEAK;
@@ -816,7 +816,7 @@ pub fn b2_dirty_adder_bridge_ok(
     if !output_canonical_mod_n {
         return ERR_NON_CANONICAL_MOD;
     }
-    if under_coherent_control && !has_s_dag_minus_i_cancel {
+    if under_coherent_control && !has_s_fix_minus_i_cancel {
         return ERR_GLOBAL_PHASE_MINUS_I;
     }
     ERR_OK

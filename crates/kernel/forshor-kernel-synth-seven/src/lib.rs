@@ -681,23 +681,23 @@ pub fn b9_load_free_leaf_p_ok(
     rng_stream_id: u64,
     deterministic_lane: bool,
     sub_site_controlled: bool,
-    has_s_dag_minus_i_cancel: bool,
+    has_s_fix_minus_i_cancel: bool,
     claimed_assurance: u8,
 ) -> (code: u8)
     ensures
         (code == ERR_OK) <==> (
             fresh_rng_ok_spec(fresh_rng, rng_stream_id, deterministic_lane)
-                && (!sub_site_controlled || has_s_dag_minus_i_cancel)
+                && (!sub_site_controlled || has_s_fix_minus_i_cancel)
                 && claimed_assurance <= ASSURANCE_S4
         ),
         (code == ERR_SEED_NOT_FRESH) ==> !fresh_rng_ok_spec(fresh_rng, rng_stream_id, deterministic_lane),
-        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (sub_site_controlled && !has_s_dag_minus_i_cancel),
+        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (sub_site_controlled && !has_s_fix_minus_i_cancel),
         (code == ERR_ASSURANCE_PROMOTION) ==> claimed_assurance > ASSURANCE_S4,
 {
     if !fresh_rng || rng_stream_id == 0u64 || deterministic_lane {
         return ERR_SEED_NOT_FRESH;
     }
-    if sub_site_controlled && !has_s_dag_minus_i_cancel {
+    if sub_site_controlled && !has_s_fix_minus_i_cancel {
         return ERR_GLOBAL_PHASE_MINUS_I;
     }
     if claimed_assurance > ASSURANCE_S4 {
