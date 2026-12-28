@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (179 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (180 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -293,8 +293,11 @@ DESIGN_FOLD_MUTANTS = [
      "        let live = match a.live.checked_add(x) {",
      "        let live = match a.live.checked_add(0u64) {"),
     ("treenode-arity-dropped",
-     "        Some((4, 2 * (p1 as u64), fr))",
-     "        Some((4, p1 as u64, fr))"),
+     "        Some((4, p1 as u64, fr))",
+     "        Some((4, 2, fr))"),
+    ("treenode-arity-min",
+     "        if p1 < 2 {",
+     "        if p1 < 1 {"),
     ("ceil-floor",
      "                        q + 1",
      "                        q"),

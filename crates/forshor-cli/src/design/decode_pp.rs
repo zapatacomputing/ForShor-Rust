@@ -3,9 +3,9 @@
 //! The structural validator already resolves a request into its call graph: which
 //! band every site takes, the working width it proposes, and the sites its
 //! checkpoints call. This decoder reads that graph and writes the same design as a
-//! tree: a band site is a `TreeNode` of radix k whose frame is the growth bits it
-//! holds, child 0 is the site's own adders and negations, and the other `2k - 1`
-//! children are its checkpoint calls. A site with no band is a product leaf.
+//! tree: a band site of radix k is a `TreeNode` with `2k` children whose frame is
+//! the growth bits it holds, child 0 is the site's own adders and negations, and
+//! the other `2k - 1` children are its checkpoint calls. A site with no band is a product leaf.
 //!
 //! The operand registers are held beside the whole product, so the root is a `Par`
 //! of the product and one operand node: the parallel law then gives exactly the
@@ -187,9 +187,9 @@ impl Design<'_> {
                     .ok_or_else(|| option_unavailable("this design has a checkpoint with no call"))
             })
             .collect::<Result<_, Refusal>>()?;
-        // A tree-node connector of radix k carries its own part and 2k - 1
+        // A PhaseProduct band node of radix k carries its own part and 2k - 1
         // checkpoint calls. A product of three registers proposes 3k - 2
-        // checkpoints instead, which that arity law does not state.
+        // checkpoints instead, which this decoder does not state yet.
         if calls.len() != 2 * usize::from(radix) - 1 {
             return Err(option_unavailable(format!(
                 "a band node of radix {radix} with {} checkpoints has no design tree yet",
@@ -201,8 +201,10 @@ impl Design<'_> {
         for id in calls {
             children.push(self.build(id, depth + 1)?);
         }
+        let arity = u8::try_from(children.len())
+            .map_err(|_| malformed("a band node has more than 255 children"))?;
         Ok(Tree::Conn {
-            conn: Connector::TreeNode { radix, frame },
+            conn: Connector::TreeNode { arity, frame },
             children,
         })
     }
@@ -317,7 +319,7 @@ mod tests {
             panic!("the product is a band site");
         };
         // frame = 2 sides x (k * common - width) = 2 x (2 * 9 - 16).
-        assert_eq!(*conn, Connector::TreeNode { radix: 2, frame: 4 });
+        assert_eq!(*conn, Connector::TreeNode { arity: 4, frame: 4 });
         assert_eq!(kids.len(), 4);
         let Tree::Node(own) = &kids[0] else { panic!("child 0 is the site's own part") };
         assert_eq!(own.provider, BAND_OWN);
@@ -358,8 +360,8 @@ mod tests {
 
     #[test]
     fn a_band_node_whose_checkpoints_the_arity_law_does_not_state_is_refused() {
-        // A triple product of radix k proposes 3k - 2 checkpoints; the tree-node
-        // connector states 2k - 1 of them, so this design has no tree yet.
+        // A triple product of radix k proposes 3k - 2 checkpoints; this decoder
+        // states the 2k - 1 of a PhaseProduct band, so this design has no tree yet.
         let request = json!({"mode": "PhaseTripleProduct", "bands": [band(2)]});
         let product = json!({
             "mode": "PhaseTripleProduct", "width": 16,

@@ -36,7 +36,7 @@ pub open spec fn arity(t: Seq<u32>, i: int) -> int {
     } else if t[i] == 1 || t[i] == 2 {
         t[i + 1] as int
     } else if t[i] == 6 {
-        2 * (t[i + 1] as int)
+        t[i + 1] as int
     } else {
         1int
     }
