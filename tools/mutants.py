@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (166 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (168 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -60,6 +60,7 @@ PRODUCT_KERNEL_MUTANTS = [
     ("pk-plan-step-swap", "if tree { 0 } else { 2 }", "if tree { 1 } else { 2 }"),
     # A table instruction's shift is admitted up to the shift bound, no further.
     ("pk-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("pk-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
 ]
 
 TARIFFS_MUTANTS = [
@@ -82,6 +83,7 @@ WIDE_CHECK_MUTANTS = [
     ("wide-certify-count", "let count = if triple { 3*size-2 } else { 2*size-1 };",
      "let count = if triple { 3*size-1 } else { 2*size-1 };"),
     ("wide-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("wide-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
     # The shift helpers must accept every admitted shift.
     ("wide-bits-requires", "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits <= ARITH_SHIFT_BOUND,",
      "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits < ARITH_SHIFT_BOUND,"),
