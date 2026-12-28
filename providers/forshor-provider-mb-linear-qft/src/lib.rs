@@ -1247,7 +1247,7 @@ mod tests {
     }
 
     #[test]
-    fn pc_q2_mode_a_rust_v1_and_asymptotic_model_pass() {
+    fn pc_mode_a_rust_v1_and_asymptotic_model_pass() {
         let p = MbLinearQftProvider::new();
 
         // Mode A forward (S5/BOUND)
@@ -1278,7 +1278,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_all_six_negative_controls_fail_closed() {
+    fn nc_all_six_negative_controls_fail_closed() {
         let p = MbLinearQftProvider::new();
 
         // NC-causal-depth: noncausal feed-forward depth

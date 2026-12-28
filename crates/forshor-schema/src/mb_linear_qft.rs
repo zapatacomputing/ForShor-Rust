@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn pc_q2_mode_a_and_rust_v1_and_null_exact_l2() {
+    fn pc_mode_a_and_rust_v1_and_null_exact_l2() {
         let a = valid_mode_a_spec();
         let raw_a = serde_json::to_string(&a).unwrap();
         let (parsed_a, sum_a) = MbLinearQftSpec::parse_json(&raw_a).unwrap();
@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_1_refuses_noncausal_feedforward_and_par_measurement() {
+    fn nc_refuses_noncausal_feedforward_and_par_measurement() {
         let mut nc1_depth = valid_mode_a_spec();
         nc1_depth.reads_record_up_to = 65;
         nc1_depth.available_meas_depth = 64;
@@ -575,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_2_refuses_coherent_control() {
+    fn nc_refuses_coherent_control() {
         let mut nc2 = valid_mode_a_spec();
         nc2.under_coherent_control = true;
         assert_eq!(
@@ -585,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_3_refuses_syntactic_adjoint() {
+    fn nc_refuses_syntactic_adjoint() {
         let mut nc3 = valid_mode_a_spec();
         nc3.syntactic_adjoint_requested = true;
         assert_eq!(
@@ -595,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_4_refuses_stale_rng_or_missing_stream_id_in_mode_b() {
+    fn nc_refuses_stale_rng_or_missing_stream_id_in_mode_b() {
         let mut nc4_false = valid_rust_v1_spec();
         nc4_false.fresh_rng = false;
         assert_eq!(nc4_false.validate().unwrap_err().code, "E:seed-not-fresh");
@@ -609,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_5_refuses_semiclassical_role_param_ranges_and_uncalibrated_error() {
+    fn nc_refuses_semiclassical_role_param_ranges_and_uncalibrated_error() {
         let mut nc5_role = valid_mode_a_spec();
         nc5_role.target_role = QftRole::ExponentSemiclassical;
         assert_eq!(
@@ -644,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn nc_q2_6_caps_asymptotic_and_unverified_expander_at_s2_model() {
+    fn nc_caps_asymptotic_and_unverified_expander_at_s2_model() {
         let mut nc6_asym = valid_mode_a_spec();
         nc6_asym.pricing_basis = MbLinearQftPricingBasis::AsymptoticModel;
         nc6_asym.claimed_assurance = AssuranceGrade::S5;
