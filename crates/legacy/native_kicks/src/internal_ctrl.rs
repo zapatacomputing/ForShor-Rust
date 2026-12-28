@@ -15,15 +15,27 @@ use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::{Arc, Mutex};
 
 use crate::Result;
-use forshor_schema::geometry::OrderFindingGeometry;
+use forshor_schema::geometry::{OrderFindingGeometry, MAX_N};
 
 const MAX_CP: u64 = 20_000_000;
-const LIMBS: usize = 32;
+// Round numerators are sized by the run's width: 32 limbs (2048 bits) up to that
+// width, otherwise ceil(bits / 64).
+const DEFAULT_LIMBS: usize = 32;
+
+fn limbs_for(bits: u64) -> usize {
+    if bits <= 2048 {
+        DEFAULT_LIMBS
+    } else {
+        (bits as usize).div_ceil(64)
+    }
+}
 const GRID_SHIFT: u64 = 1u64 << MAX_BITS;
 const GRID: u128 = 1u128 << 96;
 const MASK: u128 = GRID - 1;
 const SCALE: f64 = (1u128 << 127) as f64 * 2.0;
-const UNCERTAINTY: u128 = 2 * LIMBS as u128 + 1;
+fn uncertainty(limbs: usize) -> u128 {
+    2 * limbs as u128 + 1
+}
 
 fn split(width: u32, k: u32) -> (u32, u32) {
     if k < 2 || k > width {
@@ -378,10 +390,14 @@ impl Census {
 
 struct Round {
     r: BigUint,
-    digits: [u64; LIMBS],
+    digits: Vec<u64>,
 }
 
 fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<Round>> {
+    if n.bits() > u64::from(MAX_N) {
+        return Err("controlled_internal_scope");
+    }
+    let limbs = limbs_for(n.bits());
     let mut c = match step {
         1 => a % n,
         5 => a.modinv(n).ok_or("controlled_internal_scope")?,
@@ -403,7 +419,7 @@ fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<R
         } else {
             n + 1u32 - &c
         };
-        let mut digits = [0u64; LIMBS];
+        let mut digits = vec![0u64; limbs];
         for (dst, val) in digits.iter_mut().zip(r.iter_u64_digits()) {
             *dst = val;
         }
@@ -474,6 +490,7 @@ fn build_chunks(
     modulus: &BigUint,
 ) -> Vec<Chunk> {
     let mut chunks = Vec::new();
+    let limbs = limbs_for(modulus.bits());
     for ((num, den), raw_bins) in groups {
         let mut phase_bins = BTreeMap::<i32, u64>::new();
         for (shift, copies) in raw_bins {
@@ -522,7 +539,7 @@ fn build_chunks(
                 continue;
             }
             let nblocks = span.div_ceil(64);
-            let words = LIMBS + 2 + nblocks;
+            let words = limbs + 2 + nblocks;
             let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
             prefix.resize(words, 0);
             prefix.reverse();
@@ -561,6 +578,7 @@ fn screen_rounds(
     params: ScreenParams,
 ) -> Result<[Counts; 33]> {
     let mut hist = [Counts::default(); 33];
+    let uncertainty = uncertainty(rounds.first().map_or(DEFAULT_LIMBS, |r| r.digits.len()));
     for chunk in chunks {
         if chunk.w.is_zero() {
             let n = chunk.total_rots * (rounds.len() as u64);
@@ -581,7 +599,7 @@ fn screen_rounds(
                 let base_bit = (*block as u64) * 64;
                 for &(j, mult) in offsets {
                     let p = word << j;
-                    let slack = UNCERTAINTY << j;
+                    let slack = uncertainty << j;
                     let two_band = params.cutoff.saturating_mul(2).saturating_add(slack);
                     if two_band < GRID
                         && (p.wrapping_add(params.cutoff + slack) & MASK) > two_band

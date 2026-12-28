@@ -1174,17 +1174,22 @@ mod tests {
     }
 
     fn shave_ledger(req: &Value) -> Value {
+        shave_ledger_at(req, &geo2048())
+    }
+
+    // The product evidence the full board attaches at width `geo.n`.
+    fn shave_ledger_at(req: &Value, geo: &OrderFindingGeometry) -> Value {
         let raw = serde_json::to_vec(req).unwrap();
         let product = json!({
             "ok": true,
             "state": "structural",
-            "width": 2048,
+            "width": geo.n,
             "mode": "PhaseProduct",
             "overflow": "shave",
             "tree": false,
             "raw_sha256": format!("{:x}", Sha256::digest(&raw))
         });
-        native_borrow::ledger(req, &geo2048(), &product).unwrap()
+        native_borrow::ledger(req, geo, &product).unwrap()
     }
 
     fn assert_budget_exact(bill: &Value) {
@@ -1215,6 +1220,34 @@ mod tests {
                 + bill["peak_extra"].as_u64().unwrap()
                 + bill["catalyst"].as_u64().unwrap()
         );
+    }
+
+    #[test]
+    fn legacy_j5hybrid_prices_at_other_widths() {
+        let req = k14_shave_request();
+        let mut t = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let ledger = shave_ledger_at(&req, &geo);
+            let binding = json!({
+                "board": "full",
+                "request": req,
+                "submitted": {
+                    "submitted_readout": "semiclassical",
+                    "submitted_comparator": "HRS-PP-hybrid",
+                    "submitted_scaled_catalytic_route": "B-Y",
+                    "submitted_full_run": {
+                        "schema": "forshor.full-run-selection/v1",
+                        "design": {"schema": "forshor.design-local/v1", "qft": {}}
+                    }
+                }
+            });
+            let bill = derive(&binding, &geo, &ledger).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert_budget_exact(&bill);
+            assert!(bill["catalyst"].as_u64().unwrap() >= geo.work_w);
+            t.push(bill["T"].as_f64().unwrap());
+        }
+        assert!(t.windows(2).all(|w| w[0] < w[1]), "{t:?}");
     }
 
     #[test]

@@ -86,14 +86,14 @@ fn grid(
     };
     let (leaves, change) = if step == 2 {
         let leaves = native_grow::leaves(request, geo, part, step).map_err(census_error)?;
-        let out = native_catalytic::choose(&leaves, d.x, choice.text, choice.cutoff);
+        let out = native_catalytic::choose_at(&leaves, d.x, choice.text, choice.cutoff, geo.scratch_w);
         (leaves, out)
     } else {
         let (paths, rounds) = native_rounds::factors(request, geo, part, step).map_err(census_error)?;
         if rounds.len() as u64 != d.x {
             return Err("wrong_round_count");
         }
-        let out = native_catalytic::controlled(&paths, &rounds, choice.text, choice.cutoff);
+        let out = native_catalytic::controlled_at(&paths, &rounds, choice.text, choice.cutoff, geo.scratch_w);
         (paths, out)
     };
     let change = change.map_err(|e| match e.as_str() {

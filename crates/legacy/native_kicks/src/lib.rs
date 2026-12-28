@@ -613,12 +613,16 @@ mod tests {
     }
 
     fn build_grow_reference(req: &Value, measured: bool) -> Value {
+        build_grow_reference_at(req, measured, &geo2048())
+    }
+
+    fn build_grow_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
         use legacy_shared::census_product::{negate, Cost, Engine, Route};
         use legacy_shared::census_table as table;
         let bands: Vec<table::Band> = serde_json::from_value(req["bands"].clone()).unwrap();
         let tables = table::compile(bands).unwrap();
         let mut engine = Engine::default();
-        let (x, data_w, work_w, scratch_w) = (4095u64, 2048u64, 2347u64, 4398u64);
+        let (x, data_w, work_w, scratch_w) = (geo.x_w, u64::from(geo.n), geo.work_w, geo.scratch_w);
         let side = work_w + 1;
         let data = engine.qft(&tables, &Route::Bands, data_w + 1).unwrap();
         let work = engine.qft(&tables, &Route::Bands, work_w).unwrap();
@@ -687,10 +691,14 @@ mod tests {
     }
 
     fn build_shave_reference(req: &Value, measured: bool) -> Value {
+        build_shave_reference_at(req, measured, &geo2048())
+    }
+
+    fn build_shave_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
         use legacy_shared::unsigned::{Band, Counts as UCounts, Walk};
         let bands: Vec<Band> = req["bands"].as_array().unwrap().iter().map(|b| Band::parse(b).unwrap()).collect();
         let mut walk = Walk::new(bands);
-        let (x, data_w, work_w, scratch_w) = (4095u32, 2048u32, 2347u32, 4398u32);
+        let (x, data_w, work_w, scratch_w) = (geo.x_w as u32, geo.n, geo.work_w as u32, geo.scratch_w as u32);
         let mut parts = Vec::new();
         for (xw, zw, cnt, ctrl) in [
             (data_w + 1, work_w + 1, x, true),
@@ -851,6 +859,35 @@ mod tests {
                 assert!(bill["T"].as_f64().unwrap() > 0.0);
             }
         }
+    }
+
+    #[test]
+    fn legacy_kicks_controlled_steps_price_at_other_widths() {
+        let req = k14_request("shave");
+        let mut q = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let reference = build_shave_reference_at(&req, true, &geo);
+            let binding = json!({
+                "board": "full",
+                "request": req,
+                "submitted": {
+                    "submitted_readout": "semiclassical",
+                    "submitted_full_run": {
+                        "schema": "forshor.full-run-selection/v1",
+                        "design": {
+                            "schema": "forshor.design-local/v1",
+                            "qft": {},
+                            "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}
+                        }
+                    }
+                }
+            });
+            let bill = derive(&binding, &geo, &reference, &base_plan())
+                .unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            q.push(bill["T"].as_f64().unwrap());
+        }
+        assert!(q[0] > 0.0 && q.windows(2).all(|w| w[0] < w[1]), "{q:?}");
     }
 
     #[test]

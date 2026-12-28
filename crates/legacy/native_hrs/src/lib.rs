@@ -766,6 +766,43 @@ mod tests {
     }
 
     #[test]
+    fn legacy_hrs_catalytic_step_prices_at_other_widths() {
+        let req = k14_grow_request();
+        let mut registers = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let ledger = native_census::derive(&req, &geo).unwrap();
+            let plan = hybrid_plan("coherent", "flag_carry", "B-Y", "catalytic", "step", "ross_selinger", json!({}));
+            let binding = json!({
+                "board": "full",
+                "request": req,
+                "submitted": {
+                    "submitted_readout": "coherent",
+                    "submitted_comparator": "HRS-PP-hybrid",
+                    "submitted_hybrid_step3": "flag_carry",
+                    "submitted_scaled_catalytic_route": "B-Y",
+                    "submitted_full_run": {
+                        "schema": "forshor.full-run-selection/v1",
+                        "design": {
+                            "schema": "forshor.design-local/v1",
+                            "qft": {},
+                            "phase_product": {"step2": {"backend": "catalytic", "max_error": "25e-5"}}
+                        }
+                    }
+                }
+            });
+            let bill = derive(&binding, &geo, &ledger, &plan).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert_hrs_budget_and_q(&bill);
+            assert!(bill["changes"].get("step2").is_some());
+            if n == 2048 {
+                assert_eq!(bill["registers"], 8493);
+            }
+            registers.push(bill["registers"].as_u64().unwrap());
+        }
+        assert!(registers.windows(2).all(|w| w[0] < w[1]), "{registers:?}");
+    }
+
+    #[test]
     fn hybrid_catalytic_step_with_rotations_and_signed_leaf() {
         let req = k14_grow_request();
         let ledger = native_census::derive(&req, &geo2048()).unwrap();

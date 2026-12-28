@@ -286,7 +286,7 @@ pub fn derive(binding: &Value, geo: &OrderFindingGeometry, reference: &Value) ->
     }
     let original = unsliced(binding)?;
     let row = native_census::derive(&original["request"], geo)?;
-    check_reference(reference, &row, measured)?;
+    check_reference(geo, reference, &row, measured)?;
     sliced_reference(binding, geo, reference, &tables, &root, measured)
 }
 
@@ -320,7 +320,7 @@ fn sliced_reference(
         || reference.get("sliced_reconciliation").is_some()
         || reference["widths"] != json!({"xW":d.x,"yW":d.data,"workW":d.work,"scratchW":d.scratch})
     {
-        return Err("requires plain 2048 reference with matching readout".into());
+        return Err(format!("requires plain {} reference with matching readout", d.data));
     }
     let mut counts = Counts::for_request(&binding["request"]);
     let mut base = 0;
@@ -419,13 +419,13 @@ fn sliced_reference(
 
 // Bind the caller's readout-specific reference back to the coherent census.
 // In particular the feedback row is not an IQFT with cheaper adders.
-fn check_reference(reference: &Value, row: &Value, measured: bool) -> Result<()> {
+fn check_reference(geo: &OrderFindingGeometry, reference: &Value, row: &Value, measured: bool) -> Result<()> {
     let extra = if measured {
         "measured_extra"
     } else {
         "coherent_extra"
     };
-    let registers = if measured { 8796 } else { 12890 };
+    let registers = if measured { geo.base_registers_measured } else { geo.base_registers_coherent };
     if reference["registers"] != registers || reference["Q"] != registers + number(&row[extra])? {
         return Err("sliced reference peak mismatch".into());
     }
@@ -574,9 +574,9 @@ fn units(value: &Value, denominator: &BigUint) -> Result<BigUint> {
     Ok(scaled / den)
 }
 
-fn check_budget(bill: &Value, before: &Value) -> Result<()> {
+fn check_budget(geo: &OrderFindingGeometry, bill: &Value, before: &Value) -> Result<()> {
     let attr = &before["attribution"];
-    let denominator = (BigUint::from(7u32) << 4398usize) * BigUint::from(10u32).pow(60);
+    let denominator = (BigUint::from(7u32) << (geo.scratch_w as usize)) * BigUint::from(10u32).pow(60);
     let expected = json!({
         "denominator":denominator.to_string(), "pool":(&denominator / 200u32).to_string(),
         "reserved":units(&attr["claimed"], &denominator)?.to_string(),
@@ -593,6 +593,7 @@ fn check_budget(bill: &Value, before: &Value) -> Result<()> {
 // Only accept the common, independently repriced QFT subset. `replaced` is
 // the *old* reference component, so it must also use the sliced currency.
 fn transform(
+    geo: &OrderFindingGeometry,
     bill: &Value,
     reference: &Value,
     sliced: &Value,
@@ -603,7 +604,7 @@ fn transform(
     let changes = bill["changes"]
         .as_object()
         .ok_or("missing transform changes")?;
-    check_budget(bill, before)?;
+    check_budget(geo, bill, before)?;
     if changes.is_empty()
         || bill.get("attribution").is_some()
         || bill["T_kind"] != "FIT"
@@ -1120,7 +1121,7 @@ pub fn compose_at(
         return Err("unsliced product rejected".into());
     }
     let mut row = native_census::derive(request, geo)?;
-    check_reference(reference, &row, measured)?;
+    check_reference(geo, reference, &row, measured)?;
     let sliced = sliced_reference(binding, geo, reference, &tables, &root, measured)?;
     let ct = arithmetic_ct(geo,
         &sub["submitted_aqft_driver"],
@@ -1204,7 +1205,7 @@ pub fn compose_at(
         {
             return Err("sliced transform cannot own synthesis selectors".into());
         }
-        transform(bill, reference, &sliced, &before, &after)?
+        transform(geo, bill, reference, &sliced, &before, &after)?
     } else {
         let legacy = bill["attribution"].get("Q_basis").is_none()
             && before["attribution"]["Q_basis"] == "live_peak";
@@ -1300,15 +1301,19 @@ mod tests {
     }
 
     fn plain_reference(req: &Value, measured: bool) -> Value {
-        let row = native_census::derive(req, &geo2048()).unwrap();
+        plain_reference_at(req, measured, &geo2048())
+    }
+
+    fn plain_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
+        let row = native_census::derive(req, geo).unwrap();
         let mut parts = row["parts"].as_array().unwrap().clone();
         if measured {
-            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": 4094, "base": 0, "rotations": 4094});
+            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": geo.x_w - 1, "base": 0, "rotations": geo.x_w - 1});
         }
         let base: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
         let extra = row[if measured { "measured_extra" } else { "coherent_extra" }].as_u64().unwrap();
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { geo.base_registers_measured } else { geo.base_registers_coherent };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + extra,
@@ -1322,9 +1327,28 @@ mod tests {
             "registers": regs,
             "peak_extra": extra,
             "readout": if measured { "semiclassical" } else { "coherent" },
-            "readout_rounds": if measured { 4095 } else { 1 },
+            "readout_rounds": if measured { geo.x_w } else { 1 },
             "T_kind": "FIT"
         })
+    }
+
+    #[test]
+    fn legacy_sliced_derives_at_other_widths() {
+        let req_plain = shifted_grow_request(false);
+        let req_sliced = shifted_grow_request(true);
+        let mut saved = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let reference = plain_reference_at(&req_plain, true, &geo);
+            let binding = json!({
+                "board": "full",
+                "request": req_sliced,
+                "submitted": {"submitted_readout": "semiclassical"}
+            });
+            let out = derive(&binding, &geo, &reference).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            saved.push(out["sliced_reconciliation"]["applied_saved_T"].as_u64().unwrap());
+        }
+        assert!(saved[0] > 0 && saved.windows(2).all(|w| w[0] < w[1]), "{saved:?}");
     }
 
     #[test]

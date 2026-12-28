@@ -46,6 +46,11 @@ pub fn parameter_ranges() -> Value {
 }
 
 pub fn reserve(text: &str) -> Result<BigUint, String> {
+    reserve_at(text, SCALE_BITS)
+}
+
+/// `reserve` on the grid of `2^-scale_bits` units (the run's scratch-register width).
+pub fn reserve_at(text: &str, scale_bits: u64) -> Result<BigUint, String> {
     let (digits, exponent) = text.split_once("e-").ok_or("phase_budget")?;
     if !digits.bytes().chain(exponent.bytes()).all(|b| b.is_ascii_digit()) {
         return Err("phase_budget".into());
@@ -56,7 +61,7 @@ pub fn reserve(text: &str) -> Result<BigUint, String> {
     if scale > 60 || amount.is_zero() || amount >= ten.pow(scale) {
         return Err("phase_budget".into());
     }
-    Ok((amount * ten.pow(60 - scale) * 7u32) << SCALE_BITS)
+    Ok((amount * ten.pow(60 - scale) * 7u32) << scale_bits)
 }
 
 // Index p = F-j counts positions from the high end. The carry j=F is
@@ -167,11 +172,11 @@ struct State {
     nu: u128,
 }
 
-fn pi_twice_scaled() -> BigUint {
+fn pi_twice_scaled(scale_bits: u64) -> BigUint {
     (BigUint::from(628318530717958647692528676656u128)
         * 7u32
         * BigUint::from(10u32).pow(31))
-        << SCALE_BITS
+        << scale_bits
 }
 
 // Shared W. Uncut uses one grid across all shapes. Otherwise merge shapes
@@ -185,8 +190,9 @@ fn optimize(
     w_max: u64,
     g_extra: u64,
     stock_mode: bool,
+    scale_bits: u64,
 ) -> Result<(u64, State, BigUint), String> {
-    let pi_twice = pi_twice_scaled();
+    let pi_twice = pi_twice_scaled(scale_bits);
     let max_g = max_n + g_extra;
     let mut best: Option<(u64, State)> = None;
     for w in w_min..=w_max {
@@ -246,7 +252,7 @@ fn optimize(
     }
     let shift = w + max_g + 2;
     let scaled = &state.units * pi_twice;
-    let bound = if shift <= SCALE_BITS {
+    let bound = if shift <= scale_bits {
         let b = &scaled >> shift;
         if (&b << shift) != scaled {
             return Err("phase_bound_scale".into());
@@ -269,7 +275,18 @@ pub fn choose(
     allowance: &str,
     cutoff: Option<u64>,
 ) -> Result<Value, String> {
-    choose_impl(leaves, calls, allowance, cutoff, None)
+    choose_at(leaves, calls, allowance, cutoff, SCALE_BITS)
+}
+
+/// `choose` with the error grid at `2^-scale_bits` (the run's scratch-register width).
+pub fn choose_at(
+    leaves: &[(BigInt, BigUint, u64, u64, u64)],
+    calls: u64,
+    allowance: &str,
+    cutoff: Option<u64>,
+    scale_bits: u64,
+) -> Result<Value, String> {
+    choose_impl(leaves, calls, allowance, cutoff, None, scale_bits)
 }
 
 /// Controlled steps 1 and 5: each raw path weight is multiplied by each
@@ -280,8 +297,19 @@ pub fn controlled(
     allowance: &str,
     cutoff: Option<u64>,
 ) -> Result<Value, String> {
+    controlled_at(leaves, multipliers, allowance, cutoff, SCALE_BITS)
+}
+
+/// `controlled` with the error grid at `2^-scale_bits`.
+pub fn controlled_at(
+    leaves: &[(BigInt, BigUint, u64, u64, u64)],
+    multipliers: &[(BigInt, BigUint)],
+    allowance: &str,
+    cutoff: Option<u64>,
+    scale_bits: u64,
+) -> Result<Value, String> {
     let rounds = Rounds::new(leaves, multipliers)?;
-    choose_impl(leaves, multipliers.len() as u64, allowance, cutoff, Some(rounds))
+    choose_impl(leaves, multipliers.len() as u64, allowance, cutoff, Some(rounds), scale_bits)
 }
 
 fn solve_window(
@@ -295,6 +323,7 @@ fn solve_window(
     w_max: u64,
     g_extra: u64,
     stock_mode: bool,
+    scale_bits: u64,
 ) -> Result<(u64, State, BigUint), String> {
     let mut grids = Vec::new();
     if cutoff.is_none() {
@@ -316,7 +345,7 @@ fn solve_window(
             }
         }
     }
-    optimize(&grids, max_n, reserved, w_min, w_max, g_extra, stock_mode)
+    optimize(&grids, max_n, reserved, w_min, w_max, g_extra, stock_mode, scale_bits)
 }
 
 fn choose_impl(
@@ -325,11 +354,12 @@ fn choose_impl(
     allowance: &str,
     cutoff: Option<u64>,
     mut rounds: Option<Rounds<'_>>,
+    scale_bits: u64,
 ) -> Result<Value, String> {
     if cutoff == Some(0) {
         return Err("invalid_phase_cutoff".into());
     }
-    let reserved = reserve(allowance)?;
+    let reserved = reserve_at(allowance, scale_bits)?;
     let controlled = rounds.is_some();
     if leaves.is_empty() {
         return Err("no_catalytic_shape".into());
@@ -340,7 +370,7 @@ fn choose_impl(
     let mut min_leaf_bits = u64::MAX;
     for leaf @ (_, den, x, z, mult) in leaves {
         let n = x.checked_add(*z).ok_or("phase_leaf_width")?;
-        if *x == 0 || *z == 0 || n > 2 * SCALE_BITS || den.is_zero() || *mult == 0 || calls == 0 {
+        if *x == 0 || *z == 0 || n > 2 * scale_bits || den.is_zero() || *mult == 0 || calls == 0 {
             return Err("invalid_phase_leaf".into());
         }
         min_leaf_bits = min_leaf_bits.min(n);
@@ -392,6 +422,7 @@ fn choose_impl(
         STOCK_W_MAX,
         0,
         true,
+        scale_bits,
     );
     let ((w, state, bound), extended_range) = match stock_result {
         Ok(solved) => (solved, None),
@@ -401,7 +432,7 @@ fn choose_impl(
                 .iter()
                 .map(|(_, rows)| rows.iter().map(|r| BigUint::from(r.4 * calls)).sum::<BigUint>())
                 .sum();
-            let pi_twice = pi_twice_scaled();
+            let pi_twice = pi_twice_scaled(scale_bits);
             let est_w = (&pi_twice * (&total_occ.max(BigUint::from(1u32))))
                 .bits()
                 .saturating_sub(reserved.bits());
@@ -435,6 +466,7 @@ fn choose_impl(
                     w_hi,
                     g_ext,
                     false,
+                    scale_bits,
                 ) {
                     Ok(solved) => {
                         found = Some((solved, Some([w_lo, w_hi])));
@@ -732,6 +764,20 @@ mod tests {
             (BigInt::from(314159265i64), BigUint::from(1_000_000_007u64), 13, 13, 4000),
             (BigInt::from(-271828182i64), BigUint::from(1_000_000_009u64), 13, 13, 3000),
         ]
+    }
+
+    #[test]
+    fn scale_bits_at_4398_is_the_default_and_other_widths_price() {
+        let leaves = sample_leaves();
+        let want = choose(&leaves, 4095, "1e-6", None).unwrap();
+        assert_eq!(choose_at(&leaves, 4095, "1e-6", None, 4398).unwrap(), want);
+        assert_eq!(reserve_at("1e-6", 4398).unwrap(), reserve("1e-6").unwrap());
+        for bits in [302u64 + 2 * 128, 8_800, 32_800] {
+            let got = choose_at(&leaves, 4095, "1e-6", None, bits).unwrap();
+            assert_eq!(got["W"], want["W"], "bits = {bits}");
+            let reserved: BigUint = got["reserved_units"].as_str().unwrap().parse().unwrap();
+            assert_eq!(reserved, reserve_at("1e-6", bits).unwrap());
+        }
     }
 
     #[test]

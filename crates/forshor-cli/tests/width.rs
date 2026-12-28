@@ -145,9 +145,14 @@ fn priced_answer(reply: &str) -> String {
     out
 }
 
-/// The `"bill":{..}` object of a reply, by brace matching (the strings in a bill carry no braces).
+/// The `"bill":{..}` object of a reply.
 fn bill_of(reply: &str) -> &str {
-    let start = reply.find("\"bill\":{").unwrap_or_else(|| panic!("no bill in {reply}"));
+    object_of(reply, "bill")
+}
+
+/// The `"key":{..}` member of a JSON text, by brace matching (the strings here carry no braces).
+fn object_of<'a>(reply: &'a str, key: &str) -> &'a str {
+    let start = reply.find(&format!("\"{key}\":{{")).unwrap_or_else(|| panic!("no {key} in {reply}"));
     let mut depth = 0usize;
     for (i, c) in reply[start..].char_indices() {
         match c {
@@ -161,7 +166,7 @@ fn bill_of(reply: &str) -> &str {
             _ => {}
         }
     }
-    panic!("unterminated bill in {reply}")
+    panic!("unterminated {key} in {reply}")
 }
 
 /// The reply the v1.1.0 binary gave for the same request at n = 2048: the whole reply, byte for
@@ -240,4 +245,91 @@ fn legacy_full_board_prices_any_n() {
         assert!(q > last, "Q must grow with n: n = {n}, Q = {q}, previous {last}");
         last = q;
     }
+}
+
+/// The full-board request `name` with its `sizes` replaced by `sizes_json` (a JSON array text).
+fn with_raw_sizes(name: &str, sizes_json: &str) -> String {
+    let request = legacy_request(name);
+    let body = request.strip_suffix('}').expect("request object");
+    format!(r#"{body},"sizes":{sizes_json}}}"#)
+}
+
+fn assert_priced_at(name: &str, widths: &[u64]) {
+    for &n in widths {
+        let reply = run(&with_sizes(&legacy_request(name), n));
+        assert!(reply.contains(r#""ok":true"#), "{name} n = {n}: {reply}");
+        assert!(number_after(bill_of(&reply), "Q") > 0, "{name} n = {n}");
+    }
+}
+
+#[test]
+fn legacy_hrs_catalytic_2048_identical() {
+    assert_legacy_2048_identical(&["hrs_catalytic"]);
+}
+
+fn assert_unpriced_at(name: &str, n: u64) {
+    let reply = run(&with_sizes(&legacy_request(name), n));
+    assert!(reply.contains(r#""ok":false"#), "{name} n = {n}: {reply}");
+    assert!(reply.contains(r#""reason":"unpriced_result""#), "{name} n = {n}: {reply}");
+}
+
+#[test]
+fn legacy_catalytic_steps_price_at_other_widths() {
+    // The catalytic error grid is the run's scratch width, not the 2048 board's.
+    assert_priced_at("hrs_catalytic", &[128, 4096]);
+    assert_priced_at("grow", &[128, 4096]);
+}
+
+#[test]
+fn legacy_controlled_steps_price_at_other_widths() {
+    // Round numerators are sized by the run's width, so the controlled kick screen prices
+    // beyond 2048 bits.
+    assert_priced_at("kicks", &[128, 4096]);
+    assert_priced_at("rounds", &[128]);
+}
+
+#[test]
+fn legacy_compute_limits_refuse_closed() {
+    // Compute budgets of the census walks, not width caps: the grow leaf census holds at most
+    // 256 MiB (n = 16384 exceeds it), the controlled kick screen 128M word-products, and the
+    // controlled catalytic grid 64M 2048-bit products per 4095 distinct round factors.
+    assert_unpriced_at("grow", 16384);
+    assert_unpriced_at("kicks", 16384);
+    assert_unpriced_at("rounds", 4096);
+}
+
+#[test]
+fn legacy_sizes_is_a_full_board_field() {
+    let module = object_of(&legacy_request("hrs"), "request")
+        .strip_prefix("\"request\":")
+        .unwrap()
+        .to_string();
+    for board in ["pp", "ptp"] {
+        let request = format!(
+            r#"{{"board":"{board}","request":{module},"sizes":[{{"n":2048,"work":2347,"rounds":4095}}]}}"#
+        );
+        let reply = run(&request);
+        assert!(reply.contains(r#""reason":"unknown_field""#), "{board}: {reply}");
+        assert!(reply.contains(r#""unknown_field":"sizes""#), "{board}: {reply}");
+    }
+}
+
+#[test]
+fn legacy_sizes_must_name_the_geometry() {
+    for (what, sizes) in [
+        ("work", r#"[{"n":4096,"work":4396,"rounds":8191}]"#),
+        ("rounds", r#"[{"n":4096,"work":4395,"rounds":8190}]"#),
+        ("extra key", r#"[{"n":4096,"work":4395,"rounds":8191,"x":1}]"#),
+        ("missing key", r#"[{"n":4096,"work":4395}]"#),
+        ("string n", r#"[{"n":"4096","work":4395,"rounds":8191}]"#),
+        ("two entries", r#"[{"n":4096,"work":4395,"rounds":8191},{"n":4096,"work":4395,"rounds":8191}]"#),
+        ("not an array", r#"{"n":4096,"work":4395,"rounds":8191}"#),
+    ] {
+        let reply = run(&with_raw_sizes("hrs", sizes));
+        assert!(reply.contains(r#""ok":false"#), "{what}: {reply}");
+        assert!(reply.contains(r#""reason":"sizes""#), "{what}: {reply}");
+    }
+    // The matching entry is priced.
+    let reply = run(&with_raw_sizes("hrs", r#"[{"n":4096,"work":4395,"rounds":8191}]"#));
+    assert!(reply.contains(r#""ok":true"#), "{reply}");
 }

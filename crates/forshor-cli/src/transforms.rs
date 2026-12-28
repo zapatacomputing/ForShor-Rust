@@ -494,7 +494,7 @@ fn dynamic_step(
         if rounds.len() as u64 != calls {
             return Err("wrong_round_count");
         }
-        native_catalytic::controlled(&leaves, &rounds, amount, cutoff)
+        native_catalytic::controlled_at(&leaves, &rounds, amount, cutoff, geo.scratch_w)
     } else {
         let leaves = native_grow::leaves(request, geo, part, step).map_err(|e| {
             if e.contains("time limit") {
@@ -503,7 +503,7 @@ fn dynamic_step(
                 "grow_leaf_scope"
             }
         })?;
-        native_catalytic::choose(&leaves, calls, amount, cutoff)
+        native_catalytic::choose_at(&leaves, calls, amount, cutoff, geo.scratch_w)
     }
     .map_err(|s| match s.as_str() {
         "phase_grid_unavailable" => "phase_grid_unavailable",

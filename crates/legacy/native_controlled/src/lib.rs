@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use forshor_schema::geometry::OrderFindingGeometry;
+use forshor_schema::geometry::{OrderFindingGeometry, MAX_N};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value};
@@ -12,7 +12,18 @@ use std::f64::consts::PI;
 
 type Path = (BigInt, BigUint, u64, u64, u64);
 type Result<T> = std::result::Result<T, String>;
-const LIMBS: usize = 32; // 2048-bit round numerator
+// Round numerators are sized by the run's width: 32 limbs (2048 bits) up to that
+// width, otherwise ceil(bits / 64), never more than MAX_LIMBS.
+const DEFAULT_LIMBS: usize = 32;
+const MAX_LIMBS: usize = (MAX_N as usize).div_ceil(64);
+
+fn limbs_for(bits: u64) -> usize {
+    if bits <= 2048 {
+        DEFAULT_LIMBS
+    } else {
+        (bits as usize).div_ceil(64)
+    }
+}
 const GRID: u128 = 1u128 << 96; // 2^-32, in units of 2^-128 turns
 const MASK: u128 = GRID - 1;
 const SCALE: f64 = (1u128 << 127) as f64 * 2.0;
@@ -20,15 +31,17 @@ const LIMIT: &str = "controlled kick work limit";
 
 struct Round<'a> {
     r: &'a BigUint,
-    digits: [u64; LIMBS],
+    digits: Vec<u64>,
 }
 
 // B = 2^64. At bit offset h, a holds the reversed limbs of
 // A = floor((w/D) * 2^h * B^34), starting at limb 33. For each r_i,
 // only the middle three products affect floor(r*A/B^32) mod B^2,
 // apart from < 1 unit of dropped low limbs and < 1 unit of rounding.
-// Truncating A itself loses < 1 further unit since r < B^32.
-const UNCERTAINTY: u128 = 2 * LIMBS as u128 + 1;
+// Truncating A itself loses < 1 further unit since r < B^limbs.
+fn uncertainty(limbs: usize) -> u128 {
+    2 * limbs as u128 + 1
+}
 
 fn window(a: &[u64], round: &Round) -> u128 {
     let mut sum = 0u128;
@@ -47,11 +60,12 @@ fn window(a: &[u64], round: &Round) -> u128 {
 // by 2^j. For a possible hit, shift the factor instead. One extra low
 // limb provides the exact input to window() at this bit, even at j=63.
 fn refine(prefix: &[u64], round: &Round, j: u64) -> u128 {
-    let mut shifted = [0; LIMBS + 2];
+    let mut buf = [0u64; MAX_LIMBS + 2];
+    let shifted = &mut buf[..round.digits.len() + 2];
     for (out, &[hi, lo]) in shifted.iter_mut().zip(prefix.array_windows::<2>()) {
         *out = (hi << j) | (lo >> (64 - j));
     }
-    window(&shifted, round)
+    window(shifted, round)
 }
 
 // F1 kicks/src/classify.rs::fraction: nearest-even, including subnormals.
@@ -151,9 +165,9 @@ impl Test {
     // None requests direct arithmetic. The whole interval must be in
     // one open grid cell, have the same nearest point, and round to the same
     // binary64 distance. Otherwise even a one-unit error could change a hit.
-    fn interval(&self, p: u128) -> Option<(u64, f64)> {
+    fn interval(&self, p: u128, uncertainty: u128) -> Option<(u64, f64)> {
         let low = p & MASK;
-        let high = low + UNCERTAINTY;
+        let high = low + uncertainty;
         let (k, near, far) = if low > 0 && high < GRID / 2 {
             (p >> 96, low, high)
         } else if low > GRID / 2 && high < GRID {
@@ -206,6 +220,8 @@ fn accumulate(
     test: &Test,
 ) -> Result<Histogram> {
     let mut bins = [Bin::default(); 33];
+    let limbs = rounds.first().map_or(DEFAULT_LIMBS, |r| r.digits.len());
+    let uncertainty = uncertainty(limbs);
     let mut remaining = 4_000_000u64;
     for (num, den, x, z, copies) in paths {
         let n = x + z;
@@ -214,7 +230,7 @@ fn accumulate(
         // Reduce only against the combined modulus, never against den alone.
         let w = num.magnitude() % &d;
         let blocks = n.div_ceil(64) as usize;
-        let words = LIMBS + 2 + blocks;
+        let words = limbs + 2 + blocks;
         let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
         prefix.resize(words, 0);
         prefix.reverse();
@@ -233,14 +249,14 @@ fn accumulate(
                 let word = window(a, round);
                 for j in 0..64.min(n - offset) {
                     let p = word << j;
-                    let slack = UNCERTAINTY << j;
+                    let slack = uncertainty << j;
                     // The true residue is in [p,p+slack] modulo GRID.
                     // Include both sides of zero, even across a carry.
                     if (p.wrapping_add(test.cutoff + slack) & MASK) > 2 * test.cutoff + slack {
                         continue;
                     }
                     let precise = if j == 0 { word } else { refine(a, round, j) };
-                    let hit = match test.interval(precise) {
+                    let hit = match test.interval(precise, uncertainty) {
                         Some((k, error)) => test.kick(k, false, error),
                         None => {
                             remaining = remaining.checked_sub(cost).ok_or(LIMIT)?;
@@ -314,12 +330,14 @@ pub fn bins(
     if factors.len() as u64 != geo.x_w || paths.is_empty() {
         return Err("controlled factors".into());
     }
+    let max_bits = factors.iter().map(|(r, _)| r.bits()).max().unwrap_or(0);
+    let limbs = limbs_for(max_bits);
     let mut rounds = Vec::with_capacity(factors.len());
     for (r, den) in &factors {
-        if den != &modulus || r.bits() > 64 * LIMBS as u64 {
+        if den != &modulus || r.bits() > u64::from(MAX_N) {
             return Err("controlled modulus".into());
         }
-        let mut digits = [0; LIMBS];
+        let mut digits = vec![0u64; limbs];
         for (digit, value) in digits.iter_mut().zip(r.magnitude().iter_u64_digits()) {
             *digit = value;
         }

@@ -1901,20 +1901,22 @@ impl Session {
         if !matches!(data["board"].as_str(), Some("pp" | "ptp" | "full")) {
             return Err("board");
         }
-        let msg = object(
-            data,
-            &[
-                "board",
-                "head",
-                "request",
-                "submitted",
-                "phaseProductEntry",
-                "experiment",
-                "power_order",
-                "delta",
-                "sizes",
-            ],
-        )?;
+        // The run's size is priced on the full board only; the product boards score the 2048-bit
+        // operands of their own requests, so a `sizes` there is an unknown field.
+        let mut accepted = vec![
+            "board",
+            "head",
+            "request",
+            "submitted",
+            "phaseProductEntry",
+            "experiment",
+            "power_order",
+            "delta",
+        ];
+        if data["board"] == "full" {
+            accepted.push("sizes");
+        }
+        let msg = object(data, &accepted)?;
         let board = tag(msg, "board", "")?;
         let kind = match board {
             "pp" => 0,

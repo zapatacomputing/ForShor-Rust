@@ -935,17 +935,24 @@ pub(crate) fn binding_geometry(binding: &Value) -> Result<OrderFindingGeometry> 
 
 /// `binding_geometry` from the request's `sizes` value alone.
 pub(crate) fn sizes_geometry(sizes: Option<&Value>) -> Result<OrderFindingGeometry> {
-    let n = match sizes {
-        None | Some(Value::Null) => PRIMARY_N,
-        Some(sizes) => sizes
-            .as_array()
-            .filter(|a| a.len() == 1)
-            .and_then(|a| a[0].get("n"))
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or("sizes")?,
+    let Some(sizes) = sizes.filter(|v| !v.is_null()) else {
+        return OrderFindingGeometry::for_n(PRIMARY_N).map_err(|e| e.code());
     };
-    OrderFindingGeometry::for_n(n).map_err(|e| e.code())
+    let entry = sizes
+        .as_array()
+        .filter(|a| a.len() == 1)
+        .and_then(|a| a[0].as_object())
+        .filter(|o| o.len() == 3 && ["n", "work", "rounds"].iter().all(|k| o.contains_key(*k)))
+        .ok_or("sizes")?;
+    let field = |key: &str| entry[key].as_u64().ok_or("sizes");
+    let n = u32::try_from(field("n")?).map_err(|_| "sizes")?;
+    let geo = OrderFindingGeometry::for_n(n).map_err(|e| e.code())?;
+    // The work and rounds registers are the geometry's: a declared value that differs names a
+    // different run than the one priced, so it is refused rather than ignored.
+    if field("work")? != geo.work_w || field("rounds")? != geo.x_w {
+        return Err("sizes");
+    }
+    Ok(geo)
 }
 
 /// The run's delta as a reduced `(num, den)` pair, or `None` at the

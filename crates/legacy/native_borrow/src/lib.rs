@@ -1404,6 +1404,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_borrow_ledger_prices_at_other_widths() {
+        let req = pp_k2_request();
+        let raw = serde_json::to_vec(&req).unwrap();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            // The product evidence the full board attaches at width `n`.
+            let product = json!({
+                "ok": true, "state": "structural", "width": n, "mode": "PhaseProduct",
+                "overflow": "shave", "tree": false,
+                "raw_sha256": format!("{:x}", Sha256::digest(&raw))
+            });
+            let row = ledger(&req, &geo, &product).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert_eq!(row["widths"]["yW"], n);
+            assert_eq!(row["widths"]["xW"], geo.x_w);
+            assert_eq!(row["widths"]["workW"], geo.work_w);
+            assert_eq!(row["widths"]["scratchW"], geo.scratch_w);
+            let (base, rotations, _) = arithmetic_ct_with_cfg(&req, &geo, geo.work_w, 40, NodeCfg::default())
+                .unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert!(base > 0 && rotations > 0);
+        }
+    }
+
+    #[test]
     fn a_catalytic_step_kicks_only_its_own_part() {
         // Gidney adders keep the plain run off the default ledger, so both
         // ledgers come from the same configurable walk.
