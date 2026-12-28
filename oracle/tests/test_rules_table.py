@@ -1,6 +1,7 @@
 """The rule table rows for the option refusals, and `--hosted-rules` on a raw local run."""
 
 import json
+import os
 import subprocess
 
 import pytest
@@ -105,4 +106,59 @@ def test_hosted_rules_refuses_delta_outside_the_presets(fsbin):
     req["delta"] = "5e-3"
     assert json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))["reason"] == "delta_not_preset"
     req["delta"] = "10e-3"  # an exact spelling of a preset is that preset
-    assert json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req)).get("reason") != "delta_not_preset"
+    spelled = _run(fsbin, ["--clean", "--hosted-rules"], req)
+    req["delta"] = "1e-2"
+    # The binary's compose wire does not carry a delta, so both spellings fall to the same ordinary check.
+    preset = json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))
+    spelled = json.loads(spelled)
+    assert spelled.get("reason") != "delta_not_preset"
+    assert (spelled.get("ok"), spelled.get("reason")) == (preset.get("ok"), preset.get("reason"))
+
+
+_AF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "af_n2048.json")
+
+
+def _af():
+    with open(_AF) as f:
+        return json.load(f)
+
+
+def _af_variants():
+    leaf = _af(); leaf["leaf"] = {"form": "signed_product", "schema": "forshor.phase-leaf/v1"}
+    node_list = _af(); node_list["modules"]["pp_entry"]["overflow"] = ["grow", "shave"]
+    module_opt = _af(); module_opt["modules"]["pp_entry"]["tree"] = {"arity": 3}
+    other_mult = _af(); other_mult["multiplier"] = "toom"
+    profile = _af(); profile["multiplier"] = {"topology": "reference", "profile": "quotient_stream"}
+    step1 = _af(); step1["transforms"] = {"catalytic": {"step1": {}}}
+    extra = _af(); extra["iqft"] = "approx"
+    sliced = _af(); sliced["modules"]["pp_entry"]["sliced_add"] = True
+    return {"leaf": leaf, "node_list": node_list, "module_opt": module_opt, "other_mult": other_mult,
+            "profile": profile, "step1": step1, "extra_key": extra, "sliced_add": sliced}
+
+
+@pytest.mark.parametrize("name", sorted(_af_variants()))
+def test_hosted_rules_refuses_ancilla_free_beside_unoffered_option(fsbin, rows, name):
+    reply = json.loads(_run(fsbin, ["--clean", "--hosted-rules"], _af_variants()[name]))
+    assert reply["ok"] is False and reply["reason"] == "compose_ancilla_free_not_offered", reply
+    obj, row = reply["refusal_object"], rows["compose_ancilla_free_not_offered"]
+    assert (obj["code"], obj["class"], obj["message"], obj["fix"]) == (row["id"], "rule", row["message"], row["fix"])
+
+
+def test_hosted_rules_accepts_offered_ancilla_free_design(fsbin):
+    req = _af()
+    req["transforms"] = {"catalytic": {"step2": {}, "step4": {}}}
+    req["multiplier"] = {"topology": "quotient_stream"}
+    assert _run(fsbin, ["--clean"], _af()) == _run(fsbin, ["--clean", "--hosted-rules"], _af())
+    reply = json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))
+    assert reply.get("reason") != "compose_ancilla_free_not_offered", reply
+
+
+def test_hosted_rules_ignores_a_growing_design_with_extra_options(fsbin):
+    req = _af(); req["modules"]["pp_entry"]["overflow"] = "grow"; req["iqft"] = "approx"
+    reply = json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))
+    assert reply.get("reason") != "compose_ancilla_free_not_offered", reply
+
+
+def test_plain_run_does_not_apply_the_ancilla_free_row(fsbin):
+    reply = json.loads(_run(fsbin, ["--clean"], _af_variants()["extra_key"]))
+    assert reply.get("reason") != "compose_ancilla_free_not_offered", reply

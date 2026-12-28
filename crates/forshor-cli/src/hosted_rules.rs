@@ -2,14 +2,16 @@
 //! the flag refuses exactly what the hosted check refuses for the same request.
 //!
 //! Applied here (decidable from the request alone): `split_step_compare_not_offered`, `tap_merge_not_offered`,
-//! `shave_options` (overflow `shave` beside adder `gidney`) and `delta_not_preset`. Each reply carries the code and
+//! `shave_options` (overflow `shave` beside adder `gidney`), `delta_not_preset` and, on board `compose`,
+//! `compose_ancilla_free_not_offered`. Each reply carries the code and
 //! the message and fix of the row of the same id in the rule table (`rules_table::RULES`).
 //!
 //! Not applied here:
 //! - Rows that need the submission index (a policy the participant or anyone else already submitted); only the
 //!   hosted check can see the index.
-//! - `compose_ancilla_free_not_offered`, whose check reads the whole composed design (every module, transform and
-//!   leaf together) and is applied by the hosted check and the starter pack alone.
+//! - `compose_ancilla_free_not_offered` for a `full` board design that routes to the composed wire format: that
+//!   request is rewritten by the board before the composed options exist, so only the composed request itself
+//!   (board `compose`) is checked here.
 //! - The shape of a PhaseProduct input (`pp_input`), which the hosted check reads from the catalog entry it names.
 //!
 //! Without the flag nothing here runs and every reply is byte-identical to a build without this module.
@@ -35,7 +37,82 @@ pub fn refusal(request: &Value) -> Option<&'static str> {
     if let Some(code) = delta_refusal(request) {
         return Some(code);
     }
-    walk(request)
+    if let Some(code) = walk(request) {
+        return Some(code);
+    }
+    if request.get("board").and_then(Value::as_str) == Some("compose") && compose_ancilla_free_refused(request) {
+        return Some("compose_ancilla_free_not_offered");
+    }
+    None
+}
+
+/// The composed wire keys an ancilla-free design may carry, and its module keys, transforms and multipliers.
+const AF_COMPOSE_KEYS: [&str; 22] = [
+    "schema", "title", "legacyCompat", "delta", "phaseProductEntry", "experiment", "board", "contract_version", "modules",
+    "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
+    "transforms", "leaf", "multiplier",
+];
+const AF_MODULE_KEYS: [&str; 6] = ["mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add"];
+const AF_TRANSFORM_KEYS: [&str; 3] = ["modulus", "selective_kick", "catalytic"];
+const AF_UNCONTROLLED_STEPS: [&str; 2] = ["step2", "step4"];
+const AF_MULTIPLIERS: [&str; 3] = ["reference", "quotient_stream", "quotientStream"];
+
+fn present<'a>(map: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a Value> {
+    map.get(key).filter(|v| !v.is_null())
+}
+
+/// True when a composed request runs an ancilla-free product (a module at overflow `shave`) beside an option that is
+/// not offered with it; a design whose modules all grow is never refused here.
+fn compose_ancilla_free_refused(request: &Value) -> bool {
+    let Some(req) = request.as_object() else { return false };
+    let Some(modules) = req.get("modules").and_then(Value::as_object) else { return false };
+    if !modules.values().any(|m| m.get("overflow").is_some_and(has_shave)) {
+        return false;
+    }
+    for m in modules.values() {
+        let Some(m) = m.as_object() else { return true };
+        if m.get("overflow").is_some_and(Value::is_array) || m.keys().any(|k| !AF_MODULE_KEYS.contains(&k.as_str())) {
+            return true;
+        }
+        if m.get("scratch_negation") == Some(&Value::Bool(true)) || m.get("sliced_add") == Some(&Value::Bool(true)) {
+            return true;
+        }
+    }
+    if req.keys().any(|k| !AF_COMPOSE_KEYS.contains(&k.as_str())) {
+        return true;
+    }
+    if let Some(mult) = present(req, "multiplier") {
+        let ok = match mult {
+            Value::String(t) => AF_MULTIPLIERS.contains(&t.as_str()),
+            Value::Object(o) => {
+                o.len() == 1 && o.get("topology").and_then(Value::as_str).is_some_and(|t| AF_MULTIPLIERS.contains(&t))
+            }
+            _ => false,
+        };
+        if !ok {
+            return true;
+        }
+    }
+    if let Some(leaf) = present(req, "leaf") {
+        if leaf.get("form").and_then(Value::as_str) != Some("rotations") {
+            return true;
+        }
+    }
+    if let Some(transforms) = present(req, "transforms") {
+        let Some(t) = transforms.as_object() else { return true };
+        if t.keys().any(|k| !AF_TRANSFORM_KEYS.contains(&k.as_str())) {
+            return true;
+        }
+        for key in ["selective_kick", "catalytic"] {
+            if let Some(steps) = present(t, key) {
+                match steps.as_object() {
+                    Some(s) if s.keys().all(|k| AF_UNCONTROLLED_STEPS.contains(&k.as_str())) => {}
+                    _ => return true,
+                }
+            }
+        }
+    }
+    false
 }
 
 fn delta_refusal(request: &Value) -> Option<&'static str> {
@@ -111,7 +188,13 @@ mod tests {
 
     #[test]
     fn every_code_it_returns_is_a_registered_row() {
-        for code in ["split_step_compare_not_offered", "tap_merge_not_offered", "shave_options", "delta_not_preset"] {
+        for code in [
+            "split_step_compare_not_offered",
+            "tap_merge_not_offered",
+            "shave_options",
+            "delta_not_preset",
+            "compose_ancilla_free_not_offered",
+        ] {
             let r = crate::rules_table::find_rule(code).unwrap_or_else(|| panic!("{code} has no row"));
             assert_eq!(r.id, code);
         }
@@ -160,5 +243,32 @@ mod tests {
         for other in [json!("abc"), json!(0.01), json!("")] {
             assert_eq!(refusal(&json!({"delta": other})), None);
         }
+    }
+
+    #[test]
+    fn ancilla_free_compose_beside_unoffered_options() {
+        let base = |extra: Value| {
+            let mut r = json!({"board": "compose", "modules": {"a": {"mode": "PhaseProduct", "overflow": "shave"}},
+                               "multiplier": "reference"});
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        let code = Some("compose_ancilla_free_not_offered");
+        assert_eq!(refusal(&base(json!({}))), None);
+        assert_eq!(refusal(&base(json!({"multiplier": {"topology": "quotient_stream"}}))), None);
+        assert_eq!(refusal(&base(json!({"leaf": {"form": "rotations"}, "leaf_x": null}))), code);
+        assert_eq!(refusal(&base(json!({"leaf": {"form": "rotations"}}))), None);
+        assert_eq!(refusal(&base(json!({"leaf": {"form": "signed_product"}}))), code);
+        assert_eq!(refusal(&base(json!({"multiplier": {"topology": "reference", "profile": "p"}}))), code);
+        assert_eq!(refusal(&base(json!({"iqft": "x"}))), code);
+        assert_eq!(refusal(&base(json!({"transforms": {"catalytic": {"step2": {}}}}))), None);
+        assert_eq!(refusal(&base(json!({"transforms": {"catalytic": {"step1": {}}}}))), code);
+        assert_eq!(refusal(&json!({"board": "compose", "modules": {"a": {"overflow": ["grow", "shave"]}}})), code);
+        assert_eq!(refusal(&json!({"board": "compose", "modules": {"a": {"overflow": "shave", "tree": {}}}})), code);
+        // A growing design, or another board, is not this row's business.
+        assert_eq!(refusal(&json!({"board": "compose", "modules": {"a": {"overflow": "grow"}}, "iqft": "x"})), None);
+        assert_eq!(refusal(&base(json!({"board": "full", "iqft": "x"}))), None);
     }
 }
