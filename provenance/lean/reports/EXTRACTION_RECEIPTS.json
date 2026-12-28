@@ -2134,7 +2134,7 @@
         "llbc": true
       }
     },
-    "committed_core_header": "line 1 of each committed Core is '-- Extracted from <source_path> with SHA-256 <src_sha256>'; the remaining bytes are the Aeneas output, whose SHA-256 is lean_sha256",
+    "committed_core_header": "The extractions are committed in provenance/lean/extractions_shipped/. Line 1 of each is '-- Extracted from <source_path> with SHA-256 <src_sha256>'; the remaining bytes are the Aeneas output, whose SHA-256 is lean_sha256.",
     "crates": [
       "tariffs",
       "borrow_primitive"
@@ -2372,7 +2372,6 @@
     },
     "schema": "forshor-rust.aeneas-reextract/v1",
     "src_commit": "91d3531a7c9ef162b8a32e5b7bd721e9b4c7cab8",
-    "src_tree": "<forshor-rust-checkout>",
     "variant": "pub_ab_flags:all_pub_fns"
   }
 }

@@ -11,9 +11,11 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 PROVENANCE = ROOT / "provenance" / "PROVENANCE.json"
 SOURCES = ROOT / "provenance" / "lean" / "sources"
+# Shipped-bytes extractions awaiting their bridge re-proof (outside the Lake srcDir).
+SHIPPED = ROOT / "provenance" / "lean" / "extractions_shipped"
 RECEIPTS = ROOT / "provenance" / "lean" / "reports" / "EXTRACTION_RECEIPTS.json"
 
-# kernel -> committed Aeneas extraction of its shipped source
+# kernel -> committed Aeneas extraction of its shipped source (in SHIPPED)
 EXTRACTED_FROM_SHIPPED = {
     "tariffs": "TariffsCore.lean",
     "borrow_primitive": "BorrowPrimCore.lean",
@@ -33,7 +35,7 @@ def kernels() -> dict:
 
 
 def core_header(name: str) -> re.Match:
-    text = (SOURCES / name).read_text(encoding="utf-8")
+    text = (SHIPPED / name).read_text(encoding="utf-8")
     m = HEADER_RE.search("\n".join(text.splitlines()[:5]))
     assert m, f"{name}: no source SHA-256 header in its first lines"
     return m
@@ -55,6 +57,7 @@ def test_receipt_matches_committed_core(kernel):
     committed Core (minus its header line) byte for byte."""
     receipts = json.loads(RECEIPTS.read_text())
     rec = receipts["shipped_reextract"]
+    assert "src_tree" not in rec
     assert rec["byte_identical"][kernel] == {"llbc": True, "lean": True}
     first = rec["first"]["crates"][kernel]
     repeat = rec["repeat"]["crates"][kernel]
@@ -62,9 +65,17 @@ def test_receipt_matches_committed_core(kernel):
     shipped = sha256(ROOT / kernels()[kernel]["source_path"])
     assert first["src_sha256"] == shipped
     assert first["llbc_embedded_files_sha256"]["src/lib.rs"] == shipped
-    text = (SOURCES / EXTRACTED_FROM_SHIPPED[kernel]).read_bytes()
+    text = (SHIPPED / EXTRACTED_FROM_SHIPPED[kernel]).read_bytes()
     body = text.split(b"\n", 1)[1]
     assert hashlib.sha256(body).hexdigest() == first["lean_sha256"]
+
+
+def test_sealed_sources_match_core_pins():
+    """Every kernel's Core under sources/ is the file its proofs were checked
+    against: core_lean_sha256 pins the file byte for byte."""
+    for name, entry in kernels().items():
+        core = entry["lean_bridge"].split(" + ")[0]
+        assert sha256(SOURCES / core) == entry["core_lean_sha256"], name
 
 
 @pytest.mark.xfail(strict=True, reason="bridge pending re-proof on the shipped bytes")

@@ -7,6 +7,7 @@ repository alone.
 | Path | What it is |
 |---|---|
 | `sources/*.lean` | The Aeneas extractions (`*Core.lean`) of the kernels' public Rust source, their bridge theorems (`*Bridge.lean`) and non-vacuity witnesses. |
+| `extractions_shipped/*.lean` | Aeneas extractions of the shipped source of kernels proved on earlier bytes, awaiting their bridge re-proof (not on the Lake source path). |
 | `sfcheck/SFCheck_*.lean` | The four check modules that import every extraction and bridge and `#print axioms` each public theorem. |
 | `sfcheck/SFCheck_*.log` | Their compiler output (`-DwarningAsError=true`): every theorem depends only on `propext`, `Classical.choice` and `Quot.sound`. |
 | `lean-toolchain`, `lake-manifest.json` | Lean 4 v4.36.0 and the Mathlib revision the modules were checked with. |
@@ -27,13 +28,19 @@ repository alone.
 A kernel whose `status` is `SEALED_BYTE_PINNED` has its extraction proved on
 exactly the shipped bytes. A kernel whose `lean_proved_source_sha256` differs
 from `source_sha256` was proved on earlier bytes; its shipped bytes are
-checked by Verus (`verus_verification`), and its Lean evidence is the
-proof of the earlier source. When such a kernel's `*Core.lean` here starts
-with a line `-- Extracted from <source_path> with SHA-256 <hex>`, that file
-is already the extraction of the shipped bytes (receipt `shipped_reextract`
-in `reports/EXTRACTION_RECEIPTS.json`); its bridge has not been re-proved on
-it yet, and the earlier Core named by `core_lean_sha256` is in this
-repository's history. Until the bridge is re-proved, re-checking the
-`SFCheck_*` module that lists such a kernel needs that earlier Core in place
-of the new one. `tools/test_provenance_consistency.py` checks the
-header against the shipped source.
+checked by Verus (`verus_verification`), and its Lean evidence here is the
+proof of the earlier source.
+
+`sources/` is the set the listed proofs were checked against, including the
+earlier-bytes Cores of kernels proved on earlier bytes. `extractions_shipped/`
+(outside the Lake source path) holds Aeneas extractions of the shipped bytes
+whose bridges have not been re-proved yet. Line 1 of each is
+`-- Extracted from <source_path> with SHA-256 <hex>`; the receipt is
+`shipped_reextract` in `reports/EXTRACTION_RECEIPTS.json`, and
+`tools/test_provenance_consistency.py` checks both against the shipped
+source. Moving such a file into `sources/` is one atomic change together with
+its ported bridge, a new `SFCheck_*` module and log, the kernel's
+`PROVENANCE.json` entry becoming `SEALED_BYTE_PINNED`, and the removal of the
+test's expected failure. The `guard` extraction (`GuardCore.lean`) embeds its
+own copy of `tariffs.negation`; it must be re-extracted when the `tariffs`
+bridge moves to the shipped bytes.
