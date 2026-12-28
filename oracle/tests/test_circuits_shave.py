@@ -45,17 +45,20 @@ def test_shave_term(a, adder):
     assert c["rotations"] == 1
 
 
-@pytest.mark.parametrize("a,c,adder", [(a, c, ad) for a in range(2, 5)
-                                       for c in range(1, a + 1) for ad in TERMS])
-def test_shave_signed_leaf_circuit(a, c, adder):
+@pytest.mark.parametrize("a,c,cz,adder",
+                         [(a, c, c, ad) for a in range(2, 5) for c in range(1, a + 1)
+                          for ad in TERMS]
+                         + [(4, 3, 2, ad) for ad in TERMS] + [(4, 1, 3, ad) for ad in TERMS])
+def test_shave_signed_leaf_circuit(a, c, cz, adder):
     """The shave node whose child leaf is the signed_product shell, built gate by
     gate, checked on every input and both borrowed-bit values, then counted.
 
     The phase is the node's own carry tap plus the shell's product of the two
-    residues, the operands come back, and the measured T, rotations and ancilla
-    peak are the one-walk law (`signed_leaf_node_cost`): the shell's 16*c*c T and
-    2*c rotations beside the node's adders, with ONE peak (max, never a sum)."""
-    C, A, B, cin = signed_leaf_node(a, c, adder)
+    residues (square, and rectangular with ``cz != c``), the operands come back,
+    and the measured T, rotations and ancilla peak are the one-walk law
+    (`signed_leaf_node_cost`): the shell's 16*c*cz T and c+cz rotations beside
+    the node's adders, with ONE peak (max, never a sum)."""
+    C, A, B, cin = signed_leaf_node(a, c, adder, cz=cz)
     for X, Y, borrowed in itertools.product(range(1 << a), range(1 << a), (0, 1)):
         init = dict(zip(A, bits(X, a)))
         init.update(zip(B, bits(Y, a)))
@@ -65,12 +68,11 @@ def test_shave_signed_leaf_circuit(a, c, adder):
         assert len(st) == 2 * a + 1, "ancilla leaked"
         carry = int(X + Y + borrowed >= 1 << a)
         departed = (X + Y + borrowed) % (1 << a)
-        mask = (1 << c) - 1
-        want = carry + twos(X & mask, c) * twos(departed & mask, c)
-        assert phase == want, (a, c, adder, X, Y, borrowed, phase, want)
+        want = carry + twos(X & ((1 << c) - 1), c) * twos(departed & ((1 << cz) - 1), cz)
+        assert phase == want, (a, c, cz, adder, X, Y, borrowed, phase, want)
     counted = C.counts()
     assert (counted["T"], counted["rotations"], counted["ancilla_peak"]) == \
-        signed_leaf_node_cost(a, c, adder)
+        signed_leaf_node_cost(a, c, adder, cz=cz)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))

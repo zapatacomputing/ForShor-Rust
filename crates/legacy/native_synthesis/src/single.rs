@@ -283,7 +283,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                     "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit,
                     "leaf_need": walk["leaf_need"], "adder_need": walk["adder_need"],
                     "leaf_calls": walk["leaf_calls"], "leaf_census": walk["leaf_census"],
-                    "walk": walk["walk"]
+                    "walk": walk["walk"], "surcharges": walk["surcharges"]
                 }),
                 &cfg.pool,
                 r,

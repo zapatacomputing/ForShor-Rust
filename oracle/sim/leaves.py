@@ -306,6 +306,15 @@ def priced_triple_leaf(wx, wy, wz):
     return {"toffoli": tof, "and": ands, "rotations": rot, "T": 4 * (tof + ands)}
 
 
+def signed_shell_need(wx, wz):
+    """Clean qubits the ``signed_product`` shell holds while it runs, measured
+    from its circuit (:func:`build_signed_leaf`): ``wx + 3*wz + 1`` with the rows
+    over ``x``.  The product is symmetric, so a walk runs the rows over whichever
+    register gives the smaller peak."""
+    return min(build_signed_leaf(a, b)[0].counts()["ancilla_peak"]
+               for a, b in ((wx, wz), (wz, wx)))
+
+
 def priced_signed_leaf(wx, wz):
     """The signed_product shell price: 16*wx*wz T, wx+wz rotations."""
     return {"toffoli": 4 * wx * wz, "and": 0, "rotations": wx + wz, "T": 16 * wx * wz}

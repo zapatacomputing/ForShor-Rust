@@ -2315,6 +2315,8 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                // Two engines disagreeing on one circuit is a fault, not an unpriced choice.
+                Err(UNPRICED_RESULT) => return Err(UNPRICED_RESULT),
                 Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {

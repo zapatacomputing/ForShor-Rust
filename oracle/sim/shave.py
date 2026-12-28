@@ -129,19 +129,21 @@ def term_cost(a, adder):
     return (4 * a - 2, 0, 0)
 
 
-def signed_leaf_node(a, c, adder="cuccaro", kap=1):
+def signed_leaf_node(a, c, adder="cuccaro", kap=1, cz=None):
     """One ancilla-free node whose child leaf is the ``signed_product`` shell.
 
     This is what a shave walk runs when the design selects the signed leaf: the
-    node departs (``B += A + cin``, carry out tapped), the child runs on the two
-    ``c``-bit residues *while the departure is live*, and the departure is undone.
-    The child here is the shell (:func:`sim.leaves.signed_shell`) instead of the
-    ``c * c`` phase taps of the plain grid leaf.
+    node departs (``B += A + cin``, carry out tapped), the child runs on the
+    residues ``A[:c]`` and ``B[:cz]`` (``cz = c`` unless given) *while the
+    departure is live*, and the departure is undone.  The child here is the shell
+    (:func:`sim.leaves.signed_shell`) instead of the ``c * cz`` phase taps of the
+    plain grid leaf.
 
     Returns ``(Circ, A, B, cin)``; the costs are measured from the op list.
     """
     from .leaves import signed_shell
 
+    cz = c if cz is None else cz
     C = Circ()
     A = C.alloc(a)
     B = C.alloc(a)
@@ -149,18 +151,20 @@ def signed_leaf_node(a, c, adder="cuccaro", kap=1):
     C.inputs_done()
     depart, ret = TERMS[adder]
     depart(C, A, B, cin, kap)
-    signed_shell(C, A[:c], B[:c])
+    signed_shell(C, A[:c], B[:cz])
     ret(C, A, B, cin)
     return C, A, B, cin
 
 
-def signed_leaf_node_cost(a, c, adder="cuccaro"):
+def signed_leaf_node_cost(a, c, adder="cuccaro", cz=None):
     """The one-walk law for :func:`signed_leaf_node`: (T, rotations, ancilla peak).
 
-    Node arithmetic by the adder law, the shell at ``16*c*c`` T and ``2*c``
-    rotations, and ONE peak: the shell's ``4*c+1`` clean qubits and the adder's
-    carries never live at the same time, so the peak is their MAX, not their sum.
+    Node arithmetic by the adder law, the shell at ``16*c*cz`` T and ``c + cz``
+    rotations, and ONE peak: the shell's ``c + 3*cz + 1`` clean qubits (rows over
+    ``A[:c]``) and the adder's carries never live at the same time, so the peak
+    is their MAX, not their sum.
     """
+    cz = c if cz is None else cz
     tof, ands, adder_peak = term_cost(a, adder)
-    shell_need = (4 * c + 1) if c else 0
-    return (4 * (tof + ands) + 16 * c * c, 1 + 2 * c, max(adder_peak, shell_need))
+    shell_need = (c + 3 * cz + 1) if c and cz else 0
+    return (4 * (tof + ands) + 16 * c * cz, 1 + c + cz, max(adder_peak, shell_need))

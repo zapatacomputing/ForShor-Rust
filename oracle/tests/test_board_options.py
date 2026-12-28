@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 
-from sim.leaves import priced_signed_leaf
+from sim.leaves import priced_signed_leaf, signed_shell_need
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(os.path.dirname(HERE), "fixtures")
@@ -64,13 +64,78 @@ STARTER_PP = {
 PLAIN_SHAVE_T = 284352171.1491191           # pp, STARTER_PP, no leaf selected
 
 
+def _pp_bill(request, widths, controlled, leaf):
+    req = copy.deepcopy(request)
+    req.update({"overflow": "shave", "widths": list(widths)})
+    if controlled:
+        req["controlled"] = True
+    reply = _run({"board": "pp", "request": req,
+                  "submitted": {"submitted_phase_leaf": SIGNED} if leaf else {}})
+    assert reply["ok"] is True, (widths, controlled, leaf, reply.get("reason"))
+    bill = reply["bill"]
+    if leaf:
+        a = bill["attribution"]
+        return int(a["base_T"]), int(a["rotations"]), bill["Q"], int(a["leaf_need"])
+    return int(bill["base"]), int(bill["counts"]["rotation"]), bill["Q"], 0
+
+
+def _qft_products(width):
+    """`qft(w)` of the ancilla-free walk: the signed product at
+    `(w//2 + 1, w - w//2 + 1)` plus the two halves, as {shape: copies}."""
+    out, levels = {}, {width: 1}
+    while levels:
+        w = max(levels)
+        copies = levels.pop(w)
+        if w < 2:
+            continue
+        l, r = w // 2, w - w // 2
+        out[(l + 1, r + 1)] = out.get((l + 1, r + 1), 0) + copies
+        for half in (l, r):
+            levels[half] = levels.get(half, 0) + copies
+    return out
+
+
+def _strip_squares(x, z):
+    """`strip(x, z)`: Euclid's squares of the balanced product, as {side: copies}."""
+    out, (long, short) = {}, (max(x, z), min(x, z))
+    while short:
+        out[short] = out.get(short, 0) + long // short
+        long, short = short, long % short
+    return out
+
+
+def _assert_census_law(plain, signed):
+    """The signed bill is exactly the one-walk law over the walk's own leaf
+    census (integers, not T), and its Q is the one Q law."""
+    attribution = signed["attribution"]
+    # The shells sit at the plain walk's own grid leaves, one per leaf.
+    assert sum(attribution["leaf_census"].values()) == int(plain["leaf_calls"])
+    base_delta = rot_delta = need = 0
+    for shape, calls in attribution["leaf_census"].items():
+        controlled = shape.endswith("c")
+        wx, wz = (int(v) for v in shape.rstrip("c").split("x"))
+        law = priced_signed_leaf(wx, wz)
+        taps = wx * wz                                   # the leaf's phase taps
+        base_delta += calls * (law["T"] - (8 * taps if controlled else 0))
+        rot_delta += calls * (law["rotations"] * (2 if controlled else 1)
+                              - taps * (5 if controlled else 3))
+        need = max(need, signed_shell_need(wx, wz))
+    assert int(attribution["base_T"]) == int(plain["base"]) + base_delta
+    assert int(attribution["rotations"]) == int(plain["counts"]["rotation"]) + rot_delta
+    assert int(attribution["leaf_need"]) == need
+    # One Q law: the shell and an adder never run together, so the board adds
+    # only what the shell needs beyond the adder carries the plain Q holds.
+    assert signed["Q"] == plain["Q"] + max(0, need - int(attribution["adder_need"]))
+
+
 def test_shave_signed_leaf_is_not_a_noop():
     """`overflow: shave` + a `signed_product` leaf builds the signed shell at
     every grid leaf of the walk, so it cannot cost what plain shave costs.
 
     The charge is the one shell law measured in oracle/sim (16*x*z T, x+z
-    rotations, `4w+1` clean qubits at x = z = w), applied to the walk's own leaf
-    census, and the product board and the full board charge it the same way."""
+    rotations, the shell's measured clean qubits), applied to the walk's own
+    leaf census, and the product board and the full board charge the same
+    module the same way."""
     plain = _run({"board": "pp", "request": copy.deepcopy(STARTER_PP)})
     assert plain["ok"] is True, plain.get("reason")
     assert plain["bill"]["T"] == PLAIN_SHAVE_T
@@ -79,37 +144,23 @@ def test_shave_signed_leaf_is_not_a_noop():
     assert signed["ok"] is True, signed.get("reason")
     assert signed["bill"]["T"] != PLAIN_SHAVE_T, "the selected leaf changed nothing"
 
-    # Exactly the one-walk law over the walk's own census (integers, not T).
-    attribution = signed["bill"]["attribution"]
-    census = attribution["leaf_census"]
-    base_delta = rot_delta = 0
-    need = 0
-    for shape, calls in census.items():
-        controlled = shape.endswith("c")
-        wx, wz = (int(v) for v in shape.rstrip("c").split("x"))
-        law = priced_signed_leaf(wx, wz)
-        taps = wx * wz                                   # the leaf's phase taps
-        base_delta += calls * (law["T"] - (8 * taps if controlled else 0))
-        rot_delta += calls * (law["rotations"] * (2 if controlled else 1)
-                              - taps * (5 if controlled else 3))
-        # the shell's measured clean qubits (oracle CIRCUITS.md 3(b))
-        need = max(need, min(wx + 3 * wz, wz + 3 * wx) + 1)
-    assert int(attribution["base_T"]) == int(plain["bill"]["base"]) + base_delta
-    assert int(attribution["rotations"]) == \
-        int(plain["bill"]["counts"]["rotation"]) + rot_delta
-    assert int(attribution["leaf_need"]) == need
-    # One Q law: the shell and an adder never run together, so the board adds
-    # only what the shell needs beyond the adder carries the plain Q holds.
-    adder = int(attribution["adder_need"])
-    assert signed["bill"]["Q"] == plain["bill"]["Q"] + max(0, need - adder)
+    _assert_census_law(plain["bill"], signed["bill"])
+    # A rectangular product (x != z): the walk runs on the operands' own widths.
+    rect = dict(copy.deepcopy(STARTER_PP), widths=[2000, 1500])
+    plain_rect = _run({"board": "pp", "request": copy.deepcopy(rect)})
+    signed_rect = _run({"board": "pp", "request": rect,
+                        "submitted": {"submitted_phase_leaf": SIGNED}})
+    assert plain_rect["ok"] is True and signed_rect["ok"] is True
+    _assert_census_law(plain_rect["bill"], signed_rect["bill"])
 
     # The same module on the full board: the same shell law, in the walk's own
     # currency. Every tap the shell replaces (CP uncontrolled, CCP controlled)
     # becomes 4 Toffoli-class units, on both boards.
+    module = _fixture("af_n2048.json")["modules"]["pp_entry"]
+
     def full(sub):
         reply = _run({"board": "full", "experiment": True,
-                      "request": copy.deepcopy(_fixture("af_n2048.json")["modules"]["pp_entry"]),
-                      "submitted": sub})
+                      "request": copy.deepcopy(module), "submitted": sub})
         assert reply["ok"] is True, reply.get("reason")
         return reply["bill"]
     f0, f1 = full({}), full({"submitted_phase_leaf": SIGNED})
@@ -118,6 +169,37 @@ def test_shave_signed_leaf_is_not_a_noop():
     assert removed > 0
     assert int(c1["TOF"]) - int(c0["TOF"]) == 4 * removed
     assert f1["Q"] > f0["Q"]
+
+    # The SAME per-module Q and T: a full-board part is a sum of products of
+    # these bands, and pricing those products on the product board (same
+    # bands, its own widths) gives the full board's charge.
+    def part(p, site, xw, zw):
+        (hit,) = [q for q in p["parts"] if (q["site"], q["xw"], q["zw"]) == (site, xw, zw)]
+        return hit
+    # A controlled balanced product: Euclid's squares, each with compensation
+    # taps the leaf does not touch, so the shell's delta is the product board's.
+    p0, p1 = part(f0, "balanced_cphase_product", 2049, 2348), \
+        part(f1, "balanced_cphase_product", 2049, 2348)
+    base = rot = shells = 0
+    for side, copies in _strip_squares(2048, 2347).items():
+        b0, r0, q0, _ = _pp_bill(module, (side, side), True, False)
+        b1, r1, q1, n = _pp_bill(module, (side, side), True, True)
+        base, rot, shells = base + copies * (b1 - b0), rot + copies * (r1 - r0), max(shells, n)
+        adder = q0 - 2 * side - 1                        # registers + one control
+        assert q1 - q0 == max(0, n - adder), ("one Q law", side)
+    assert int(p1["base"]) - int(p0["base"]) == p0["count"] * base
+    assert int(p1["rotations"]) - int(p0["rotations"]) == p0["count"] * rot
+    # Q: the data register's Fourier transform is a sum of signed products;
+    # its squares on the product board hold the widest shell the run builds,
+    # and the full board's phase holds that shell beside its adders by MAX,
+    # exactly as the product board's Q law does.
+    for (x, z) in _qft_products(2049):
+        if x == z:
+            shells = max(shells, _pp_bill(module, (x, z), False, True)[3])
+    adders = f0["phasePeaks"][0]
+    widest = min(b["threshold"] for b in module["bands"]) - 1   # below every band
+    assert shells == signed_shell_need(widest, widest)
+    assert f1["phasePeaks"][0] - adders == max(0, shells - adders)
 
 
 def test_catalytic_cutoff_is_priced():
