@@ -874,16 +874,17 @@ fn validate_mode_params(
                     ),
                 ));
             }
-            // Quadratic mixed-rounding diamond bound: pi^2 / (2 * 2^(2*p)) < 5 / 2^(2*p) <= eps
-            // checked STRICTLY on `precision_bits` (NEVER decoupled via `catalyst_bits`!).
+            // Quadratic mixed-rounding diamond bound: pi^2 / (2 * 2^(2*p)) < 5 / 2^(2*p) < eps
+            // checked STRICTLY on `precision_bits` (NEVER decoupled via `catalyst_bits`!);
+            // equality is refused.
             let lhs = eps_den * 5u32;
             let rhs = eps_num << ((2 * precision_bits) as usize);
-            if lhs > rhs {
+            if lhs >= rhs {
                 return Err(Refusal::new(
                     "E:mixed-rounding-eps",
                     RefusalClass::Rejection,
                     format!(
-                        "mixed_rounding_b1 precision_bits={precision_bits} violates quadratic error bound 5/2^(2p) <= eps"
+                        "mixed_rounding_b1 precision_bits={precision_bits} violates quadratic error bound 5/2^(2p) < eps"
                     ),
                 ));
             }
@@ -1617,7 +1618,7 @@ mod tests {
             .code,
             "E:mixed-rounding-precision"
         );
-        // mixed_rounding_b1 precision_bits=10, catalyst_bits=64 violates 5/2^(2p) <= 2^-42.
+        // mixed_rounding_b1 precision_bits=10, catalyst_bits=64 violates 5/2^(2p) < 2^-42.
         assert_eq!(
             price_rotations(
                 RotationPricingMode::MixedRoundingB1 {
@@ -1633,6 +1634,25 @@ mod tests {
             .code,
             "E:mixed-rounding-eps"
         );
+        // Exactly at the boundary eps = 5/2^(2p) (p = 10) the bound is strict: refused.
+        let boundary_mode = || RotationPricingMode::MixedRoundingB1 {
+            precision_bits: 10,
+            catalyst_bits: 64,
+            fresh_rng: true,
+        };
+        let five = BigUint::from(5u32);
+        let den_2_20 = BigUint::from(1u32) << 20usize;
+        assert_eq!(
+            price_rotations(boundary_mode(), 3_028, &five, &den_2_20)
+                .unwrap_err()
+                .code,
+            "E:mixed-rounding-eps"
+        );
+        // One unit above the boundary (eps = (5 * 2^10 + 1) / 2^30) is accepted.
+        let above_num = BigUint::from(5u32 * 1024 + 1);
+        let den_2_30 = BigUint::from(1u32) << 30usize;
+        price_rotations(boundary_mode(), 3_028, &above_num, &den_2_30)
+            .expect("eps strictly above 5/2^(2p) accepted");
         // honest precision_bits=23, catalyst_bits=23, fresh_rng=true at eps=2^-42 passes with 4*23=92 T/rot, max S4.
         let mr_ok = price_rotations(
             RotationPricingMode::MixedRoundingB1 {

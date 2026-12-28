@@ -230,8 +230,8 @@ def _validate_rotation_pricing(
             raise ParseError("E:mixed-rounding-catalyst", f"mixed_rounding_b1 catalyst_bits={cb} outside 4..=64")
         if not _is_int(pb) or pb < 2 or pb > cb:
             raise ParseError("E:mixed-rounding-precision", f"mixed_rounding_b1 precision_bits={pb} outside 2..={cb}")
-        if eps_den * 5 > (eps_num << (2 * pb)):
-            raise ParseError("E:mixed-rounding-eps", f"mixed_rounding_b1 precision_bits={pb} violates 5/2^(2p) <= eps")
+        if eps_den * 5 >= (eps_num << (2 * pb)):
+            raise ParseError("E:mixed-rounding-eps", f"mixed_rounding_b1 precision_bits={pb} violates 5/2^(2p) < eps")
         if has_rots and claimed_rank > 4:
             raise ParseError("E:assurance-promotion", "mixed_rounding_b1 capped at S4/BOUND")
     elif rp_mode == "per_turn_exact_angle":

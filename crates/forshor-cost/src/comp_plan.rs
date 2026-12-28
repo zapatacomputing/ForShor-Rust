@@ -1664,7 +1664,7 @@ mod tests {
     #[test]
     fn comp_plan_composes_rotation_and_catalyst_prep_error_and_refuses_budget_exceeded() {
         // 100 rotations + (24 - 3) = 21 catalyst prep rotations = 121 total error rotations.
-        // At eps = 1/1000: 5 / 2^48 <= 1/1000 holds, total theta_op = 121/1000 < 1 -> accepted at S4!
+        // At eps = 1/1000: 5 / 2^48 < 1/1000 holds, total theta_op = 121/1000 < 1 -> accepted at S4!
         let ok_ir = make_plan(
             make_leaf("r1", 10, 100, None, false),
             RotationPricingMode::MixedRoundingB1 {
