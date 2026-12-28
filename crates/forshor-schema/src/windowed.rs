@@ -55,16 +55,40 @@ pub struct Run {
     pub width: u8,
 }
 
-/// Lookup families whose table does not depend on the modulus. Wire names match the
-/// corresponding `QromLookupVariant` names one-to-one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// ANF lookup families. Wire names match the corresponding `QromLookupVariant` names
+/// one-to-one; `exhaustive_truth_table` matches the ANF equivalence-certificate name.
+///
+/// The schema carries every family, including those whose table depends on the
+/// modulus, so a provider can refuse them as a rule with a fix instead of a parse
+/// error. Use [`AnfFamily::n_independent`] to tell them apart; this module never prices
+/// or refuses a family.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AnfFamily {
     UnaryShared,
     SelectSwap,
     RollingAnf,
     BilinearAnf,
     PackedZeroTail,
+    /// Table depends on the modulus.
+    SelectiveSkip,
+    /// Participant truth table pinned by digest; depends on the modulus.
+    ExhaustiveTruthTable { target_table_sha256: String },
+}
+
+impl AnfFamily {
+    /// `true` for the families whose table does not depend on the modulus
+    /// (`unary_shared`, `select_swap`, `rolling_anf`, `bilinear_anf`, `packed_zero_tail`).
+    pub fn n_independent(&self) -> bool {
+        match self {
+            Self::UnaryShared
+            | Self::SelectSwap
+            | Self::RollingAnf
+            | Self::BilinearAnf
+            | Self::PackedZeroTail => true,
+            Self::SelectiveSkip | Self::ExhaustiveTruthTable { .. } => false,
+        }
+    }
 }
 
 /// How each window's table is looked up.
@@ -75,7 +99,7 @@ pub enum LookupChoice {
     SelectSwap { swap_bits: u8 },
     /// Merged-window lookup; its parameters are defined by the merged-window option.
     Merged {},
-    /// N-independent ANF lookup family.
+    /// ANF lookup family (see [`AnfFamily::n_independent`]).
     Anf { family: AnfFamily },
 }
 
@@ -260,9 +284,6 @@ mod tests {
         v["sites"]["u2"]["policy"]["board"] = json!("full");
         assert!(WindowedRequest::from_value(&v).is_err());
         let mut v = native();
-        v["lookup"] = json!({"anf": {"family": "selective_skip"}});
-        assert!(WindowedRequest::from_value(&v).is_err());
-        let mut v = native();
         v["runs"][0]["width"] = json!(256);
         assert!(WindowedRequest::from_value(&v).is_err());
     }
@@ -278,6 +299,10 @@ mod tests {
         ]);
         let r = WindowedRequest::from_value(&v).expect("parses");
         assert_eq!(r.lookup, LookupChoice::Anf { family: AnfFamily::RollingAnf });
+        match &r.lookup {
+            LookupChoice::Anf { family } => assert!(family.n_independent()),
+            other => panic!("unexpected lookup {other:?}"),
+        }
         assert_eq!(r.site_eps.as_ref().map(|e| e.len()), Some(3));
         let mut v = native();
         v["lookup"] = json!({"merged": {}});
@@ -285,6 +310,51 @@ mod tests {
         let mut v = native();
         v["site_eps"] = json!([{"num": "1", "den": "1000"}]);
         assert!(WindowedRequest::from_value(&v).is_err());
+    }
+
+    #[test]
+    fn n_dependent_anf_families_parse() {
+        // They must reach the provider (which refuses them as a rule with a fix),
+        // so the schema represents them instead of failing the parse.
+        let mut v = native();
+        v["lookup"] = json!({"anf": {"family": "selective_skip"}});
+        let r = WindowedRequest::from_value(&v).expect("parses");
+        assert_eq!(r.lookup, LookupChoice::Anf { family: AnfFamily::SelectiveSkip });
+        match &r.lookup {
+            LookupChoice::Anf { family } => assert!(!family.n_independent()),
+            other => panic!("unexpected lookup {other:?}"),
+        }
+        let sha = "ab".repeat(32);
+        let mut v = native();
+        v["lookup"] = json!({"anf": {"family": {"exhaustive_truth_table": {"target_table_sha256": sha}}}});
+        let r = WindowedRequest::from_value(&v).expect("parses");
+        match &r.lookup {
+            LookupChoice::Anf { family } => {
+                assert_eq!(
+                    *family,
+                    AnfFamily::ExhaustiveTruthTable { target_table_sha256: "ab".repeat(32) }
+                );
+                assert!(!family.n_independent());
+            }
+            other => panic!("unexpected lookup {other:?}"),
+        }
+        let back = serde_json::to_value(&r).expect("serializes");
+        assert_eq!(WindowedRequest::from_value(&back).expect("reparses"), r);
+        // Still strict: unknown families and unknown keys are parse errors.
+        let mut v = native();
+        v["lookup"] = json!({"anf": {"family": "lookup_by_magic"}});
+        assert!(WindowedRequest::from_value(&v).is_err());
+        let mut v = native();
+        v["lookup"] = json!({"anf": {"family": {"exhaustive_truth_table": {"target_table_sha256": "00", "x": 1}}}});
+        assert!(WindowedRequest::from_value(&v).is_err());
+        let all_independent = [
+            AnfFamily::UnaryShared,
+            AnfFamily::SelectSwap,
+            AnfFamily::RollingAnf,
+            AnfFamily::BilinearAnf,
+            AnfFamily::PackedZeroTail,
+        ];
+        assert!(all_independent.iter().all(AnfFamily::n_independent));
     }
 
     #[test]

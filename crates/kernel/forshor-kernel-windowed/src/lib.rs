@@ -19,7 +19,9 @@
 //!   - Pure `vstd` leaf crate (no workspace dependencies).
 //!   - Pure integer functions with bounded `while` loops, so they extract through
 //!     Charon/Aeneas.
-//!   - `checked_*` arithmetic only.
+//!   - No wrapping or saturating arithmetic. Pricing arithmetic (`lookup_erase_t`) uses
+//!     `checked_*`; the run sums in `runs_verdict` use plain `+`/`*` that Verus proves
+//!     cannot overflow (`9 * cnt <= bits <= exponent_bits`).
 #![forbid(unsafe_code)]
 
 use vstd::prelude::*;
