@@ -1,13 +1,26 @@
 //! Reversible pebbling of a design subtree: the `pebble` node parameter, the shape
 //! derived from the tree, and the expansion into plain `Seq` / `Adj` connectors.
 //!
+//! # Status
+//!
+//! The deliverable here is the verified `pebble` kernel (schedule legality, live-output
+//! peak, multiplicity) and the expansion of an accepted schedule into plain `Seq` /
+//! `Adj` connectors. The **carrier** below — which design subtree a schedule pebbles,
+//! and where its shape comes from — is provisional and is not reachable by participants:
+//! no board decodes design trees. In particular a `TreeNode`, as the fold prices it
+//! (children run one at a time inside the frame), holds no child output for its own
+//! part to read, so it is not a faithful carrier for pebbling; the choice of carrier is
+//! open. Nothing here claims that the expansion of a `TreeNode` region equals the
+//! unscheduled `TreeNode` tree: the null control compares a Bennett schedule with the
+//! region's compute-then-uncompute expansion ([`compute_uncompute`]).
+//!
 //! # The pebbled region, and where its shape comes from
 //!
 //! The pebble tree is never declared. It is read off the design tree, because only the
 //! tree says which element reads which: an element's data dependencies are the elements
-//! nested inside it. The one connector whose nesting carries that meaning is
-//! [`Connector::TreeNode`], the band node that computes its own part from its sub-parts.
-//! So a pebbled region is
+//! nested inside it. The provisional carrier reads that meaning into
+//! [`Connector::TreeNode`] (see Status for why this is not settled), so a pebbled region
+//! is
 //!
 //! * a `TreeNode` whose own part (child 0, a [`Node`]) carries the `pebble` parameter —
 //!   the region root; and
@@ -31,10 +44,13 @@
 //!
 //! Only the schedule, on the region root's own part:
 //!
+//! For the smallest region, a band node over three plain sub-parts (nodes 0, 1, 2, root
+//! 3), Bennett's schedule is
+//!
 //! ```json
-//! {"peak": 3,
-//!  "schedule": [["compute", 0], ["compute", 1], ["compute", 2],
-//!               ["uncompute", 1], ["uncompute", 0]]}
+//! {"peak": 4,
+//!  "schedule": [["compute", 0], ["compute", 1], ["compute", 2], ["compute", 3],
+//!               ["uncompute", 2], ["uncompute", 1], ["uncompute", 0]]}
 //! ```
 //!
 //! `schedule` is a list of `(op, node index)` steps in the postorder numbering, and

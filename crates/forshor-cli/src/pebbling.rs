@@ -2,6 +2,11 @@
 //! expansion. The expansion yields plain `Seq` / `Adj` connectors, which the design
 //! fold prices.
 //!
+//! The deliverable is the kernel check and that expansion. The pebbled-region carrier
+//! the schema reads (a band node and its sub-parts) is provisional and not reachable by
+//! participants: no board decodes design trees, and the carrier is an open design
+//! choice.
+//!
 //! This module prices nothing, and it is not a pricing path. [`peak`] and
 //! [`multiplicities`] exist so a receipt can be cross-checked against the kernel's own
 //! measurements; the price of a pebbled subtree is whatever the fold charges for the
@@ -139,8 +144,9 @@ mod tests {
         assert_eq!(s, PebbleSchedule::bennett(r.len()));
         assert!(schedule_ok(&r, &s));
         assert_eq!(expand(&design(region_tree(&f, &s))).unwrap().root, compute_uncompute(&r));
-        // Unscheduled: every node computed once and, but the root, uncomputed once;
-        // every output live at the turn.
+        // Null control against the compute-then-uncompute expansion (not against an
+        // unscheduled band tree): every node computed once and, but the root,
+        // uncomputed once; every output live at the turn.
         let k = r.len();
         let w = f["width"].as_u64().unwrap();
         let cost = u64s(&f["node_toffoli"]);

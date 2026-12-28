@@ -161,8 +161,9 @@ def test_node_costs_are_the_built_adders():
 
 
 def test_pebble_bennett_schedule_equals_unscheduled_price():
-    # The unscheduled tree, built directly: compute every node, then the inverse of
-    # every non-root compute block.
+    # The compute-then-uncompute circuit, built directly from the adders: compute every
+    # node, then the inverse of every non-root compute block. (The null control is
+    # against this circuit, not against any design-tree connector's own price.)
     u = Tree()
     start = u.C.mark()
     for v in range(K - 1):

@@ -33,15 +33,15 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 
 `ForShor-Rust` separates formal proofs from runtime pricing across four explicit tiers.
 
-### Tier 1 — Verus Layer-1 Kernels (`16` Crates)
-- Verus proves `16` Layer-1 Rust kernel crates with `--no-cheating`.
-- The proof suite passes `637` verification checks with `0` errors.
+### Tier 1 — Verus Layer-1 Kernels (`17` Crates)
+- Verus proves `17` Layer-1 Rust kernel crates with `--no-cheating`.
+- The proof suite passes `670` verification checks with `0` errors.
 - The proof-mutation suite kills `165/165` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
 - All workspace crates enforce `#![forbid(unsafe_code)]`.
 - Layer-0 ingress and admissibility paths use integer and rational arithmetic only.
 
 ### Tier 2 — Charon and Aeneas Lean 4 Extraction (`13` Kernels)
-- Charon and Aeneas extract `13` of the `16` Layer-1 kernels from this repository's public source into Lean `v4.36.0`; Lean checks every extracted module and its bridge theorems with `0` `sorry` placeholders and standard axioms only (`propext`, `Classical.choice`, `Quot.sound`).
+- Charon and Aeneas extract `13` of the `17` Layer-1 kernels from this repository's public source into Lean `v4.36.0`; Lean checks every extracted module and its bridge theorems with `0` `sorry` placeholders and standard axioms only (`propext`, `Classical.choice`, `Quot.sound`).
 - `12` of them are byte-pinned: [`provenance/PROVENANCE.json`](provenance/PROVENANCE.json) records the SHA-256 of the shipped source each was proved on. `tariffs` gained the v1.1.0 adder and leaf circuits after its extraction; its shipped bytes are verified by Verus and its record keeps the hash of the source its Lean proof covers.
 - The Lean sources, the four check modules and their logs are in [`provenance/lean/`](provenance/lean/README.md).
 
@@ -65,7 +65,7 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 | Workspace crates (acyclic DAG) | **`66`** (`56` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`175`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
 | Verus `--no-cheating` crates | **`17/17`** (`670` verified checks, `0` errors) |
-| Verus proof-mutation suite | **`153/153` killed (`100.0%`, `0` survivors)** |
+| Verus proof-mutation suite | **`165/165` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
 | Compiler warnings | **`0`** (`release == cold` bit-for-bit identical binary) |
