@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels."""
+"""Adversarial Verus proof-mutation battery across every ForShor-Rust Verus kernel."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -370,12 +370,62 @@ DESIGN_FOLD_MUTANTS = [
 ]
 
 
+MERGED_WINDOW_MUTANTS = [
+    ("mw-empty-slice", "if lo >= hi || hi > total_bits {", "if lo > hi || hi > total_bits {"),
+    ("mw-overlap-edge", "if !(hi_a <= lo_b || hi_b <= lo_a) {", "if !(hi_a <= lo_b || hi_b < lo_a) {"),
+    ("mw-coverage-one-sided", "if sum_bits != (total_bits as u128) {", "if sum_bits > (total_bits as u128) {"),
+    ("mw-anf-clean-factor", "        let ands: u64 = if anf_clean_uncompute {\n            2u64 * anf_and_nodes",
+     "        let ands: u64 = if anf_clean_uncompute {\n            3u64 * anf_and_nodes"),
+    ("mw-one-hot-off-by-one", "    Some((1u64 << addr_bits) - 2u64)\n}",
+     "    Some((1u64 << addr_bits) - 1u64)\n}"),
+    ("mw-fixup-drops-high-half", "    Some((one_hot + high, one_hot_q + path_q))",
+     "    Some((one_hot, one_hot_q + path_q))"),
+    ("mw-erase-live-sums-not-max", "        let held: u64 = if table_width_out >= ws { table_width_out } else { ws };",
+     "        let held: u64 = table_width_out + ws;"),
+    ("mw-erase-live-drops-table", "        Some(table_width_in + table_width_out + path)",
+     "        Some(table_width_in + path)"),
+    ("mw-live-q-overflow", "if persistent_q > u64::MAX - step_workspace_q {",
+     "if false && persistent_q > u64::MAX - step_workspace_q {"),
+    ("mw-peak-is-min", "if q_i > peak_q {", "if q_i < peak_q {"),
+    ("mw-erase-measured-under-ctrl", "if measured && (under_coherent_control || under_adjoint) {",
+     "if measured && under_adjoint {"),
+    ("mw-unary-tree-off-by-one", "let tree: u64 = (1u64 << addr_bits) - 2u64;",
+     "let tree: u64 = (1u64 << addr_bits) - 1u64;"),
+    ("mw-unary-reload-not-twice", "    if erase_by_reload {\n        Some(2u64 * tree)",
+     "    if erase_by_reload {\n        Some(tree)"),
+    ("mw-unary-path-off-by-one", "    Some(addr_bits - 1u64)\n}", "    Some(addr_bits)\n}"),
+    ("mw-measured-ws-not-max", "let ws: u64 = if load_ws >= fixup_ws { load_ws } else { fixup_ws };",
+     "let ws: u64 = load_ws;"),
+    ("mw-one-hot-q-halved", "    Some(1u64 << addr_bits)\n}", "    Some(1u64 << (addr_bits - 1u64))\n}"),
+    ("mw-erase-ws-measured-arm", "            Some((_, ws)) => Some(ws),\n            None => None,\n        }\n    } else {\n        unary_iteration_workspace_q(table_width_in)",
+     "            Some((_, ws)) => Some(ws + 1u64),\n            None => None,\n        }\n    } else {\n        unary_iteration_workspace_q(table_width_in)"),
+]
+
+ANF_WINDOW_MUTANTS = [
+    ("anf-acyclic-lhs", "if lhs >= idx_u64 || rhs >= idx_u64 {", "if lhs > idx_u64 || rhs >= idx_u64 {"),
+    ("anf-degenerate-and", "if lhs == rhs {\n            return None;\n        }",
+     "if false && lhs == rhs {\n            return None;\n        }"),
+    ("anf-mask-propagation", "if got_mask != expected_mask {", "if false && got_mask != expected_mask {"),
+    ("anf-degree-bound", "let pop: u64 = popcount_u64(got_mask);\n        if pop > max_degree {",
+     "let pop: u64 = popcount_u64(got_mask);\n        if pop >= max_degree {"),
+    ("anf-mult-complexity", "Some((n_wires - in_usize) as u64)", "Some((n_wires - in_usize + 1usize) as u64)"),
+    ("anf-bennett-count", "        2u64 * declared_and_nodes\n    } else if uncompute_mode",
+     "        3u64 * declared_and_nodes\n    } else if uncompute_mode"),
+    ("anf-clean-reset-under-ctrl", "if coherent_ctx && uncompute_mode == ANF_UNCOMPUTE_CLEAN_RESET {",
+     "if false && uncompute_mode == ANF_UNCOMPUTE_CLEAN_RESET {"),
+    ("anf-workspace-not-additive", "let live_base: u64 = persistent_q + declared_clean_ancilla_peak;",
+     "let live_base: u64 = persistent_q;"),
+    ("anf-popcount-bit", "let bit: u64 = (word >> i) & 1u64;", "let bit: u64 = (word >> i) & 3u64;"),
+    ("anf-ceiling-promotion", "    claimed_rank <= 2u8\n}", "    claimed_rank <= 5u8\n}"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across every Verus crate and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -399,6 +449,10 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("gadget_dag_core", "kernel/gadget_dag_core/src/lib.rs", cmd("gadget_dag_core"), GADGET_DAG_MUTANTS),
         ("rns_arith_s5_core", "kernel/rns_arith_s5_core/src/lib.rs", cmd("rns_arith_s5_core"), RNS_ARITH_S5_MUTANTS),
         ("f2_phase_verus", "kernel/f2_phase_verus/src/lib.rs", cmd("f2_phase_verus"), F2_PHASE_MUTANTS),
+        ("forshor-kernel-merged-window", "kernel/forshor-kernel-merged-window/src/lib.rs",
+         cmd("forshor_kernel_merged_window"), MERGED_WINDOW_MUTANTS),
+        ("forshor-kernel-anf-window", "kernel/forshor-kernel-anf-window/src/lib.rs",
+         cmd("forshor_kernel_anf_window"), ANF_WINDOW_MUTANTS),
         ("forshor-kernel-op-ir", "kernel/forshor-kernel-op-ir/src/lib.rs",
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",

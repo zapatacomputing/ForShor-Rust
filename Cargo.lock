@@ -238,6 +238,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forshor-kernel-anf-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-merged-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "forshor-kernel-op-ir"
 version = "0.1.0"
 dependencies = [
@@ -266,6 +280,31 @@ dependencies = [
  "forshor-components",
  "forshor-schema",
  "rns_arith_s5_core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-lookup-anf"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-anf-window",
+ "forshor-schema",
+ "rns_arith_s5_core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-merged-window"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-merged-window",
+ "forshor-schema",
  "serde",
  "serde_json",
  "sha2",

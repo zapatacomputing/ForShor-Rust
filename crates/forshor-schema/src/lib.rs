@@ -77,7 +77,8 @@ pub const MAX_TOTAL_ROUNDS: u64 = 1 << 20;
 pub const MAX_CATALYTIC_ROUNDS: u64 = 65_536;
 
 /// Participant-selectable readout topology over `d >= 1` exponent registers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "readout", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadoutTopology {
     /// Coherent tensor-product readout: `⊗_j IQFT_{m_j}`, `M` active exponent wires, `0` feedback.
     Coherent,
