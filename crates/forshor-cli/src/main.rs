@@ -1035,7 +1035,12 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 &eps_den,
             ),
         };
-        priced.ok().filter(|p| !p.rankable)
+        match priced {
+            Ok(p) if !p.rankable => Some(Some(p)),
+            // Past the 1e-60 floor a fallback or mixed site is still below the panel: unranked, no direct bound to name.
+            Err(native_synthesis::DirectRefusal::BelowFloor) if synth != "direct" => Some(None),
+            _ => None,
+        }
     } else {
         None
     };
@@ -1079,12 +1084,21 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         "hosted_verdict": false,
     });
     if let Some(price) = bound_price {
-        reply["rotation_price"] = json!({
-            "basis": price.basis,
-            "t_per_rotation": price.t_per_rotation.to_string(),
-            "k": price.k,
-            "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
-        });
+        // These facts move into the refusal object (class `wait`) when that lands.
+        reply["rotation_price"] = match price {
+            Some(price) => json!({
+                "basis": price.basis,
+                "t_per_rotation": price.t_per_rotation.to_string(),
+                "k": price.k,
+                "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
+            }),
+            None => json!({
+                "basis": "BOUND",
+                "t_per_rotation": Value::Null,
+                "k": Value::Null,
+                "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
+            }),
+        };
         reply["rankable"] = json!(false);
         reply["ranking"] = json!({
             "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,

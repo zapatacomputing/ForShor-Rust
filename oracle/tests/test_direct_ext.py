@@ -97,3 +97,20 @@ def test_in_panel_mixed_site_ranks(price):
     r = _mixed(price, "1e-6")                 # eps = 1.7e-9, inside the panel
     assert r["ok"] is True
     assert "rotation_price" not in r and "rankable" not in r and "ranking" not in r
+
+
+def test_mixed_at_1e_20_is_priced_unranked_wait(price):
+    r = _mixed(price, "6e-18")                # eps = 3e-18 / 299 = 1.0e-20
+    assert r["ok"] is True and int(r["T_num"]) > 0
+    assert r["rotation_price"]["basis"] == "BOUND"
+    assert r["rotation_price"]["t_per_rotation"] == "274/1"
+    assert r["rankable"] is False and r["ranking"]["class"] == "wait"
+
+
+def test_past_the_floor_fallback_and_mixed_are_unranked_not_silent(price):
+    for syn in ("mixed_fallback", "fallback"):
+        r = _mixed(price, "1e-60", syn)
+        assert r["ok"] is True and int(r["T_num"]) > 0     # billed as before
+        assert r["rotation_price"]["basis"] == "BOUND"
+        assert r["rotation_price"]["t_per_rotation"] is None
+        assert r["rankable"] is False and r["ranking"]["class"] == "wait"

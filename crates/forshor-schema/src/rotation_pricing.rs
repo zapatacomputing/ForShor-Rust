@@ -1252,7 +1252,7 @@ impl SampledMean {
 
 /// Class and sentence of the not-yet-rankable state (priced, unranked, waiting for the extended table).
 pub const BELOW_PANEL_WAIT_CLASS: &str = "wait";
-pub const BELOW_PANEL_WAIT_MESSAGE: &str = "Rejected for ranking: precision finer than 1e-15 is outside the measured rotation table; the row is priced at the direct bound and ranks once the extended table lands. Fix: raise delta or wait for the extended table.";
+pub const BELOW_PANEL_WAIT_MESSAGE: &str = "Rejected for ranking: precision finer than 1e-15 is outside the measured rotation table; the row is priced as its receipt's basis says and ranks once the extended table lands. Fix: raise delta or wait for the extended table.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampledMeanRow {
