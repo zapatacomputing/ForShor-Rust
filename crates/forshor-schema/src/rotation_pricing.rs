@@ -1142,6 +1142,170 @@ pub fn price_rotations(
     }
 }
 
+// ---------------------------------------------------------------- sampled-mean rotation table
+//
+// The one rotation price basis: the measured mean expected T per rotation of the pinned
+// klmpp-fast panel, one row per (mode, k) at eps = 10^-k, every value an exact rational.
+// The table is data (`sampled_mean_v1.json`, byte-identical to `data/synthesis/`, pinned in
+// `data/synthesis/pin.json`); the panel edges come from the rows present, so a later table
+// with finer rows extends the panel without code changes.
+
+/// Exact rational used by the sampled-mean lookup (swap point for a shared rational type).
+type Rational = BigRat;
+
+pub const SAMPLED_MEAN_SCHEMA: &str = "forshor.sampled_mean/v1";
+pub const SAMPLED_MEAN_TABLE_JSON: &str = include_str!("sampled_mean_v1.json");
+
+/// Rotation synthesis protocol whose sampled mean T is charged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationMode {
+    Direct,
+    Fallback,
+    Mixed,
+}
+
+impl RotationMode {
+    fn from_table(s: &str) -> Option<Self> {
+        match s {
+            "direct" => Some(Self::Direct),
+            "fallback" => Some(Self::Fallback),
+            "mixed" => Some(Self::Mixed),
+            _ => None,
+        }
+    }
+}
+
+/// The table row a site prices at.
+///
+/// `in_panel == false` means the site eps is finer than every row of the mode: `row_eps` and
+/// `mean_T` then name the finest row only and are not a price; the caller charges the computed
+/// `4k + 10` direct bound as an upper estimate and marks the option unranked.
+#[allow(non_snake_case)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampledMean {
+    pub row_eps: Rational,
+    pub mean_T: Rational,
+    pub in_panel: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampledMeanRow {
+    pub mode: RotationMode,
+    pub k: u8,
+    pub eps: Rational,
+    pub mean_t: Rational,
+}
+
+#[allow(non_snake_case)]
+#[derive(Deserialize)]
+struct SampledMeanRowRaw {
+    mode: String,
+    k: u8,
+    eps: String,
+    mean_T: String,
+}
+
+#[derive(Deserialize)]
+struct SampledMeanTableRaw {
+    schema: String,
+    n_angles: u32,
+    rows: Vec<SampledMeanRowRaw>,
+}
+
+fn sampled_mean_refusal(reason: impl Into<String>) -> Refusal {
+    Refusal::new("E:sampled-mean-table", RefusalClass::Rejection, reason)
+}
+
+/// Parse a canonical `"p/q"` rational string (decimal digits only, optional leading `-`).
+pub fn parse_ratio(s: &str) -> Result<Rational, Refusal> {
+    let (n, d) = s.split_once('/').ok_or_else(|| {
+        Refusal::new(
+            "E:parse-rational",
+            RefusalClass::Rejection,
+            format!("rational {s:?} is not of the form p/q"),
+        )
+    })?;
+    BigRat::parse_str_pair(n, d)
+}
+
+/// Parse and validate a sampled-mean table: schema, eps == 10^-k, unique (mode, k), positive means.
+pub fn parse_sampled_mean_table(json: &str) -> Result<Vec<SampledMeanRow>, Refusal> {
+    let raw: SampledMeanTableRaw = serde_json::from_str(json)
+        .map_err(|e| sampled_mean_refusal(format!("unreadable sampled-mean table: {e}")))?;
+    if raw.schema != SAMPLED_MEAN_SCHEMA {
+        return Err(sampled_mean_refusal(format!("unknown table schema {:?}", raw.schema)));
+    }
+    if raw.n_angles == 0 {
+        return Err(sampled_mean_refusal("sampled-mean table averages zero angles"));
+    }
+    let mut rows: Vec<SampledMeanRow> = Vec::with_capacity(raw.rows.len());
+    for r in raw.rows {
+        let mode = RotationMode::from_table(&r.mode)
+            .ok_or_else(|| sampled_mean_refusal(format!("unknown rotation mode {:?}", r.mode)))?;
+        let eps = parse_ratio(&r.eps)?;
+        let grid = BigRat::from_biguints(BigUint::one(), BigUint::from(10u32).pow(u32::from(r.k)))?;
+        if eps != grid {
+            return Err(sampled_mean_refusal(format!(
+                "row ({:?}, k = {}) has eps {} instead of 10^-k",
+                mode, r.k, r.eps
+            )));
+        }
+        let mean_t = parse_ratio(&r.mean_T)?;
+        if !mean_t.is_positive() {
+            return Err(sampled_mean_refusal(format!("row ({mode:?}, k = {}) has a non-positive mean", r.k)));
+        }
+        if rows.iter().any(|x| x.mode == mode && x.k == r.k) {
+            return Err(sampled_mean_refusal(format!("duplicate row ({mode:?}, k = {})", r.k)));
+        }
+        rows.push(SampledMeanRow { mode, k: r.k, eps, mean_t });
+    }
+    Ok(rows)
+}
+
+/// Grid rule over the given rows: the row with the largest grid eps <= the site eps (the finer
+/// row, never the coarser). A site coarser than every row prices at the coarsest row; a site
+/// finer than every row returns the finest row with `in_panel == false`.
+pub fn lookup_sampled_mean(
+    rows: &[SampledMeanRow],
+    mode: RotationMode,
+    eps: &Rational,
+) -> Result<SampledMean, Refusal> {
+    if !eps.is_positive() {
+        return Err(sampled_mean_refusal("rotation precision must be positive"));
+    }
+    let mut at_or_finer: Option<&SampledMeanRow> = None; // largest row eps <= site eps
+    let mut finest: Option<&SampledMeanRow> = None;
+    for r in rows.iter().filter(|r| r.mode == mode) {
+        if r.eps.cmp_rat(eps) != Ordering::Greater
+            && at_or_finer.map_or(true, |b| r.eps.cmp_rat(&b.eps) == Ordering::Greater)
+        {
+            at_or_finer = Some(r);
+        }
+        if finest.map_or(true, |b| r.eps.cmp_rat(&b.eps) == Ordering::Less) {
+            finest = Some(r);
+        }
+    }
+    let finest = finest
+        .ok_or_else(|| sampled_mean_refusal(format!("no sampled-mean rows for mode {mode:?}")))?;
+    Ok(match at_or_finer {
+        Some(r) => SampledMean { row_eps: r.eps.clone(), mean_T: r.mean_t.clone(), in_panel: true },
+        None => SampledMean { row_eps: finest.eps.clone(), mean_T: finest.mean_t.clone(), in_panel: false },
+    })
+}
+
+fn sampled_mean_rows() -> Result<&'static [SampledMeanRow], Refusal> {
+    static ROWS: std::sync::OnceLock<Result<Vec<SampledMeanRow>, Refusal>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| parse_sampled_mean_table(SAMPLED_MEAN_TABLE_JSON))
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
+/// Sampled mean T per rotation for `mode` at site precision `eps`, from the pinned table.
+pub fn sampled_mean_t(mode: RotationMode, eps: &Rational) -> Result<SampledMean, Refusal> {
+    lookup_sampled_mean(sampled_mean_rows()?, mode, eps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1584,5 +1748,139 @@ mod tests {
             r#"{"mode":"exact_certified_words","exact_t_per_rot":null}"#
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod sampled_mean_tests {
+    use super::*;
+
+    fn rat(s: &str) -> BigRat {
+        parse_ratio(s).expect("test rational")
+    }
+
+    fn pow10(k: u32) -> BigRat {
+        BigRat::from_biguints(BigUint::one(), BigUint::from(10u32).pow(k)).unwrap()
+    }
+
+    fn table_row(mode: &str, k: u8) -> serde_json::Value {
+        let t: serde_json::Value = serde_json::from_str(SAMPLED_MEAN_TABLE_JSON).unwrap();
+        t["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["mode"] == mode && r["k"] == k)
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn sampled_mean_direct_1e12_exact() {
+        let got = sampled_mean_t(RotationMode::Direct, &pow10(12)).unwrap();
+        assert_eq!(got.mean_T, rat("250685/2048"));
+        assert_eq!(got.row_eps, pow10(12));
+        assert!(got.in_panel);
+        assert_eq!(got.mean_T.to_decimal_string(11), "122.40478515625");
+    }
+
+    #[test]
+    fn sampled_mean_mixed_1e12_exact() {
+        let got = sampled_mean_t(RotationMode::Mixed, &pow10(12)).unwrap();
+        assert_eq!(got.mean_T, rat(table_row("mixed", 12)["mean_T"].as_str().unwrap()));
+        assert_eq!(got.mean_T.to_decimal_string(10), "26.1179467074");
+        assert!(got.in_panel);
+    }
+
+    #[test]
+    fn sampled_mean_fallback_1e12_exact() {
+        let got = sampled_mean_t(RotationMode::Fallback, &pow10(12)).unwrap();
+        assert_eq!(got.mean_T, rat(table_row("fallback", 12)["mean_T"].as_str().unwrap()));
+        assert_eq!(got.mean_T.to_decimal_string(10), "47.9682770782");
+    }
+
+    #[test]
+    fn sampled_mean_grid_rounds_to_finer_row() {
+        let cases = [(rat("28/100000000000000"), 13), (pow10(12), 12), (rat("5/1000000000000"), 12)];
+        for mode in [RotationMode::Direct, RotationMode::Fallback, RotationMode::Mixed] {
+            for (eps, k) in &cases {
+                let got = sampled_mean_t(mode, eps).unwrap();
+                assert_eq!(got.row_eps, pow10(*k), "{mode:?} eps {eps:?}");
+                assert!(got.in_panel);
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_mean_out_of_panel_flags() {
+        for mode in [RotationMode::Direct, RotationMode::Fallback, RotationMode::Mixed] {
+            let fine = sampled_mean_t(mode, &pow10(16)).unwrap();
+            assert!(!fine.in_panel);
+            assert_eq!(fine.row_eps, pow10(15));
+            let coarse = sampled_mean_t(mode, &rat("1/1000")).unwrap();
+            assert!(coarse.in_panel);
+            assert_eq!(coarse.row_eps, pow10(4));
+            let edge = sampled_mean_t(mode, &pow10(15)).unwrap();
+            assert!(edge.in_panel);
+        }
+    }
+
+    #[test]
+    fn sampled_mean_panel_edge_derives_from_rows() {
+        // A table with a k = 20 direct row keeps 1e-16 in panel; nothing is hard-coded to k <= 15.
+        let json = r#"{"schema":"forshor.sampled_mean/v1","n_angles":2,"rows":[
+            {"mode":"direct","k":4,"eps":"1/10000","mean_T":"83/2"},
+            {"mode":"direct","k":20,"eps":"1/100000000000000000000","mean_T":"173/2"}]}"#;
+        let rows = parse_sampled_mean_table(json).unwrap();
+        let got = lookup_sampled_mean(&rows, RotationMode::Direct, &pow10(16)).unwrap();
+        assert!(got.in_panel);
+        assert_eq!(got.row_eps, pow10(20));
+        assert_eq!(got.mean_T, rat("173/2"));
+        assert!(!lookup_sampled_mean(&rows, RotationMode::Direct, &pow10(21)).unwrap().in_panel);
+        assert!(lookup_sampled_mean(&rows, RotationMode::Mixed, &pow10(5)).is_err());
+    }
+
+    #[test]
+    fn sampled_mean_table_shape_and_refusals() {
+        let rows = parse_sampled_mean_table(SAMPLED_MEAN_TABLE_JSON).unwrap();
+        assert_eq!(rows.len(), 36);
+        assert!(sampled_mean_t(RotationMode::Direct, &BigRat::zero()).is_err());
+        assert!(sampled_mean_t(RotationMode::Direct, &rat("-1/10")).is_err());
+        let bad_eps = r#"{"schema":"forshor.sampled_mean/v1","n_angles":1,"rows":[
+            {"mode":"direct","k":4,"eps":"1/1000","mean_T":"1/1"}]}"#;
+        assert!(parse_sampled_mean_table(bad_eps).is_err());
+        let dup = r#"{"schema":"forshor.sampled_mean/v1","n_angles":1,"rows":[
+            {"mode":"direct","k":4,"eps":"1/10000","mean_T":"1/1"},
+            {"mode":"direct","k":4,"eps":"1/10000","mean_T":"2/1"}]}"#;
+        assert!(parse_sampled_mean_table(dup).is_err());
+        let wrong_schema = r#"{"schema":"other","n_angles":1,"rows":[]}"#;
+        assert!(parse_sampled_mean_table(wrong_schema).is_err());
+        let float_value = r#"{"schema":"forshor.sampled_mean/v1","n_angles":1,"rows":[
+            {"mode":"direct","k":4,"eps":"1/10000","mean_T":"41.7"}]}"#;
+        assert!(parse_sampled_mean_table(float_value).is_err());
+    }
+
+    #[test]
+    fn sampled_mean_embedded_copy_matches_data_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/synthesis/sampled_mean_v1.json");
+        let on_disk = std::fs::read_to_string(path).unwrap();
+        assert_eq!(on_disk, SAMPLED_MEAN_TABLE_JSON);
+    }
+
+    #[test]
+    fn sampled_mean_no_f64_on_lookup() {
+        let src = include_str!("rotation_pricing.rs");
+        let banned = [concat!("f", "64"), concat!("f", "32"), concat!("as_", "f")];
+        for (i, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for b in banned {
+                // a float type or accessor, not an identifier that merely contains the letters
+                let hit = code.match_indices(b).any(|(at, _)| {
+                    let before = code[..at].chars().next_back();
+                    !matches!(before, Some(c) if c.is_ascii_alphabetic() || c == '_')
+                });
+                assert!(!hit, "float token {b:?} on line {}", i + 1);
+            }
+        }
     }
 }
