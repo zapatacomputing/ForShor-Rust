@@ -74,6 +74,13 @@ TARIFFS_MUTANTS = [
     ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
 ]
 
+SLICED_SCRATCH_MUTANTS = [
+    ("sliced-scratch-sum-dropped", "{ sliced_carry_peak + width + 1 }", "{ sliced_carry_peak + width }"),
+    ("sliced-scratch-max-as-min", "max2(sliced_carry_peak, width + 1)", "min2(sliced_carry_peak, width + 1)"),
+    ("sliced-scratch-exec-sum-dropped", "sliced_carry_peak + width as u64 + 1\n", "sliced_carry_peak + width as u64\n"),
+    ("sliced-scratch-exec-max-as-min", "} else if sliced_carry_peak > negation {", "} else if sliced_carry_peak < negation {"),
+]
+
 WIDE_CHECK_MUTANTS = [
     ("wide-certify-count", "let count = if triple { 3*size-2 } else { 2*size-1 };",
      "let count = if triple { 3*size-1 } else { 2*size-1 };"),
@@ -280,7 +287,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
     suites = [
         ("dispatch", "kernel/dispatch/src/lib.rs", cmd("dispatch"), DISPATCH_MUTANTS),
         ("product_kernel", "kernel/product_kernel/src/lib.rs", cmd("product_kernel"), PRODUCT_KERNEL_MUTANTS),
-        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS),
+        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS),
         ("wide_check", "kernel/wide_check/src/lib.rs", cmd("wide_check"), WIDE_CHECK_MUTANTS),
         ("column_check", "kernel/column_check/src/lib.rs", cmd("column_check", ["product_kernel"]), COLUMN_CHECK_MUTANTS),
         ("guard", "kernel/guard/src/lib.rs",

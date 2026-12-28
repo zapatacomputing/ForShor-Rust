@@ -115,6 +115,29 @@ pub fn add_circuit(width: u32, shift: u32, sliced: bool, gidney: bool) -> (r: (u
 pub open spec fn max2(a: int, b: int) -> int { if a > b { a } else { b } }
 pub open spec fn min2(a: int, b: int) -> int { if a < b { a } else { b } }
 
+// Peak clean ancillas when one sliced add (carry register `sliced_carry_peak`)
+// and one scratch negation (a clean width-bit constant register plus its adder
+// ancilla, width + 1) share a workspace. Run one after the other the two
+// registers are never live together, so the peak is the larger; when the add's
+// carries stay live across the negation the peak is their sum.
+pub open spec fn sliced_scratch_need(width: int, sliced_carry_peak: int, live_together: bool) -> int {
+    if live_together { sliced_carry_peak + width + 1 } else { max2(sliced_carry_peak, width + 1) }
+}
+
+pub fn sliced_scratch_peak(width: u32, sliced_carry_peak: u64, live_together: bool) -> (q: u64)
+    requires sliced_carry_peak <= 0xffff_ffff_ffffu64,
+    ensures q == sliced_scratch_need(width as int, sliced_carry_peak as int, live_together),
+{
+    let negation = width as u64 + 1;
+    if live_together {
+        sliced_carry_peak + width as u64 + 1
+    } else if sliced_carry_peak > negation {
+        sliced_carry_peak
+    } else {
+        negation
+    }
+}
+
 // Ancillas beyond the operand registers of the priced product leaf (unsigned
 // schoolbook Product, rows along the shorter operand, Gidney row adds, two
 // controlled sign folds, wx+wz rotations, inverse): the wx+wz product
