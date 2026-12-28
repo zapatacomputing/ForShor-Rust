@@ -3148,11 +3148,12 @@ fn apply_design_wide_leaf(
         }
         let b = *catalyst_bits;
         // Every leaf rotation becomes one site kick, priced by the one site law
-        // (`tariffs::load_free_site`). Mixed rounding draws the constant per shot;
-        // the circuit is the same. The catalyst's `b - 3` preparation rotations are
-        // charged separately in `load_free_prep`.
+        // (`tariffs::load_free_site`); deterministic rounding keeps its bottom two
+        // bits Clifford. The catalyst's `b - 3` preparation rotations are charged
+        // separately in `load_free_prep`.
         let (kick_ands_per_site, t_per_site, site_resident, site_transient) =
-            tariffs::load_free_site(u32::try_from(b).map_err(|_| "leaf_selector")?).ok_or("leaf_selector")?;
+            tariffs::load_free_site(u32::try_from(b).map_err(|_| "leaf_selector")?, *mixed_rounding)
+                .ok_or("leaf_selector")?;
         // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
         // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
         // or an explicit non-empty `rng_stream_id`).

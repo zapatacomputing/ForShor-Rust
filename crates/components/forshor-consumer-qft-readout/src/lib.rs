@@ -537,7 +537,7 @@ impl QftReadoutProvider for UnifiedQftReadoutProvider {
         let site_t = match req.rotation_pricing {
             RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => u32::try_from(catalyst_bits)
                 .ok()
-                .and_then(tariffs::load_free_site)
+                .and_then(|b| tariffs::load_free_site(b, true))
                 .map(|(_, t, _, _)| t),
             _ => None,
         };

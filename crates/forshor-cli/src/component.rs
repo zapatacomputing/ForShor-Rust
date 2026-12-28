@@ -12,7 +12,7 @@
 //!    "load_free_leaf_p","wx":..,"wz":..,"wy":..,"controlled":b,"adder":..,"r_cap":..,"b":..}
 //! Reply: {"ok":true,"component","toffoli","and","rotations","ancilla_peak","T","circuit"}
 //! with T = 4*(toffoli+and) (rotations are priced separately by synthesis); a
-//! `load_free_leaf_p` leaf also reports its bare T gates as "t_gates", included in T.
+//! `load_free_leaf_p` leaf also reports any bare T gates as "t_gates", included in T.
 
 use crate::json::{self, Result};
 use serde_json::{json, Map, Value};
@@ -159,18 +159,18 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     let b = json::opt_u64(obj, "b")?.ok_or("catalyst_bits")?;
                     let b = u32::try_from(b).map_err(|_| "catalyst_bits")?;
                     // The product leaf, then one site kick per product bit instead of a
-                    // rotation (`tariffs::load_free_site`). The kicks run while the product
-                    // register is held, one site's carries at a time; the catalyst wires
-                    // stay live throughout.
+                    // rotation (`tariffs::load_free_site`, deterministic rounding). The kicks
+                    // run while the product register is held, one site's carries at a time;
+                    // the catalyst wires stay live throughout.
                     let (ands, site_t, resident, transient) =
-                        tariffs::load_free_site(b).ok_or("catalyst_bits")?;
+                        tariffs::load_free_site(b, false).ok_or("catalyst_bits")?;
                     let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                     let sites = wx + wz;
                     let leaf_need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false);
                     let need = leaf_need.max(sites + transient) + resident;
                     let mut r = reply("leaf", t, a + sites * ands + ctrl_ands(sites), 0, need,
                                       "load-free-leaf/site-kick");
-                    // The kick's eighth turns are bare T gates, beside its ANDs.
+                    // Any T the site law charges beyond its ANDs is reported as bare T gates.
                     let t_gates = sites * (site_t - 4 * ands);
                     r["t_gates"] = json!(t_gates);
                     r["T"] = json!(4 * (t + a + sites * ands + ctrl_ands(sites)) + t_gates);

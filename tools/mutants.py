@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (205 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (206 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -91,18 +91,20 @@ CMA_ROWS_MUTANTS = [
 
 # The load-free site law: one mutant per count it returns, the range, and the spec.
 LOAD_FREE_SITE_MUTANTS = [
-    ("load-free-site-carries-off-by-one", "let carries = catalyst_bits as u64 - 3;",
-     "let carries = catalyst_bits as u64 - 2;"),
-    ("load-free-site-t-drops-top-eighth", "Some((carries, 4*carries + 2, carries, carries))",
-     "Some((carries, 4*carries + 1, carries, carries))"),
-    ("load-free-site-resident-whole-gradient", "Some((carries, 4*carries + 2, carries, carries))",
-     "Some((carries, 4*carries + 2, carries + 3, carries))"),
-    ("load-free-site-transient-row-figure", "Some((carries, 4*carries + 2, carries, carries))",
-     "Some((carries, 4*carries + 2, carries, carries + 1))"),
+    ("load-free-site-det-keeps-clifford-bits", "let ands = if mixed_rounding { b } else { b - 2 };",
+     "let ands = if mixed_rounding { b } else { b };"),
+    ("load-free-site-mixed-drops-two", "let ands = if mixed_rounding { b } else { b - 2 };",
+     "let ands = if mixed_rounding { b - 2 } else { b - 2 };"),
+    ("load-free-site-t-one-short", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands - 1, b, b - 2))"),
+    ("load-free-site-resident-low-wires", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands, b - 3, b - 2))"),
+    ("load-free-site-transient-low-wires", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands, b, b - 3))"),
     ("load-free-site-range-admits-three", "if catalyst_bits < 4 || catalyst_bits > 64 { return None; }",
      "if catalyst_bits < 3 || catalyst_bits > 64 { return None; }"),
-    ("load-free-site-spec-one-t", "pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 2 }",
-     "pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 1 }"),
+    ("load-free-site-spec-measured-t", "pub open spec fn site_t(b: int, mixed_rounding: bool) -> int { 4*site_ands(b, mixed_rounding) }",
+     "pub open spec fn site_t(b: int, mixed_rounding: bool) -> int { 4*site_ands(b, mixed_rounding) + 2 }"),
 ]
 
 SLICED_SCRATCH_MUTANTS = [

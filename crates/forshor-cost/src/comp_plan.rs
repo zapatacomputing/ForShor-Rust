@@ -1280,7 +1280,7 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     // A catalyst width the law has no site for is refused by the mode's own checks.
     let site = match ir.rotation_pricing {
         RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => {
-            u32::try_from(catalyst_bits).ok().and_then(tariffs::load_free_site)
+            u32::try_from(catalyst_bits).ok().and_then(|b| tariffs::load_free_site(b, true))
         }
         _ => None,
     };

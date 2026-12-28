@@ -3743,7 +3743,7 @@ mod review_regressions {
             "1000000000000",
         )));
         assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
-        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24).unwrap();
+        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24, true).unwrap();
         let cp = &h3_mr["report"]["compiled_ty"];
         assert_eq!(cp["ancilla"]["catalytic_resident"], resident);
         assert_eq!(cp["ancilla"]["clean_peak"], transient);
@@ -4609,7 +4609,7 @@ mod scoring_rules {
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
-        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32).unwrap();
+        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32, false).unwrap();
         assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
         assert_eq!(ev["t_per_site"], site_t);
         assert_eq!(n(&ev["sites"]), rot0);

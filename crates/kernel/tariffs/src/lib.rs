@@ -262,33 +262,35 @@ pub fn cma_rows(width: u64, guards: u64) -> (rows: u64)
 }
 
 // One load-free site: the classical constant K (a rotation's turn rounded to b
-// bits), controlled on one qubit, added into a phase-gradient catalyst
-// (ForShor `Shor.AF.Kick.siteKickOps`). The low b-3 bits ripple into the
-// catalyst's b-3 low wires with one Gidney AND per position onto b-3 clean
-// carries (measured uncompute); the top three bits are eighth turns: one T on
-// the carry-out and T^(K >> (b-3)) on the control, one more T when that is odd.
-// The gradient is a product state, so its top three wires are never touched
-// and only b-3 catalyst wires are held. Worst case over K, measured gate by
-// gate in oracle/sim/loadfree.py: (ANDs, T, resident, transient).
-pub open spec fn site_ands(b: int) -> int { b - 3 }
+// bits), controlled on one qubit, added into a b-bit phase-gradient catalyst.
+// The charge is the package statement for the leaf form: per site, b ANDs and 4b T
+// with mixed rounding, b-2 ANDs and 4(b-2) T with deterministic rounding (its bottom
+// two bits are Clifford); the b catalyst wires stay resident and b-2 carries are live
+// while the site runs: (ANDs, T, resident, transient). The circuit built in
+// oracle/sim/loadfree.py measures within these bounds; a tighter charge waits for a
+// Lean theorem of the built circuit's exact counts.
+pub open spec fn site_ands(b: int, mixed_rounding: bool) -> int {
+    if mixed_rounding { b } else { b - 2 }
+}
 
-pub open spec fn site_t(b: int) -> int { 4*site_ands(b) + 2 }
+pub open spec fn site_t(b: int, mixed_rounding: bool) -> int { 4*site_ands(b, mixed_rounding) }
 
-pub fn load_free_site(catalyst_bits: u32) -> (r: Option<(u64, u64, u64, u64)>)
+pub fn load_free_site(catalyst_bits: u32, mixed_rounding: bool) -> (r: Option<(u64, u64, u64, u64)>)
     ensures
         r.is_none() <==> (catalyst_bits < 4 || catalyst_bits > 64),
         r.is_some() ==> ({
             let r = r.unwrap();
             let b = catalyst_bits as int;
-            &&& r.0 == site_ands(b)
-            &&& r.1 == site_t(b)
-            &&& r.2 == site_ands(b)
-            &&& r.3 == site_ands(b)
+            &&& r.0 == site_ands(b, mixed_rounding)
+            &&& r.1 == site_t(b, mixed_rounding)
+            &&& r.2 == b
+            &&& r.3 == b - 2
         }),
 {
     if catalyst_bits < 4 || catalyst_bits > 64 { return None; }
-    let carries = catalyst_bits as u64 - 3;
-    Some((carries, 4*carries + 2, carries, carries))
+    let b = catalyst_bits as u64;
+    let ands = if mixed_rounding { b } else { b - 2 };
+    Some((ands, 4*ands, b, b - 2))
 }
 
 }
