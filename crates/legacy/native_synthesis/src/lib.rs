@@ -6,6 +6,7 @@ mod full;
 mod single;
 mod walk;
 use legacy_shared::synthesis_data as data;
+pub use data::{direct_rotation_price, DirectRefusal, RotationBasis, RotationPrice};
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as V};
@@ -111,10 +112,15 @@ fn ceil_log2_inv_exact(eps_num: &N, eps_den: &N) -> Result<u64> {
     Ok(k)
 }
 
-/// 100% float-free exact `(56, 72]` `DIRECT` certified constructive upper bound lookup.
-pub fn direct_ext72_bound_exact(eps_num: &N, eps_den: &N) -> Result<(u128, u64)> {
-    data::direct_ext_72_bound(eps_num, eps_den)
-        .ok_or_else(|| "R:synthesis-table: finer than direct ext-72 grid".into())
+/// The refusal text of a direct rotation finer than the `1e-60` floor (the CLI maps it to `direct_below_floor`).
+pub const DIRECT_BELOW_FLOOR: &str = "R:synthesis-table: direct precision below the 1e-60 floor";
+
+/// 100% float-free exact `(k, 4k + 10)` direct bound at `eps_num / eps_den`, down to the `1e-60` floor.
+pub fn direct_ext72_bound_exact(eps_num: &N, eps_den: &N) -> Result<(u32, u64)> {
+    data::direct_ext_bound(eps_num, eps_den).map_err(|e| match e {
+        data::DirectRefusal::BelowFloor => DIRECT_BELOW_FLOOR.to_string(),
+        data::DirectRefusal::Zero => "R:synthesis-table: empty direct precision".to_string(),
+    })
 }
 
 /// 100% float-free exact `pp_class_bundle_v1` pricing (honest `S4/FIT` ceiling).
@@ -554,11 +560,15 @@ impl Rates {
             RS => Ok(fit),
             "fallback" => Ok(1.03 * x + 5.75),
             "mixed_fallback" => Ok(0.53 * x + 4.86),
-            "direct" => data::DIRECT
-                .iter()
-                .find(|(d, _)| num * 2u32 * *d >= *den)
-                .map(|(_, t)| *t)
-                .ok_or_else(|| "R:synthesis-table: finer than direct grid".into()),
+            // The pinned table up to 2^-72, then the computed `4k + 10` bound down to the 1e-60 floor.
+            "direct" => match data::DIRECT.iter().find(|(d, _)| num * 2u32 * *d >= *den) {
+                Some((_, t)) => Ok(*t),
+                None => match data::direct_ext_bound(num, den) {
+                    Ok((_, t)) => Ok(t as f64),
+                    Err(data::DirectRefusal::BelowFloor) => Err(DIRECT_BELOW_FLOOR.into()),
+                    Err(data::DirectRefusal::Zero) => Err("R:synthesis-table: empty direct precision".into()),
+                },
+            },
             _ => Err("unsupported rotation method".into()),
         }
     }
@@ -1178,15 +1188,21 @@ mod tests {
         let r72 = Rates::at(&one, &(N::from(1u32) << 73usize), 2f64.powi(-73), 225.0, "direct")
             .expect("direct 72-bit ext");
         assert_eq!(r72, 298.0);
-        assert!(
-            Rates::at(&one, &(N::from(1u32) << 74usize), 2f64.powi(-74), 230.0, "direct").is_err(),
-            "finer than 2^-72 must fail closed"
+        // Finer than 2^-72 prices at the computed 4k + 10 bound, down to the 1e-60 floor.
+        assert_eq!(
+            Rates::at(&one, &(N::from(1u32) << 150usize), 2f64.powi(-150), 230.0, "direct").unwrap(),
+            606.0
         );
+        let below = Rates::at(&one, &N::from(10u32).pow(61), 1e-61, 230.0, "direct");
+        assert_eq!(below.unwrap_err(), DIRECT_BELOW_FLOOR);
         assert_eq!(
             direct_ext72_bound_exact(&one, &(N::from(1u32) << 73usize)).unwrap(),
-            (1u128 << 72, 298)
+            (72, 298)
         );
-        assert!(direct_ext72_bound_exact(&one, &(N::from(1u32) << 74usize)).is_err());
+        assert_eq!(
+            direct_ext72_bound_exact(&one, &N::from(10u32).pow(61)).unwrap_err(),
+            DIRECT_BELOW_FLOOR
+        );
 
         // Slot 2: Float-free feeder modes + negative controls
         let eps_1e12 = N::from(1_000_000_000_000u64);

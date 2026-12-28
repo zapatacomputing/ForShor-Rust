@@ -417,6 +417,7 @@ name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "method_rules",
  "num-bigint",
  "num-traits",

@@ -164,6 +164,7 @@ pub fn wrap_value_v2(
             .and_then(Value::as_str)
             .unwrap_or("refused");
         let class = match state {
+            _ if raw_reply.get("refusal_class").and_then(Value::as_str) == Some("limit") => RefusalClass::Limit,
             "resource_limit" => RefusalClass::Limit,
             "execution_error" => RefusalClass::Stop,
             "unsupported" => RefusalClass::Unsupported,

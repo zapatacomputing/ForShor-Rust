@@ -6,7 +6,11 @@ pub const TABLE: &str = "aa04a2c8ee0604229b38a554d3f49ebb711c1551b2f39a139263912
 pub const TABLE_EXT_72_SCHEMA: &str = "forshor.f5-synthesis-table-ext-72/v1";
 pub const TABLE_EXT_72_BASIS: &str = "BOUND";
 pub const DIRECT_BASE_LEN: usize = 177;
+/// Last bit of the live certified table; finer direct rotations use [`direct_ext_bound`].
 pub const DIRECT_MAX_BITS: u64 = 72;
+/// The finest per-rotation precision a direct rotation is priced at: `DIRECT_FLOOR_NUM / 10^DIRECT_FLOOR_DEN_EXP10`.
+pub const DIRECT_FLOOR_NUM: u32 = 1;
+pub const DIRECT_FLOOR_DEN_EXP10: u32 = 60;
 pub const DIRECT: &[(u128, f64)] = &[
     (4096, 37.844741657025644),
     (4871, 38.60676046941431),
@@ -339,6 +343,113 @@ pub fn direct_ext_72_bound(
         .find(|&&(den, _)| &twice * den >= *eps_den)
         .copied()
 }
+
+/// Why a direct rotation cannot be priced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectRefusal {
+    /// The per-rotation precision is zero (or its denominator is).
+    Zero,
+    /// The per-rotation precision is finer than `1e-60`.
+    BelowFloor,
+}
+
+/// The one `4k + 10` direct bound, in the convention of the certified rows (row `(den, T)` is
+/// precision `1 / (2 * den)` at `T = 4 * ceil(log2(den)) + 10`): `k = ceil(log2(eps_den / (2 * eps_num)))`
+/// (at least 1) and `T = 4k + 10`. Integer bit lengths and shifts only, through the shared
+/// `ceil_log2_inv`. Precision finer than the `1e-60` floor is refused.
+pub fn direct_ext_bound(
+    eps_num: &num_bigint::BigUint,
+    eps_den: &num_bigint::BigUint,
+) -> Result<(u32, u64), DirectRefusal> {
+    use num_traits::Zero;
+    if eps_num.is_zero() || eps_den.is_zero() {
+        return Err(DirectRefusal::Zero);
+    }
+    let floor_den = num_bigint::BigUint::from(10u32).pow(DIRECT_FLOOR_DEN_EXP10);
+    if eps_num * &floor_den < eps_den * DIRECT_FLOOR_NUM {
+        return Err(DirectRefusal::BelowFloor);
+    }
+    let twice = eps_num * 2u32;
+    let k = if &twice > eps_den {
+        1
+    } else {
+        // The floor check bounds k by 200, so neither the shift loop nor the cast can fail.
+        forshor_schema::rotation_pricing::ceil_log2_inv(&twice, eps_den)
+            .map_err(|_| DirectRefusal::BelowFloor)? as u32
+    };
+    Ok((k, 4 * u64::from(k) + 10))
+}
+
+/// Which price basis a direct rotation is charged at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RotationBasis {
+    /// Live rows: the pinned certified table up to `2^-72`, the `4k + 10` bound below it.
+    V111Live,
+    /// The measured mean inside the sampled panel, the `4k + 10` bound below it.
+    SampledMean,
+}
+
+/// A direct rotation's exact price. `basis` is `"LIVE_TABLE"`, `"SAMPLED_MEAN"` or `"BOUND"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RotationPrice {
+    pub t_per_rotation: forshor_schema::Rational,
+    pub k: u32,
+    pub basis: &'static str,
+}
+
+/// Exact value of a finite non-negative `f64` (bit decomposition only, no float arithmetic).
+fn f64_exact(v: f64) -> Option<forshor_schema::Rational> {
+    use num_bigint::BigUint;
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i64;
+    let frac = bits & ((1u64 << 52) - 1);
+    if bits >> 63 != 0 || exp == 0x7ff || (exp == 0 && frac == 0) {
+        return None;
+    }
+    let (m, e) = if exp == 0 { (frac, -1074) } else { (frac | (1 << 52), exp - 1075) };
+    let (num, den) = if e >= 0 {
+        (BigUint::from(m) << (e as usize), BigUint::from(1u32))
+    } else {
+        (BigUint::from(m), BigUint::from(1u32) << ((-e) as usize))
+    };
+    forshor_schema::Rational::new(num, den).ok()
+}
+
+/// Price one direct rotation at precision `eps_num / eps_den`.
+pub fn direct_rotation_price(
+    eps_num: &num_bigint::BigUint,
+    eps_den: &num_bigint::BigUint,
+    basis: RotationBasis,
+) -> Result<RotationPrice, DirectRefusal> {
+    use forshor_schema::rotation_pricing::{sampled_mean_t, BigRat, RotationMode};
+    use forshor_schema::Rational;
+    let (k, bound_t) = direct_ext_bound(eps_num, eps_den)?;
+    let bound = || RotationPrice { t_per_rotation: Rational::from_int(u128::from(bound_t)), k, basis: "BOUND" };
+    match basis {
+        RotationBasis::V111Live => {
+            let twice = eps_num * 2u32;
+            let row = DIRECT.iter().find(|(d, _)| &twice * *d >= *eps_den);
+            Ok(match row.and_then(|(_, t)| f64_exact(*t)) {
+                Some(t) => RotationPrice { t_per_rotation: t, k, basis: "LIVE_TABLE" },
+                None => bound(),
+            })
+        }
+        RotationBasis::SampledMean => {
+            let Ok(eps) = BigRat::from_biguints(eps_num.clone(), eps_den.clone()) else {
+                return Err(DirectRefusal::Zero);
+            };
+            match sampled_mean_t(RotationMode::Direct, &eps) {
+                Ok(m) if m.in_panel => {
+                    let mean = Rational::new(m.mean_T.num.magnitude().clone(), m.mean_T.den.clone())
+                        .map_err(|_| DirectRefusal::Zero)?;
+                    Ok(RotationPrice { t_per_rotation: mean, k, basis: "SAMPLED_MEAN" })
+                }
+                _ => Ok(bound()),
+            }
+        }
+    }
+}
+
 pub const WORDS: &str = "f536190c2138b4c6b8f10931adb20cb21e3005110b49c6d2f484700348a23e23";
 pub const PREP: &[(u64, u64)] = &[
     (4, 31),

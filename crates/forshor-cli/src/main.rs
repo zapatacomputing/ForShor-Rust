@@ -958,8 +958,8 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
             let eps_down = transforms::lower(&half_n, &eps_den)?;
             let rate = native_synthesis::preparation_rate(half_n.clone(), eps_den, eps_down, synth)
                 .map_err(|e| {
-                    if e == "R:synthesis-table: finer than direct grid" {
-                        "direct_precision_unavailable"
+                    if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                        "direct_below_floor"
                     } else {
                         "synthesis_method"
                     }
@@ -1013,7 +1013,17 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         Value::Null
     };
 
-    Ok(json!({
+    // A direct rotation finer than the live table is priced at the computed `4k + 10` bound; the receipt says so
+    // and the option is not rankable. Rows inside the live table carry no such record (byte-identical replies).
+    let bound_price = if synth == "direct" && !total_rots.is_zero() {
+        let eps_den = &half_d * &total_rots;
+        native_synthesis::direct_rotation_price(&half_n, &eps_den, native_synthesis::RotationBasis::V111Live)
+            .ok()
+            .filter(|p| p.basis == "BOUND")
+    } else {
+        None
+    };
+    let mut reply = json!({
         "ok": true,
         "board": "qft",
         "stage": "qft",
@@ -1051,7 +1061,17 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if let Some(price) = bound_price {
+        reply["rotation_price"] = json!({
+            "basis": price.basis,
+            "t_per_rotation": price.t_per_rotation.to_string(),
+            "k": price.k,
+            "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
+        });
+        reply["rankable"] = json!(false);
+    }
+    Ok(reply)
 }
 
 /// Standalone comparator pricing board (`scratch` vs `hrs` / `HRS-PP-hybrid`).
@@ -1278,8 +1298,8 @@ fn evaluate_comparator_board(
         let eps_down = transforms::lower(&avail_n, &eps_den)?;
         let rate = native_synthesis::preparation_rate(avail_n, eps_den, eps_down, synth).map_err(
             |e| {
-                if e == "R:synthesis-table: finer than direct grid" {
-                    "direct_precision_unavailable"
+                if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                    "direct_below_floor"
                 } else {
                     "synthesis_method"
                 }
@@ -2314,7 +2334,7 @@ impl Session {
                 Err("stacked_driver") => return Err("stacked_driver"),
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
-                Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                Err("direct_below_floor") => return Err("direct_below_floor"),
                 Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
@@ -2510,6 +2530,9 @@ impl Session {
                                 Err("component_worker_error") => {
                                     json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})
                                 }
+                                Err("direct_below_floor") => {
+                                    json!({"ok":false,"stage":"methods","state":"refused","refusal_class":"limit","reason":"direct_below_floor"})
+                                }
                                 Err(reason) => {
                                     json!({"ok":false,"stage":"methods","state":"refused","reason":reason})
                                 }
@@ -2557,6 +2580,10 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
     (
         UNPRICED_LEAF,
         "The selected phase leaf cannot be priced on this board, so there is no complete qubit and T count for this design; choose a leaf this board prices.",
+    ),
+    (
+        "direct_below_floor",
+        "per-rotation precision is finer than 1e-60. Fix: raise delta or use fallback or mixed_fallback.",
     ),
     (
         UNPRICED_RESULT,

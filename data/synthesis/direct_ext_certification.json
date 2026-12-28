@@ -1,0 +1,27 @@
+{
+ "schema": "forshor.direct-ext-certification/v1",
+ "law": "T = 4k + 10 with k = ceil(log2(eps_den / (2 * eps_num))), at least 1; row (den, T) of the certified table is precision 1/(2*den)",
+ "floor": "1e-60 (finer is refused as direct_below_floor)",
+ "certified_rows_reproduced": 64,
+ "certified_rows_differing": 0,
+ "certified_rows_sha256": "a1cb32ac86dfe00a63122d976f4da6ac7e5847309cf352202e12b173b2deac52",
+ "checks": [
+  {
+   "eps": "1/2^80",
+   "k": 79,
+   "T": 326
+  },
+  {
+   "eps": "1/2^150",
+   "k": 149,
+   "T": 606
+  },
+  {
+   "eps": "1/10^60",
+   "k": 199,
+   "T": 806
+  }
+ ],
+ "basis": "BOUND",
+ "note": "An upper estimate from the certified law, never a per-angle proof; it is also the price below the sampled panel."
+}
