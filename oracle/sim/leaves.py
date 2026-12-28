@@ -130,6 +130,20 @@ def build_signed_leaf(wx, wz, adder="gidney", controlled=False):
     z = C.alloc(wz)
     ctrl = C.alloc(1)[0] if controlled else None
     C.inputs_done()
+    signed_shell(C, x, z, adder=adder, ctrl=ctrl)
+    return C, x, z, ctrl
+
+
+def signed_shell(C, x, z, adder="gidney", ctrl=None):
+    """Apply the ``signed_product`` shell to two registers that are already live.
+
+    The same circuit `build_signed_leaf` wraps: rows ``AND(x_i, z)`` added into a
+    sliding ``(wz+1)``-bit window with sign extension, the top (sign) row subtracted,
+    one rotation per product bit, then the whole compute inverted.  Used both as a
+    standalone leaf and as the child of an ancilla-free (shave) node
+    (`sim.shave.signed_leaf_node`), so one construction serves both.
+    """
+    wx, wz = len(x), len(z)
     p = C.alloc(wx + wz)
     start = C.mark()
     for i in range(wx):
@@ -149,7 +163,6 @@ def build_signed_leaf(wx, wz, adder="gidney", controlled=False):
     _rotations(C, p, ctrl)
     C.extend(inverse(compute))
     C.free(p)
-    return C, x, z, ctrl
 
 
 def build_triple_leaf(wx, wy, wz, adder="gidney", controlled=False):

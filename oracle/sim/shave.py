@@ -127,3 +127,40 @@ def term_cost(a, adder):
     if adder == "gidney":
         return (0, 2 * a - 1, a)
     return (4 * a - 2, 0, 0)
+
+
+def signed_leaf_node(a, c, adder="cuccaro", kap=1):
+    """One ancilla-free node whose child leaf is the ``signed_product`` shell.
+
+    This is what a shave walk runs when the design selects the signed leaf: the
+    node departs (``B += A + cin``, carry out tapped), the child runs on the two
+    ``c``-bit residues *while the departure is live*, and the departure is undone.
+    The child here is the shell (:func:`sim.leaves.signed_shell`) instead of the
+    ``c * c`` phase taps of the plain grid leaf.
+
+    Returns ``(Circ, A, B, cin)``; the costs are measured from the op list.
+    """
+    from .leaves import signed_shell
+
+    C = Circ()
+    A = C.alloc(a)
+    B = C.alloc(a)
+    cin = C.alloc(1)[0]
+    C.inputs_done()
+    depart, ret = TERMS[adder]
+    depart(C, A, B, cin, kap)
+    signed_shell(C, A[:c], B[:c])
+    ret(C, A, B, cin)
+    return C, A, B, cin
+
+
+def signed_leaf_node_cost(a, c, adder="cuccaro"):
+    """The one-walk law for :func:`signed_leaf_node`: (T, rotations, ancilla peak).
+
+    Node arithmetic by the adder law, the shell at ``16*c*c`` T and ``2*c``
+    rotations, and ONE peak: the shell's ``4*c+1`` clean qubits and the adder's
+    carries never live at the same time, so the peak is their MAX, not their sum.
+    """
+    tof, ands, adder_peak = term_cost(a, adder)
+    shell_need = (4 * c + 1) if c else 0
+    return (4 * (tof + ands) + 16 * c * c, 1 + 2 * c, max(adder_peak, shell_need))
