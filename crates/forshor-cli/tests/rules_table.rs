@@ -345,3 +345,34 @@ fn range_fixes_name_the_bounds() {
     }
     assert!(checked >= 1);
 }
+
+const GENERIC_PHRASES: &[&str] = &[
+    "a value the board accepts",
+    "a value this board accepts",
+    "this board accepts for",
+    "the reply lists the accepted fields",
+    "this names, then run it again",
+];
+const INTERNAL_SENTENCE: &str = "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers.";
+
+#[test]
+fn no_generic_phrase_in_any_fix() {
+    for r in RULES {
+        for p in GENERIC_PHRASES {
+            assert!(!r.fix.contains(p) && !r.message.contains(p), "{}: {p}", r.id);
+        }
+        assert!(!r.fix.contains("UNSURE"), "{}", r.id);
+    }
+}
+
+#[test]
+fn setting_rows_name_a_field_or_are_internal_checks() {
+    let mut setting_rows = 0;
+    for r in RULES {
+        if r.message.starts_with("The setting \"") || r.message.starts_with("The field `") {
+            setting_rows += 1;
+            assert!(r.fix == INTERNAL_SENTENCE || r.fix.contains('`'), "{}: {}", r.id, r.fix);
+        }
+    }
+    assert!(setting_rows > 100, "{setting_rows}");
+}
