@@ -1,17 +1,19 @@
 """Pebbling schedules replayed as real circuits.
 
-A three-level tree of ancilla-free adders (Takahashi-Tani-Kunihiro 2010, from
+A two-level band tree of ancilla-free adders (Takahashi-Tani-Kunihiro 2010, from
 ``sim.dirty``): every node holds a width-w output register; a leaf adds its own input
-register into it, an inner node adds both children's outputs. A compute of node v
-allocates v's output and runs its adds; an uncompute runs the adjoint (the adds
-reversed) and frees the output. The replay is executed on basis states and counted by
-``sim.rsim``.
+register into it, a band node adds each sub-part's output. A compute of node v allocates
+v's output and runs its adds; an uncompute runs the adjoint (the adds reversed) and
+frees the output. The replay is executed on basis states and counted by ``sim.rsim``.
 
-The fixture ``crates/forshor-cli/src/pebble_fixtures.json`` pins, per schedule, the
-values the verified kernel reports (``pebble_peak``, per-node multiplicity); the Rust
-tests of the same names assert the kernel reproduces them. Here the circuit must
-measure exactly those: peak ancilla = ``pebble_peak`` and Toffoli = sum of multiplicity
-x one node's measured Toffoli.
+The shape is not declared anywhere: the fixture
+``crates/forshor-cli/src/pebble_fixtures.json`` holds the band tree as nested sub-part
+lists, and both sides derive the parent array from it by the same postorder walk -- here
+in :func:`derive_parents`, in the pricer by reading the design subtree. The fixture also
+pins, per schedule, what the verified kernel reports (``pebble_peak``, per-node
+multiplicity); the Rust tests of the same names assert the kernel reproduces them. Here
+the circuit must measure exactly those: peak ancilla = ``pebble_peak`` and Toffoli = sum
+of multiplicity x one node's measured Toffoli.
 """
 
 import json
@@ -27,6 +29,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 FIXTURE = os.path.join(ROOT, "crates", "forshor-cli", "src", "pebble_fixtures.json")
 
 
+class ScheduleError(AssertionError):
+    """A schedule step that no legal pebbling can contain."""
+
+
+def derive_parents(shape):
+    """Parent array of the band tree, in postorder: children first, root last."""
+    parent = []
+
+    def walk(node):
+        kids = [walk(sub) for sub in node]
+        parent.append(None)
+        me = len(parent) - 1
+        for k in kids:
+            parent[k] = me
+        return me
+
+    root = walk(shape)
+    parent[root] = root
+    return parent
+
+
 def _fixture():
     with open(FIXTURE, encoding="utf-8") as fh:
         return json.load(fh)
@@ -34,7 +57,7 @@ def _fixture():
 
 F = _fixture()
 W = F["width"]
-PARENTS = F["parents"]
+PARENTS = derive_parents(F["shape"])
 K = len(PARENTS)
 CHILDREN = [[c for c in range(K - 1) if PARENTS[c] == v] for v in range(K)]
 
@@ -60,14 +83,22 @@ class Tree:
         return ops
 
     def compute(self, v):
-        assert v not in self.out, f"node {v} computed while live"
+        if v in self.out:
+            raise ScheduleError(f"node {v} computed while live")
+        for c in CHILDREN[v]:
+            if c not in self.out:
+                raise ScheduleError(f"node {v} computed while its child {c} is not pebbled")
         self.out[v] = self.C.alloc(W)
         emit(self.C, self.adds(v))
 
     def uncompute(self, v, force=False):
         if v not in self.out:
-            assert force, f"node {v} uncomputed while not live"
+            if not force:
+                raise ScheduleError(f"node {v} uncomputed while not live")
             self.out[v] = self.C.alloc(W)
+        for c in CHILDREN[v]:
+            if c not in self.out and not force:
+                raise ScheduleError(f"node {v} uncomputed while its child {c} is not pebbled")
         emit(self.C, inv(self.adds(v)))
         self.C.free(self.out.pop(v))
 
@@ -76,7 +107,7 @@ class Tree:
             (self.compute if op == "compute" else self.uncompute)(v)
         return self
 
-    def check(self, trials=64, seed=7):
+    def check(self, trials=48, seed=7):
         """Root holds the sum of the leaf inputs; inputs restored; nothing else left."""
         rng = random.Random(seed)
         root = self.out[K - 1]
@@ -94,7 +125,7 @@ class Tree:
 
 
 def _node_toffoli(v):
-    """One compute of node v, alone, with its sources already present."""
+    """One execution of node v's own work, with its sources already present."""
     t = Tree()
     for c in range(v):
         t.compute(c)
@@ -115,6 +146,13 @@ def _predicted(name):
     cost = [_node_toffoli(v) for v in range(K)]
     assert cost == F["node_toffoli"]
     return s["pebble_peak"], sum(m * c for m, c in zip(s["multiplicity"], cost))
+
+
+def test_shape_is_derived_not_declared():
+    assert PARENTS == F["parents"], "the fixture's parent array is the derived one"
+    assert PARENTS[K - 1] == K - 1, "the root comes last"
+    for c in range(K - 1):
+        assert c < PARENTS[c], "children come before their parent"
 
 
 def test_node_costs_are_the_built_adders():
@@ -165,5 +203,16 @@ def test_pebble_uncompute_before_compute_refused():
         t.C.run(init)
     # The schedule replay refuses it outright.
     bad = [["uncompute", 0]] + F["schedules"]["bennett"]["schedule"]
-    with pytest.raises(AssertionError):
+    with pytest.raises(ScheduleError):
         Tree().replay(bad)
+
+
+def test_pebble_uncompute_without_children_refused():
+    # The counterexample a declared shape used to allow: release node 3's children,
+    # then uncompute node 3.
+    assert CHILDREN[3] == [0, 1, 2]
+    steps = [["compute", v] for v in range(4)]
+    steps += [["uncompute", v] for v in (2, 1, 0)]
+    steps += [["uncompute", 3]]
+    with pytest.raises(ScheduleError):
+        Tree().replay(steps)

@@ -36,7 +36,7 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 ### Tier 1 — Verus Layer-1 Kernels (`16` Crates)
 - Verus proves `16` Layer-1 Rust kernel crates with `--no-cheating`.
 - The proof suite passes `637` verification checks with `0` errors.
-- The proof-mutation suite kills `153/153` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
+- The proof-mutation suite kills `165/165` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
 - All workspace crates enforce `#![forbid(unsafe_code)]`.
 - Layer-0 ingress and admissibility paths use integer and rational arithmetic only.
 

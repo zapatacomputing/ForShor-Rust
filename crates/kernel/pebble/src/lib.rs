@@ -29,8 +29,15 @@
 //!
 //! [`pebble_peak`] weighs the live set by per-node output widths and returns its
 //! maximum over the schedule; [`pebble_cost_multiplicity`] counts how many times a node
-//! is executed (computes plus uncomputes), so a fold charges
-//! `T = sum_v multiplicity(v) * T(v)` and `peak = pebble_peak`.
+//! is executed (computes plus uncomputes).
+//!
+//! Both are cross-checks on a pricer, never a pricing path of their own: a pebbled
+//! subtree is priced by folding the plain circuit the schedule expands into. In
+//! particular [`pebble_peak`] weighs **outputs only**. The qubit peak of the run is
+//! `max over steps of (live outputs + the scratch the executing node's own work holds
+//! while it runs)`, and this kernel never sees that scratch; a fold that reports
+//! [`pebble_peak`] as the peak would under-count. The occurrence count the fold
+//! charges `T` from should agree with [`pebble_cost_multiplicity`].
 #![forbid(unsafe_code)]
 use vstd::prelude::*;
 

@@ -26,82 +26,161 @@ fn adj(t: Tree) -> Tree {
 fn seq(children: Vec<Tree>) -> Tree {
     Tree::Conn { conn: Connector::Seq, children }
 }
+/// A band node over three sub-parts: own part first, then the sub-parts.
+fn band(own: Tree, subs: Vec<Tree>) -> Tree {
+    let mut children = vec![own];
+    children.extend(subs);
+    Tree::Conn { conn: Connector::TreeNode { radix: 2, frame: 0 }, children }
+}
 fn design(root: Tree) -> DesignTree {
     DesignTree { schema: DESIGN_TREE_SCHEMA.into(), geometry: None, root }
 }
-fn accept(_: &PebbleSchedule) -> bool {
+fn accept(_: &PebbleRegion, _: &PebbleSchedule) -> bool {
     true
 }
-fn reject(_: &PebbleSchedule) -> bool {
+fn reject(_: &PebbleRegion, _: &PebbleSchedule) -> bool {
     false
 }
 
-/// Three levels: leaves 0, 1 -> 2; leaves 3, 4 -> 5; 2, 5 -> root 6.
-const PARENTS: [u32; 7] = [2, 2, 6, 5, 5, 6, 6];
+/// Two levels of band nodes over three sub-parts each: leaves 0,1,2 under own part 3,
+/// 4,5,6 under 7, 8,9,10 under 11, and those three under the root 12 (postorder).
+const PARENTS: [u32; 13] = [3, 3, 3, 12, 7, 7, 7, 12, 11, 11, 11, 12, 12];
 
-fn names() -> Vec<String> {
-    (0..7).map(|i| format!("add{i}")).collect()
+fn mid(i: usize) -> Tree {
+    band(leaf(&format!("own{i}")), (0..3).map(|c| leaf(&format!("leaf{i}_{c}"))).collect())
 }
 
-fn pebbled(s: &PebbleSchedule) -> (Tree, Vec<Tree>) {
-    let plain: Vec<Tree> = names().iter().map(|n| leaf(n)).collect();
-    let mut kids = plain.clone();
-    let root = kids.pop().unwrap();
-    kids.push(with_pebble(root, s.to_param()));
-    (seq(kids), plain)
+/// The design tree of the test region, with `param` on the root's own part.
+fn region_tree(param: Value) -> Tree {
+    band(with_pebble(leaf("own_root"), param), (0..3).map(mid).collect())
+}
+
+fn own_providers(r: &PebbleRegion) -> Vec<String> {
+    r.own
+        .iter()
+        .map(|t| match t {
+            Tree::Node(n) => n.provider.clone(),
+            _ => "<not a node>".into(),
+        })
+        .collect()
+}
+
+#[test]
+fn pebble_shape_is_read_off_the_tree_in_postorder() {
+    let s = PebbleSchedule::bennett(13);
+    let r = region_of(&region_tree(s.to_param())).unwrap();
+    assert_eq!(r.parent, PARENTS);
+    assert_eq!(r.len(), 13);
+    assert_eq!(
+        own_providers(&r),
+        [
+            "leaf0_0", "leaf0_1", "leaf0_2", "own0", "leaf1_0", "leaf1_1", "leaf1_2", "own1", "leaf2_0",
+            "leaf2_1", "leaf2_2", "own2", "own_root",
+        ]
+    );
+    // Own work is the own part alone; the sub-parts are separate pebble nodes.
+    assert_eq!(r.children(12), vec![3, 7, 11]);
+    assert_eq!(r.children(3), vec![0, 1, 2]);
+    assert!(r.children(0).is_empty());
+    // The schedule the participant submits names only the schedule and the peak.
+    assert_eq!(s.to_param().as_object().unwrap().keys().collect::<Vec<_>>(), ["peak", "schedule"]);
 }
 
 #[test]
 fn pebble_bennett_schedule_expands_to_compute_then_uncompute() {
-    let s = PebbleSchedule::bennett(PARENTS.to_vec());
-    let (t, plain) = pebbled(&s);
+    let s = PebbleSchedule::bennett(13);
+    let t = region_tree(s.to_param());
+    let r = region_of(&t).unwrap();
     let out = expand_pebbles(&design(t), &accept).unwrap();
-    let mut want = plain.clone();
-    for c in plain[..6].iter().rev() {
-        want.push(adj(c.clone()));
+    let mut want = r.own.clone();
+    for own in r.own[..12].iter().rev() {
+        want.push(adj(own.clone()));
     }
     assert_eq!(out.root, seq(want.clone()));
-    assert_eq!(compute_uncompute(&plain), seq(want));
-    assert_eq!(s.peak, 7);
+    assert_eq!(compute_uncompute(&r), seq(want));
+    assert_eq!(s.peak, 13);
 }
 
 #[test]
 fn pebble_lower_peak_schedule_expands_step_by_step() {
-    // Left subtree, release its leaves, right subtree, release its leaves, root, then
-    // walk both mids back down by recomputing their leaves.
-    let steps: &[(bool, u32)] = &[
-        (true, 0), (true, 1), (true, 2), (false, 1), (false, 0),
-        (true, 3), (true, 4), (true, 5), (false, 4), (false, 3),
-        (true, 6),
-        (true, 3), (true, 4), (false, 5), (false, 4), (false, 3),
-        (true, 0), (true, 1), (false, 2), (false, 1), (false, 0),
-    ];
+    let steps: Vec<(bool, u32)> = {
+        let mut v = Vec::new();
+        for m in [3u32, 7, 11] {
+            for c in m - 3..m {
+                v.push((true, c));
+            }
+            v.push((true, m));
+            for c in (m - 3..m).rev() {
+                v.push((false, c));
+            }
+        }
+        v.push((true, 12));
+        for m in [11u32, 7, 3] {
+            for c in m - 3..m {
+                v.push((true, c));
+            }
+            v.push((false, m));
+            for c in (m - 3..m).rev() {
+                v.push((false, c));
+            }
+        }
+        v
+    };
     let s = PebbleSchedule {
-        parent: PARENTS.to_vec(),
         ops: steps.iter().map(|s| s.0).collect(),
         nodes: steps.iter().map(|s| s.1).collect(),
-        peak: 5,
+        peak: 7,
     };
-    let (t, plain) = pebbled(&s);
+    let t = region_tree(s.to_param());
+    let r = region_of(&t).unwrap();
     let out = expand_pebbles(&design(t), &accept).unwrap();
     let want: Vec<Tree> = steps
         .iter()
-        .map(|(op, n)| if *op { plain[*n as usize].clone() } else { adj(plain[*n as usize].clone()) })
+        .map(|(op, n)| if *op { r.own[*n as usize].clone() } else { adj(r.own[*n as usize].clone()) })
         .collect();
     assert_eq!(out.root, seq(want));
 }
 
 #[test]
 fn pebble_param_round_trips() {
-    let s = PebbleSchedule::bennett(PARENTS.to_vec());
-    assert_eq!(PebbleSchedule::parse(&s.to_param(), 7).unwrap(), s);
-    assert_eq!(s.to_param()["parents"][6], Value::Null);
+    let s = PebbleSchedule::bennett(13);
+    assert_eq!(PebbleSchedule::parse(&s.to_param(), 13).unwrap(), s);
+}
+
+/// A participant cannot claim a shape: a schedule that would be legal only under a
+/// false one (node 3 childless, so its leaves may be released before it is uncomputed)
+/// is checked against the tree's own shape, and the kernel sees the released children.
+#[test]
+fn pebble_false_shape_cannot_be_declared() {
+    // The shape can no longer be submitted at all.
+    let r = PebbleSchedule::parse(
+        &json!({"parents": [3, 3, 3, null], "schedule": [], "peak": 1}),
+        4,
+    )
+    .unwrap_err();
+    assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_MALFORMED, RefusalClass::Rejection));
+    assert!(r.reason.contains("parents"), "{}", r.reason);
+
+    // And the schedule it was meant to license is judged against the derived shape.
+    let steps: &[(bool, u32)] = &[
+        (true, 0), (true, 1), (true, 2), (true, 3),
+        (false, 2), (false, 1), (false, 0),
+        (false, 3), // node 3's children are gone: only a false shape allows this
+    ];
+    let s = PebbleSchedule {
+        ops: steps.iter().map(|s| s.0).collect(),
+        nodes: steps.iter().map(|s| s.1).collect(),
+        peak: 4,
+    };
+    let t = band(with_pebble(leaf("own_root"), s.to_param()), (0..3).map(|c| leaf(&format!("l{c}"))).collect());
+    let region = region_of(&t).unwrap();
+    assert_eq!(region.parent, [3, 3, 3, 3]);
+    assert_eq!(region.children(3), vec![0, 1, 2]);
 }
 
 #[test]
 fn pebble_kernel_refusal_is_a_rule() {
-    let s = PebbleSchedule::bennett(PARENTS.to_vec());
-    let (t, _) = pebbled(&s);
+    let t = region_tree(PebbleSchedule::bennett(13).to_param());
     let r = expand_pebbles(&design(t), &reject).unwrap_err();
     assert_eq!(r.code, DESIGN_TREE_PEBBLE_SCHEDULE_REFUSED);
     assert_eq!(r.class, RefusalClass::Rejection);
@@ -109,50 +188,95 @@ fn pebble_kernel_refusal_is_a_rule() {
 
 #[test]
 fn pebble_over_measured_node_refused() {
-    let s = PebbleSchedule::bennett(vec![1, 1]);
-    for bad in [
-        node("m", false, false),
-        node("m", true, false),
-        Tree::Conn { conn: Connector::Overlay { scope: "data".into(), form: "b3".into() }, children: vec![leaf("o")] },
-    ] {
-        let t = seq(vec![bad, with_pebble(leaf("root"), s.to_param())]);
+    let p = PebbleSchedule::bennett(4).to_param();
+    for bad in [node("m", false, false), node("m", true, false)] {
+        let t = band(with_pebble(leaf("own_root"), p.clone()), vec![bad, leaf("b"), leaf("c")]);
         let r = expand_pebbles(&design(t), &accept).unwrap_err();
-        assert_eq!(r.code, DESIGN_TREE_PEBBLE_NOT_REVERSIBLE, "{r:?}");
-        assert_eq!(r.class, RefusalClass::Rejection);
+        assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_NOT_REVERSIBLE, RefusalClass::Rejection));
     }
-    // The root itself is checked too, though Bennett never uncomputes it.
-    let root = with_pebble(node("root", true, false), PebbleSchedule::bennett(vec![1, 1]).to_param());
-    let r = expand_pebbles(&design(seq(vec![leaf("a"), root])), &accept).unwrap_err();
+    // The root's own work is checked too, though Bennett never uncomputes it.
+    let t = band(with_pebble(node("own_root", true, false), p), vec![leaf("a"), leaf("b"), leaf("c")]);
+    let r = expand_pebbles(&design(t), &accept).unwrap_err();
     assert_eq!(r.code, DESIGN_TREE_PEBBLE_NOT_REVERSIBLE);
+}
+
+#[test]
+fn pebble_over_shapes_that_do_not_state_their_data_flow_refused() {
+    let p = PebbleSchedule::bennett(4).to_param();
+    let cases: Vec<Tree> = vec![
+        // A Seq sub-part: its children's order, not their nesting, carries the dependency.
+        seq(vec![leaf("a"), leaf("b")]),
+        Tree::Conn { conn: Connector::Par, children: vec![leaf("a"), leaf("b")] },
+        Tree::Conn { conn: Connector::Repeat { count: 2 }, children: vec![leaf("a")] },
+        adj(leaf("a")),
+        Tree::Conn { conn: Connector::Ctrl { controls: 1 }, children: vec![leaf("a")] },
+        Tree::Conn { conn: Connector::WindowStep { windows: 2 }, children: vec![leaf("a")] },
+        Tree::Conn { conn: Connector::Module { slot: "step1".into() }, children: vec![leaf("a")] },
+        Tree::Conn {
+            conn: Connector::Overlay { scope: "data".into(), form: "b3".into() },
+            children: vec![leaf("a")],
+        },
+    ];
+    for bad in cases {
+        let t = band(with_pebble(leaf("own_root"), p.clone()), vec![bad, leaf("b"), leaf("c")]);
+        let r = expand_pebbles(&design(t), &accept).unwrap_err();
+        assert_eq!(
+            (r.code.as_str(), r.class),
+            (DESIGN_TREE_PEBBLE_SHAPE_UNSUPPORTED, RefusalClass::Rejection),
+            "{r:?}"
+        );
+    }
+    // A growth-bit reserve cannot be carried by the expansion.
+    let inner = Tree::Conn {
+        conn: Connector::TreeNode { radix: 2, frame: 8 },
+        children: vec![leaf("own"), leaf("a"), leaf("b"), leaf("c")],
+    };
+    let t = band(with_pebble(leaf("own_root"), p), vec![inner, leaf("b"), leaf("c")]);
+    let r = expand_pebbles(&design(t), &accept).unwrap_err();
+    assert_eq!(r.code, DESIGN_TREE_PEBBLE_SHAPE_UNSUPPORTED);
+    assert!(r.reason.contains("frame"), "{}", r.reason);
 }
 
 #[test]
 fn pebble_sizes_above_cap_are_limits() {
     let k = MAX_PEBBLE_NODES + 1;
-    let mut parents: Vec<Value> = (1..k).map(|i| json!(i)).collect();
-    parents.push(Value::Null);
-    let r = PebbleSchedule::parse(&json!({"parents": parents, "schedule": [], "peak": 1}), k).unwrap_err();
+    let r = PebbleSchedule::parse(&json!({"schedule": [], "peak": 1}), k).unwrap_err();
     assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_TOO_LARGE, RefusalClass::Limit));
 
     let steps: Vec<Value> = (0..=MAX_PEBBLE_STEPS).map(|_| json!(["compute", 0])).collect();
-    let r = PebbleSchedule::parse(&json!({"parents": [null], "schedule": steps, "peak": 1}), 1).unwrap_err();
+    let r = PebbleSchedule::parse(&json!({"schedule": steps, "peak": 1}), 1).unwrap_err();
+    assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_TOO_LARGE, RefusalClass::Limit));
+
+    // A region with more nodes than the cap is refused while it is read off the tree.
+    // `radix` is a u8, so the width comes from two nested band nodes (509 sub-parts each).
+    let wide_band = |own: Tree, first: Tree| Tree::Conn {
+        conn: Connector::TreeNode { radix: 255, frame: 0 },
+        children: {
+            let mut c = vec![own, first];
+            c.extend((0..508).map(|i| leaf(&format!("l{i}"))));
+            c
+        },
+    };
+    let inner2 = wide_band(leaf("own_inner2"), leaf("i0"));
+    let inner1 = wide_band(leaf("own_inner1"), inner2);
+    let wide = wide_band(with_pebble(leaf("own_root"), json!({"schedule": [], "peak": 1})), inner1);
+    let r = expand_pebbles(&design(wide), &accept).unwrap_err();
     assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_TOO_LARGE, RefusalClass::Limit));
 }
 
 #[test]
 fn pebble_malformed_params_refused() {
-    let ok = json!({"parents": [1, null], "schedule": [["compute", 0], ["compute", 1], ["uncompute", 0]], "peak": 2});
+    let ok = json!({"schedule": [["compute", 0], ["compute", 1], ["uncompute", 0]], "peak": 2});
     assert!(PebbleSchedule::parse(&ok, 2).is_ok());
     let cases = [
-        json!({"parents": [1, null], "schedule": [], "peak": 2, "extra": 1}),
-        json!({"parents": [1, 0], "schedule": [], "peak": 2}),
-        json!({"parents": [null, null], "schedule": [], "peak": 2}),
-        json!({"parents": [1], "schedule": [], "peak": 2}),
-        json!({"parents": [1, null], "schedule": [["recompute", 0]], "peak": 2}),
-        json!({"parents": [1, null], "schedule": [["compute", 2]], "peak": 2}),
-        json!({"parents": [1, null], "schedule": [["compute"]], "peak": 2}),
-        json!({"parents": [1, null], "schedule": []}),
-        json!({"parents": [1, null], "schedule": [], "peak": -1}),
+        json!({"schedule": [], "peak": 2, "extra": 1}),
+        json!({"parents": [1, null], "schedule": [], "peak": 2}),
+        json!({"schedule": [["recompute", 0]], "peak": 2}),
+        json!({"schedule": [["compute", 2]], "peak": 2}),
+        json!({"schedule": [["compute"]], "peak": 2}),
+        json!({"schedule": []}),
+        json!({"schedule": [], "peak": -1}),
+        json!({"peak": 1}),
         json!([1, 2]),
     ];
     for c in cases {
@@ -162,29 +286,37 @@ fn pebble_malformed_params_refused() {
 }
 
 #[test]
-fn pebble_param_off_a_seq_tail_refused() {
-    let p = PebbleSchedule::bennett(vec![0]).to_param();
+fn pebble_param_off_a_band_own_part_refused() {
+    let p = PebbleSchedule::bennett(1).to_param();
     for t in [
         with_pebble(leaf("lone"), p.clone()),
         seq(vec![with_pebble(leaf("a"), p.clone()), leaf("b")]),
         Tree::Conn { conn: Connector::Par, children: vec![leaf("a"), with_pebble(leaf("b"), p.clone())] },
+        // On a sub-part, not on the own part.
+        band(leaf("own_root"), vec![with_pebble(leaf("a"), p.clone()), leaf("b"), leaf("c")]),
     ] {
         let r = expand_pebbles(&design(t), &accept).unwrap_err();
-        assert_eq!(r.code, DESIGN_TREE_PEBBLE_MALFORMED);
+        assert_eq!(r.code, DESIGN_TREE_PEBBLE_MALFORMED, "{r:?}");
     }
+    // A region inside a region.
+    let inner = band(with_pebble(leaf("own_inner"), p.clone()), vec![leaf("a"), leaf("b"), leaf("c")]);
+    let t = band(with_pebble(leaf("own_root"), p), vec![inner, leaf("b"), leaf("c")]);
+    let r = expand_pebbles(&design(t), &accept).unwrap_err();
+    assert_eq!(r.code, DESIGN_TREE_PEBBLE_MALFORMED);
 }
 
 #[test]
 fn pebble_unscheduled_tree_is_unchanged() {
-    let t = seq(vec![leaf("a"), adj(leaf("b")), leaf("c")]);
+    let t = seq(vec![leaf("a"), adj(leaf("b")), band(leaf("own"), vec![leaf("x"), leaf("y"), leaf("z")])]);
     assert_eq!(expand_pebbles(&design(t.clone()), &reject).unwrap().root, t);
 }
 
 #[test]
-fn pebble_nested_subtree_expands_inside_out() {
-    let inner = seq(vec![leaf("x"), with_pebble(leaf("y"), PebbleSchedule::bennett(vec![1, 1]).to_param())]);
-    let outer = seq(vec![inner, with_pebble(leaf("z"), PebbleSchedule::bennett(vec![1, 1]).to_param())]);
-    let out = expand_pebbles(&design(outer), &accept).unwrap();
-    let inner_x = seq(vec![leaf("x"), leaf("y"), adj(leaf("x"))]);
-    assert_eq!(out.root, seq(vec![inner_x.clone(), leaf("z"), adj(inner_x)]));
+fn pebble_region_under_other_connectors_expands_in_place() {
+    let s = PebbleSchedule::bennett(4);
+    let inner = band(with_pebble(leaf("own"), s.to_param()), vec![leaf("a"), leaf("b"), leaf("c")]);
+    let t = seq(vec![leaf("before"), inner.clone(), leaf("after")]);
+    let out = expand_pebbles(&design(t), &accept).unwrap();
+    let r = region_of(&inner).unwrap();
+    assert_eq!(out.root, seq(vec![leaf("before"), compute_uncompute(&r), leaf("after")]));
 }
