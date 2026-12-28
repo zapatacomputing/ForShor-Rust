@@ -102,7 +102,7 @@ fn design(root: Tree) -> DesignTree {
     DesignTree { schema: DESIGN_TREE_SCHEMA.into(), geometry: None, root }
 }
 
-/// Seq[ Repeat 3 (window), Ctrl 1 (pp leaf), TreeNode{2, 0}(adder, b3, b3, b3), Adj (shave) ].
+/// Seq[ Repeat 3 (window), Ctrl 1 (pp leaf), TreeNode{4, 0}(adder, b3, b3, b3), Adj (shave) ].
 fn mixed_tree() -> DesignTree {
     design(conn(
         Connector::Seq,
@@ -110,7 +110,7 @@ fn mixed_tree() -> DesignTree {
             conn(Connector::Repeat { count: 3 }, vec![node("windowed.catalog")]),
             conn(Connector::Ctrl { controls: 1 }, vec![node("pp.signed_leaf")]),
             conn(
-                Connector::TreeNode { radix: 2, frame: 0 },
+                Connector::TreeNode { arity: 4, frame: 0 },
                 vec![node("adder.gidney"), node("overlay.b3"), node("overlay.b3"), node("overlay.b3")],
             ),
             conn(Connector::Adj, vec![node("af.shave")]),
@@ -263,6 +263,6 @@ fn design_tree_refusals_pass_through() {
 fn mixed_tree_encodes_to_the_fixed_vector() {
     let tree = mixed_tree();
     let (tokens, table) = tree.to_tokens().unwrap();
-    assert_eq!(tokens, [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 2, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]);
+    assert_eq!(tokens, [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 4, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]);
     assert_eq!(table.len(), 5);
 }
