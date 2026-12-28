@@ -704,11 +704,12 @@ pub fn fold(tokens: &[u32], costs: &[NodeCost], t_den: u128) -> (r: Result<FoldO
             let n = costs.len() as int;
             let t = tokens@;
             let rc = grammar::root_cost(n, t, costs@);
+            let s = grammar::spec_fold(t, costs@, t_den as int);
             let valid = grammar::one(n, t, 0, t.len() as int);
             &&& match r {
-                Ok(o) => valid && o.t_num as int == rc.t_num && o.toffoli as int == rc.toffoli
-                    && o.peak as int == rc.peak && o.live as int == rc.live && o.t_ceil as int
-                    == grammar::ceil_div(rc.t_num, t_den as int),
+                Ok(o) => valid && o.t_num as int == s.t_num && o.t_ceil as int == s.t_ceil
+                    && o.toffoli as int == s.toffoli && o.peak as int == s.peak && o.live as int
+                    == s.live,
                 Err(FoldError::Malformed) => !valid,
                 Err(FoldError::TooDeep) => !valid || rc.dep > MAX_FOLD_DEPTH,
                 Err(FoldError::Overflow) => !valid || !grammar::fits(rc),
@@ -716,7 +717,11 @@ pub fn fold(tokens: &[u32], costs: &[NodeCost], t_den: u128) -> (r: Result<FoldO
             &&& valid && rc.dep <= MAX_FOLD_DEPTH && grammar::fits(rc) ==> r is Ok
         }),
 {
-    core(tokens, costs.len(), costs, costs.len(), t_den)
+    let r = core(tokens, costs.len(), costs, costs.len(), t_den);
+    proof {
+        assert(cost_seq(costs.len() as int, costs@, costs.len() as int) == costs@);
+    }
+    r
 }
 
 /// Count each node's occurrences, weighted by the repeats that enclose them.

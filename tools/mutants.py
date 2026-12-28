@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (176 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (179 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -316,6 +316,15 @@ DESIGN_FOLD_MUTANTS = [
     ("node-index-unchecked",
      "        if (p1 as usize) < n_nodes {",
      "        if (p1 as usize) <= n_nodes {"),
+    ("treenode-peak-chained-sum",
+     "                peak: if a.peak >= v.peak {\n                    a.peak\n                } else {\n                    v.peak\n                },",
+     "                peak: if tag == 6 {\n                    match a.peak.checked_add(v.peak) {\n                        Some(x) => x,\n                        None => return None,\n                    }\n                } else if a.peak >= v.peak {\n                    a.peak\n                } else {\n                    v.peak\n                },"),
+    ("treenode-own-dropped",
+     "    } else {\n        Some(\n            Val {\n                t_num,\n                toffoli,\n                peak: if a.peak >= v.peak {",
+     "    } else {\n        if tag == 6 && a.t_num == 0 && a.toffoli == 0 && a.peak == 0 && a.live == 0 && a.dep == 0 {\n            return Some(Val { t_num: a.t_num, toffoli: a.toffoli, peak: a.peak, live: a.live, dep });\n        }\n        Some(\n            Val {\n                t_num,\n                toffoli,\n                peak: if a.peak >= v.peak {"),
+    ("ceil-per-node",
+     "                v = leaf;",
+     "                v = Val {\n                    t_num: if leaf.t_num % t_den == 0 {\n                        leaf.t_num / t_den\n                    } else {\n                        leaf.t_num / t_den + 1\n                    },\n                    toffoli: leaf.toffoli,\n                    peak: leaf.peak,\n                    live: leaf.live,\n                    dep: leaf.dep,\n                };"),
     ("child-not-consumed",
      "                f0.rem = f0.rem - 1;",
      "                f0.rem = f0.rem;"),
