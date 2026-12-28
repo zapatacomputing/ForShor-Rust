@@ -146,7 +146,15 @@ pub fn evaluate(
         Ok(t) => t,
         Err(e) => return refusal_reply("pricing", &e),
     };
-    let strict = cost.peak_qubits.saturating_add(1);
+    let strict = match cost.peak_qubits.checked_add(1) {
+        Some(q) => q,
+        None => return refusal_reply("pricing", &Refusal::new(
+            "windowed_peak_overflow",
+            RefusalClass::Rejection,
+            "rule: the strict count is one wire above the live peak, and that peak does not fit \
+             a machine word. Fix: submit a schedule at a size this binary prices",
+        )),
+    };
     let t_kind = block["readout"]["t_kind"].as_str().unwrap_or("expected");
     json!({
         "ok": true,

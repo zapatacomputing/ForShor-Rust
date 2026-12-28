@@ -184,9 +184,13 @@ fn rule(code: &str, reason: String) -> Refusal {
 
 // --- closed forms this crate builds -------------------------------------------------
 
-/// Truncated subtraction, as the library's natural arithmetic uses it.
+/// Truncated subtraction over the naturals, which is what the published closed forms
+/// subtract with: below zero they read zero, and no count here is ever negative.
 fn tsub(a: u64, b: u64) -> u64 {
-    a.saturating_sub(b)
+    match a.checked_sub(b) {
+        Some(d) => d,
+        None => 0,
+    }
 }
 
 /// AND count of the parity-gradient transform on `w` wires at precision `p`:
@@ -1112,5 +1116,370 @@ mod tests {
                 .expect("resident"),
             528_504
         );
+    }
+    // --- stand-in collaborators -----------------------------------------------------
+    //
+    // The design under test is the decode, not the collaborators: each stub answers
+    // with a count this test knows, so what the decode asks for and what it does with
+    // the answer are both visible.
+
+    use forshor_schema::windowed::{Run, Sites};
+    use forshor_schema::{
+        AncillaDiscipline, AssuranceCert, ContextAlgebra, CostAlgebra, CostBasis, ErrorChannel,
+        MetricBasis, MetricBasisVec, PhaseVerifierKind, RegisterSig, SubroutineTy,
+    };
+    use std::sync::Mutex;
+
+    /// The refusal of a decode that must not succeed.
+    fn err(r: Result<WindowedDesign, Refusal>) -> Refusal {
+        match r {
+            Err(e) => e,
+            Ok(_) => panic!("the design was priced where it had to be refused"),
+        }
+    }
+
+    fn cert_with(t: u128, ands: u128, workspace: u64, variant: String) -> SubroutineCert {
+        let bases = MetricBasisVec {
+            t_arith: MetricBasis::Basis(CostBasis::Exact),
+            t_rot: MetricBasis::Unpriced,
+            live_q: MetricBasis::Basis(CostBasis::Exact),
+            disjoint_q: MetricBasis::Basis(CostBasis::Exact),
+            clifford_2q: MetricBasis::Unpriced,
+            err: MetricBasis::Basis(CostBasis::Exact),
+            p_keep: MetricBasis::Basis(CostBasis::Exact),
+            c_post: MetricBasis::Unpriced,
+        };
+        SubroutineCert {
+            schema: forshor_components::SUBROUTINE_CERT_SCHEMA.to_string(),
+            provider_id: "test/stub@0".to_string(),
+            implementation_rev: "stub".to_string(),
+            variant,
+            ty: SubroutineTy {
+                domain: RegisterSig { pins: vec![] },
+                codomain: RegisterSig { pins: vec![] },
+                context: ContextAlgebra {
+                    supports_coherent_control: false,
+                    global_phase_exact: true,
+                    supports_adjoint: false,
+                    uses_midcircuit_mx: false,
+                    phase_verifier: PhaseVerifierKind::None,
+                },
+                ancilla: AncillaDiscipline {
+                    clean_peak: workspace,
+                    clean_disjoint: workspace,
+                    dirty_borrowed: 0,
+                    catalytic_resident: 0,
+                    measured_scratch: 0,
+                    restoration_verified: true,
+                },
+                error: ErrorChannel::exact_zero(),
+                cost: CostAlgebra {
+                    and_pairs: ands,
+                    toffoli_ccx: 0,
+                    t_single: t,
+                    rotations: 0,
+                    t_rot_num: "0".to_string(),
+                    t_rot_den: "1".to_string(),
+                    clifford_1q: 0,
+                    clifford_2q: 0,
+                    meas_mx: 0,
+                    live_q: workspace,
+                    disjoint_q: workspace,
+                    forward_extent_q: workspace,
+                    c_post: "UNPRICED".to_string(),
+                    bases,
+                },
+                cert: AssuranceCert {
+                    grade: AssuranceGrade::S3,
+                    ceiling: AssuranceGrade::S3,
+                    used_fallback: false,
+                    kernel_crate: "stub".to_string(),
+                    binding_sha256: "0".repeat(64),
+                },
+            },
+            plan_sha256: "0".repeat(64),
+            notes: vec![],
+        }
+    }
+
+    #[derive(Default)]
+    struct StubLookup {
+        seen: Mutex<Vec<QromLookupVariant>>,
+    }
+
+    impl QromLookupProvider for StubLookup {
+        fn lookup_provider_id(&self) -> &'static str {
+            "test/lookup@0"
+        }
+        fn evaluate_qrom_lookup(&self, req: &QromLookupRequest) -> Result<SubroutineCert, Refusal> {
+            self.seen.lock().expect("lock").push(req.variant);
+            Ok(cert_with(0, 7, 11, "stub-lookup".into()))
+        }
+    }
+
+    #[derive(Default)]
+    struct StubErase {
+        seen: Mutex<Vec<(UnlookupVariant, Option<u64>, u64)>>,
+    }
+
+    impl UnlookupPhaseFixupProvider for StubErase {
+        fn unlookup_provider_id(&self) -> &'static str {
+            "test/erase@0"
+        }
+        fn evaluate_unlookup(&self, req: &UnlookupRequest) -> Result<SubroutineCert, Refusal> {
+            self.seen
+                .lock()
+                .expect("lock")
+                .push((req.variant, req.table_width_out, req.addr_bits));
+            // the published measured erase of a c-bit window
+            let c = req.addr_bits;
+            let ands = (1u128 << (c / 2)) + (1u128 << ((c + 1) / 2)) - 4;
+            Ok(cert_with(0, ands, 3, "stub-erase".into()))
+        }
+    }
+
+    struct StubSites {
+        t: u128,
+        workspace: u64,
+    }
+
+    impl TypedSubroutineProvider for StubSites {
+        type Request = WindowSiteRequest;
+        fn provider_id(&self) -> &'static str {
+            "test/site@0"
+        }
+        fn implementation_rev(&self) -> &'static str {
+            "stub"
+        }
+        fn context_algebra(&self, _req: &Self::Request) -> ContextAlgebra {
+            ContextAlgebra {
+                supports_coherent_control: false,
+                global_phase_exact: true,
+                supports_adjoint: false,
+                uses_midcircuit_mx: false,
+                phase_verifier: PhaseVerifierKind::None,
+            }
+        }
+        fn evaluate_typed(&self, req: &Self::Request) -> Result<SubroutineCert, Refusal> {
+            Ok(cert_with(self.t, 0, self.workspace, req.role.as_str().to_string()))
+        }
+    }
+
+    fn pinned(id: &str) -> SiteRef {
+        SiteRef::Pinned { id: id.to_string() }
+    }
+
+    fn policy() -> SiteRef {
+        SiteRef::Policy { board: SiteBoard::Pp, policy: serde_json::json!({"leaf": "signed"}) }
+    }
+
+    fn design(n: u32, runs: &[(u32, u8)], site: SiteRef) -> WindowedRequest {
+        WindowedRequest {
+            schema: forshor_schema::windowed::WINDOWED_SCHEMA.to_string(),
+            n,
+            runs: runs.iter().map(|(count, width)| Run { count: *count, width: *width }).collect(),
+            lookup: LookupChoice::SelectSwap { swap_bits: 7 },
+            sites: Sites { u1: site.clone(), u2: site.clone(), u5: site },
+            shifted_add: false,
+            readout: Readout::Semiclassical,
+            synthesis: Synthesis::RossSelinger,
+            site_eps: None,
+        }
+    }
+
+    fn delta() -> Rational {
+        Rational::new(BigUint::from(1u32), BigUint::from(100u32)).expect("delta")
+    }
+
+    fn decode_with(
+        req: &WindowedRequest,
+        lookup: &StubLookup,
+        erase: &StubErase,
+        site: &StubSites,
+    ) -> Result<WindowedDesign, Refusal> {
+        let collab = WindowedCollaborators { lookup, erase, site };
+        WindowedModExp::new().decode(req, AdderChoice::Cuccaro, &delta(), &collab)
+    }
+
+    fn price_of_node(d: &WindowedDesign, id: &str) -> NodePrice {
+        let node = Node {
+            provider: id.to_string(),
+            params: BTreeMap::new(),
+            coherent: false,
+            adjointable: false,
+        };
+        let ctx = forshor_components::Ctx {
+            controlled: false,
+            overlay: None,
+            delta: delta(),
+            rotation_groups: Default::default(),
+            multiplicity: 1,
+            geometry: None,
+        };
+        d.registry.get(id).expect("registered").price(&node, &ctx).expect("priced")
+    }
+
+    const NATIVE: [(u32, u8); 2] = [(14, 27), (143, 26)];
+
+    #[test]
+    fn the_run_is_a_sequence_of_window_steps_between_the_catalyst_and_the_readout() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        let Tree::Conn { conn, children } = &d.tree.root else { panic!("root is a connector") };
+        assert_eq!(*conn, Connector::Seq);
+        assert_eq!(children.len(), 5, "catalyst, a step per width, readout, catalyst");
+        assert_eq!(children[0], leaf(NODE_PREP));
+        assert_eq!(children[3], leaf(NODE_READOUT));
+        assert_eq!(children[4], leaf(NODE_PREP));
+        let Tree::Conn { conn, children: window } = &children[1] else { panic!("window step") };
+        assert_eq!(*conn, Connector::WindowStep { windows: 14 });
+        let Tree::Conn { conn, children: steps } = &window[0] else { panic!("window") };
+        assert_eq!(*conn, Connector::Seq);
+        assert_eq!(steps.len(), 11, "lookup, three sites, four transforms, u3, u4, erase");
+        assert_eq!(steps[1], leaf(NODE_SITE_U1));
+        assert_eq!(steps[4], leaf(NODE_SITE_U2));
+        assert_eq!(steps[9], leaf(NODE_SITE_U5));
+        assert_eq!(d.windows, 157);
+    }
+
+    #[test]
+    fn the_erase_request_carries_the_table_width_and_the_derived_form() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        let seen = erase.seen.lock().expect("lock").clone();
+        assert_eq!(seen.len(), 2, "one erase price per distinct window width");
+        for (variant, width, _) in &seen {
+            assert_eq!(*variant, UnlookupVariant::MeasuredGeneralSplit);
+            assert_eq!(*width, Some(4096), "the width of the table being erased");
+        }
+        // a coherent readout keeps the exponent register live, so the table cannot be
+        // measured out: the erase form is derived, never declared
+        let mut req = design(2048, &NATIVE, pinned("native"));
+        req.readout = Readout::Coherent;
+        let erase = StubErase::default();
+        decode_with(&req, &lookup, &erase, &site).expect("decodes");
+        assert!(erase
+            .seen
+            .lock()
+            .expect("lock")
+            .iter()
+            .all(|(v, _, _)| *v == UnlookupVariant::CoherentUnaryAdjoint));
+    }
+
+    #[test]
+    fn a_select_swap_lookup_does_not_consult_the_lookup_option() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        assert!(lookup.seen.lock().expect("lock").is_empty());
+        // the published lookup count of a 27-bit window at the primary width
+        let p = price_of_node(&d, NODE_LOOKUP[27 - usize::from(MIN_WINDOW_WIDTH)]);
+        assert_eq!(p.t.to_string(), "6275064/1");
+    }
+
+    #[test]
+    fn a_merged_lookup_is_priced_by_the_lookup_option() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let mut req = design(2048, &NATIVE, pinned("native"));
+        req.lookup = LookupChoice::Merged {};
+        decode_with(&req, &lookup, &erase, &site).expect("decodes");
+        assert_eq!(
+            lookup.seen.lock().expect("lock").as_slice(),
+            &[QromLookupVariant::MergedWindow, QromLookupVariant::MergedWindow]
+        );
+    }
+
+    #[test]
+    fn every_leaf_holds_the_run_resident_and_its_own_workspace() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 358_579 };
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        for id in [NODE_PREP, NODE_U3, NODE_U4, NODE_QFT_WORK, NODE_SITE_U1] {
+            let p = price_of_node(&d, id);
+            assert_eq!(p.live, 528_504, "{id}");
+            assert!(p.live <= p.peak, "{id}");
+        }
+        assert_eq!(price_of_node(&d, NODE_SITE_U1).peak, 528_504 + 358_579);
+    }
+
+    #[test]
+    fn a_schedule_outside_the_certificate_is_refused_by_the_kernel() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        for (runs, code) in [
+            (vec![(121u32, 26u8), (38, 25)], WINDOW_COUNT_UNCERTIFIED),
+            (vec![(256, 16)], WINDOW_COUNT_UNCERTIFIED),
+            (vec![(1, 28), (156, 26), (1, 12)], WINDOW_WIDTH_OUT_OF_RANGE),
+            (vec![(14, 27), (142, 26)], WINDOW_SUM_MISMATCH),
+        ] {
+            let e = err(decode_with(&design(2048, &runs, pinned("native")), &lookup, &erase, &site));
+            assert_eq!(e.code, code, "{runs:?}");
+        }
+    }
+
+    #[test]
+    fn a_policy_site_prices_at_any_certified_width() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 1_000, workspace: 7 };
+        let d = decode_with(&design(4096, &[(313, 26), (2, 27)], policy()), &lookup, &erase, &site)
+            .expect("prices at another width");
+        assert_eq!(d.option_id, USER_SITE_OPTION_ID);
+        assert_eq!(d.receipt["u4_basis"], "bound");
+        assert_eq!(d.receipt["at_primary_width"], false);
+        assert!(!d.rankable);
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        assert_eq!(d.option_id, CATALOG_OPTION_ID);
+        assert_eq!(d.receipt["u4_basis"], "exact");
+    }
+
+    #[test]
+    fn an_adder_without_a_counted_comparator_is_refused_with_a_fix() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let collab = WindowedCollaborators { lookup: &lookup, erase: &erase, site: &site };
+        let e = err(WindowedModExp::new().decode(
+            &design(2048, &NATIVE, pinned("native")),
+            AdderChoice::Gidney,
+            &delta(),
+            &collab,
+        ));
+        assert_eq!(e.code, WINDOWED_ADDER_UNAVAILABLE);
+        assert!(e.reason.contains("cuccaro"), "{}", e.reason);
+    }
+
+    #[test]
+    fn the_slot_asks_for_the_design_it_is_missing() {
+        let e = WindowedModExp::new()
+            .evaluate_modexp_slot(&ModExpSlotRequest {
+                group: forshor_components::ModExpGroupDomain::ZModN {
+                    n_bits: 2048,
+                    modulus_class: "rsa".to_string(),
+                },
+                exponent: forshor_schema::ExponentSpec::single(4096, true).expect("exponent"),
+                base_count: 1,
+                require_coherent_control: false,
+                require_adjoint: false,
+                target_output_enc: forshor_schema::RegisterEncoding::Unsigned { width: 2048 },
+                claimed_assurance: AssuranceGrade::S3,
+            })
+            .expect_err("refused");
+        assert_eq!(e.code, WINDOWED_DESIGN_REQUIRED);
+        assert!(e.reason.contains("forshor.windowed/v1"), "{}", e.reason);
     }
 }
