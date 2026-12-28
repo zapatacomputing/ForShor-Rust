@@ -2592,7 +2592,9 @@ fn attach_refusal_detail(reply: &mut Value) {
     let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of_state(
         reply["state"].as_str().unwrap_or("refused"),
     ));
-    if let Some(object) = refusal_object::try_refusal_object_in(reason, class) {
+    if let Some(mut object) = refusal_object::try_refusal_object_in(reason, class) {
+        // Facts a check already attached to the object (for example the atlas scopes) are kept.
+        object.facts = reply["refusal_object"].get("facts").cloned().or(object.facts);
         reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
     }
 }
@@ -4282,6 +4284,23 @@ mod scoring_rules {
         let mut limited = json!({"ok": false, "state": "resource_limit", "reason": reason});
         attach_refusal_detail(&mut limited);
         assert_eq!(limited["refusal_object"]["class"], "limit");
+    }
+
+    /// Rebuilding the refusal object keeps the facts a check attached to it, and sets the reply's class.
+    #[test]
+    fn attach_refusal_detail_keeps_existing_facts() {
+        let facts = json!({"scopes": [{"step": "step1", "sites": 3}]});
+        let mut reply = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas",
+            "refusal_object": refusal_object::refusal_object_with("kick_b3_atlas", facts.clone())});
+        reply["refusal_object"]["class"] = json!("fault");
+        attach_refusal_detail(&mut reply);
+        assert_eq!(reply["refusal_object"]["facts"], facts, "{reply}");
+        assert_eq!(reply["refusal_object"]["class"], "rule", "{reply}");
+        assert_eq!(reply["refusal_object"]["code"], "kick_b3_atlas");
+        // Without facts the object carries none.
+        let mut bare = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas"});
+        attach_refusal_detail(&mut bare);
+        assert!(bare["refusal_object"].get("facts").is_none(), "{bare}");
     }
 
     fn assert_rejected(reply: &Value, code: &str) {
