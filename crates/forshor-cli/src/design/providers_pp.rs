@@ -40,7 +40,7 @@ pub const ROTATION_GROUP: &str = "ross_selinger";
 /// parameter, or a context it has no construction for).
 pub const DESIGN_PRICE_UNSUPPORTED: &str = "design_price_unsupported";
 
-fn unsupported(reason: impl Into<String>) -> Refusal {
+pub(super) fn unsupported(reason: impl Into<String>) -> Refusal {
     Refusal::new(DESIGN_PRICE_UNSUPPORTED, RefusalClass::Stop, reason)
 }
 
@@ -55,7 +55,7 @@ pub fn registry() -> Registry {
     reg
 }
 
-fn counts(items: &[(&str, u64)]) -> BTreeMap<String, u128> {
+pub(super) fn counts(items: &[(&str, u64)]) -> BTreeMap<String, u128> {
     items.iter().map(|(k, v)| ((*k).to_owned(), u128::from(*v))).collect()
 }
 
@@ -100,7 +100,12 @@ fn flag(node: &Node, key: &str) -> bool {
 /// design: `1 / (200 * rotations)` at `delta = 1e-2`. When `1 / eps` is not a
 /// whole number it is rounded up, which only asks for more precision.
 fn exact_t(units: u128, rotations: u128, ctx: &Ctx) -> Result<Rational, Refusal> {
-    let t_base = Rational::from_int(units.checked_mul(4).ok_or_else(|| unsupported("base T overflow"))?);
+    exact_t_base(units.checked_mul(4).ok_or_else(|| unsupported("base T overflow"))?, rotations, ctx)
+}
+
+/// [`exact_t`] for a block whose base T is stated directly, not as units.
+pub(super) fn exact_t_base(base_t: u128, rotations: u128, ctx: &Ctx) -> Result<Rational, Refusal> {
+    let t_base = Rational::from_int(base_t);
     if rotations == 0 {
         return Ok(t_base);
     }
