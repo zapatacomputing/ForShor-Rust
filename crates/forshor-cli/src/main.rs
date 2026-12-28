@@ -11,6 +11,7 @@ mod envelope_v2;
 mod json;
 mod methods;
 mod modular_boards;
+mod program_digest;
 mod reference;
 mod refine;
 mod size;
@@ -2856,6 +2857,19 @@ fn main() -> io::Result<()> {
         let prov = provenance_json(&ed);
         let mut output = io::stdout().lock();
         serde_json::to_writer(&mut output, &prov)?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
+    if raw_args.len() == 1 && raw_args[0] == "program-digest" {
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let reply = if raw.len() > LIMIT {
+            json!({"ok":false,"stage":"methods","state":"resource_limit","reason":"record_bytes"})
+        } else {
+            program_digest::run(&raw)
+        };
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &reply)?;
         output.write_all(b"\n")?;
         return output.flush();
     }

@@ -1,0 +1,278 @@
+{
+ "note": "Verdicts were derived by reading sameProgram and rowConditionsOf in the publisher (scripts/publisher/core-v2.ts), not by running it.",
+ "pairs": [
+  {
+   "name": "reformat",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "reverse_keys": true
+   },
+   "publisher_same": true,
+   "reason": "same policyDigest; every other axis null"
+  },
+  {
+   "name": "full-board form of the same request",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "full_design_submission.json",
+    "remove": [
+     "request.adder"
+    ]
+   },
+   "publisher_same": true,
+   "reason": "the full submission's PhaseProduct row has the same program and axes; design is not a PP-board condition"
+  },
+  {
+   "name": "sliced addition",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "set": {
+     "request.sliced_add": true
+    }
+   },
+   "publisher_same": false,
+   "reason": "sliced add is the row's adder axis (x.adder='sliced')"
+  },
+  {
+   "name": "signed leaf",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "set": {
+     "submitted.submitted_phase_leaf": {
+      "schema": "forshor.phase-leaf/v1",
+      "form": "signed_product"
+     }
+    }
+   },
+   "publisher_same": false,
+   "reason": "rowLeaf differs"
+  },
+  {
+   "name": "catalytic B2 primitive",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "set": {
+     "submitted.submitted_primitive": {
+      "schema": "forshor.primitive-selection/v1",
+      "backend": "catalytic-b2",
+      "scope": "pp"
+     }
+    }
+   },
+   "publisher_same": false,
+   "reason": "panel primitive backend differs"
+  },
+  {
+   "name": "threshold edit",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "set": {
+     "request.bands": [
+      {
+       "k": 3,
+       "ops": [
+        [
+         3,
+         1,
+         2,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         0,
+         0,
+         0
+        ],
+        [
+         4,
+         0
+        ],
+        [
+         4,
+         1
+        ],
+        [
+         4,
+         2
+        ],
+        [
+         2,
+         1
+        ],
+        [
+         3,
+         1,
+         0,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         2,
+         0,
+         1
+        ],
+        [
+         3,
+         0,
+         1,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         0,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         2,
+         0,
+         1
+        ],
+        [
+         4,
+         0
+        ],
+        [
+         4,
+         1
+        ],
+        [
+         2,
+         1
+        ],
+        [
+         3,
+         1,
+         2,
+         0,
+         1
+        ],
+        [
+         0,
+         0,
+         1
+        ],
+        [
+         3,
+         0,
+         1,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         0,
+         0,
+         0
+        ],
+        [
+         3,
+         1,
+         2,
+         0,
+         1
+        ],
+        [
+         1,
+         1,
+         1
+        ]
+       ],
+       "points": [
+        [
+         false,
+         0
+        ],
+        [
+         false,
+         1
+        ],
+        [
+         true,
+         0
+        ],
+        [
+         false,
+         -1
+        ],
+        [
+         false,
+         -2
+        ]
+       ],
+       "threshold": 80
+      }
+     ]
+    }
+   },
+   "publisher_same": false,
+   "reason": "policyDigest hashes band thresholds"
+  },
+  {
+   "name": "tree added",
+   "a": {
+    "file": "tree_submission.json",
+    "remove": [
+     "request.tree"
+    ]
+   },
+   "b": {
+    "file": "tree_submission.json"
+   },
+   "publisher_same": false,
+   "reason": "different bands and a panel tree digest"
+  },
+  {
+   "name": "different policy",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "tree_submission.json"
+   },
+   "publisher_same": false,
+   "reason": "different bands, different policyDigest"
+  },
+  {
+   "name": "Gidney adder",
+   "a": {
+    "file": "pp_submission.json"
+   },
+   "b": {
+    "file": "pp_submission.json",
+    "set": {
+     "request.adder": "gidney"
+    }
+   },
+   "publisher_same": false,
+   "reason": "x.adder differs in rowConditionsOf",
+   "outside_digest": "adder is a pricing axis the digest leaves to pp_input"
+  }
+ ]
+}
