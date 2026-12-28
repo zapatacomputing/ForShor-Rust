@@ -70,7 +70,7 @@ impl std::error::Error for GeometryError {}
 
 /// Exact integer register, phase-product and precision geometry for an
 /// order-finding run with an `n`-bit modulus.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OrderFindingGeometry {
     /// Modulus bit-width `n` (`yW`).
     pub n: u32,
