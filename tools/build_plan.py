@@ -69,6 +69,8 @@ VERUS_CRATES = [
     ('gadget_dag_core', []),
     ('rns_arith_s5_core', []),
     ('f2_phase_verus', []),
+    ('forshor-kernel-merged-window', []),
+    ('forshor-kernel-anf-window', []),
     ('forshor-kernel-op-ir', []),
     ('forshor-kernel-toomcook-fast', []),
 ]
@@ -120,6 +122,8 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-phase-baseline', 'providers/forshor-provider-phase-baseline', 'forshor_provider_phase_baseline'),
     ('forshor-provider-phase-ext', 'providers/forshor-provider-phase-ext', 'forshor_provider_phase_ext'),
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),
+    ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
+    ('forshor-provider-lookup-anf', 'providers/forshor-provider-lookup-anf', 'forshor_provider_lookup_anf'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

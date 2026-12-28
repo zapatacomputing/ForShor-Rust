@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across every ForShor-Rust Verus kernel."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -264,12 +264,48 @@ TOOMCOOK_FAST_MUTANTS = [
 ]
 
 
+MERGED_WINDOW_MUTANTS = [
+    ("mw-empty-slice", "if lo >= hi || hi > total_bits {", "if lo > hi || hi > total_bits {"),
+    ("mw-overlap-edge", "if !(hi_a <= lo_b || hi_b <= lo_a) {", "if !(hi_a <= lo_b || hi_b < lo_a) {"),
+    ("mw-coverage-one-sided", "if sum_bits != (total_bits as u128) {", "if sum_bits > (total_bits as u128) {"),
+    ("mw-load-off-by-one", "let unary: u64 = (1u64 << table_width_in) - 2u64;",
+     "let unary: u64 = (1u64 << table_width_in) - 1u64;"),
+    ("mw-fixup-off-by-one", "let fixup_ands: u64 = ((1u64 << lo) + (1u64 << hi)) - 4u64;",
+     "let fixup_ands: u64 = ((1u64 << lo) + (1u64 << hi)) - 3u64;"),
+    ("mw-live-q-overflow", "if persistent_q > u64::MAX - step_workspace_q {",
+     "if false && persistent_q > u64::MAX - step_workspace_q {"),
+    ("mw-peak-is-min", "if q_i > peak_q {", "if q_i < peak_q {"),
+    ("mw-erase-measured-under-ctrl", "if measured && (under_coherent_control || under_adjoint) {",
+     "if measured && under_adjoint {"),
+    ("mw-erase-min-width", "let min_in: u64 = if measured { 2u64 } else { 1u64 };",
+     "let min_in: u64 = if measured { 1u64 } else { 1u64 };"),
+]
+
+ANF_WINDOW_MUTANTS = [
+    ("anf-acyclic-lhs", "if lhs >= idx_u64 || rhs >= idx_u64 {", "if lhs > idx_u64 || rhs >= idx_u64 {"),
+    ("anf-degenerate-and", "if lhs == rhs {\n            return None;\n        }",
+     "if false && lhs == rhs {\n            return None;\n        }"),
+    ("anf-mask-propagation", "if got_mask != expected_mask {", "if false && got_mask != expected_mask {"),
+    ("anf-degree-bound", "let pop: u64 = popcount_u64(got_mask);\n        if pop > max_degree {",
+     "let pop: u64 = popcount_u64(got_mask);\n        if pop >= max_degree {"),
+    ("anf-mult-complexity", "Some((n_wires - in_usize) as u64)", "Some((n_wires - in_usize + 1usize) as u64)"),
+    ("anf-bennett-count", "        2u64 * declared_and_nodes\n    } else if uncompute_mode",
+     "        3u64 * declared_and_nodes\n    } else if uncompute_mode"),
+    ("anf-clean-reset-under-ctrl", "if coherent_ctx && uncompute_mode == ANF_UNCOMPUTE_CLEAN_RESET {",
+     "if false && uncompute_mode == ANF_UNCOMPUTE_CLEAN_RESET {"),
+    ("anf-workspace-not-additive", "let live_base: u64 = persistent_q + declared_clean_ancilla_peak;",
+     "let live_base: u64 = persistent_q;"),
+    ("anf-popcount-bit", "let bit: u64 = (word >> i) & 1u64;", "let bit: u64 = (word >> i) & 3u64;"),
+    ("anf-ceiling-promotion", "    claimed_rank <= 2u8\n}", "    claimed_rank <= 5u8\n}"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across every Verus crate and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -293,6 +329,10 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("gadget_dag_core", "kernel/gadget_dag_core/src/lib.rs", cmd("gadget_dag_core"), GADGET_DAG_MUTANTS),
         ("rns_arith_s5_core", "kernel/rns_arith_s5_core/src/lib.rs", cmd("rns_arith_s5_core"), RNS_ARITH_S5_MUTANTS),
         ("f2_phase_verus", "kernel/f2_phase_verus/src/lib.rs", cmd("f2_phase_verus"), F2_PHASE_MUTANTS),
+        ("forshor-kernel-merged-window", "kernel/forshor-kernel-merged-window/src/lib.rs",
+         cmd("forshor_kernel_merged_window"), MERGED_WINDOW_MUTANTS),
+        ("forshor-kernel-anf-window", "kernel/forshor-kernel-anf-window/src/lib.rs",
+         cmd("forshor_kernel_anf_window"), ANF_WINDOW_MUTANTS),
         ("forshor-kernel-op-ir", "kernel/forshor-kernel-op-ir/src/lib.rs",
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",

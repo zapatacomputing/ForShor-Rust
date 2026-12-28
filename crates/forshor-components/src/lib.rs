@@ -12,7 +12,8 @@ pub mod universal_traits;
 pub use universal_traits::{
     symbolic_report_to_cert, AdderFamily, AdderProvider, AdderRequest, ModExpGroupDomain,
     ModExpSlotProvider, ModExpSlotRequest, QftReadoutProvider, QftReadoutReport, QftReadoutRequest,
-    QromLookupProvider, QromLookupRequest, QromLookupVariant, TableShape, TraceVerificationCert,
+    MergedRedefinition, MergedSlice, MergedStep, MergedWindowPlan, QromLookupProvider,
+    QromLookupRequest, QromLookupVariant, TableFamily, TableShape, TraceVerificationCert,
     TraceVerifierKind, TraceVerifierProvider, TypedSubroutineProvider, UnlookupPhaseFixupProvider,
     UnlookupRequest, UnlookupVariant, SUBROUTINE_CERT_SCHEMA,
 };

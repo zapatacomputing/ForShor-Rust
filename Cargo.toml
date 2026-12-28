@@ -56,10 +56,12 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (5)
+    # Layer-1 modular & S5 Verus kernels (7)
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
+    "crates/kernel/forshor-kernel-merged-window",
+    "crates/kernel/forshor-kernel-anf-window",
     "crates/kernel/forshor-kernel-op-ir",
     "crates/kernel/forshor-kernel-toomcook-fast",
     # Layer-2/3 generic consumers & cost evaluators (4)
@@ -67,6 +69,9 @@ members = [
     "crates/components/forshor-consumer-qft-readout",
     "crates/components/forshor-consumer-ctrl-modmul",
     "crates/forshor-cost",
+    # Layer-2 lookup providers (2)
+    "providers/forshor-provider-merged-window",
+    "providers/forshor-provider-lookup-anf",
     # Layer-2 phase & trace providers (3)
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
