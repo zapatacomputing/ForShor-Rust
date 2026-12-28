@@ -159,3 +159,43 @@ def test_hybrid_leaf_preparation_is_a_share_of_the_runs_pool(leaf, delta):
     assert total <= pool
     default = _bill(_hybrid(sub))
     assert bill["T"] > default["T"]
+
+
+# ----------------------------------------------------------------- one law, one place
+
+ROOT = os.path.dirname(os.path.dirname(HERE))
+CRATES = os.path.join(ROOT, "crates")
+
+
+def _rust_sources():
+    for base, _dirs, files in os.walk(CRATES):
+        for name in files:
+            if name.endswith(".rs"):
+                yield os.path.join(base, name)
+
+
+def test_cma_rows_single_definition():
+    """The row law is written once, in the verified kernel, and imported."""
+    defs = []
+    for path in _rust_sources():
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        for marker in ("fn cma_rows(", "fn ands_star(", "fn kick_tail("):
+            if marker in text:
+                defs.append((os.path.relpath(path, ROOT), marker))
+    assert defs == [("crates/kernel/tariffs/src/lib.rs", "fn cma_rows(")], defs
+
+
+def board(name, **extra):
+    """The published board template request (`pp_submission.json`)."""
+    with open(os.path.join(FIX, f"{name}_n2048.json")) as f:
+        request = json.load(f)
+    request.update(extra)
+    return request
+
+
+def test_pp_cma_unchanged():
+    """The PhaseProduct cma leaf reprices byte-identically to v1.1.0."""
+    bill = _bill(_run(_req("pp", board("pp"), _cma("1e-3"))))
+    assert bill["Q"] == 4328
+    assert abs(bill["T"] - 13784869.285112761) < 1e-6

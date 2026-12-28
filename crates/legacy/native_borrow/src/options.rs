@@ -178,22 +178,6 @@ pub fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
 }
 
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-pub fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
-}
-
 pub fn g_of(m: u32, signed: bool, g: u64) -> u64 {
     u64::from(m)
         .saturating_sub(if signed { 2 } else { 1 })
@@ -201,7 +185,7 @@ pub fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 pub fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 pub fn mstar_for(w: u64, g: u64) -> u32 {

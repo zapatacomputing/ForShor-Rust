@@ -6,12 +6,6 @@ use std::collections::BTreeMap;
 const STOCK_MAX_W: u64 = 64;
 const EXTENDED_MAX_W: u64 = 256;
 
-fn rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Plan {
     pub ands: u64,
@@ -63,7 +57,7 @@ fn choose_window(
                 if units > cap {
                     continue;
                 }
-                let ands = rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
+                let ands = tariffs::cma_rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
                 effort += front.len();
                 if effort > 2_000_000 || next.len() + front.len() > 100_000 {
                     return Err("CMA frontier limit".into());
@@ -130,7 +124,7 @@ fn choose_window_convex(
             let mut pts: Vec<(u64, N, u64)> = Vec::new();
             for g in n.saturating_sub(2 + width)..=*n + 64 {
                 let units = (weighted >> g) + (N::from(g.div_ceil(2) * *count) << shift);
-                let ands = rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
+                let ands = tariffs::cma_rows(width, g).checked_mul(*count).ok_or("CMA And count")?;
                 pts.push((ands, units, g));
             }
             pts.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
@@ -538,27 +532,13 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
     fn site_t(w: u64) -> u64 {
         4 * w.saturating_sub(3) + 1
     }
-    fn kick_tail(v: i64) -> u64 {
-        if v <= 0 {
-            return 0;
-        }
-        let vu = v as u64;
-        let t = (vu + 1) / 2;
-        t * vu - t * (t - 1)
-    }
-    fn ands_star(w: u64, g_big: u64) -> u64 {
-        if w < 3 {
-            return 0;
-        }
-        (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
-    }
     fn g_of(m: u32, signed: bool, g: u64) -> u64 {
         u64::from(m)
             .saturating_sub(if signed { 2 } else { 1 })
             .saturating_sub(g)
     }
     fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-        4 * ands_star(w, g_of(m, signed, g))
+        4 * tariffs::cma_rows(w, g_of(m, signed, g))
     }
     fn mstar_for(w: u64, g: u64) -> u32 {
         for m in 1..4096u32 {

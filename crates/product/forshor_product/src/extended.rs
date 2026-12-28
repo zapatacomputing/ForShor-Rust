@@ -1394,25 +1394,9 @@ fn kick_prep_rate(slots: u64, cfg: AfNodeCfg) -> f64 {
     (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0)
 }
 
-/// Exact AF-B2r gadget functions (`site_T`, `ands_star`, `G_of`, `units_star`, `mstar_for`).
+/// Exact AF-B2r gadget functions (`site_T`, `tariffs::cma_rows`, `G_of`, `units_star`, `mstar_for`).
 fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
-}
-
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
 }
 
 fn g_of(m: u32, signed: bool, g: u64) -> u64 {
@@ -1422,7 +1406,7 @@ fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 fn mstar_for(w: u64, g: u64) -> u32 {

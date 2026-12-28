@@ -74,6 +74,17 @@ TARIFFS_MUTANTS = [
     ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
 ]
 
+# The row law: each mutant is an off-by-one in one of its four places.
+CMA_ROWS_MUTANTS = [
+    ("cma-rows-whole-off-by-one", "(guards / 2 + 1) * clipped(width - 2)",
+     "(guards / 2 + 2) * clipped(width - 2)"),
+    ("cma-rows-slice-off-by-one", "clipped(width - 2)\n", "clipped(width - 1)\n"),
+    ("cma-rows-tail-off-by-one", "clipped(width - 4 + guards % 2)", "clipped(width - 3 + guards % 2)"),
+    ("cma-rows-len-off-by-one", "let len = (tail + 1) / 2;", "let len = (tail + 2) / 2;"),
+    ("cma-rows-span-off-by-one", "let span = width.saturating_sub(2);", "let span = width.saturating_sub(1);"),
+    ("cma-rows-whole-exec-off-by-one", "let whole = guards / 2 + 1;", "let whole = guards / 2 + 2;"),
+]
+
 SLICED_SCRATCH_MUTANTS = [
     ("sliced-scratch-sum-dropped", "{ sliced_carry_peak + width + 1 }", "{ sliced_carry_peak + width }"),
     ("sliced-scratch-max-as-min", "max2(sliced_carry_peak, width + 1)", "min2(sliced_carry_peak, width + 1)"),
@@ -287,7 +298,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
     suites = [
         ("dispatch", "kernel/dispatch/src/lib.rs", cmd("dispatch"), DISPATCH_MUTANTS),
         ("product_kernel", "kernel/product_kernel/src/lib.rs", cmd("product_kernel"), PRODUCT_KERNEL_MUTANTS),
-        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS),
+        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS + CMA_ROWS_MUTANTS),
         ("wide_check", "kernel/wide_check/src/lib.rs", cmd("wide_check"), WIDE_CHECK_MUTANTS),
         ("column_check", "kernel/column_check/src/lib.rs", cmd("column_check", ["product_kernel"]), COLUMN_CHECK_MUTANTS),
         ("guard", "kernel/guard/src/lib.rs",

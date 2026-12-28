@@ -174,4 +174,39 @@ pub fn triple_leaf_need(x: u32, y: u32, z: u32) -> (q: u64)
     xy + xy + z + 2*(if xy > z { xy } else { z })
 }
 
+// The rows of one constant-multiply-accumulate leaf, worst case over the turn.
+// A row adds a sign-extended shift of the product into the top of a width-bit
+// gradient register with a Gidney ripple adder; the slice's own top wire is the
+// gradient's |-> qubit, so the last carry needs no AND and a row reaching the
+// whole slice costs width-2 ANDs, one dropping s wires width-2-s.
+// The turn's non-adjacent form over width+guards bits has no two adjacent
+// digits: at most guards/2+1 rows reach the whole slice, and the rest walk
+// down it in steps of two, width-4+guards%2, width-6+guards%2, ..., an
+// arithmetic series that sums to len*(tail+1-len) at len = (tail+1)/2.
+pub open spec fn cma_tail(width: int, guards: int) -> int {
+    clipped(width - 4 + guards % 2)
+}
+
+pub open spec fn cma_row_units(width: int, guards: int) -> int {
+    (guards / 2 + 1) * clipped(width - 2)
+        + ((cma_tail(width, guards) + 1) / 2)
+            * (cma_tail(width, guards) + 1 - (cma_tail(width, guards) + 1) / 2)
+}
+
+pub fn cma_rows(width: u64, guards: u64) -> (rows: u64)
+    requires width <= 4096, guards <= 0xffff_ffff,
+    ensures rows == cma_row_units(width as int, guards as int),
+{
+    let tail = (width + guards % 2).saturating_sub(4);
+    let len = (tail + 1) / 2;
+    let whole = guards / 2 + 1;
+    let span = width.saturating_sub(2);
+    let step = tail + 1 - len;
+    assert(whole * span <= 0x8000_0000 * 4096) by(nonlinear_arith)
+        requires whole <= 0x8000_0000, span <= 4096;
+    assert(len * step <= 2048 * 4094) by(nonlinear_arith)
+        requires len <= 2048, step <= 4094;
+    whole * span + len * step
+}
+
 }

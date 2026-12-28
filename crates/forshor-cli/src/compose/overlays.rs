@@ -2024,12 +2024,6 @@ fn b2_width(sites: &Nat, max_ppb: u64) -> Result<(u64, u64)> {
     Err("error_limit")
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -2094,7 +2088,7 @@ fn optimize_cma_shapes(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_group_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_group_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -2128,7 +2122,7 @@ fn optimize_cma_shapes(
                 if units > cap {
                     continue;
                 }
-                let Some(ands) = cma_rows(width, g).checked_mul(count) else {
+                let Some(ands) = tariffs::cma_rows(width, g).checked_mul(count) else {
                     continue;
                 };
                 effort += front.len();
@@ -2708,7 +2702,7 @@ pub fn apply_primitive_and_leaf(
                     for (&(lx, lz), &c) in &p_cat {
                         let g = guard_by_n[&(lx + lz)];
                         ands_call = ands_call
-                            .checked_add(cma_rows(w_bits, g) * c)
+                            .checked_add(tariffs::cma_rows(w_bits, g) * c)
                             .ok_or("catalyst_census_or_limit")?;
                         rem_rot_call += (lx + lz) * c;
                         if !already_signed {
