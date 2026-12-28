@@ -191,23 +191,34 @@ fn log2_upper_int_rat(x: &BigUint, bits: usize) -> (BigUint, BigUint) {
     (total_num, two_bits)
 }
 
+/// 100% float-free exact rational Ross-Selinger T per rotation at `eps = 1 / inv_eps`:
+/// `max(1, (123/40) * log2_upper(inv_eps, 24) + 43/50)` as `(num, den)`. The one
+/// per-rotation law of this board: the totals below and every caller that prices a
+/// single rotation site use it, so a rotation is never priced twice over.
+pub fn rs_t_per_rotation(inv_eps: &BigUint) -> (BigUint, BigUint) {
+    let (lg_num, lg_den) = log2_upper_int_rat(inv_eps, 24);
+    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
+    let per_num = lg_num * 615u32 + &lg_den * 172u32;
+    let per_den = lg_den * 200u32;
+    if per_num < per_den {
+        (BigUint::one(), BigUint::one())
+    } else {
+        (per_num, per_den)
+    }
+}
+
 /// 100% float-free exact rational Ross-Selinger total T-count `(t_num, t_den, t_ceil)`
 /// at standard board pool `eps = 1 / (200 * rotations)`:
 /// `T = base + rotations * max(1, (123/40) * log2_upper(200 * rotations, 24) + 43/50)`.
-fn exact_rs_total_t_rat(base: &BigUint, rotations: &BigUint) -> (BigUint, BigUint, BigUint) {
+pub(crate) fn exact_rs_total_t_rat(
+    base: &BigUint,
+    rotations: &BigUint,
+) -> (BigUint, BigUint, BigUint) {
     if rotations.is_zero() {
         return (base.clone(), BigUint::one(), base.clone());
     }
     let inv_eps = rotations * 200u32;
-    let (lg_num, lg_den) = log2_upper_int_rat(&inv_eps, 24);
-    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
-    let per_num = lg_num * 615u32 + &lg_den * 172u32;
-    let per_den = lg_den * 200u32;
-    let (eff_num, eff_den) = if per_num < per_den {
-        (BigUint::one(), BigUint::one())
-    } else {
-        (per_num, per_den)
-    };
+    let (eff_num, eff_den) = rs_t_per_rotation(&inv_eps);
     let tot_num = base * &eff_den + rotations * &eff_num;
     let tot_ceil = (&tot_num + &eff_den - BigUint::one()) / &eff_den;
     (tot_num, eff_den, tot_ceil)

@@ -9,6 +9,12 @@ use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod decode_pp;
+pub mod providers_pp;
+pub mod price_pp;
+
+pub use decode_pp::{decode_pp, Board};
+
 pub const TOKENS_SCHEMA: &str = "forshor.design_tree_tokens/v1";
 /// Refusal code for a board whose decoder has not landed yet.
 pub const BOARD_PENDING: &str = "design_tree_board_pending";
@@ -18,6 +24,8 @@ pub fn decode(req: &Value) -> Result<DesignTree, Refusal> {
     let board = req.get("board").and_then(Value::as_str).unwrap_or("");
     match board {
         // Boards are added here, one arm each, as their decoders land.
+        "pp" => decode_pp(req, Board::Pp),
+        "ptp" => decode_pp(req, Board::Ptp),
         _ => Err(Refusal::new(
             BOARD_PENDING,
             RefusalClass::Stop,
@@ -116,8 +124,17 @@ mod tests {
     use forshor_schema::design_tree::{Connector, Node, Tree};
 
     #[test]
-    fn every_board_is_pending_for_now() {
-        for b in ["pp", "ptp", "full", "compose", "comp_plan", "nope"] {
+    fn a_product_board_without_a_request_has_no_design() {
+        for b in ["pp", "ptp"] {
+            let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
+            assert!(!ok);
+            assert_eq!(doc["reason"], decode_pp::PRODUCT_REFUSED);
+        }
+    }
+
+    #[test]
+    fn every_other_board_is_pending_for_now() {
+        for b in ["full", "compose", "comp_plan", "nope"] {
             let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
             assert!(!ok);
             assert_eq!(doc["reason"], BOARD_PENDING);
