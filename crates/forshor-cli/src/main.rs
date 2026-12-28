@@ -1,5 +1,5 @@
 //! ForShor-Rust offline verified CLI (`https://github.com/zapatacomputing/ForShor-Rust`).
-//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
+//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 17 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
 mod accounting;
@@ -12,6 +12,7 @@ mod envelope_v2;
 mod json;
 mod methods;
 mod modular_boards;
+mod pebbling;
 mod program_digest;
 mod reference;
 mod refine;

@@ -182,6 +182,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "order_finding_s5",
+ "pebble",
  "rns_arith_s5_core",
  "serde",
  "serde_json",
@@ -851,6 +852,10 @@ version = "0.1.0"
 dependencies = [
  "vstd",
 ]
+
+[[package]]
+name = "pebble"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

@@ -13,6 +13,7 @@ pub mod design_tree;
 pub mod envelope;
 pub mod geometry;
 pub mod ingress;
+pub mod pebble;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
