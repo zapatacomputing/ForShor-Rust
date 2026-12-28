@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Drop-in `ForShor-Rust` -> `forshor-site` v2 (`forshor.publish/v2`) adapter.
+"""Drop-in `ForShor-Rust` -> site v2 (`forshor.publish/v2`) adapter.
 
 Runs the live `forshor --clean --envelope-v2` CLI binary across the required
-`forshor-site` error-budget presets (`DELTA_KEYS = ["1e-2", "3e-4", "1e-4", "1e-6"]`,
+The site's error-budget presets (`DELTA_KEYS = ["1e-2", "3e-4", "1e-4", "1e-6"]`,
 or strictly `["1e-2"]` for `shave` / `hybrid` (full) / `leaf` submissions per
 `parsePublishRequest`), builds exact `forshor.policy/v2` `PolicyPanel`
 documents and a `forshor.publish/v2` request, and strictly firewalls `z.strictObject`
@@ -162,7 +162,7 @@ DEFAULT_MODEL: dict[str, Any] = {
     },
 }
 
-# Pinned current readout pair in forshor-site/src/contracts/results-v2.ts:300-305.
+# Pinned current readout pair in the site's src/contracts/results-v2.ts:300-305.
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
@@ -170,7 +170,7 @@ REFERENCE_READOUT: dict[str, str] = {
     "verifierPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
 }
 
-# Native `forshor-rust-v1` (forshor-site v2.1 `forshorRustModelSchema`) constants.
+# Native `forshor-rust-v1` (site v2.1 `forshorRustModelSchema`) constants.
 FORSHOR_RUST_REPO = "https://github.com/zapatacomputing/ForShor-Rust"
 FORSHOR_RUST_MODEL_ID = "forshor-rust-v1"
 FORSHOR_RUST_VERIFICATION_SCHEMA = "forshor-rust.verification/v1"
@@ -213,7 +213,7 @@ PEAK_RULE = (
     "plus the largest extra workspace any step needs (exact ForShor-Rust live-peak accounting)."
 )
 
-# Fields strictly firewalled from forshor-site v2 z.strictObject payloads (stored in sidecar only).
+# Fields strictly firewalled from site v2 z.strictObject payloads (stored in sidecar only).
 FORSHOR_RUST_FIREWALL_KEYS: frozenset[str] = frozenset({
     "c_post",
     "T_num",
@@ -263,7 +263,7 @@ def epoch_of(model: dict[str, Any]) -> str:
 
 
 def assert_firewall_clean(obj: Any, path: str = "$") -> None:
-    """Raise ValueError if ANY ForShor-Rust provenance key leaks into forshor-site v2 JSON."""
+    """Raise ValueError if ANY ForShor-Rust provenance key leaks into site v2 JSON."""
     if isinstance(obj, dict):
         for k, v in obj.items():
             # Native `forshor-rust-v1` officially defines `edition` inside `forshorRust` schema blocks.
@@ -7187,7 +7187,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--submitted-at", default="2026-12-22T12:00:00Z")
     ap.add_argument("--evaluated-at", default="2026-12-22T12:01:00Z")
     ap.add_argument("--boards", default=None, help="Comma-separated board list override (e.g. pp,full)")
-    ap.add_argument("--mode", default="sto-site-v3", choices=["sto-site-v3", "forshor-rust-v1"], help="Target forshor-site model mode")
+    ap.add_argument("--mode", default="sto-site-v3", choices=["sto-site-v3", "forshor-rust-v1"], help="Target site model mode")
     ap.add_argument("--forshor-rust-commit", default=None, help="40-hex ForShor-Rust commit SHA (required for --mode forshor-rust-v1)")
     args = ap.parse_args(argv)
 
