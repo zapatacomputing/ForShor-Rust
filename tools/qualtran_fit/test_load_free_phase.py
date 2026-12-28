@@ -1,7 +1,19 @@
 """Controlled phase of the load-free (constant-kickback) leaf, from the circuit.
 
 Independent numpy statevector build of one kickback site (it does not read the
-Rust pricer).  A site adds a b-bit constant c into a b-qubit phase-gradient
+Rust pricer).  The construction modelled is the one the product prices, from the repo:
+  * oracle/CIRCUITS.md:43 and :401-406: a kick is a constant add into the b-bit
+    gradient (Sanders et al. 2020), b-2 Toffoli = 4(b-2) T, gradient live; the kick
+    identity is "adding v multiplies the state by exp(2 pi i v / 2^b)".
+  * oracle/CIRCUITS.md:433 and crates/forshor-cli/src/component.rs:156-166:
+    load_free_leaf_p = b-2 ANDs per kick + one control AND per site when controlled
+    (`ctrl_ands(sites)`), gradient register live.
+  * crates/forshor-cli/src/compose/overlays.rs (load_free section): deterministic
+    rounding keeps 4*(b-2) T per site with the bottom two angle bits left as exact
+    Clifford Z/S, so the priced constant is a multiple of 4; each AND is a 4-T
+    Gidney temporary AND (the repo's 4-T-per-AND convention, CIRCUITS.md:45).
+The temporary-AND form with terminal S, and measured uncompute, is that construction.
+A site adds a b-bit constant c into a b-qubit phase-gradient
 register |phi> = 2^{-b/2} sum_k exp(-2 pi i k / 2^b) |k>, controlled on a data
 qubit x (and, for a controlled site, on a second control s).  The carries are
 computed with Gidney's temporary logical-AND (4 T: T|+>, CNOTs, T/T+, H, S)
@@ -176,6 +188,7 @@ def run_site(b, c, s_in, x_in, controlled, with_s=True, policy=lambda: 0):
             sim.cnot(cy[j], G[j])
     if controlled:
         sim.and_uncompute(s, x, zt)
+    sim.and_count = len(ands)
     return sim, (s, x, n), base
 
 
@@ -238,3 +251,14 @@ def test_s_cancels_minus_i_and_s_dagger_does_not():
         assert np.allclose(S @ c_mi, ctrlU)
         assert np.allclose(SD @ c_mi, np.diag([1, -u]))
         assert not np.allclose(SD @ c_mi, ctrlU)
+
+
+@pytest.mark.parametrize("b", [4, 5, 6, 7, 8])
+def test_priced_constants_use_at_most_b_minus_2_kick_ands(b):
+    """The priced kick constant is a multiple of 4 (bottom two bits are exact Clifford
+    Z/S), and then the carry chain needs at most b-2 temporary ANDs, plus the one
+    control AND of a controlled site: the b-2 (+1) the pricer charges."""
+    for c in range(4, 2 ** b, 4):
+        for controlled in (False, True):
+            sim, _, _ = run_site(b, c, 1, 1, controlled)
+            assert sim.and_count <= (b - 2) + (1 if controlled else 0), (b, c, controlled, sim.and_count)
