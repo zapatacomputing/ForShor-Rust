@@ -62,9 +62,9 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 
 | Metric | Verified Result |
 |---|---:|
-| Workspace crates (acyclic DAG) | **`65`** (`55` product/kernel/legacy + `10` build-graph fixtures) |
+| Workspace crates (acyclic DAG) | **`66`** (`56` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`175`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
-| Verus `--no-cheating` crates | **`16/16`** (`637` verified checks, `0` errors) |
+| Verus `--no-cheating` crates | **`17/17`** (`670` verified checks, `0` errors) |
 | Verus proof-mutation suite | **`153/153` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
@@ -114,7 +114,7 @@ echo '{"board":"qft","width":32,"driver":"classic","m":16,"readout":"coherent"}'
 Configure toolchain paths if using non-default locations (`FORSHOR_VERUS_DIR`, `FORSHOR_RUSTUP_HOME`, `FORSHOR_CARGO_HOME`):
 
 ```bash
-# 1. Verified offline build (16/16 Verus --no-cheating + 158/158 mutant kills)
+# 1. Verified offline build (17/17 Verus --no-cheating + 165/165 mutant kills)
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/build_verified.py --adverse ./out_build
 
 # 2. Dual-run DAG cache & S5 kernel pin battery (15/15 boards)

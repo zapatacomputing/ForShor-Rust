@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (165 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -264,12 +264,25 @@ TOOMCOOK_FAST_MUTANTS = [
 ]
 
 
+PEBBLE_MUTANTS = [
+    ("pebble-children-unchecked", "if parent[c] as usize == v && !s[c] { return false; }",
+     "if false && parent[c] as usize == v && !s[c] { return false; }"),
+    ("pebble-peak-strict", "if count > declared_peak {", "if count >= declared_peak {"),
+    ("pebble-uncompute-before-compute", "if op == s[v] {", "if op && s[v] {"),
+    ("pebble-final-root-dropped", "if s[i] != (i == k - 1) {", "if s[i] && i != k - 1 {"),
+    ("pebble-shape-order", "if !(i < p && p < k) { return false; }", "if !(p < k) { return false; }"),
+    ("pebble-peak-unweighted", "cur = cur + wv; }", "cur = cur + 1; }"),
+    ("pebble-multiplicity-skips-first", "if nodes[t] == node { m = m + 1; }",
+     "if nodes[t] == node && t > 0 { m = m + 1; }"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -290,6 +303,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("exact_budget", "kernel/exact_budget/src/lib.rs", cmd("exact_budget"), BUDGET_MUTANTS),
         ("native_guards", "kernel/native_guards/src/lib.rs", cmd("native_guards"), NATIVE_GUARDS_MUTANTS),
         ("order_finding_s5", "kernel/order_finding_s5/src/lib.rs", cmd("order_finding_s5"), ORDER_FINDING_S5_MUTANTS),
+        ("pebble", "kernel/pebble/src/lib.rs", cmd("pebble"), PEBBLE_MUTANTS),
         ("gadget_dag_core", "kernel/gadget_dag_core/src/lib.rs", cmd("gadget_dag_core"), GADGET_DAG_MUTANTS),
         ("rns_arith_s5_core", "kernel/rns_arith_s5_core/src/lib.rs", cmd("rns_arith_s5_core"), RNS_ARITH_S5_MUTANTS),
         ("f2_phase_verus", "kernel/f2_phase_verus/src/lib.rs", cmd("f2_phase_verus"), F2_PHASE_MUTANTS),

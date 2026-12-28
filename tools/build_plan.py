@@ -66,6 +66,7 @@ VERUS_CRATES = [
     ('exact_budget', []),
     ('native_guards', []),
     ('order_finding_s5', []),
+    ('pebble', []),
     ('gadget_dag_core', []),
     ('rns_arith_s5_core', []),
     ('f2_phase_verus', []),

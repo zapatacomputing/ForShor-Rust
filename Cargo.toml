@@ -15,7 +15,7 @@ members = [
     "crates/forshor-schema",
     "crates/product/borrow_cost",
     "crates/product/forshor_product",
-    # Layer-1 Verus kernels: product, guards & order finding (11)
+    # Layer-1 Verus kernels: product, guards, order finding & pebbling (12)
     "crates/kernel/dispatch",
     "crates/kernel/product_kernel",
     "crates/kernel/tariffs",
@@ -27,6 +27,7 @@ members = [
     "crates/kernel/exact_budget",
     "crates/kernel/native_guards",
     "crates/kernel/order_finding_s5",
+    "crates/kernel/pebble",
     # Layer-2 order-finding components (14)
     "crates/components/native_words",
     "crates/components/native_channel14",
