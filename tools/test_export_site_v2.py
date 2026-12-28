@@ -605,6 +605,34 @@ def _build_native_k24_request(*, scratch_negation: bool = True) -> dict[str, Any
     }
 
 
+def check_direct_receipt_reads() -> dict[str, Any]:
+    from fractions import Fraction as _Frac
+    # Below the live table a direct rotation is priced from the binary's receipt, never from a table of our own.
+    # Receipts captured from `forshor --clean` (qft board, direct): delta 6e-22 -> k = 79; delta 5e-43 -> k = 149.
+    receipt79 = {"rotation_price": {"basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
+                                    "rotation_table_sha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"}}
+    receipt149 = {"rotation_price": {"basis": "BOUND", "k": 149, "t_per_rotation": "606/1",
+                                     "rotation_table_sha256": receipt79["rotation_price"]["rotation_table_sha256"]}}
+    ext80 = exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=receipt79)
+    assert ext80["rate"] == 326.0 and ext80["upper"] == 326.0, ext80
+    assert ext80["directExt"]["enabled"] is True, ext80
+    assert abs(ext80["directExt"]["log2InvEps"] - 80.0) < 1e-12, ext80
+    assert ext80["directExt"]["tableSha256"] == receipt79["rotation_price"]["rotation_table_sha256"], ext80
+    ext150 = exp.lookup_direct_rate(_Frac(1, 1 << 151), receipt=receipt149)
+    assert ext150["rate"] == 606.0 and ext150["directExt"]["log2InvEps"] == 150.0, ext150
+    for bad in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+        try:
+            exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=bad)
+            raise AssertionError("a rotation below the table with no priced receipt was not refused")
+        except ValueError as err:
+            assert "direct_below_floor" in str(err), err
+    assert not hasattr(exp, "DIRECT_EXT_CERTIFIED")
+    assert str(1 << 72) not in Path(exp.__file__).read_text()
+    # A rate inside the live table needs no receipt and carries no extension metadata.
+    assert "directExt" not in exp.lookup_direct_rate(_Frac(1, 1 << 40))
+    return ext80
+
+
 def run_suite(binary: Path, site_repo: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="forshor_rust_site_v2_schema_") as td_s:
         schema_site_view = prepare_readonly_v21_site_view(site_repo, Path(td_s))
@@ -1639,36 +1667,24 @@ def _run_suite_with_view(binary: Path, site_repo: Path, schema_site_view: Path) 
         python_schema_passes += 1
         tsx_batch.append({"name": rv_name, "expectPass": True, "payload": rust_v1_pub})
 
-    # Verify `(56, 72]` DIRECT_EXT_72_CERTIFIED fallback in `lookup_direct_rate()` + `directExt72` schema metadata.
-    from fractions import Fraction as _Frac
-    ext64 = exp.lookup_direct_rate(_Frac(1, 1 << 65))
-    assert ext64["rate"] == 266.0 and ext64["upper"] == 266.0, ext64
-    assert ext64["directExt72"]["enabled"] is True, ext64
-    assert abs(ext64["directExt72"]["log2InvEps"] - 64.0) < 1e-12, ext64
-    assert ext64["directExt72"]["tableSha256"] == exp.SYNTHESIS_TABLE_SHA256, ext64
-    ext72 = exp.lookup_direct_rate(_Frac(1, 1 << 73))
-    assert ext72["rate"] == 298.0 and ext72["directExt72"]["log2InvEps"] == 72.0, ext72
-    try:
-        exp.lookup_direct_rate(_Frac(1, 1 << 74))
-        raise AssertionError("direct ext-72 failed: eps_dia = 2^-73 (< 2^-72) was not refused!")
-    except ValueError:
-        pass
-    # Verify forshor-rust-v1 panel carrying composeSpec.directExt72 passes both Python JSON Schema and live Zod.
-    rust_v1_ext72 = copy.deepcopy(tsx_batch[-1]["payload"])
-    ext72_spec = {
+    ext80 = check_direct_receipt_reads()
+    from fractions import Fraction as _Frac  # noqa: F401
+    # Verify forshor-rust-v1 panel carrying composeSpec.directExt passes both Python JSON Schema and live Zod.
+    rust_v1_ext = copy.deepcopy(tsx_batch[-1]["payload"])
+    ext_spec = {
         "schema": "forshor-rust.compose-spec/v1",
-        "directExt72": dict(ext64["directExt72"]),
+        "directExt": dict(ext80["directExt"]),
     }
-    rust_v1_ext72["archive"]["composeSpec"] = dict(ext72_spec)
-    for item in rust_v1_ext72["priced"]:
+    rust_v1_ext["archive"]["composeSpec"] = dict(ext_spec)
+    for item in rust_v1_ext["priced"]:
         if isinstance(item["panel"].get("fullRun"), dict):
-            item["panel"]["fullRun"]["composeSpec"] = dict(ext72_spec)
+            item["panel"]["fullRun"]["composeSpec"] = dict(ext_spec)
         else:
-            item["panel"]["composeSpec"] = dict(ext72_spec)
-    ok_ext72_py, err_ext72_py = validate_json_schema_python(rust_v1_ext72, schema_site_view)
-    assert ok_ext72_py, f"forshor-rust-v1 directExt72 jsonschema failed: {err_ext72_py}"
+            item["panel"]["composeSpec"] = dict(ext_spec)
+    ok_ext_py, err_ext_py = validate_json_schema_python(rust_v1_ext, schema_site_view)
+    assert ok_ext_py, f"forshor-rust-v1 directExt jsonschema failed: {err_ext_py}"
     python_schema_passes += 1
-    tsx_batch.append({"name": "rust_v1_direct_ext72_64bit", "expectPass": True, "payload": rust_v1_ext72})
+    tsx_batch.append({"name": "rust_v1_direct_ext_80bit", "expectPass": True, "payload": rust_v1_ext})
 
     # Negative controls: invalid or self-referencing primitive_from MUST raise ValueError.
     try:
