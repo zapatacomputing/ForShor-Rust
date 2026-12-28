@@ -234,11 +234,21 @@ class LeafCircuitTests(unittest.TestCase):
                         float(np.linalg.norm(u - bloq.reference_unitary(), ord=2)), 1e-12
                     )
 
-        sliced = leaf_forms.SlicedAdderSplitBloq(2, (0, 1))
-        self.assertLessEqual(
-            float(np.linalg.norm(sliced.decompose_bloq().tensor_contract()
-                                 - sliced.reference_unitary(), ord=2)), 1e-12
-        )
+        for controlled in (False, True):
+            sliced = leaf_forms.SlicedAdderSplitBloq(3, (0, 1, 2), controlled=controlled)
+            with self.subTest(bloq=str(sliced)):
+                self.assertLessEqual(
+                    float(np.linalg.norm(sliced.decompose_bloq().tensor_contract()
+                                         - sliced.reference_unitary(), ord=2)), 1e-12
+                )
+
+    def test_controlled_sliced_adder_costs_more_than_its_body(self) -> None:
+        body = leaf_forms.SlicedAdderSplitBloq(4, (0, 2))
+        ctrl = leaf_forms.SlicedAdderSplitBloq(4, (0, 2), controlled=True)
+        cost_body = get_cost_value(body, QECGatesCost())
+        cost_ctrl = get_cost_value(ctrl, QECGatesCost())
+        self.assertGreater(cost_ctrl.total_t_count(), cost_body.total_t_count())
+        self.assertEqual(get_cost_value(ctrl.decompose_bloq(), QECGatesCost()), cost_ctrl)
 
     def test_controlled_leaves_are_their_own_circuit(self) -> None:
         """A controlled leaf contracts to the controlled unitary, not to the body's."""
@@ -288,6 +298,7 @@ class ControlledProviderTests(unittest.TestCase):
     def test_every_controllable_provider_builds_its_controlled_circuit(self) -> None:
         for node in (
             _node("adder.template", {"width": 32}),
+            _node("adder.sliced", {"width": 64, "shifts": [0, 8]}),
             _node("negate.template", {"width": 32}),
             _node("qft.exact", {"width": 32}),
             _node("pp.band_own", {"n": 128, "scratch": 16}),
@@ -303,11 +314,16 @@ class ControlledProviderTests(unittest.TestCase):
                     (plain.toffoli_and, plain.rotations, plain.q),
                     f"{provider} charges the body's price under a control",
                 )
+                # A controlled negation swaps the body's X gates for CNOTs onto the same
+                # adder, so its T and Clifford count tie the body's exactly; the control and
+                # its addend register still make it strictly larger in qubits.
+                self.assertGreater(
+                    (ctrl.t, int(ctrl.gate_counts.clifford), ctrl.q),
+                    (plain.t, int(plain.gate_counts.clifford), plain.q),
+                    f"{provider}: controlled cost not above body")
 
     def test_providers_without_a_controlled_circuit_refuse(self) -> None:
         for node, code in (
-            (_node("adder.sliced", {"width": 64, "shifts": [0, 8]}),
-             "design_tree_ctrl_incoherent"),
             (_node("lookup.unary", {"address_bits": 4, "data_bits": 2, "measured": True}),
              "design_tree_ctrl_incoherent"),
         ):

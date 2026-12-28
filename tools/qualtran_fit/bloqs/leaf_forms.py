@@ -838,13 +838,13 @@ class SlicedAdderSplitBloq(Bloq):
 
     A shift of `s` adds the low `width - s` bits of `a` into `b` from position `s` up, so
     the slice costs what an adder of that width costs and an empty slice costs nothing.
-    There is no controlled construction here: a controlled sliced adder is a different
-    circuit, and this leaf refuses to be built under a control rather than quote this
-    one's price for it.
+    Controlled, every slice is its own controlled adder (a Toffoli for a one-bit slice),
+    so the identity branch leaves `b` untouched.
     """
 
     width: int
     shifts: Tuple[int, ...]
+    controlled: bool = False
 
     def __attrs_post_init__(self) -> None:
         check_width("width", self.width)
@@ -856,41 +856,60 @@ class SlicedAdderSplitBloq(Bloq):
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("a", QUInt(self.width)), Register("b", QUInt(self.width))])
+        regs = [Register("a", QUInt(self.width)), Register("b", QUInt(self.width))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
     def _slice_widths(self) -> List[int]:
         return [max(0, self.width - s) for s in self.shifts]
 
-    def build_composite_bloq(self, bb: BloqBuilder, a: SoquetT, b: SoquetT) -> Dict[str, SoquetT]:
-        if 2 * self.width > MAX_WIRED_QUBITS:
+    def _slice_adder(self, w: int) -> Bloq:
+        return CAdd(QUInt(w)) if self.controlled else Add(QUInt(w))
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if 2 * self.width + int(self.controlled) > MAX_WIRED_QUBITS:
             raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
-        abits = _lsb_split(bb, a, self.width)
-        bbits = _lsb_split(bb, b, self.width)
+        abits = _lsb_split(bb, soqs["a"], self.width)
+        bbits = _lsb_split(bb, soqs["b"], self.width)
+        ctrl = soqs.get("ctrl")
         for s, w in zip(self.shifts, self._slice_widths()):
             if w <= 0:
                 continue
             if w == 1:
-                abits[0], bbits[s] = bb.add(CNOT(), ctrl=abits[0], target=bbits[s])
+                if ctrl is None:
+                    abits[0], bbits[s] = bb.add(CNOT(), ctrl=abits[0], target=bbits[s])
+                else:
+                    [ctrl, abits[0]], bbits[s] = bb.add(
+                        Toffoli(), ctrl=[ctrl, abits[0]], target=bbits[s])
                 continue
             a_reg = _lsb_join(bb, abits[:w], w)
             b_reg = _lsb_join(bb, bbits[s : s + w], w)
-            a_reg, b_reg = bb.add(Add(QUInt(w)), a=a_reg, b=b_reg)
+            if ctrl is None:
+                a_reg, b_reg = bb.add(self._slice_adder(w), a=a_reg, b=b_reg)
+            else:
+                ctrl, a_reg, b_reg = bb.add(self._slice_adder(w), ctrl=ctrl, a=a_reg, b=b_reg)
             abits[:w] = _lsb_split(bb, a_reg, w)
             bbits[s : s + w] = _lsb_split(bb, b_reg, w)
-        return {"a": _lsb_join(bb, abits, self.width), "b": _lsb_join(bb, bbits, self.width)}
+        out = {"a": _lsb_join(bb, abits, self.width), "b": _lsb_join(bb, bbits, self.width)}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
         for w in self._slice_widths():
             if w >= 2:
-                counts[Add(QUInt(w))] += 1
+                counts[self._slice_adder(w)] += 1
             elif w == 1:
-                counts[CNOT()] += 1
+                counts[Toffoli() if self.controlled else CNOT()] += 1
         return counts
 
     def reference_unitary(self) -> np.ndarray:
         mod = 1 << self.width
-        u = np.zeros((mod * mod, mod * mod), dtype=np.complex128)
+        block = mod * mod
+        dim = block * (2 if self.controlled else 1)
+        u = np.zeros((dim, dim), dtype=np.complex128)
         for av in range(mod):
             for bv in range(mod):
                 out = bv
@@ -900,17 +919,23 @@ class SlicedAdderSplitBloq(Bloq):
                     low = av & ((1 << w) - 1)
                     high = (out >> s) + low
                     out = (out & ((1 << s) - 1)) | ((high % (1 << w)) << s)
-                u[(av << self.width) | out, (av << self.width) | bv] = 1.0
+                col = (av << self.width) | bv
+                row = (av << self.width) | out
+                if self.controlled:
+                    u[col, col] = 1.0
+                    u[block + row, block + col] = 1.0
+                else:
+                    u[row, col] = 1.0
         return u
 
     @property
     def widths(self) -> Tuple[int, int]:
-        live = 2 * self.width
+        live = 2 * self.width + (1 if self.controlled else 0)
         carries = max([w - 1 for w in self._slice_widths()] + [0])
         return live + carries, live
 
     def __str__(self) -> str:
-        return f"SlicedAdderSplit(w={self.width},slices={len(self.shifts)})"
+        return f"SlicedAdderSplit(w={self.width},slices={len(self.shifts)},ctrl={self.controlled})"
 
 
 def unary_iteration(bb: BloqBuilder, bits: List[SoquetT], k: int, sel: Optional[SoquetT],
@@ -1078,17 +1103,30 @@ class NegationLeafBloq(Bloq):
 
     @property
     def _negate(self) -> Bloq:
-        base = Negate(QUInt(self.width))
-        return base.controlled() if self.controlled else base
+        return Negate(QUInt(self.width))
 
     def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
-        if self.controlled:
-            ctrl, x = bb.add(self._negate, ctrl=soqs["ctrl"], x=soqs["x"])
-            return {"ctrl": ctrl, "x": x}
-        return {"x": bb.add(self._negate, x=soqs["x"])}
+        if not self.controlled:
+            return {"x": bb.add(self._negate, x=soqs["x"])}
+        # `-x = ~x + 1`, each half gated by the control: flip every bit under the control,
+        # then add the control itself (loaded into a fresh low bit) -- 0 is the identity.
+        ctrl = soqs["ctrl"]
+        bits = _lsb_split(bb, soqs["x"], self.width)
+        for k in range(self.width):
+            ctrl, bits[k] = bb.add(CNOT(), ctrl=ctrl, target=bits[k])
+        one = _alloc_bits(bb, self.width)
+        ctrl, one[0] = bb.add(CNOT(), ctrl=ctrl, target=one[0])
+        one_reg = _lsb_join(bb, one, self.width)
+        one_reg, x = bb.add(Add(QUInt(self.width)), a=one_reg, b=_lsb_join(bb, bits, self.width))
+        one = _lsb_split(bb, one_reg, self.width)
+        ctrl, one[0] = bb.add(CNOT(), ctrl=ctrl, target=one[0])
+        _free_bits(bb, one)
+        return {"ctrl": ctrl, "x": x}
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        return {self._negate: 1}
+        if not self.controlled:
+            return {self._negate: 1}
+        return {CNOT(): self.width + 2, Add(QUInt(self.width)): 1}
 
     def reference_unitary(self) -> np.ndarray:
         mod = 1 << self.width
@@ -1105,7 +1143,8 @@ class NegationLeafBloq(Bloq):
     @property
     def widths(self) -> Tuple[int, int]:
         live = self.width + (1 if self.controlled else 0)
-        return live + max(0, self.width - 1), live
+        # Controlled, the control's own addend register is alive beside the adder's carries.
+        return live + max(0, self.width - 1) + (self.width if self.controlled else 0), live
 
     def __str__(self) -> str:
         return f"NegationLeaf(w={self.width},ctrl={self.controlled})"
@@ -1367,12 +1406,7 @@ def hrs_signed_leaf(width: int, *, controlled: bool = False) -> NodeBuild:
 
 def sliced_adder_split(width: int, shifts: Sequence[int], *,
                        controlled: bool = False) -> NodeBuild:
-    if controlled:
-        raise LeafFormError(
-            "design_tree_ctrl_incoherent",
-            "the sliced adder has no controlled construction in this library",
-        )
-    bloq = SlicedAdderSplitBloq(width, tuple(int(s) for s in shifts))
+    bloq = SlicedAdderSplitBloq(width, tuple(int(s) for s in shifts), controlled=controlled)
     peak, live = bloq.widths
     return NodeBuild(bloq, peak, live)
 
@@ -1408,8 +1442,7 @@ def wired_leaves(*, controlled: bool) -> Tuple[Bloq, ...]:
         BandOwnBloq(4, 3, negations=2, controlled=controlled),
         UnaryLookupLeafBloq(3, 1, measured=not controlled, controlled=controlled),
     ]
-    if not controlled:
-        leaves.append(SlicedAdderSplitBloq(4, (0, 2)))
+    leaves.append(SlicedAdderSplitBloq(4, (0, 2), controlled=controlled))
     return tuple(leaves)
 
 
