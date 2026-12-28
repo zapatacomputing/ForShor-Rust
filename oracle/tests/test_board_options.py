@@ -497,9 +497,52 @@ def test_shave_exact_widths_false_still_refused():
     for board, r in (("pp", req), ("ptp", _ptp(overflow="shave", exact_widths=False))):
         reply = _board(board, r)
         assert reply["ok"] is False, board
+        assert (reply["stage"], reply["reason"]) == ("product", "shave_options"), board
 
 
 def test_ptp_bad_arity_refused():
     reply = _board("ptp", _ptp(tree=[2, 0, 3, 0, 1, 1]))
     assert reply["ok"] is False
     assert reply["reason"] == "tree"
+
+
+@pytest.mark.parametrize("board", ["pp", "ptp"])
+def test_shave_tree_spelling_the_band_walk_is_canonicalised(board):
+    """A shave walk whose tree spells the band walk (`[1]`, or a root on the
+    selected band with every child a band node) is the walk without a tree: the
+    tree is dropped, so the program digest (the key the exact-repeat check uses),
+    the binding and the bill are the ones of the walk without a tree."""
+    if board == "pp":
+        plain, arity = copy.deepcopy(STARTER_PP), 5
+    else:
+        plain, arity = _ptp(overflow="shave"), 4
+    a = _priced(_board(board, plain), "no tree")
+    assert "canonicalised" not in a["resolved"]
+    for tree in ([1], [2, 0, arity] + [1] * arity):
+        spelled = dict(copy.deepcopy(plain), tree=tree)
+        b = _priced(_board(board, spelled), f"tree {tree}")
+        assert b["binding_sha256"] == a["binding_sha256"]
+        assert b["bill"] == a["bill"]
+        assert b["product"] == a["product"]
+        assert b["resolved"]["canonicalised"] == ["tree"]
+        if board == "pp":
+            assert _digest(spelled) == _digest(plain)
+    # Any other tree is another circuit and keeps its own identity.
+    other = dict(copy.deepcopy(plain), tree=[2, 0, arity, 0] + [1] * (arity - 1))
+    c = _priced(_board(board, other), "leaf child")
+    assert "canonicalised" not in c["resolved"] and c["product"]["tree"] is True
+
+
+@pytest.mark.parametrize("board", ["pp", "ptp"])
+def test_grow_tree_keeps_its_spelling(board):
+    """On a growing walk an explicit node hands its children their points' exact
+    widths (a different circuit, see test_circuits_ptp_tree), and `[1]` stays the
+    tree walk's own null control: neither is rewritten."""
+    if board == "pp":
+        plain, arity = dict(copy.deepcopy(STARTER_PP), overflow="grow"), 5
+    else:
+        plain, arity = _ptp(), 4
+    for tree in ([1], [2, 0, arity] + [1] * arity):
+        r = _priced(_board(board, dict(copy.deepcopy(plain), tree=tree)), f"grow {tree}")
+        assert "canonicalised" not in r["resolved"]
+        assert r["product"]["tree"] is True

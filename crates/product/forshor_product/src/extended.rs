@@ -2766,7 +2766,7 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
     Ok((shave_bands, sp.tree.clone().unwrap_or_default(), name, dig))
 }
 
-fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
+pub(crate) fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
     let expected_len = if req.triple() { 3 } else { 2 };
     match &req.widths {
         None => Ok(vec![2048; expected_len]),

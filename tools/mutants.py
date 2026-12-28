@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (210 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (215 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -44,6 +44,7 @@ LEGACY_RULES_MUTANTS = [
     ("board-drops-arity", "if board>2 || triple != (board==1) {return false;}",
      "if board>2 {return false;}"),
     ("shave-fields-kept", "if all_shave {(false, false)} else {(scratch, sliced)}", "(scratch, sliced)"),
+    ("shave-tree-dropped-on-grow", "    !(all_shave && spells_band_walk)\n}", "    !spells_band_walk\n}"),
 ]
 
 U1_RULES_MUTANTS = [
@@ -58,6 +59,14 @@ U1_RULES_MUTANTS = [
     ("v01-controlled-extra-zero",
      "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 0;\n    }",
      "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 1;\n    }"),
+    ("multi-board-refuses-triple-tree", "if board>5 || triple != (board==1) {return false;}",
+     "if board>5 || triple != (board==1) || triple && tree {return false;}"),
+    ("multi-board-refuses-shave-tree", "    !(board>=2 && scratch_negation)\n}",
+     "    !(board>=2 && scratch_negation) && !(shave && tree)\n}"),
+    ("multi-board-refuses-scratch-sliced", "    !(board>=2 && scratch_negation)\n}",
+     "    !(board>=2 && scratch_negation) && !(scratch_negation && sliced)\n}"),
+    ("multi-board-drops-arity", "if board>5 || triple != (board==1) {return false;}",
+     "if board>5 {return false;}"),
 ]
 
 DISPATCH_MUTANTS = [

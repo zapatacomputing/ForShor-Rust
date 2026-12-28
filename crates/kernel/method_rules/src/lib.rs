@@ -28,6 +28,16 @@ pub fn canonical_shave_fields(all_shave:bool, scratch:bool, sliced:bool) -> (r:(
     if all_shave {(false, false)} else {(scratch, sliced)}
 }
 
+// A tree that spells the band walk itself prices, on a walk that shaves every
+// node, as the walk without a tree: it is dropped, so the circuit has one
+// spelling. A growing walk keeps it (an explicit growing node hands its
+// children narrower widths, a different circuit).
+pub fn canonical_shave_tree(all_shave:bool, spells_band_walk:bool) -> (keep:bool)
+    ensures keep <==> !(all_shave && spells_band_walk),
+{
+    !(all_shave && spells_band_walk)
+}
+
 // Tags: 0 absent, 1 explicit Ross–Selinger, 2 fallback, 3 mixed, 4 direct.
 // Other nonzero leaf/step tags designate a special construction, never a
 // substitution of the global rotation method for a selected leaf.

@@ -230,7 +230,8 @@ fn normalized_request(mut input: Value) -> Result<Value> {
 }
 
 /// One spelling per circuit: a walk that shaves every node drops
-/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`).
+/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`)
+/// and a tree that spells the band walk (`method_rules::canonical_shave_tree`).
 /// Returns the fields it dropped, in a fixed order.
 fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'static str> {
     let all_shave = match o.get("overflow") {
@@ -249,6 +250,14 @@ fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'stati
     if scratch && !keep_scratch {
         o.insert("scratch_negation".into(), json!(false));
         dropped.push("scratch_negation");
+    }
+    if all_shave && o.contains_key("tree") {
+        let spells = serde_json::to_vec(&Value::Object(o.clone()))
+            .is_ok_and(|raw| forshor_product::tree_spells_band_walk(&raw));
+        if !method_rules::canonical_shave_tree(all_shave, spells) {
+            o.remove("tree");
+            dropped.push("tree");
+        }
     }
     dropped
 }

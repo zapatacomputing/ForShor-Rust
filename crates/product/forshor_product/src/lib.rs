@@ -370,6 +370,36 @@ impl Session {
     }
 }
 
+/// Whether a request's single tree spells the band walk itself: `[1]` (the root
+/// delegates to the bands), or a root node on the band the band walk selects at
+/// the root width with every child delegating to the bands. A shave walk prices
+/// both spellings as the walk without a tree (each shave child takes its limb
+/// widths, whatever its route); a growing explicit node hands its children their
+/// points' exact widths, which is a different circuit.
+pub fn tree_spells_band_walk(input: &[u8]) -> bool {
+    let Ok(req) = serde_json::from_slice::<Request>(input) else {
+        return false;
+    };
+    let Some(tree) = req.single_tree() else {
+        return false;
+    };
+    if tree == [1] {
+        return true;
+    }
+    let (Ok(keys), Ok(widths)) = (thresholds(&req), extended::resolve_widths(&req)) else {
+        return false;
+    };
+    let width = widths.iter().copied().max().unwrap_or(0);
+    let Some(band) = dispatch::select(&keys, u64::from(width)) else {
+        return false;
+    };
+    let k = u32::from(req.bands[band].k);
+    let arity = if req.triple() { 3 * k - 2 } else { 2 * k - 1 };
+    tree.len() == 3 + arity as usize
+        && tree[..3] == [2, band as u32, arity]
+        && tree[3..].iter().all(|&t| t == 1)
+}
+
 // A receipt never authorizes a cache hit. Replay takes a separately supplied
 // original request; no byte of the candidate is used to decide or re-price it.
 pub fn replay_bytes(input: &[u8], candidate: Option<&[u8]>) -> std::io::Result<Vec<u8>> {
@@ -1433,5 +1463,51 @@ mod tests {
             assert_eq!(r["ok"], false);
             assert_eq!(r["reason"], "tree");
         }
+    }
+
+    #[test]
+    fn shave_tree_spelling_the_band_walk_prices_as_no_tree() {
+        // `[1]` and a root on the selected band with every child a band node are
+        // the band walk itself on a shave walk: same counts, both boards.
+        let mut s = Session::default();
+        for (mode, band, arity) in [("PhaseProduct", pp_starter_band(), 5u32),
+                                    ("PhaseTripleProduct", ptp_k2_band(), 4u32)] {
+            let base = json!({"mode": mode, "bands": [band.clone()], "overflow": "shave"});
+            let plain = check(&mut s, base.clone());
+            assert_eq!(plain["ok"], true, "{plain}");
+            let mut spelled = vec![2u32, 0, arity];
+            spelled.extend(std::iter::repeat(1).take(arity as usize));
+            for tree in [json!([1]), json!(spelled)] {
+                let mut req = base.clone();
+                req["tree"] = tree.clone();
+                assert!(tree_spells_band_walk(&serde_json::to_vec(&req).unwrap()), "{mode} {tree}");
+                let r = check(&mut s, req);
+                assert_eq!(r["ok"], true, "{mode} {tree}: {r}");
+                for field in ["base", "Q"] {
+                    assert_eq!(r["resources"][field], plain["resources"][field], "{mode} {tree} {field}");
+                }
+                assert_eq!(r["resources"]["counts"]["rotation"], plain["resources"]["counts"]["rotation"]);
+            }
+        }
+    }
+
+    #[test]
+    fn tree_spelling_is_the_selected_band_with_band_children_only() {
+        let req = |tree: Value, bands: Value| {
+            serde_json::to_vec(&json!({"mode": "PhaseProduct", "bands": bands, "overflow": "shave",
+                                       "tree": tree})).unwrap()
+        };
+        let one = json!([pp_starter_band()]);
+        assert!(tree_spells_band_walk(&req(json!([2, 0, 5, 1, 1, 1, 1, 1]), one.clone())));
+        // a leaf child, a nested node, the wrong arity: other circuits
+        assert!(!tree_spells_band_walk(&req(json!([2, 0, 5, 0, 1, 1, 1, 1]), one.clone())));
+        assert!(!tree_spells_band_walk(&req(json!([2, 0, 5, 2, 0, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1]), one.clone())));
+        assert!(!tree_spells_band_walk(&req(json!([2, 0, 4, 1, 1, 1, 1]), one)));
+        // Two bands: at width 2048 the walk selects band 0 (threshold 81), never band 1.
+        let mut low = pp_k2_band();
+        low["threshold"] = json!(14);
+        let two = json!([pp_starter_band(), low]);
+        assert!(tree_spells_band_walk(&req(json!([2, 0, 5, 1, 1, 1, 1, 1]), two.clone())));
+        assert!(!tree_spells_band_walk(&req(json!([2, 1, 3, 1, 1, 1]), two)));
     }
 }
