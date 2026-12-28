@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use forshor_schema::geometry::OrderFindingGeometry;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value};
@@ -295,20 +296,27 @@ fn cumulative(bins: Histogram, sites: u64, leaves: u64) -> Value {
 
 /// `rotations` and `rate` belong to the original full-run readout. `part`
 /// is its E1 step 1 or 5 component. Do not multiply these totals by calls.
-pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) -> Result<Value> {
+pub fn bins(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    part: &Value,
+    step: u8,
+    rotations: u64,
+    rate: f64,
+) -> Result<Value> {
     let test = Test::new(rotations, rate)?;
     let sites = part["rotations"]
         .as_u64()
         .filter(|&s| s <= rotations)
         .ok_or("controlled sites")?;
-    let (paths, factors) = native_rounds::factors(request, part, step)?;
-    let modulus = native_grow::modulus();
-    if factors.len() != 4095 || paths.is_empty() {
+    let (paths, factors) = native_rounds::factors(request, geo, part, step)?;
+    let modulus = native_grow::modulus(geo);
+    if factors.len() as u64 != geo.x_w || paths.is_empty() {
         return Err("controlled factors".into());
     }
     let mut rounds = Vec::with_capacity(factors.len());
     for (r, den) in &factors {
-        if den != &modulus || r.bits() > 2048 {
+        if den != &modulus || r.bits() > 64 * LIMBS as u64 {
             return Err("controlled modulus".into());
         }
         let mut digits = [0; LIMBS];
@@ -320,7 +328,7 @@ pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) 
             digits,
         });
     }
-    // factors() checks sum(n * copies) * 4095 == sites; even 124 T
+    // factors() checks sum(n * copies) * x_w == sites; even 124 T
     // per site fits u64 under Test::new's original rotation bound.
     let mut leaves = 0;
     let mut work = 128_000_000u64;
@@ -329,12 +337,12 @@ pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) 
             || den.is_zero()
             || *x == 0
             || *z == 0
-            || x + z > 4696
+            || x + z > 2 * (geo.work_w + 1)
         {
             return Err(LIMIT.into());
         }
-        leaves += m * 4095;
-        work = work.checked_sub((x + z).div_ceil(64) * 4095).ok_or(LIMIT)?;
+        leaves += m * geo.x_w;
+        work = work.checked_sub((x + z).div_ceil(64) * geo.x_w).ok_or(LIMIT)?;
     }
     let workers = if paths.len() >= 48 { 3 } else { 1 };
     let result = std::thread::scope(|scope| -> Result<Histogram> {

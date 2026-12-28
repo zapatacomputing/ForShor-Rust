@@ -1,5 +1,6 @@
 use crate::bytes;
 use crate::json::{strict_u64_value, Result};
+use forshor_schema::geometry::{OrderFindingGeometry, PRIMARY_N};
 use forshor_schema::{ross_selinger_t_per_rot, BigRat};
 use num_bigint::BigUint;
 use num_traits::{One, ToPrimitive, Zero};
@@ -925,6 +926,28 @@ pub struct Census {
     components: Value,
 }
 
+/// The order-finding geometry of a full-board request: `sizes[0].n` when the request names
+/// its size, the board instance (`PRIMARY_N`) when it names none. A size that is present but
+/// malformed, or outside the supported range, is refused, never defaulted.
+pub(crate) fn binding_geometry(binding: &Value) -> Result<OrderFindingGeometry> {
+    sizes_geometry(binding.get("sizes"))
+}
+
+/// `binding_geometry` from the request's `sizes` value alone.
+pub(crate) fn sizes_geometry(sizes: Option<&Value>) -> Result<OrderFindingGeometry> {
+    let n = match sizes {
+        None | Some(Value::Null) => PRIMARY_N,
+        Some(sizes) => sizes
+            .as_array()
+            .filter(|a| a.len() == 1)
+            .and_then(|a| a[0].get("n"))
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("sizes")?,
+    };
+    OrderFindingGeometry::for_n(n).map_err(|e| e.code())
+}
+
 /// The run's delta as a reduced `(num, den)` pair, or `None` at the
 /// default 1e-2.
 fn kick_delta_of(delta: &DeltaSpec) -> Option<(u128, u128)> {
@@ -938,22 +961,22 @@ fn kick_delta_of(delta: &DeltaSpec) -> Option<(u128, u128)> {
 /// The arithmeticCT driver components a full-board design builds beside the
 /// walk itself: each one kicks too, so its sites belong in the one shared
 /// catalyst the walk's gradient is chosen for.
-fn ct_terms(choices: &Value, request: &Value) -> Vec<native_borrow::CtTerm> {
+fn ct_terms(choices: &Value, request: &Value, geo: &OrderFindingGeometry) -> Vec<native_borrow::CtTerm> {
     if request["overflow"] != "shave" {
         return Vec::new();
     }
     let drivers = &choices["submitted_aqft_driver"];
     let mut terms = Vec::new();
     for (role, width, calls) in [
-        ("work", 2347u64, 8190u32),
-        ("dataCarry", 2049, 8190),
-        ("scratch", 4398, 16380),
+        ("work", geo.work_w, 2 * geo.x_w),
+        ("dataCarry", geo.data_carry_w, 2 * geo.x_w),
+        ("scratch", geo.scratch_w, 4 * geo.x_w),
     ] {
         if drivers[role]["choice"] != "arithmeticCT" {
             continue;
         }
         if let Some(t) = drivers[role]["t"].as_u64().filter(|t| *t > 0) {
-            terms.push(native_borrow::CtTerm { width, t, calls });
+            terms.push(native_borrow::CtTerm { width, t, calls: calls as u32 });
         }
     }
     terms
@@ -1083,9 +1106,15 @@ fn ledger_kick_width(row: &Value) -> native_borrow::KickWidth {
 }
 
 impl Census {
-    fn ledger(&mut self, request: &Value, product: &Value) -> Result<&Value> {
+    fn ledger(
+        &mut self,
+        request: &Value,
+        geo: &OrderFindingGeometry,
+        product: &Value,
+    ) -> Result<&Value> {
         self.ledger_at(
             request,
+            geo,
             product,
             &DeltaSpec::default_one_percent(),
             &[],
@@ -1099,6 +1128,7 @@ impl Census {
     fn ledger_at(
         &mut self,
         request: &Value,
+        geo: &OrderFindingGeometry,
         product: &Value,
         delta: &DeltaSpec,
         ext: &[native_borrow::CtTerm],
@@ -1106,6 +1136,7 @@ impl Census {
     ) -> Result<&Value> {
         let kick_delta = kick_delta_of(delta);
         let mut key = bytes(request);
+        key.extend_from_slice(format!("\0n={}", geo.n).as_bytes());
         if let Some((n, d)) = kick_delta {
             key.extend_from_slice(format!("\0delta={n}/{d}").as_bytes());
         }
@@ -1123,10 +1154,10 @@ impl Census {
         );
         if !method_rules::same(&key, &self.policy) {
             let row = if request["overflow"] == "shave" {
-                native_borrow::ledger_shared_at(request, product, kick_delta, ext, shares)
+                native_borrow::ledger_shared_at(request, geo, product, kick_delta, ext, shares)
                     .map_err(shave_refusal)?
             } else {
-                native_census::derive(request).map_err(|_| "no_component_ledger")?
+                native_census::derive(request, geo).map_err(|_| "no_component_ledger")?
             };
             self.components = row;
             self.policy = key;
@@ -1366,7 +1397,7 @@ fn overlay_leaf_bill(
         .as_array()
         .and_then(|a| a.first())
         .and_then(Value::as_u64)
-        .unwrap_or(2048);
+        .unwrap_or(u64::from(PRIMARY_N));
     let (half_n, half_d) = delta.half_delta();
     let pool_ppb = (&half_n * BigUint::from(1_000_000_000u32) / &half_d)
         .to_u64()
@@ -1424,6 +1455,7 @@ pub fn calculate_with_delta(
 ) -> Result<(&'static str, Value)> {
     let choices = &binding["submitted"];
     let non_default_delta = delta.is_explicit && !delta.is_default_one_percent();
+    let geo = &binding_geometry(binding)?;
     if binding["board"] != "full" {
         if choices.get("submitted_primitive").is_none()
             && choices.get("submitted_phase_leaf").is_none()
@@ -1505,7 +1537,7 @@ pub fn calculate_with_delta(
             .as_object_mut()
             .ok_or("product_object")?
             .remove("sliced_add");
-        let unsliced = census.ledger(&original, product)?;
+        let unsliced = census.ledger(&original, geo, product)?;
         // native_sliced::derive checks reference["delta"] == "1e-2". Derive the
         // structural sliced ledger at the default 1e-2 snapshot, then rescale cleanly
         // to the requested delta below.
@@ -1525,6 +1557,7 @@ pub fn calculate_with_delta(
             let (_, cost) = compose(&base, &checked, plan, unsliced, at, delta)?;
             let mut bill = native_sliced::compose_at(
                 binding,
+                geo,
                 &plain,
                 &cost,
                 Some((&delta.num, &delta.den, &delta.label)),
@@ -1533,7 +1566,7 @@ pub fn calculate_with_delta(
             bill["component_source"] = json!("computed");
             return Ok(("native_sliced", bill));
         }
-        let mut bill = if let Ok(bill) = native_sliced::derive(binding, &plain) {
+        let mut bill = if let Ok(bill) = native_sliced::derive(binding, geo, &plain) {
             bill
         } else {
             let mut base = binding.clone();
@@ -1551,7 +1584,7 @@ pub fn calculate_with_delta(
                 plain.clone(),
                 &DeltaSpec::default_one_percent(),
             )?;
-            native_sliced::compose(binding, &plain, &cost).map_err(|_| "sliced_overlay")?
+            native_sliced::compose(binding, geo, &plain, &cost).map_err(|_| "sliced_overlay")?
         };
         if non_default_delta {
             bill = rescale_bill_for_delta(bill, binding, delta)?;
@@ -1572,9 +1605,9 @@ pub fn calculate_with_delta(
         }
         None => binding,
     };
-    let ext = ct_terms(choices, &binding["request"]);
+    let ext = ct_terms(choices, &binding["request"], geo);
     let shares = kick_shares(binding, delta)?;
-    let row = census.ledger_at(&binding["request"], product, delta, &ext, &shares)?;
+    let row = census.ledger_at(&binding["request"], geo, product, delta, &ext, &shares)?;
     let reference = reference(row, choices, delta)?;
     let measured = choices["submitted_readout"] == "semiclassical";
     let explicit_iqft = choices["submitted_full_run"]["design"]["qft"]
@@ -1607,7 +1640,7 @@ pub fn calculate_with_delta(
     let ancilla_free = matches!(row["borrow"].as_str(), Some("internal" | "external"));
     if ancilla_free && choices["submitted_comparator"] == "HRS-PP-hybrid" {
         let mut bill =
-            native_j5hybrid::derive_at(binding, row, kick_delta_of(delta)).map_err(|reason| {
+            native_j5hybrid::derive_at(binding, geo, row, kick_delta_of(delta)).map_err(|reason| {
                 if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
                     eprintln!("forshor: j5 hybrid refused: {reason}");
                 }
@@ -1719,6 +1752,7 @@ pub fn calculate_with_delta(
 // Only arithmetic CT retains product twiddles. Bind the selected policy and
 // width here, then let the ordinary site owner allocate synthesis and error.
 fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -> Result<Value> {
+    let geo = &binding_geometry(binding)?;
     let drivers = &binding["submitted"]["submitted_aqft_driver"];
     let mut components = std::borrow::Cow::Borrowed(row);
     if binding["submitted"]["submitted_full_run"]["design"]["phase_product"]
@@ -1728,9 +1762,9 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         components.to_mut()["phase_changes"] = crate::transforms::step_changes(binding, row)?;
     }
     for (role, name, width) in [
-        ("work", "work", 2347),
-        ("dataCarry", "data", 2049),
-        ("scratch", "scratch", 4398),
+        ("work", "work", geo.work_w),
+        ("dataCarry", "data", geo.data_carry_w),
+        ("scratch", "scratch", geo.scratch_w),
     ] {
         if drivers[role]["choice"] != "arithmeticCT" {
             continue;
@@ -1740,6 +1774,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         let (base, rotations, workspace) = if request["overflow"] == "shave" {
             native_borrow::arithmetic_ct_shared(
                 request,
+                geo,
                 width,
                 t,
                 kick_delta_of(delta),
@@ -1748,7 +1783,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
             .map_err(|_| "shave_ct_range")?
         } else {
             let (b, r, w, _, _) =
-                native_census::arithmetic_ct(request, width, t).map_err(|_| "ct_range")?;
+                native_census::arithmetic_ct(request, geo, width, t).map_err(|_| "ct_range")?;
             (b, r, w)
         };
         components.to_mut()["arithmetic_ct"][name] =
@@ -1793,6 +1828,7 @@ fn compose(
     reference: Value,
     delta: &DeltaSpec,
 ) -> Result<(&'static str, Value)> {
+    let geo = &binding_geometry(binding)?;
     let choices = &binding["submitted"];
     let plain = choices.as_object().is_some_and(|m| {
         m.keys()
@@ -1806,7 +1842,7 @@ fn compose(
     {
         (
             "native_kick",
-            native_kicks::derive(binding, &reference, &plan["order_finding"]).map_err(|error| {
+            native_kicks::derive(binding, geo, &reference, &plan["order_finding"]).map_err(|error| {
                 match error {
                     "internal tap expansion"
                     | "controlled_census_scope"
@@ -1823,7 +1859,7 @@ fn compose(
     } else if choices["submitted_comparator"] == "HRS-PP-hybrid" {
         (
             "native_hybrid",
-            native_hrs::derive_at(binding, row, &plan["order_finding"], kick_delta_of(delta)).map_err(
+            native_hrs::derive_at(binding, geo, row, &plan["order_finding"], kick_delta_of(delta)).map_err(
                 |reason| match reason.as_str() {
                     "hybrid synthesis pool exhausted" => "transform_pool_exhausted",
                     "stacked approximate family" => "stacked_driver",

@@ -1351,7 +1351,7 @@ fn build_bill_circuit_ir(
                 .and_then(|w| w.get("xW").or_else(|| w.get("n")))
                 .and_then(parse_u64_field)
         })
-        .unwrap_or(2048);
+        .unwrap_or(u64::from(forshor_schema::geometry::PRIMARY_N));
     let (rate_num, rate_den) = bill_rate_pair(bill, base_t, rotations)
         .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(bill, rotations));
     let ir_base = ir_base_t(bill, base_t, rotations);
@@ -1912,6 +1912,7 @@ impl Session {
                 "experiment",
                 "power_order",
                 "delta",
+                "sizes",
             ],
         )?;
         let board = tag(msg, "board", "")?;
@@ -2146,7 +2147,7 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4095, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(accounting::sizes_geometry(msg.get("sizes"))?.x_w as u32, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
@@ -2161,7 +2162,7 @@ impl Session {
                 .push(json!("B1.5:uncovered_shave_at_2048"));
         }
         if kind == 2 && !historical {
-            transforms::check_driver(&choices, &plan)?;
+            transforms::check_driver(&choices, &plan, &accounting::sizes_geometry(msg.get("sizes"))?)?;
         }
         let full_selected = kind == 2
             && (choices["submitted_readout"] == "semiclassical"
@@ -2174,6 +2175,9 @@ impl Session {
         }
 
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
+        if let Some(sizes) = msg.get("sizes") {
+            binding["sizes"] = sizes.clone();
+        }
         let product_evidence = json!({"design":product["design_sha256"],"plan":product["plan_sha256"],
             "validation":if structural_only {"tables_only_grow_projection"}else{"bound_request"},
             "validated_sha256":product["raw_sha256"],"requested_sha256":digest(&request_data),

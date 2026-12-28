@@ -417,6 +417,7 @@ name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "method_rules",
  "num-bigint",
  "num-traits",
@@ -462,6 +463,7 @@ name = "native_borrow"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
  "forshor_product",
  "legacy_shared",
  "native_synthesis",
@@ -517,6 +519,7 @@ dependencies = [
 name = "native_census"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "forshor_product",
  "legacy_shared",
  "num-bigint",
@@ -555,6 +558,7 @@ dependencies = [
 name = "native_controlled"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "method_rules",
  "native_grow",
  "native_rounds",
@@ -585,7 +589,9 @@ dependencies = [
 name = "native_grow"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "forshor_product",
+ "legacy_shared",
  "native_census",
  "native_synthesis",
  "num-bigint",
@@ -603,6 +609,7 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -621,6 +628,7 @@ dependencies = [
 name = "native_j5hybrid"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -668,6 +676,7 @@ dependencies = [
 name = "native_kicks"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -724,6 +733,7 @@ dependencies = [
 name = "native_rounds"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "method_rules",
  "native_grow",
  "native_synthesis",
@@ -738,7 +748,9 @@ dependencies = [
 name = "native_sliced"
 version = "0.1.0"
 dependencies = [
+ "forshor-schema",
  "forshor_product",
+ "legacy_shared",
  "native_census",
  "native_grow",
  "native_synthesis",
@@ -768,6 +780,8 @@ name = "native_taps"
 version = "0.1.0"
 dependencies = [
  "borrow_primitive",
+ "forshor-schema",
+ "legacy_shared",
  "method_rules",
  "native_borrow",
  "native_synthesis",

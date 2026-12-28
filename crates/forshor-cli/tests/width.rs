@@ -112,3 +112,132 @@ fn aqft_tail_unchanged_at_or_below_4096() {
         assert_eq!(tail(w, "catalytic"), tail(w, "classic"), "catalytic w={w}");
     }
 }
+
+// ---- legacy full-board accounting ------------------------------------------------------------
+
+const LEGACY_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/width/legacy");
+
+fn legacy_request(name: &str) -> String {
+    std::fs::read_to_string(format!("{LEGACY_DIR}/{name}.request.json"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .trim()
+        .to_string()
+}
+
+/// `request` with the board's `sizes` declared for modulus width `n` (the standard geometry).
+fn with_sizes(request: &str, n: u64) -> String {
+    let (work, rounds) = (n + 299, 2 * n - 1);
+    let body = request.strip_suffix('}').expect("request object");
+    format!(r#"{body},"sizes":[{{"n":{n},"work":{work},"rounds":{rounds}}}]}}"#)
+}
+
+/// `reply` without its two fields that name the build and the input bytes (`edition`, the digest
+/// of the built source, and `input_sha256`, the digest of the request line): everything else is
+/// the priced answer and is compared byte for byte.
+fn priced_answer(reply: &str) -> String {
+    let mut out = reply.to_string();
+    for key in ["\"edition\":\"", "\"input_sha256\":\""] {
+        let start = out.find(key).unwrap_or_else(|| panic!("no {key} in {reply}"));
+        let end = start + key.len() + out[start + key.len()..].find('"').unwrap() + 1;
+        let end = if out[end..].starts_with(',') { end + 1 } else { end };
+        out.replace_range(start..end, "");
+    }
+    out
+}
+
+/// The `"bill":{..}` object of a reply, by brace matching (the strings in a bill carry no braces).
+fn bill_of(reply: &str) -> &str {
+    let start = reply.find("\"bill\":{").unwrap_or_else(|| panic!("no bill in {reply}"));
+    let mut depth = 0usize;
+    for (i, c) in reply[start..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &reply[start..start + i + 1];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unterminated bill in {reply}")
+}
+
+/// The reply the v1.1.0 binary gave for the same request at n = 2048: the whole reply, byte for
+/// byte, with the width left to its default, and the whole bill with the width declared (a declared
+/// width is echoed in the reply's binding, which the default reply has no such field for).
+fn assert_legacy_2048_identical(names: &[&str]) {
+    for name in names {
+        let want = std::fs::read_to_string(format!("{LEGACY_DIR}/{name}.reply")).unwrap();
+        let want = priced_answer(want.trim_end());
+        let request = legacy_request(name);
+        assert_eq!(priced_answer(&run(&request)), want, "{name}: default width");
+        let declared = run(&with_sizes(&request, 2048));
+        assert_eq!(bill_of(&declared), bill_of(&want), "{name}: n = 2048");
+    }
+}
+
+#[test]
+fn legacy_hrs_2048_identical() {
+    assert_legacy_2048_identical(&["hrs"]);
+}
+
+#[test]
+fn legacy_census_2048_identical() {
+    assert_legacy_2048_identical(&["census"]);
+}
+
+#[test]
+fn legacy_kicks_2048_identical() {
+    assert_legacy_2048_identical(&["kicks", "kicks_shave"]);
+}
+
+#[test]
+fn legacy_j5hybrid_2048_identical() {
+    assert_legacy_2048_identical(&["j5hybrid"]);
+}
+
+#[test]
+fn legacy_borrow_2048_identical() {
+    assert_legacy_2048_identical(&["borrow"]);
+}
+
+#[test]
+fn legacy_grow_2048_identical() {
+    assert_legacy_2048_identical(&["grow"]);
+}
+
+#[test]
+fn legacy_sliced_2048_identical() {
+    assert_legacy_2048_identical(&["sliced"]);
+}
+
+#[test]
+fn legacy_rounds_2048_identical() {
+    assert_legacy_2048_identical(&["rounds"]);
+}
+
+/// The unsigned integer after `"key":` in a flat or nested reply (first occurrence).
+fn number_after(reply: &str, key: &str) -> u64 {
+    let pat = format!("\"{key}\":");
+    let start = reply.find(&pat).unwrap_or_else(|| panic!("no {key} in {reply}")) + pat.len();
+    reply[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap_or_else(|_| panic!("{key} is not an integer in {reply}"))
+}
+
+#[test]
+fn legacy_full_board_prices_any_n() {
+    let mut last = 0;
+    for n in [128u64, 4096, 16384] {
+        let reply = run(&with_sizes(&legacy_request("hrs"), n));
+        assert!(reply.contains(r#""ok":true"#), "n = {n}: {reply}");
+        let q = number_after(&reply, "Q");
+        assert!(q > last, "Q must grow with n: n = {n}, Q = {q}, previous {last}");
+        last = q;
+    }
+}

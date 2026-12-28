@@ -37,6 +37,10 @@ fn dyadic_boundary_and_reflection() {
     assert_eq!(edge["32"]["charge"], 7 * 124);
 }
 
+fn geo2048() -> forshor_schema::geometry::OrderFindingGeometry {
+    forshor_schema::geometry::OrderFindingGeometry::for_n(2048).unwrap()
+}
+
 #[test]
 fn assignment_and_single_shell_credit() {
     // Width 4 costs exactly rate, so only widths 3, 2 and 1 fire.
@@ -61,7 +65,7 @@ fn assignment_and_single_shell_credit() {
 
 #[test]
 fn every_offset_in_middle_product_interval() {
-    let d = native_grow::modulus() * 35u32;
+    let d = native_grow::modulus(&geo2048()) * 35u32;
     let r = (BigUint::from(1u32) << 2048usize) - 1u32;
     let round = Round {
         r: &r,
@@ -99,6 +103,6 @@ fn bad_inputs() {
         assert!(Test::new(r, rate).is_err());
     }
     let part = json!({"rotations":1_000_000_000});
-    assert!(bins(&Value::Null, &part, 2, 1_000_000_000, 120.0).is_err());
-    assert!(bins(&Value::Null, &part, 1, 999_999_999, 120.0).is_err());
+    assert!(bins(&Value::Null, &geo2048(), &part, 2, 1_000_000_000, 120.0).is_err());
+    assert!(bins(&Value::Null, &geo2048(), &part, 1, 999_999_999, 120.0).is_err());
 }

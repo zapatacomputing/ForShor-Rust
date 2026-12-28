@@ -1,13 +1,14 @@
-//! Controlled catalytic phase-product factors for the #397 2048-bit board.
+//! Controlled catalytic phase-product factors for the #397 board at modulus width `n`.
 #![forbid(unsafe_code)]
 
+use forshor_schema::geometry::OrderFindingGeometry;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const ROUNDS: u64 = 4095;
-const SIDE: u64 = 2348;
+/// Bit width of the pinned board base below.
+const BOARD_BITS: u32 = 2048;
 
 // evaluation/export_v2/data/board_instance.json, instance.a, 2ed81b01.
 const BASE: &str = concat!(
@@ -23,16 +24,17 @@ const BASE: &str = concat!(
 
 // E1 has already evaluated the reserve guard. Either shape has one
 // sub-product at the original angle, with the work register on the right.
-fn expansion(part: &Value, step: u8) -> Result<(u64, u64), String> {
+fn expansion(part: &Value, step: u8, geo: &OrderFindingGeometry) -> Result<(u64, u64), String> {
+    let (rounds, side) = (geo.x_w, geo.work_w + 1);
     let x = match step {
-        1 => 2049u64,
-        5 => 2050u64,
+        1 => geo.data_carry_w,
+        5 => geo.data_carry_w + 1,
         _ => return Err("controlled factors require step 1 or 5".into()),
     };
     if part["site"] != "balanced_cphase_product"
         || part["xw"] != x
-        || part["zw"] != SIDE
-        || part["count"] != ROUNDS
+        || part["zw"] != side
+        || part["count"] != rounds
     {
         return Err("controlled step/part mismatch".into());
     }
@@ -42,17 +44,17 @@ fn expansion(part: &Value, step: u8) -> Result<(u64, u64), String> {
     };
     let width = sub["xw"].as_u64().ok_or("missing controlled width")?;
     if sub["site"] != "cphase_product"
-        || (width != x && width != SIDE)
-        || sub["zw"] != SIDE
+        || (width != x && width != side)
+        || sub["zw"] != side
         || sub["count"] != 1
     {
         return Err("invalid controlled square or rectangle expansion".into());
     }
     let rotations = part["rotations"].as_u64().ok_or("missing E1 rotations")?;
-    if rotations == 0 || rotations % ROUNDS != 0 {
+    if rotations == 0 || rotations % rounds != 0 {
         return Err("invalid E1 rotation count".into());
     }
-    Ok((width, rotations / ROUNDS))
+    Ok((width, rotations / rounds))
 }
 
 // #397 leaf_census.round_r. For step 5, inversion commutes with squaring
@@ -86,24 +88,43 @@ fn multipliers(
     Ok(out)
 }
 
+/// The board instance's base at its own width. Off that width the base is 2, a unit of every
+/// odd modulus.
+pub fn base(geo: &OrderFindingGeometry) -> BigUint {
+    if geo.n == BOARD_BITS {
+        BigUint::parse_bytes(BASE.as_bytes(), 16).expect("pinned board base")
+    } else {
+        BigUint::from(2u32)
+    }
+}
+
 /// Return #397 `_Rounds.terms()` as (signed base paths, per-call multipliers).
 /// `part` is E1 `reference.parts[0]` for step 1 or `[1]` for step 5. Each
 /// `(num, den, lx, lz, mult)` yields `mult` turns `frac(num*r / (den*N))`
 /// at round `(r, N)`. Multipliers stay in exponent-bit order, including zeros.
 pub fn factors(
     request: &Value,
+    geo: &OrderFindingGeometry,
     part: &Value,
     step: u8,
 ) -> Result<(Vec<(BigInt, BigUint, u64, u64, u64)>, Vec<(BigInt, BigUint)>), String> {
     let start = Instant::now();
-    let (width, sites) = expansion(part, step)?;
-    let paths = native_grow::signed_paths(request, width, sites)?;
-    let base = BigUint::parse_bytes(BASE.as_bytes(), 16).ok_or("invalid board base")?;
-    let rounds = multipliers(&base, &native_grow::modulus(), step, ROUNDS as usize)?;
+    let (width, sites) = expansion(part, step, geo)?;
+    let paths = native_grow::signed_paths(request, geo, width, sites)?;
+    let base = base(geo);
+    let rounds = multipliers(&base, &native_grow::modulus(geo), step, geo.x_w as usize)?;
     if start.elapsed() >= Duration::from_secs(15) {
         return Err("controlled census time limit".into());
     }
     Ok((paths, rounds))
+}
+
+#[test]
+fn legacy_rounds_base_is_the_instance_at_2048_and_two_elsewhere() {
+    let at = |n| base(&OrderFindingGeometry::for_n(n).unwrap());
+    assert!(at(2048).bits() > 2000);
+    assert_eq!(at(128), BigUint::from(2u32));
+    assert_eq!(at(16384), BigUint::from(2u32));
 }
 
 #[test]

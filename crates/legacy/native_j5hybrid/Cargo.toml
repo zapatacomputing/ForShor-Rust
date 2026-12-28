@@ -20,3 +20,4 @@ native_taps = { path = "../native_taps" }
 native_kicks = { path = "../native_kicks" }
 native_hrs = { path = "../native_hrs" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }
