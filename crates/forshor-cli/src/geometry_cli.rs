@@ -49,6 +49,23 @@ fn in_range(n: u64) -> bool {
 /// `sizes[].n` of a composition. An entry that is not a non-negative integer
 /// that fits `u64` is reported as `None` (it can never be in range).
 fn declared_widths(data: &Value) -> Vec<Option<u64>> {
+    let mut out = declared_in(data);
+    if data["board"] == "geometry" {
+        out.extend(data.get("n").map(Value::as_u64));
+    }
+    // A substitution embeds the composition it rewrites (`before`) and may carry a
+    // replacement request with its own sizes or widths.
+    if data["board"] == "substitute" {
+        for key in ["before", "replacement"] {
+            if let Some(inner) = data.get(key) {
+                out.extend(declared_in(inner));
+            }
+        }
+    }
+    out
+}
+
+fn declared_in(data: &Value) -> Vec<Option<u64>> {
     let mut out = Vec::new();
     let mut scan = |obj: &Value| {
         for key in ["widths", "operand_widths"] {
@@ -60,9 +77,6 @@ fn declared_widths(data: &Value) -> Vec<Option<u64>> {
     scan(data);
     if let Some(request) = data.get("request") {
         scan(request);
-    }
-    if data["board"] == "geometry" {
-        out.extend(data.get("n").map(Value::as_u64));
     }
     if let Some(sizes) = data.get("sizes").and_then(Value::as_array) {
         out.extend(sizes.iter().filter_map(|s| s.get("n")).map(Value::as_u64));
@@ -76,7 +90,7 @@ fn declared_widths(data: &Value) -> Vec<Option<u64>> {
 pub fn check_range(data: &Value) -> Result<()> {
     if !matches!(
         data["board"].as_str(),
-        Some("geometry" | "pp" | "ptp" | "full" | "compose")
+        Some("geometry" | "pp" | "ptp" | "full" | "compose" | "substitute")
     ) {
         return Ok(());
     }

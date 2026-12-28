@@ -243,3 +243,28 @@ fn non_integer_widths_are_refused_as_out_of_range() {
         assert_eq!(r["reason"], "width_out_of_range", "compose n={w}: {r}");
     }
 }
+
+fn substitute_at(n: u32) -> Value {
+    let n64 = u64::from(n);
+    json!({"board": "substitute", "contract_version": 1,
+           "before": {"board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
+                      "use": {"default": "m"}, "readout": "semiclassical",
+                      "sizes": [{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]},
+           "site": "step1", "name": "alt",
+           "replacement": {"terminal": true, "leaf_method": "signed"}})
+}
+
+#[test]
+fn substitute_requests_follow_the_width_range() {
+    for n in [127u32, 16385] {
+        let r = run_json(substitute_at(n));
+        assert_eq!(r["reason"], "width_out_of_range", "n={n}: {r}");
+    }
+    let r = run_json(substitute_at(128));
+    assert_ne!(r["reason"], "width_out_of_range", "{r}");
+    assert_eq!(r["ok"], true, "{r}");
+    // a replacement that carries its own sizes is checked too
+    let mut s = substitute_at(128);
+    s["replacement"]["sizes"] = json!([{"n": 127, "work": 426, "rounds": 253}]);
+    assert_eq!(run_json(s)["reason"], "width_out_of_range");
+}
