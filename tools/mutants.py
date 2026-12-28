@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 17 ForShor-Rust Verus kernels (176 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -264,12 +264,70 @@ TOOMCOOK_FAST_MUTANTS = [
 ]
 
 
+DESIGN_FOLD_MUTANTS = [
+    ("seq-peak-sum",
+     "                peak: if a.peak >= v.peak {\n                    a.peak\n                } else {\n                    v.peak\n                },",
+     "                peak: match a.peak.checked_add(v.peak) {\n                    Some(x) => x,\n                    None => return None,\n                },"),
+    ("seq-live-sum",
+     "                live: if a.live >= v.live {\n                    a.live\n                } else {\n                    v.live\n                },",
+     "                live: match a.live.checked_add(v.live) {\n                    Some(x) => x,\n                    None => return None,\n                },"),
+    ("par-peak-sum",
+     "                peak: if p1 >= p2 {\n                    p1\n                } else {\n                    p2\n                },",
+     "                peak: match a.peak.checked_add(v.peak) {\n                    Some(x) => x,\n                    None => return None,\n                },"),
+    ("par-peak-drop-live",
+     "        let p1 = match a.peak.checked_add(v.live) {",
+     "        let p1 = match a.peak.checked_add(0u64) {"),
+    ("par-live-max",
+     "        let live = match a.live.checked_add(v.live) {\n            Some(x) => x,\n            None => return None,\n        };",
+     "        let live = if a.live >= v.live {\n            a.live\n        } else {\n            v.live\n        };"),
+    ("repeat-peak-times-k",
+     "        Some(Val { t_num, toffoli, peak: a.peak, live: a.live, dep })",
+     "        Some(Val { t_num, toffoli, peak: match a.peak.checked_mul(x) { Some(y) => y, None => return None }, live: a.live, dep })"),
+    ("repeat-drop-mult",
+     "        let t_num = match a.t_num.checked_mul(x as u128) {",
+     "        let t_num = match a.t_num.checked_mul(1u128) {"),
+    ("treenode-frame-dropped",
+     "        let peak = match a.peak.checked_add(x) {",
+     "        let peak = match a.peak.checked_add(0u64) {"),
+    ("treenode-live-frame-dropped",
+     "        let live = match a.live.checked_add(x) {",
+     "        let live = match a.live.checked_add(0u64) {"),
+    ("treenode-arity-dropped",
+     "        Some((4, 2 * (p1 as u64), fr))",
+     "        Some((4, p1 as u64, fr))"),
+    ("ceil-floor",
+     "                        q + 1",
+     "                        q"),
+    ("ceil-off-by-one",
+     "                    if r0 == 0 {",
+     "                    if r0 != 0 {"),
+    ("overflow-saturate",
+     "    let t_num = match a.t_num.checked_add(v.t_num) {\n        Some(x) => x,\n        None => return None,\n    };",
+     "    let t_num = match a.t_num.checked_add(v.t_num) {\n        Some(x) => x,\n        None => u128::MAX,\n    };"),
+    ("depth-off-by-one",
+     "                if d == MAX_FOLD_DEPTH {",
+     "                if d == MAX_FOLD_DEPTH + 1 {"),
+    ("arity-accept-zero",
+     "    } else if tag == 1 || tag == 2 {\n        if p1 >= 1 {\n            Some((2, p1 as u64, 0))",
+     "    } else if tag == 1 || tag == 2 {\n        if p1 >= 0 {\n            Some((2, p1 as u64, 0))"),
+    ("overlay-drop-child",
+     "    } else if tag == 9 {\n        if avail < 3 {\n            None\n        } else {\n            Some((3, 1, 0))\n        }",
+     "    } else if tag == 9 {\n        if avail < 3 {\n            None\n        } else {\n            Some((3, 0, 0))\n        }"),
+    ("node-index-unchecked",
+     "        if (p1 as usize) < n_nodes {",
+     "        if (p1 as usize) <= n_nodes {"),
+    ("child-not-consumed",
+     "                f0.rem = f0.rem - 1;",
+     "                f0.rem = f0.rem;"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 16 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 17 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -297,6 +355,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
+        ("design_fold", "kernel/design_fold/src/lib.rs", cmd("design_fold"), DESIGN_FOLD_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}
