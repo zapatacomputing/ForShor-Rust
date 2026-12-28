@@ -1281,14 +1281,14 @@
     "crates": [
       "design_fold"
     ],
-    "elapsed_seconds": 40.73,
+    "elapsed_seconds": 43.93,
     "first": {
       "crates": {
         "design_fold": {
           "aeneas_file": "DesignFold.lean",
           "all_rs_sha256": {
-            "src/grammar.rs": "31857222e908fd48e124894bf6ef036c2d9f8a744e887ff825ee29a610ece617",
-            "src/lib.rs": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
           },
           "banned_tokens": [],
           "charon_cmd_flags": [
@@ -1314,14 +1314,14 @@
             "occurrences"
           ],
           "definitions_count": 12,
-          "lean_lines": 509,
+          "lean_lines": 508,
           "lean_name": "DesignFoldCore.lean",
-          "lean_sha256": "27716367142dd488c18cfa0f5abdbcb8a1413ce86fde943bac7fb036274b343a",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
           "llbc_embedded_files_sha256": {
-            "src/lib.rs": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
           },
           "llbc_embedded_src_matches_source": true,
-          "llbc_sha256": "f925b69936ff644d461b032697fab3e59d74a7a0b4d50cba679806034e201bd7",
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
           "namespace": "design_fold",
           "recipe": "design_fold_opt",
           "roots": [
@@ -1329,10 +1329,10 @@
             "occurrences"
           ],
           "rustflags_passes": false,
-          "src_sha256": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
         }
       },
-      "utc": "2026-12-28T03:44:27.325856+00:00"
+      "utc": "2026-12-28T04:51:51.899937+00:00"
     },
     "passed": true,
     "repeat": {
@@ -1340,8 +1340,8 @@
         "design_fold": {
           "aeneas_file": "DesignFold.lean",
           "all_rs_sha256": {
-            "src/grammar.rs": "31857222e908fd48e124894bf6ef036c2d9f8a744e887ff825ee29a610ece617",
-            "src/lib.rs": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
           },
           "banned_tokens": [],
           "charon_cmd_flags": [
@@ -1367,14 +1367,14 @@
             "occurrences"
           ],
           "definitions_count": 12,
-          "lean_lines": 509,
+          "lean_lines": 508,
           "lean_name": "DesignFoldCore.lean",
-          "lean_sha256": "27716367142dd488c18cfa0f5abdbcb8a1413ce86fde943bac7fb036274b343a",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
           "llbc_embedded_files_sha256": {
-            "src/lib.rs": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
           },
           "llbc_embedded_src_matches_source": true,
-          "llbc_sha256": "f925b69936ff644d461b032697fab3e59d74a7a0b4d50cba679806034e201bd7",
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
           "namespace": "design_fold",
           "recipe": "design_fold_opt",
           "roots": [
@@ -1382,13 +1382,13 @@
             "occurrences"
           ],
           "rustflags_passes": false,
-          "src_sha256": "6ca5527b628c32d17ac1af2dbdd7bf2d5eef5c2031a08e2d05f6381bf49438a2"
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
         }
       },
-      "utc": "2026-12-28T03:44:49.003738+00:00"
+      "utc": "2026-12-28T04:52:13.529592+00:00"
     },
     "schema": "forshor2.aeneas-public-reextract/v1",
-    "src_commit": "38c7fe321f87f1cfd5d9f0905248b4941b17a3b4",
+    "src_commit": "0b7fa01ba361fd0f5436623e0cd64d9a2c681a8f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "design_fold_opt"
   },

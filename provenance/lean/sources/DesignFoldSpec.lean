@@ -47,7 +47,7 @@ def arity (t : List Nat) (i : Nat) : Nat :=
   | some 0 => 0
   | some 1 => (t[i+1]?).getD 0
   | some 2 => (t[i+1]?).getD 0
-  | some 6 => 2 * (t[i+1]?).getD 0
+  | some 6 => (t[i+1]?).getD 0
   | _      => 1
 
 /-- A `u64` payload carried as two tokens, low half first (`grammar::pair64`). -/

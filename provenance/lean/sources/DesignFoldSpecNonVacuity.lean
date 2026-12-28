@@ -14,10 +14,10 @@ vector of the acceptance suite.
 
 namespace ForShor.Lowering.Tree.Kernel
 
-/-- The mixed tree: Seq(4) over Repeat(3)[node0], Ctrl[node1], TreeNode(radix 2,
+/-- The mixed tree: Seq(4) over Repeat(3)[node0], Ctrl[node1], TreeNode(arity 4,
 frame 0)[node2, node3, node3, node3], Adj[node4]. -/
 def mixedTokens : List Nat :=
-  [1,4, 5,3,0, 0,0, 3,1, 0,1, 6,2,0,0, 0,2, 0,3, 0,3, 0,3, 4, 0,4]
+  [1,4, 5,3,0, 0,0, 3,1, 0,1, 6,4,0,0, 0,2, 0,3, 0,3, 0,3, 4, 0,4]
 
 /-- The five node cost rows: `(t_num, toffoli, peak, live)`. -/
 def mixedCosts : List NC :=
@@ -46,7 +46,7 @@ theorem nv_par_sum_when_tight :
 /-- Positive control (tree-node frame): a tree node adds its frame to both widths —
 `peak = max 41 5 + 7 = 48`, `live = 41 + 7 = 48`. -/
 theorem nv_treenode_frame :
-    specFold [6,2,7,0, 0,2, 0,3, 0,3, 0,3] mixedCosts 6 = some ⟨6, 1, 40, 48, 48⟩ := by decide
+    specFold [6,4,7,0, 0,2, 0,3, 0,3, 0,3] mixedCosts 6 = some ⟨6, 1, 40, 48, 48⟩ := by decide
 
 /-- Negative control: a sequence that declares two children and carries one is
 malformed — it is not one tree, and it has no price. -/
@@ -85,7 +85,7 @@ theorem nv_headroom_and_overflow :
 
 /-- Negative controls: every malformed vector of the kernel's acceptance suite. -/
 theorem nv_malformed_vectors :
-    [[], [1,2,0,0], [0,9], [5,0,0,0,0], [0,0,0,0], [6,1,0,0,0,0], [9,0,0], [2,0]].all
+    [[], [1,2,0,0], [0,9], [5,0,0,0,0], [0,0,0,0], [6,1,0,0,0,0], [6,3,0,0,0,0,0,0], [9,0,0], [2,0]].all
       (fun t => (specFold t mixedCosts 1).isNone) = true := by
   decide
 
@@ -95,5 +95,12 @@ have depth 257 (the fold refuses the second as too deep). -/
 theorem nv_depth_boundary :
     treeDepth 5 (deepSeq 256) mixedCosts = 256 ∧ treeDepth 5 (deepSeq 257) mixedCosts = 257 := by
   decide +kernel
+
+/-- Positive control: a tree node's arity is its declared child count and may be
+odd — arity 5 over five leaves, frame 3: `peak = max 50 8 41 5 9 + 3 = 53`,
+`live = max 20 4 41 5 9 + 3 = 44`. -/
+theorem nv_treenode_odd_arity :
+    specFold [6,5,3,0, 0,0, 0,1, 0,2, 0,3, 0,4] mixedCosts 6 = some ⟨6209, 1035, 148, 53, 44⟩ := by
+  decide
 
 end ForShor.Lowering.Tree.Kernel
