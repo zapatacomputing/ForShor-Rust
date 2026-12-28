@@ -18,6 +18,10 @@ Values (per (mode, k), eps = 10^-k, averaged over the panel's angles):
     satisfy lo <= exact <= hi in exact arithmetic.
 The float `expected` columns of `rows.csv.gz` / `summary.csv` are only checks.
 
+Extension: finer rows (k = 16..60) will be a second pinned source read by this tool and merged
+with these rows into one `sampled_mean_v2.json` (same schema, its own pin entry); the Rust
+parser refuses a duplicate (mode, k).
+
 Usage:
   python3 tools/build_sampled_mean_table.py --panel DIR [--check]   (or set FORSHOR_KLMPP_PANEL)
 """

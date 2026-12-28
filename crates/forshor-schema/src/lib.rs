@@ -42,8 +42,8 @@ pub use rns_types::{
 };
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
-    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_ratio, parse_sampled_mean_table,
-    price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
+    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
+    constructive_bound_t_per_rot, price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
     RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
     APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
 };
