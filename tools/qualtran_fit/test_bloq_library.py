@@ -272,6 +272,29 @@ class LeafCircuitTests(unittest.TestCase):
             u_cost = get_cost_value(leaf_forms.product_leaf_bloq(wx, wz), QECGatesCost())
             self.assertGreater(int(s_cost.and_bloq), int(u_cost.and_bloq))
 
+    def test_signed_comparator_is_a_signed_comparison(self) -> None:
+        """The leaf's reference is checked against a classical oracle, and the circuit to it."""
+        w = 2
+        for controlled in (False, True):
+            bloq = leaf_forms.HrsSignedLeafBloq(w, controlled=controlled)
+            ref = bloq.reference_unitary()
+            block = (1 << w) * (1 << w) * 2
+            off = block if controlled else 0
+            for xv in range(1 << w):
+                for yv in range(1 << w):
+                    sx = xv - (1 << w) if xv >> (w - 1) else xv
+                    sy = yv - (1 << w) if yv >> (w - 1) else yv
+                    for f in range(2):
+                        col = off + ((xv << (w + 1)) | (yv << 1) | f)
+                        out = int(np.argmax(np.abs(ref[:, col])))
+                        self.assertEqual(out & 1, f ^ int(sx < sy))
+            u = bloq.decompose_bloq().tensor_contract()
+            self.assertLessEqual(float(np.linalg.norm(u - ref, ord=2)), 1e-12)
+        body = get_cost_value(leaf_forms.HrsSignedLeafBloq(8), QECGatesCost())
+        ctrl = get_cost_value(leaf_forms.HrsSignedLeafBloq(8, controlled=True), QECGatesCost())
+        self.assertEqual(int(body.and_bloq), 2 * 8 - 1)
+        self.assertGreater(ctrl.total_t_count(), body.total_t_count())
+
     def test_controlled_leaves_are_their_own_circuit(self) -> None:
         """A controlled leaf contracts to the controlled unitary, not to the body's."""
         for bloq in (

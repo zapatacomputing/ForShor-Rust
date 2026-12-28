@@ -57,7 +57,7 @@ from qualtran import (
     Signature,
     SoquetT,
 )
-from qualtran.bloqs.arithmetic import Add, CAdd, Negate
+from qualtran.bloqs.arithmetic import Add, CAdd, LessThanEqual, Negate
 from qualtran.bloqs.basic_gates import (
     CHadamard,
     CNOT,
@@ -804,13 +804,15 @@ class ExactQftLeafBloq(Bloq):
 
 @attrs.frozen
 class HrsSignedLeafBloq(Bloq):
-    """Comparator leaf: a carry ladder, a sign read-out, and the ladder undone.
+    """Signed (two's-complement) comparator: `flag ^= [val(x) < val(y)]`.
 
-    The ladder conjoins the operand's bits one at a time, which is the carry chain of the
-    comparison against the all-ones constant: `flag ^= [x == 2^w - 1]`. It spends one
-    `And` per bit above the first and holds `width - 1` carries while it runs; the undo
-    is measurement based, so it carries no further T. Controlled, the sign is written
-    through a conjunction with the control instead of a bare CNOT.
+    Both operands are `width`-bit two's-complement numbers. Flipping each top bit maps a
+    signed value to its offset-binary form, where signed order is unsigned order, so the
+    leaf flips the two top bits, runs Qualtran's own comparator (`[y <= x]` written into
+    the flag, `2w - 1` conjunctions with measured undo), flips the flag to turn
+    `y <= x` into `x < y`, and puts the top bits back. Controlled, the comparison is
+    written to a scratch wire, folded into the flag through a Toffoli with the control,
+    and the comparison run again to clear the scratch.
     """
 
     width: int
@@ -821,70 +823,85 @@ class HrsSignedLeafBloq(Bloq):
 
     @cached_property
     def signature(self) -> Signature:
-        regs = [Register("x", QUInt(self.width)), Register("flag", QBit())]
+        regs = [Register("x", QUInt(self.width)), Register("y", QUInt(self.width)),
+                Register("flag", QBit())]
         if self.controlled:
             regs.insert(0, Register("ctrl", QBit()))
         return Signature(regs)
 
+    @property
+    def _compare(self) -> Bloq:
+        return LessThanEqual(self.width, self.width)
+
     def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
-        if self.width + 1 + int(self.controlled) > MAX_WIRED_QUBITS:
+        if 2 * self.width + 2 + int(self.controlled) > MAX_WIRED_QUBITS:
             raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
         xs = _lsb_split(bb, soqs["x"], self.width)
+        ys = _lsb_split(bb, soqs["y"], self.width)
         flag = soqs["flag"]
         ctrl = soqs.get("ctrl")
-        chain: List[SoquetT] = []  # the running conjunction, one wire per rung
-        run = xs[0]
-        for k in range(1, self.width):
-            (run, xs[k]), node = bb.add(And(), ctrl=[run, xs[k]])
-            chain.append(run)
-            run = node
+        xs[-1] = bb.add(XGate(), q=xs[-1])
+        ys[-1] = bb.add(XGate(), q=ys[-1])
+        x = _lsb_join(bb, xs, self.width)
+        y = _lsb_join(bb, ys, self.width)
         if ctrl is None:
-            run, flag = bb.add(CNOT(), ctrl=run, target=flag)
+            y, x, flag = bb.add(self._compare, x=y, y=x, target=flag)
+            flag = bb.add(XGate(), q=flag)
         else:
-            (ctrl, run), anc = bb.add(And(), ctrl=[ctrl, run])
-            anc, flag = bb.add(CNOT(), ctrl=anc, target=flag)
-            ctrl, run = bb.add(And().adjoint(), ctrl=[ctrl, run], target=anc)
-        for k in reversed(range(1, self.width)):
-            prev = chain.pop()
-            prev, xs[k] = bb.add(And().adjoint(), ctrl=[prev, xs[k]], target=run)
-            run = prev
-        xs[0] = run
-        out = {"x": _lsb_join(bb, xs, self.width), "flag": flag}
+            scratch = bb.allocate(1)
+            y, x, scratch = bb.add(self._compare, x=y, y=x, target=scratch)
+            scratch = bb.add(XGate(), q=scratch)
+            [ctrl, scratch], flag = bb.add(Toffoli(), ctrl=[ctrl, scratch], target=flag)
+            scratch = bb.add(XGate(), q=scratch)
+            y, x, scratch = bb.add(self._compare, x=y, y=x, target=scratch)
+            bb.free(scratch)
+        xs = _lsb_split(bb, x, self.width)
+        ys = _lsb_split(bb, y, self.width)
+        xs[-1] = bb.add(XGate(), q=xs[-1])
+        ys[-1] = bb.add(XGate(), q=ys[-1])
+        out = {"x": _lsb_join(bb, xs, self.width), "y": _lsb_join(bb, ys, self.width),
+               "flag": flag}
         if ctrl is not None:
             out["ctrl"] = ctrl
         return out
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
-        counts[And()] += self.width - 1
-        counts[And().adjoint()] += self.width - 1
-        counts[CNOT()] += 1
+        counts[XGate()] += 4
         if self.controlled:
-            counts[And()] += 1
-            counts[And().adjoint()] += 1
+            counts[self._compare] += 2
+            counts[XGate()] += 2
+            counts[Toffoli()] += 1
+        else:
+            counts[self._compare] += 1
+            counts[XGate()] += 1
         return counts
 
     def reference_unitary(self) -> np.ndarray:
-        """`|x>|f> -> |x>|f xor [x == 2^w - 1]>`, the control in front when present."""
+        """`|x>|y>|f> -> |x>|y>|f xor [x < y]>` with `x`, `y` signed, control in front."""
         mod = 1 << self.width
-        block = 2 * mod
+        block = mod * mod * 2
         dim = block * (2 if self.controlled else 1)
         u = np.zeros((dim, dim), dtype=np.complex128)
+
+        def signed(v: int) -> int:
+            return v - mod if v >> (self.width - 1) else v
+
         for xv in range(mod):
-            for f in range(2):
-                col = (xv << 1) | f
-                hit = 1 if xv == mod - 1 else 0
-                row = (xv << 1) | (f ^ hit)
-                if self.controlled:
-                    u[col, col] = 1.0
-                    u[block + row, block + col] = 1.0
-                else:
-                    u[row, col] = 1.0
+            for yv in range(mod):
+                for f in range(2):
+                    col = (xv << (self.width + 1)) | (yv << 1) | f
+                    row = (xv << (self.width + 1)) | (yv << 1) | (f ^ int(signed(xv) < signed(yv)))
+                    if self.controlled:
+                        u[col, col] = 1.0
+                        u[block + row, block + col] = 1.0
+                    else:
+                        u[row, col] = 1.0
         return u
 
     @property
     def widths(self) -> Tuple[int, int]:
-        live = self.width + 1 + (1 if self.controlled else 0)
+        live = 2 * self.width + 1 + (1 if self.controlled else 0)
         return live + (self.width - 1) + (1 if self.controlled else 0), live
 
     def __str__(self) -> str:
