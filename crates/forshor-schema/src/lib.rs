@@ -8,6 +8,7 @@
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
+pub mod cost;
 pub mod design_tree;
 pub mod envelope;
 pub mod geometry;

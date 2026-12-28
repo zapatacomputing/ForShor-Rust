@@ -194,6 +194,7 @@ name = "forshor-components"
 version = "0.1.0"
 dependencies = [
  "forshor-schema",
+ "num-bigint",
  "serde",
  "serde_json",
  "sha2",
@@ -221,6 +222,8 @@ dependencies = [
 name = "forshor-cost"
 version = "0.1.0"
 dependencies = [
+ "design_fold",
+ "forshor-components",
  "forshor-kernel-op-ir",
  "forshor-schema",
  "gadget_dag_core",
