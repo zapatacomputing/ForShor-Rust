@@ -7,6 +7,9 @@ mod rules_table;
 #[path = "../src/refusal_object.rs"]
 mod refusal_object;
 
+#[path = "../src/envelope_v2.rs"]
+mod envelope_v2;
+
 use forshor_schema::VerdictClass;
 use refusal_object::*;
 use rules_table::*;
@@ -180,7 +183,9 @@ fn public_messages_have_no_audit_codes() {
     for bad in &bad_texts {
         assert!(message_hygiene_violation(bad).is_some(), "{bad}");
     }
-    for ok in ["RULE-130 and S5 and B3 and B2u apply", "a 4 MB frame and 1e-2", "HRS, PP, PTP, AF, CMA, KLMPP, AQFT, IQFT, QFT, CCX, A2Z, T, Q", "Table 15"] {
+    // The rule-number allowance, also built from pieces.
+    let rule_number = ["RU", "LE-", "130 and S5 and B3 and B2u apply"].concat();
+    for ok in [rule_number.as_str(), "a 4 MB frame and 1e-2", "HRS, PP, PTP, AF, CMA, KLMPP, AQFT, IQFT, QFT, CCX, A2Z, T, Q", "Table 15"] {
         assert_eq!(message_hygiene_violation(ok), None, "{ok}");
     }
 }
@@ -209,6 +214,29 @@ fn required_rows_are_registered() {
     }
 }
 
+/// The class the envelope gives a refusal, as the refusal object spells it.
+fn mapped(envelope_class: &str) -> &'static str {
+    match envelope_class {
+        "REJECTION" | "UNSUPPORTED" => "rule",
+        "LIMIT" => "limit",
+        "STOP" => "fault",
+        other => panic!("{other}"),
+    }
+}
+
+/// The request probes whose refusals the class test drives: the rejection probes and the compose probes (one of
+/// them, a component wider than 2^20, is refused as UNSUPPORTED).
+fn class_probes() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
+        out.push((p.to_string(), format!("{}/tests/data/probes/{p}.json", manifest_dir())));
+    }
+    for p in ["width_over_2_20", "contract_version_2", "unknown_field", "limit_ppb_1", "use_unknown_module"] {
+        out.push((format!("compose/{p}"), format!("{}/tests/data/compose_probes/{p}.json", manifest_dir())));
+    }
+    out
+}
+
 #[test]
 fn class_mapping_agrees_with_the_envelope() {
     use forshor_schema::RefusalClass::*;
@@ -216,20 +244,77 @@ fn class_mapping_agrees_with_the_envelope() {
     assert_eq!(VerdictClass::of_refusal(Unsupported), VerdictClass::Rule);
     assert_eq!(VerdictClass::of_refusal(Limit), VerdictClass::Limit);
     assert_eq!(VerdictClass::of_refusal(Stop), VerdictClass::Fault);
-    for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
-        let req = std::fs::read_to_string(format!("{}/tests/data/probes/{p}.json", manifest_dir())).unwrap();
-        let env: Value = serde_json::from_str(run(&["--clean", "--envelope-v2"], &req).trim()).unwrap();
+    let mut unsupported = 0;
+    for (p, path) in class_probes() {
+        let req = std::fs::read_to_string(&path).unwrap();
+        let raw: Value = serde_json::from_str(run(&["--clean"], &req).lines().next().unwrap()).unwrap();
+        let env: Value = serde_json::from_str(run(&["--clean", "--envelope-v2"], &req).lines().next().unwrap()).unwrap();
         let class = env["refusal"]["class"].as_str().unwrap();
+        unsupported += usize::from(class == "UNSUPPORTED");
         let reason = env["refusal"]["reason"].as_str().unwrap();
-        let want = match class {
-            "REJECTION" | "UNSUPPORTED" => "rule",
-            "LIMIT" => "limit",
-            "STOP" => "fault",
-            other => panic!("{other}"),
-        };
-        assert_eq!(rule(reason).class.as_str(), want, "{p} {reason}");
+        let want = mapped(class);
+        // The object follows the reply, on the raw reply and in the envelope.
         assert_eq!(env["refusal_object"]["class"], want, "{p}");
+        assert_eq!(raw["refusal_object"]["class"], want, "{p}");
+        let from_state = envelope_v2::refusal_class_of_state(raw["state"].as_str().unwrap_or("refused"));
+        assert_eq!(VerdictClass::of_refusal(from_state).as_str(), want, "{p}");
+        // These probes hit each code's main emitting path, so the table's default agrees too.
+        assert_eq!(rule(reason).class.as_str(), want, "{p} {reason}");
     }
+    assert!(unsupported >= 2, "the compose probes must include UNSUPPORTED refusals");
+}
+
+/// The width probe is refused by the compose contract as UNSUPPORTED, whose class is `rule`.
+#[test]
+fn compose_width_limit_is_unsupported_and_rule() {
+    let req = std::fs::read_to_string(format!("{}/tests/data/compose_probes/width_over_2_20.json", manifest_dir())).unwrap();
+    let env: Value = serde_json::from_str(run(&["--clean", "--envelope-v2"], &req).lines().next().unwrap()).unwrap();
+    assert_eq!(env["refusal"]["reason"], "component_width_limit", "{env}");
+    assert_eq!(env["refusal"]["class"], "UNSUPPORTED", "{env}");
+    assert_eq!(env["refusal_object"]["class"], "rule", "{env}");
+    assert_eq!(env["refusal_object"]["code"], "component_width_limit");
+}
+
+/// A cache directory that is a plain file is refused on the cache path (state `refused`, although the inner
+/// refusal says STOP); the object carries the class the envelope gives that state.
+#[test]
+fn cache_refusal_object_follows_the_envelope_class() {
+    let dir = std::env::temp_dir().join(format!("forshor-rules-cache-{}", std::process::id()));
+    std::fs::write(&dir, b"not a directory").unwrap();
+    let path = dir.to_str().unwrap().to_owned();
+    for mode in [&["--cache", "--cache-dir", path.as_str()][..], &["--cache", "--cache-dir", path.as_str(), "--envelope-v2"][..]] {
+        let out = run(mode, "{}\n");
+        let raw: Value = serde_json::from_str(out.lines().next().unwrap_or_else(|| panic!("no reply"))).unwrap();
+        assert_eq!(raw["ok"], false, "{raw}");
+        assert_eq!(raw["stage"], "cache", "{raw}");
+        let code = raw["reason"].as_str().unwrap();
+        assert!(code.starts_with("E:cache") || code.starts_with("E:io"), "{raw}");
+        let object = &raw["refusal_object"];
+        assert_eq!(object["code"], code, "{raw}");
+        let env = envelope_v2::wrap_value_v2(&raw, "cache", "edition", "sha");
+        let want = mapped(env["refusal"]["class"].as_str().unwrap());
+        assert_eq!(object["class"], want, "{raw}");
+        assert_eq!(env["refusal_object"]["class"], want, "{env}");
+        assert_eq!(want, "rule");
+    }
+    let _ = std::fs::remove_file(&dir);
+}
+
+/// The envelope sets the object's class from its own class even when the raw reply carried another one.
+#[test]
+fn envelope_overrides_a_stale_object_class() {
+    let mut raw = json!({"ok": false, "state": "execution_error", "reason": "workspace_mismatch"});
+    raw["refusal_object"] = serde_json::to_value(refusal_object_in("workspace_mismatch", VerdictClass::Rule)).unwrap();
+    let env = envelope_v2::wrap_value_v2(&raw, "full", "edition", "sha");
+    assert_eq!(env["refusal"]["class"], "STOP");
+    assert_eq!(env["refusal_object"]["class"], "fault");
+    // The envelope's own refusal is built as before: the object is the only addition.
+    let mut bare = raw.clone();
+    bare.as_object_mut().unwrap().remove("refusal_object");
+    let env_bare = envelope_v2::wrap_value_v2(&bare, "full", "edition", "sha");
+    let mut stripped = env.clone();
+    stripped.as_object_mut().unwrap().remove("refusal_object");
+    assert_eq!(stripped, env_bare);
 }
 
 fn strip_refusal_additions(mut v: Value, v110: &Value) -> Value {
@@ -372,27 +457,129 @@ fn no_generic_phrase_in_any_fix() {
     }
 }
 
+/// Stems of the template families a review rejected; no fix may use them.
+const TEMPLATE_STEMS: &[&str] = &[
+    "the part of the request",
+    "write the same value",
+    "in every place the request names it",
+    "Change the request so that this holds",
+    "the number of rotations that feed",
+    "Lower the allowances or the ceiling",
+    "Run the request again with smaller widths and counts",
+];
+
+#[test]
+fn no_template_stem_in_any_fix() {
+    for r in RULES {
+        for stem in TEMPLATE_STEMS {
+            assert!(!r.fix.to_lowercase().contains(&stem.to_lowercase()), "{}: template stem {stem:?} in {:?}", r.id, r.fix);
+        }
+    }
+}
+
+/// The words of a rule id, lower-cased (`E:cache-io` gives `e`, `cache`, `io`).
+fn id_words(id: &str) -> Vec<String> {
+    id.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+/// A fix with the words of its own id removed: a template that only inserts the code collapses to one string.
+fn fix_without_id_words(r: &Rule) -> String {
+    let words = id_words(r.id);
+    r.fix
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !words.iter().any(|x| x == w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// True when the backticked name is the row's own id (or its words joined by `_`, `-` or a space).
+fn is_own_id(name: &str, id: &str) -> bool {
+    let n = name.to_lowercase();
+    let bare = id.strip_prefix("E:").or_else(|| id.strip_prefix("R:")).unwrap_or(id).to_lowercase();
+    let words = id_words(&bare);
+    n == id.to_lowercase() || n == bare || [" ", "_", "-"].iter().any(|sep| n == words.join(sep))
+}
+
+fn backticked(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+/// The exempt shared fixes: the internal-check sentence (a real action: report the request), and the published
+/// maintainer sentence of the submission tools' own checks (only on rows the binary does not emit).
+fn exempt_fix(r: &Rule) -> bool {
+    r.fix == INTERNAL_SENTENCE || (r.fix == MAINTAINER_SENTENCE && !r.applies_to.contains(&Layer::Binary))
+}
+
 #[test]
 fn setting_rows_name_a_field_or_are_internal_checks() {
     let mut setting_rows = 0;
     for r in RULES {
         if r.message.starts_with("The setting \"") || r.message.starts_with("The field `") {
             setting_rows += 1;
-            assert!(r.fix == INTERNAL_SENTENCE || r.fix.contains('`'), "{}: {}", r.id, r.fix);
+            if r.fix == INTERNAL_SENTENCE {
+                continue;
+            }
+            let names = backticked(r.fix);
+            assert!(names.iter().any(|n| !is_own_id(n, r.id)), "{}: the fix names no field but its own code: {}", r.id, r.fix);
         }
     }
     assert!(setting_rows > 100, "{setting_rows}");
 }
 
 #[test]
-fn no_template_fix_is_shared_by_twenty_rows() {
-    let mut count: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+fn no_fix_names_its_own_code_as_a_field() {
     for r in RULES {
-        if r.fix != INTERNAL_SENTENCE && r.fix != MAINTAINER_SENTENCE {
-            *count.entry(r.fix).or_default() += 1;
+        if r.id.contains(' ') || id_words(r.id).len() < 2 {
+            continue;
+        }
+        for n in backticked(r.fix) {
+            if is_own_id(n, r.id) {
+                // A code may be named when the fix also names a real field beside it.
+                assert!(backticked(r.fix).iter().any(|m| !is_own_id(m, r.id)), "{}: {}", r.id, r.fix);
+            }
         }
     }
-    for (fix, n) in &count {
-        assert!(*n < 20, "{n} rows share the fix {fix:?}");
+}
+
+/// No fix is a template: after removing the row's own id words, at most this many rows share one fix. The
+/// largest groups left are aliases of one check (`unknown_field` and `E:parse-unknown-field`) and published
+/// sentences of the starter pack's own table (`Delete the slicedAdd line.`).
+const MAX_SHARED_FIX: usize = 5;
+
+#[test]
+fn no_template_fix_is_shared() {
+    let mut count: std::collections::BTreeMap<String, Vec<&str>> = std::collections::BTreeMap::new();
+    for r in RULES {
+        if !exempt_fix(r) {
+            count.entry(fix_without_id_words(r)).or_default().push(r.id);
+        }
     }
+    let worst: Vec<_> = count.iter().filter(|(_, ids)| ids.len() > MAX_SHARED_FIX).collect();
+    assert!(worst.is_empty(), "shared fixes: {worst:#?}");
+}
+
+#[test]
+fn template_check_catches_a_code_inserting_template() {
+    // Negative control: twenty rows whose fixes differ only by their own code collapse to one fix.
+    let ids: Vec<String> = (0..20).map(|i| format!("thing_{i}_broken")).collect();
+    let fixes: Vec<String> = ids.iter().map(|id| format!("Fix `{id}` and run it again.")).collect();
+    let rows: Vec<Rule> = ids
+        .iter()
+        .zip(&fixes)
+        .map(|(id, fix)| Rule {
+            id: Box::leak(id.clone().into_boxed_str()),
+            class: VerdictClass::Rule,
+            applies_to: &[Layer::Binary],
+            message: "m",
+            fix: Box::leak(fix.clone().into_boxed_str()),
+            value: None,
+            rankable: false,
+            lean: None,
+            s4_build_sha256: None,
+        })
+        .collect();
+    let distinct: std::collections::BTreeSet<String> = rows.iter().map(fix_without_id_words).collect();
+    assert_eq!(distinct.len(), 1);
+    assert!(rows.iter().all(|r| backticked(r.fix).iter().all(|n| is_own_id(n, r.id))));
 }

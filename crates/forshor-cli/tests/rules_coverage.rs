@@ -54,10 +54,10 @@ fn literal_at(text: &str, at: usize) -> Option<&str> {
 }
 
 /// Codes a source file can emit: `Err("x")`, `.ok_or("x")`, `map_err(|_| "x")`, `Refusal::new("x", ..)`,
-/// `Refused("x")`, `"reason": "x"` and every `"E:..."` literal.
+/// `Refused("x")`, `Limit("x")`, `Unsupported("x")`, `limited("x")`, `"reason": "x"` and every `"E:..."` literal.
 fn scan(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    for prefix in ["Err(\"", ".ok_or(\"", "map_err(|_| \"", "Refused(\""] {
+    for prefix in ["Err(\"", ".ok_or(\"", "map_err(|_| \"", "Refused(\"", "Limit(\"", "Unsupported(\"", "limited(\""] {
         for (i, _) in text.match_indices(prefix) {
             found.extend(literal_at(text, i + prefix.len()).map(str::to_owned));
         }
@@ -139,23 +139,48 @@ fn fixture_dirs() -> Vec<PathBuf> {
     ]
 }
 
-#[test]
-fn every_fixture_refusal_code_is_registered() {
-    let mut inputs = Vec::new();
-    for dir in fixture_dirs() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
+fn request_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
             let n = p.file_name().unwrap().to_string_lossy().into_owned();
-            if n.ends_with(".json") && !n.contains(".v110.") {
-                inputs.push(p);
-            }
-        }
+            n.ends_with(".json") && !n.contains(".v110.")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The refusal class the envelope gives a reply, as the refusal object spells it.
+fn mapped_class(v: &Value) -> &'static str {
+    // An envelope carries `c_post` and `assurance_grade` beside its refusal; a raw reply's class follows its state.
+    let is_envelope = v.get("c_post").is_some() && v.get("assurance_grade").is_some();
+    let envelope = v["refusal"]["class"].as_str().filter(|_| is_envelope);
+    let class = match envelope {
+        Some(c) => c.to_owned(),
+        None => match v["state"].as_str().unwrap_or("refused") {
+            "resource_limit" => "LIMIT".into(),
+            "execution_error" => "STOP".into(),
+            "unsupported" => "UNSUPPORTED".into(),
+            _ => "REJECTION".into(),
+        },
+    };
+    match class.as_str() {
+        "REJECTION" | "UNSUPPORTED" => "rule",
+        "LIMIT" => "limit",
+        "STOP" => "fault",
+        other => panic!("unknown envelope class {other}"),
     }
-    assert!(inputs.len() >= 9, "{} fixtures", inputs.len());
+}
+
+/// Run every request file through the binary (plain and enveloped); return the number of refusals. Each refusal
+/// must carry a registered code and a refusal object whose class is the envelope's.
+fn check_refusals(inputs: &[PathBuf]) -> usize {
     let mut refusals = 0;
     for p in inputs {
-        let body = std::fs::read(&p).unwrap();
+        let body = std::fs::read(p).unwrap();
         let mut body1 = body.clone();
         body1.retain(|b| *b != b'\n');
         body1.push(b'\n');
@@ -172,8 +197,37 @@ fn every_fixture_refusal_code_is_registered() {
                 assert!(registered(code), "{}: {code} is not registered", p.display());
                 assert!(v.get("refusal_object").is_some(), "{}: refusal without refusal_object: {line}", p.display());
                 assert_ne!(v["refusal_object"]["class"], "wait");
+                assert_eq!(v["refusal_object"]["class"], mapped_class(&v), "{}: {line}", p.display());
             }
         }
     }
-    assert!(refusals >= 12, "only {refusals} refusals seen");
+    refusals
+}
+
+#[test]
+fn every_fixture_refusal_code_is_registered() {
+    let inputs: Vec<PathBuf> = fixture_dirs().iter().flat_map(|d| request_files(d)).collect();
+    assert!(inputs.len() >= 14, "{} fixtures", inputs.len());
+    assert!(
+        request_files(&workspace_root().join("crates/forshor-cli/tests/data/compose_probes")).len() >= 5,
+        "the compose probes are missing"
+    );
+    let refusals = check_refusals(&inputs);
+    assert!(refusals >= 22, "only {refusals} refusals seen");
+}
+
+/// The starter templates of the submission tools, read from a checkout named by `FORSHOR_SUBS_DIR`. Skipped with
+/// a note when the variable is unset; under `CI=1` an unset variable fails the test.
+#[test]
+fn every_subs_template_refusal_is_registered() {
+    let Some(subs) = std::env::var_os("FORSHOR_SUBS_DIR") else {
+        assert!(std::env::var("CI").as_deref() != Ok("1"), "FORSHOR_SUBS_DIR must name the submission tools checkout under CI");
+        eprintln!("note: FORSHOR_SUBS_DIR is unset; the starter templates were not run");
+        return;
+    };
+    let dir = Path::new(&subs).join("evaluation/starter/pack/templates");
+    let inputs = request_files(&dir);
+    assert!(inputs.len() >= 5, "{}: {} templates", dir.display(), inputs.len());
+    let refusals = check_refusals(&inputs);
+    eprintln!("starter templates: {} files, {refusals} refusals", inputs.len());
 }
