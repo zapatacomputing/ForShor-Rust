@@ -42,7 +42,9 @@ use forshor_schema::cost::Cost;
 use forshor_schema::design_tree::{Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA};
 use forshor_schema::geometry::{OrderFindingGeometry, PRIMARY_N};
 use forshor_schema::rational::Rational;
-use forshor_schema::rotation_pricing::{sampled_mean_t, BigRat, RotationMode};
+use forshor_schema::rotation_pricing::{
+    frozen_words_price, sampled_mean_t, BigRat, FrozenWordsPrice, RotationMode,
+};
 use forshor_schema::windowed::{
     AnfFamily, LookupChoice, Readout, SiteBoard, SiteRef, Sites, Synthesis, WindowedRequest,
     WINDOW_COUNT_UNCERTIFIED, WINDOW_SUM_MISMATCH, WINDOW_WIDTH_OUT_OF_RANGE,
@@ -76,19 +78,19 @@ pub const PRECISION_BITS: u64 = 31;
 pub const U4_GUARD_BITS: u64 = 14;
 /// Windows the recovery certificate covers at the primary width.
 pub const MAX_WINDOWS_AT_PRIMARY: u32 = 158;
-/// The signed U4 step's T at the primary width, from the published construction.
+/// The widest modulus today's precisions are certified for. Above it the certified window
+/// range is empty at these precisions, so nothing is priced until the precision schedule
+/// that widens them lands.
+pub const RECOVERY_MAX_N: u32 = 2086;
+/// The signed U4 step's AND count at the primary width, from the published construction.
+pub const U4_ANDS_AT_PRIMARY: u128 = 1_437_149;
+/// The signed U4 step's T at the primary width: four per AND.
 pub const U4_T_AT_PRIMARY: u128 = 5_748_596;
 /// Readout word index the semiclassical chain stops at.
 pub const READOUT_CUTOFF: u64 = 26;
 /// Catalyst width the preparation (and its inverse) covers.
 pub const CATALYST_WIDTH: u64 = 33;
 
-/// T of the frozen synthesis word `j` (`j = 2..=33`), as published with the windowed
-/// construction. `WORD_T[0]` is `j = 2`.
-pub const WORD_T: [u64; 32] = [
-    0, 1, 132, 124, 126, 128, 130, 128, 128, 130, 130, 132, 130, 130, 130, 128, 130, 130, 132, 126,
-    132, 130, 130, 126, 126, 130, 134, 130, 138, 138, 138, 140,
-];
 
 // --- refusal codes -----------------------------------------------------------------
 
@@ -100,6 +102,22 @@ pub const WINDOWED_COST_OVERFLOW: &str = "windowed_cost_overflow";
 pub const WINDOWED_DESIGN_REQUIRED: &str = "windowed_design_required";
 /// The lookup family depends on the modulus.
 pub const WINDOWED_LOOKUP_N_DEPENDENT: &str = "anf_n_dependent";
+/// The modulus is wider than today's precisions are certified for.
+pub const WINDOWED_PRECISION_SCHEDULE_PENDING: &str = "windowed_precision_schedule_pending";
+/// A participant policy installed as a window site waits for the seam that prices it.
+pub const WINDOWED_POLICY_SITE_PENDING: &str = "windowed_policy_site_pending";
+/// A sampled readout protocol was asked for without the precision its rotations are held to.
+pub const WINDOWED_READOUT_EPS_REQUIRED: &str = "windowed_readout_eps_required";
+
+/// Refusals that wait for a later release rather than reject the design: the reply carries
+/// class `wait`.
+pub const WINDOWED_WAIT_CODES: &[&str] =
+    &[WINDOWED_PRECISION_SCHEDULE_PENDING, WINDOWED_POLICY_SITE_PENDING];
+
+/// Whether a refusal waits for a later release.
+pub fn is_wait(code: &str) -> bool {
+    WINDOWED_WAIT_CODES.contains(&code)
+}
 
 // --- node ids ----------------------------------------------------------------------
 
@@ -236,16 +254,16 @@ pub enum U4Basis {
     WorstCaseBound,
 }
 
-/// T of the signed U4 step, and the basis that number stands on.
+/// AND pairs and T of the signed U4 step, and the basis those numbers stand on.
 ///
 /// The step's row plan follows the modulus's signed digits, and an order-finding board
 /// never sees the modulus. At the certified layout the published construction's own
 /// count is used. At any other width the worst case over all moduli of that width is
 /// charged: signed digits are never adjacent, so at most every other position opens a
 /// row, and no row is wider than the comparison width.
-pub fn u4_t(n: u64) -> Result<(u128, U4Basis), Refusal> {
+pub fn u4_price(n: u64) -> Result<(u128, u128, U4Basis), Refusal> {
     if n == u64::from(PRIMARY_N) {
-        return Ok((U4_T_AT_PRIMARY, U4Basis::PinnedExact));
+        return Ok((U4_ANDS_AT_PRIMARY, U4_T_AT_PRIMARY, U4Basis::PinnedExact));
     }
     let wc = u4_compare_width(n)?;
     let mut rows: u128 = 0;
@@ -261,17 +279,17 @@ pub fn u4_t(n: u64) -> Result<(u128, U4Basis), Refusal> {
             .ok_or_else(|| overflow("row plan"))?;
         i += 2;
     }
-    let t = rows
-        .checked_mul(8)
-        .and_then(|v| {
-            v.checked_add(
-                4u128
-                    .checked_mul(u128::from(wc).checked_mul(2)?.checked_sub(1)?)
-                    .unwrap_or(u128::MAX),
-            )
-        })
-        .ok_or_else(|| overflow("signed step T"))?;
-    Ok((t, U4Basis::WorstCaseBound))
+    // two ANDs per row wire, and one per wire of the final comparison
+    let compare_ands = u128::from(wc)
+        .checked_mul(2)
+        .and_then(|v| v.checked_sub(1))
+        .ok_or_else(|| overflow("signed step count"))?;
+    let ands = rows
+        .checked_mul(2)
+        .and_then(|v| v.checked_add(compare_ands))
+        .ok_or_else(|| overflow("signed step count"))?;
+    let t = ands.checked_mul(4).ok_or_else(|| overflow("signed step T"))?;
+    Ok((ands, t, U4Basis::WorstCaseBound))
 }
 
 /// Workspace the signed U4 step holds: `5 * compare - n - 2`.
@@ -291,49 +309,35 @@ fn u3_ands(n: u64) -> Result<u64, Refusal> {
         .ok_or_else(|| overflow("comparator count"))
 }
 
-/// T of the frozen word `j`, or `None` outside the pinned pool.
-pub fn word_t(j: u64) -> Option<u64> {
-    if !(2..=CATALYST_WIDTH).contains(&j) {
-        return None;
-    }
-    WORD_T.get((j - 2) as usize).copied()
+
+/// The catalyst preparation (and, equally, its inverse): one frozen word per exponent
+/// `k = 2..=33`, priced by the one frozen-word pricer.
+pub fn catalyst_prep() -> Result<FrozenWordsPrice, Refusal> {
+    let uses: Vec<(u64, u128)> = (2..=CATALYST_WIDTH).map(|k| (k, 1)).collect();
+    frozen_words_price(&uses)
 }
 
-/// T of the catalyst preparation (and, equally, of its inverse): `Σ_{j=2}^{33} wordT j`.
-pub fn catalyst_prep_t() -> Result<u128, Refusal> {
-    let mut acc: u128 = 0;
-    for j in 2..=CATALYST_WIDTH {
-        let w = word_t(j).ok_or_else(|| overflow("catalyst word"))?;
-        acc = acc.checked_add(u128::from(w)).ok_or_else(|| overflow("catalyst T"))?;
-    }
-    Ok(acc)
+/// How often one semiclassical readout chain of `chain` wires spends the rotation by
+/// `2*pi/2^k`, for `k = 2..=cutoff`: `chain + 1 - k` times.
+fn readout_uses(chain: u64) -> Result<Vec<(u64, u128)>, Refusal> {
+    let top = chain.checked_add(1).ok_or_else(|| overflow("readout chain"))?;
+    Ok((2..=READOUT_CUTOFF).map(|k| (k, u128::from(tsub(top, k)))).collect())
 }
 
 /// Rotations of one semiclassical readout chain of `chain` wires:
-/// `Σ_{j=2}^{cutoff} (chain + 1 - j)`.
+/// `Σ_{k=2}^{cutoff} (chain + 1 - k)`.
 pub fn readout_rotations(chain: u64) -> Result<u128, Refusal> {
     let mut acc: u128 = 0;
-    for j in 2..=READOUT_CUTOFF {
-        let count = tsub(chain.checked_add(1).ok_or_else(|| overflow("readout chain"))?, j);
-        acc = acc
-            .checked_add(u128::from(count))
-            .ok_or_else(|| overflow("readout rotations"))?;
+    for (_, count) in readout_uses(chain)? {
+        acc = acc.checked_add(count).ok_or_else(|| overflow("readout rotations"))?;
     }
     Ok(acc)
 }
 
-/// T of one semiclassical readout chain synthesized from the frozen words:
-/// `Σ_{j=2}^{cutoff} (chain + 1 - j) * wordT j`.
-pub fn readout_words_t(chain: u64) -> Result<u128, Refusal> {
-    let mut acc: u128 = 0;
-    for j in 2..=READOUT_CUTOFF {
-        let count = u128::from(tsub(chain.checked_add(1).ok_or_else(|| overflow("readout chain"))?, j));
-        let w = u128::from(word_t(j).ok_or_else(|| overflow("readout word"))?);
-        acc = acc
-            .checked_add(count.checked_mul(w).ok_or_else(|| overflow("readout T"))?)
-            .ok_or_else(|| overflow("readout T"))?;
-    }
-    Ok(acc)
+/// One semiclassical readout chain spent as frozen words, priced by the one frozen-word
+/// pricer: T and synthesis error both come from the pool.
+pub fn readout_words(chain: u64) -> Result<FrozenWordsPrice, Refusal> {
+    frozen_words_price(&readout_uses(chain)?)
 }
 
 // --- the decoded design --------------------------------------------------------------
@@ -415,7 +419,7 @@ fn price_of(
 /// priced rotations. One mapping, used for every injected collaborator.
 pub fn cert_t(cert: &SubroutineCert) -> Result<Rational, Refusal> {
     let c = &cert.ty.cost;
-    let mut t = c
+    let t = c
         .and_pairs
         .checked_add(c.toffoli_ccx)
         .and_then(|v| v.checked_mul(4))
@@ -429,8 +433,6 @@ pub fn cert_t(cert: &SubroutineCert) -> Result<Rational, Refusal> {
             .ok_or_else(|| overflow("collaborator rotation price"))?;
         let per = Rational::new(num, den).map_err(|_| overflow("collaborator rotation price"))?;
         acc = acc.add(&per.checked_mul_int(c.rotations));
-        t = 0;
-        let _ = t;
     }
     Ok(acc)
 }
@@ -440,19 +442,41 @@ fn cert_workspace(cert: &SubroutineCert) -> u64 {
     cert.ty.ancilla.clean_peak
 }
 
-fn readout_topology(readout: Readout) -> ReadoutTopology {
-    match readout {
-        Readout::Coherent => ReadoutTopology::Coherent,
-        Readout::Semiclassical => ReadoutTopology::SemiclassicalSequential { control_wires: 1 },
+/// The topology a window's lookup and erase run under, as their collaborators read it: the
+/// collaborator derives from it whether it runs under coherent control. A window reads the
+/// exponent window as the table's ADDRESS, never as a control, under either readout (a
+/// coherent readout only keeps the exponent register live until the final transform). So
+/// the window's collaborators are told the uncontrolled form under both readouts; the run's
+/// own readout is priced on the readout node and stated in the receipt.
+fn window_topology() -> ReadoutTopology {
+    ReadoutTopology::SemiclassicalSequential { control_wires: 1 }
+}
+
+fn rotation_mode(synthesis: Synthesis) -> RotationMode {
+    match synthesis {
+        Synthesis::RossSelinger => RotationMode::FrozenWords,
+        Synthesis::Fallback => RotationMode::Fallback,
+        Synthesis::MixedFallback => RotationMode::Mixed,
     }
 }
 
-fn rotation_mode(synthesis: Synthesis) -> Option<RotationMode> {
-    match synthesis {
-        Synthesis::RossSelinger => None,
-        Synthesis::Fallback => Some(RotationMode::Fallback),
-        Synthesis::MixedFallback => Some(RotationMode::Mixed),
+/// A count the kernel publishes as four T per AND, divided back exactly; `None` if it is
+/// not a multiple of four, which would mean the law was misread.
+fn exact_quarter(t: u128) -> Option<u128> {
+    if t % 4 == 0 {
+        Some(t / 4)
+    } else {
+        None
     }
+}
+
+/// The ledger item of a run of frozen words: their exact summed synthesis error.
+fn word_error_items(name: &str, error: &BigRat) -> Result<Vec<(String, ErrorUnit, BigUint)>, Refusal> {
+    let r = big_to_rational(error)?;
+    if r.num() == &BigUint::from(0u32) {
+        return Ok(vec![]);
+    }
+    Ok(vec![(name.to_string(), ErrorUnit::OperatorNorm, units60(&r))])
 }
 
 /// `BigRat` -> the exact non-negative rational the cost types use.
@@ -539,13 +563,26 @@ impl WindowedModExp {
     }
 
     /// Decode a windowed design into the tree the one design pricer folds.
+    ///
+    /// The error budget is not read here: every error item is an ordinary charge of the
+    /// leaf that incurs it, at the precision that leaf declares, and the design pricer
+    /// sets the ledger against the budget.
     pub fn decode(
         &self,
         req: &WindowedRequest,
         adder: AdderChoice,
-        delta: &Rational,
         collab: &WindowedCollaborators<'_>,
     ) -> Result<WindowedDesign, Refusal> {
+        if req.n > RECOVERY_MAX_N {
+            return Err(Refusal::new(
+                WINDOWED_PRECISION_SCHEDULE_PENDING,
+                RefusalClass::Unsupported,
+                format!(
+                    "rule: the windowed run's recovery is certified at today's precisions for moduli of at most {RECOVERY_MAX_N} bits, and this design is {} bits wide; it is not priced at precisions nobody has certified for it. Fix: n <= {RECOVERY_MAX_N} until the precision schedule lands",
+                    req.n
+                ),
+            ));
+        }
         let geo = Self::geometry(req.n)?;
         let n = u64::from(geo.n);
         let pairs = req.run_pairs();
@@ -560,7 +597,13 @@ impl WindowedModExp {
                 ))
             }
             RUNS_SUM_MISMATCH => {
-                let sum: u64 = pairs.iter().map(|(c, w)| u64::from(*c) * u64::from(*w)).sum();
+                let mut sum: u64 = 0;
+                for (c, w) in &pairs {
+                    let bits = u64::from(*c)
+                        .checked_mul(u64::from(*w))
+                        .ok_or_else(|| overflow("schedule width"))?;
+                    sum = sum.checked_add(bits).ok_or_else(|| overflow("schedule width"))?;
+                }
                 return Err(rule(
                     WINDOW_SUM_MISMATCH,
                     forshor_schema::windowed::window_sum_mismatch_message(sum, geo.exponent_bits),
@@ -574,14 +617,18 @@ impl WindowedModExp {
             }
             _ => return Err(overflow("schedule verdict")),
         }
-        let windows: u128 = pairs.iter().map(|(c, _)| u128::from(*c)).sum();
+        let mut windows: u128 = 0;
+        for (c, _) in &pairs {
+            windows = windows.checked_add(u128::from(*c)).ok_or_else(|| overflow("window count"))?;
+        }
+        let windows_certified = max_windows == MAX_WINDOWS_AT_PRIMARY && geo.n == PRIMARY_N;
 
         let swap_bits = match &req.lookup {
             LookupChoice::SelectSwap { swap_bits } => *swap_bits,
             _ => 0,
         };
         let live = Self::resident_q(&geo, swap_bits, req.readout, req.synthesis)?;
-        let topology = readout_topology(req.readout);
+        let topology = window_topology();
 
         let mut nodes: Vec<PricedNode> = Vec::new();
         fn push(nodes: &mut Vec<PricedNode>, id: &'static str, price: NodePrice) {
@@ -618,12 +665,12 @@ impl WindowedModExp {
         let u3_ws = n.checked_mul(2).and_then(|v| v.checked_add(1)).ok_or_else(|| overflow("comparator workspace"))?;
         push(&mut nodes, NODE_U3, price_of(u3_t, u128::from(u3_ands), live, u3_ws, vec![])?);
 
-        let (u4_total, u4_basis) = u4_t(n)?;
-        push(&mut nodes, NODE_U4, price_of(u4_total, u4_total / 4, live, u4_workspace(n)?, vec![])?);
+        let (u4_ands, u4_total, u4_basis) = u4_price(n)?;
+        push(&mut nodes, NODE_U4, price_of(u4_total, u4_ands, live, u4_workspace(n)?, vec![])?);
 
         // --- the three sites ---
         let site_eps = req.site_eps.clone();
-        let mut site_receipts: Vec<Value> = Vec::new();
+        let mut site_receipts = serde_json::Map::new();
         let mut any_policy = false;
         for (idx, (role, node_id, site_ref)) in [
             (WindowSiteRole::U1, NODE_SITE_U1, &req.sites.u1),
@@ -672,16 +719,20 @@ impl WindowedModExp {
                     leaf: None,
                 },
             });
-            site_receipts.push(json!({
-                "role": role.as_str(),
+            let mut entry = json!({
                 "source": match site_ref { SiteRef::Pinned { .. } => "pinned", SiteRef::Policy { .. } => "policy" },
-                "id": match site_ref { SiteRef::Pinned { id } => Value::String(id.clone()), SiteRef::Policy { .. } => Value::Null },
-                "programDigest": Value::Null,
                 "provider": cert.provider_id,
                 "t_exact": t.to_string(),
                 "peak": ws,
                 "eps": {"num": eps.num, "den": eps.den},
-            }));
+            });
+            match site_ref {
+                // a pinned site is named by its catalog id
+                SiteRef::Pinned { id } => entry["id"] = Value::String(id.clone()),
+                // a policy site is named by the digest of the program that priced it
+                SiteRef::Policy { .. } => entry["programDigest"] = Value::String(cert.plan_sha256.clone()),
+            }
+            site_receipts.insert(role.as_str().to_ascii_uppercase(), entry);
         }
 
         // --- lookup and erase, one pair per distinct window width ---
@@ -691,32 +742,27 @@ impl WindowedModExp {
             w.dedup();
             w
         };
-        let mut lookup_receipt = json!({});
+        let mut lookup_receipt = serde_json::Map::new();
         for c in &widths {
             let idx = width_index(*c)?;
             let (t, ands, ws, note) = self.lookup_price(req, &geo, *c, topology.clone(), collab)?;
-            lookup_receipt = note;
+            let mut note = note;
+            note["t_exact"] = Value::String(t.to_string());
+            note["peak"] = json!(ws);
+            lookup_receipt.insert(c.to_string(), note);
             push(&mut nodes, NODE_LOOKUP[idx], price_of(t, ands, live, ws, vec![])?);
             let (et, eands, ews) = self.erase_price(&geo, *c, topology.clone(), collab)?;
+            lookup_receipt[&c.to_string()]["erase_t_exact"] = Value::String(et.to_string());
             push(&mut nodes, NODE_ERASE[idx], price_of(et, eands, live, ews, vec![])?);
         }
 
         // --- the readout and the catalyst preparation ---
-        let prep = catalyst_prep_t()?;
-        push(&mut nodes, NODE_PREP, price_of(prep, 0, live, 0, vec![])?);
+        let prep = catalyst_prep()?;
+        let prep_errors = word_error_items("windowed.prep.words", &prep.error)?;
+        push(&mut nodes, NODE_PREP, price_of(prep.t, 0, live, 0, prep_errors)?);
 
         let chain = geo.exponent_bits;
-        let (readout_t, readout_rots, readout_exact, readout_errors) =
-            self.readout_price(req, chain, delta)?;
-        let recovery = Rational::new(BigUint::from(1u32), BigUint::from(2u32))
-            .map_err(|_| overflow("recovery bound"))?
-            .mul(delta);
-        let mut errors = readout_errors;
-        errors.push((
-            "windowed.recovery".to_string(),
-            ErrorUnit::OperatorNorm,
-            units60(&recovery),
-        ));
+        let (readout_t, readout_rots, readout_exact, errors) = self.readout_price(req, chain)?;
         nodes.push(PricedNode {
             id: NODE_READOUT,
             price: NodePrice {
@@ -771,7 +817,17 @@ impl WindowedModExp {
                 .map_err(|e| rule(e, format!("two prices for the node {id}")))?;
         }
 
-        let option_id = if any_policy { USER_SITE_OPTION_ID } else { CATALOG_OPTION_ID };
+        let site_kind = if any_policy { USER_SITE_OPTION_ID } else { CATALOG_OPTION_ID };
+        let option_id = if geo.n == PRIMARY_N { site_kind } else { ANY_N_OPTION_ID };
+        // the run's T is a bound when any of its terms is: the signed step away from the
+        // certified layout, or a window count nobody certified at this width
+        let t_kind = if u4_basis == U4Basis::WorstCaseBound || !windows_certified {
+            "bound"
+        } else if readout_exact {
+            "exact"
+        } else {
+            "expected"
+        };
         let receipt = json!({
             "schema": forshor_schema::windowed::WINDOWED_SCHEMA,
             "n": geo.n,
@@ -780,8 +836,8 @@ impl WindowedModExp {
             "max_windows": max_windows,
             "work_extra": WORK_EXTRA,
             "precision_bits": PRECISION_BITS,
-            "lookup": lookup_receipt,
-            "sites": site_receipts,
+            "lookup": Value::Object(lookup_receipt),
+            "sites": Value::Object(site_receipts),
             "readout": {
                 "mode": match req.readout { Readout::Coherent => "coherent", Readout::Semiclassical => "semiclassical" },
                 "rotations": readout_rots,
@@ -795,7 +851,18 @@ impl WindowedModExp {
             },
             "adder": priced.id(),
             "u4_basis": match u4_basis { U4Basis::PinnedExact => "exact", U4Basis::WorstCaseBound => "bound" },
+            "max_windows_basis": if windows_certified { "certificate" } else { "bound" },
+            "t_kind": t_kind,
+            // the recovery certificate's failure bound is a ledger of real terms, not a
+            // closed rational: it is named here and not charged until its certificate is
+            // recorded, so no number is invented for it
+            "recovery": {
+                "basis": "certificate_pending",
+                "certificate": "node_sound_windowed_recovery_n",
+                "max_n": RECOVERY_MAX_N,
+            },
             "option": option_id,
+            "site_kind": site_kind,
             "rankable": false,
             "at_primary_width": geo.n == PRIMARY_N,
         });
@@ -834,9 +901,11 @@ impl WindowedModExp {
                 // the swap network iterates over the unary helpers of the address above
                 // the block bits
                 let ws = tsub(u64::from(c), u64::from(*swap_bits).checked_add(1).unwrap_or(u64::MAX));
+                // the kernel's law is four T per AND, so the AND count is exact
+                let ands = exact_quarter(t).ok_or_else(|| overflow("lookup AND count"))?;
                 Ok((
                     t,
-                    t / 4,
+                    ands,
                     ws,
                     json!({"kind": "select_swap", "swap_bits": swap_bits, "kernel": "forshor-kernel-windowed"}),
                 ))
@@ -899,9 +968,9 @@ impl WindowedModExp {
         }
     }
 
-    /// The window's table erase, priced by the injected collaborator. The erase form is
-    /// DERIVED from the readout: a coherent readout keeps the exponent register live, so
-    /// the table is erased coherently; a semiclassical readout measures the table out.
+    /// The window's table erase, priced by the injected collaborator. The table register
+    /// is erased by measurement and phase fixup under every readout: the readout decides
+    /// what happens to the exponent register, not to the table.
     fn erase_price(
         &self,
         geo: &OrderFindingGeometry,
@@ -909,13 +978,8 @@ impl WindowedModExp {
         readout: ReadoutTopology,
         collab: &WindowedCollaborators<'_>,
     ) -> Result<(u128, u128, u64), Refusal> {
-        let coherent = matches!(readout, ReadoutTopology::Coherent);
         let request = UnlookupRequest {
-            variant: if coherent {
-                UnlookupVariant::CoherentUnaryAdjoint
-            } else {
-                UnlookupVariant::MeasuredGeneralSplit
-            },
+            variant: UnlookupVariant::MeasuredGeneralSplit,
             addr_bits: u64::from(c),
             n1: None,
             require_coherent_control: false,
@@ -937,39 +1001,58 @@ impl WindowedModExp {
 
     /// The readout: `(t, rotations, exact?, error items)`.
     ///
-    /// Ross-Selinger synthesis spends the frozen words, whose T counts are pinned data,
-    /// so the count is exact. The fallback protocols are charged the measured mean T per
-    /// rotation at the precision each rotation is held to, which is an expected count.
+    /// Ross-Selinger synthesis spends the frozen words: T and synthesis error both come
+    /// from the one frozen-word pricer, and the T is exact. A sampled protocol (fallback,
+    /// mixed) is charged the measured mean T per rotation at the precision the design
+    /// declares for its readout rotations, which is an expected count, and each rotation
+    /// charges that precision to the ledger.
     fn readout_price(
         &self,
         req: &WindowedRequest,
         chain: u64,
-        delta: &Rational,
     ) -> Result<(Rational, u128, bool, Vec<(String, ErrorUnit, BigUint)>), Refusal> {
         let chains: u128 = if req.readout == Readout::Coherent { 2 } else { 1 };
         let rotations = readout_rotations(chain)?
             .checked_mul(chains)
             .ok_or_else(|| overflow("readout rotations"))?;
         match rotation_mode(req.synthesis) {
-            None => {
-                let t = readout_words_t(chain)?
-                    .checked_mul(chains)
-                    .ok_or_else(|| overflow("readout T"))?;
-                Ok((Rational::from_int(t), rotations, true, vec![]))
+            RotationMode::FrozenWords => {
+                let words = readout_words(chain)?;
+                let t = words.t.checked_mul(chains).ok_or_else(|| overflow("readout T"))?;
+                let error = words.error.mul_u128(chains);
+                Ok((
+                    Rational::from_int(t),
+                    rotations,
+                    true,
+                    word_error_items("windowed.readout.words", &error)?,
+                ))
             }
-            Some(mode) => {
-                // the readout's share of the budget, spread evenly over its own
-                // rotations: each is held to delta / (2 * rotations)
-                let denom = BigUint::from(2u32) * BigUint::from(rotations);
-                let eps = Rational::new(delta.num().clone(), delta.den() * denom)
-                    .map_err(|_| overflow("readout precision"))?;
+            mode => {
+                let declared = req.readout_eps.as_ref().ok_or_else(|| {
+                    rule(
+                        WINDOWED_READOUT_EPS_REQUIRED,
+                        "rule: a sampled readout protocol is priced at the precision its rotations are held to, and this design declares none. Fix: set readout_eps to the per-rotation synthesis error".to_string(),
+                    )
+                })?;
+                let eps = Rational::parse(&format!("{}/{}", declared.num, declared.den))
+                    .map_err(|_| rule("windowed_readout_eps_malformed", "readout_eps is not an exact rational".to_string()))?;
+                if eps.num() == &BigUint::from(0u32) {
+                    return Err(rule(
+                        "windowed_readout_eps_malformed",
+                        "readout_eps must be positive: no sampled protocol synthesises a rotation exactly".to_string(),
+                    ));
+                }
                 let eps_big = BigRat::parse_str_pair(&eps.num().to_string(), &eps.den().to_string())?;
                 let mean = sampled_mean_t(mode, &eps_big)?;
                 let per = big_to_rational(&mean.mean_T)?;
-                let t = per.checked_mul_int(rotations);
-                let half = Rational::new(BigUint::from(1u32), BigUint::from(2u32))
-                    .map_err(|_| overflow("budget"))?
-                    .mul(delta);
+                // an expected count over the readout's rotations, rounded up once to a whole
+                // gate count: the sampled means carry denominators the fold's integers do
+                // not hold, and rounding up never under-charges
+                let expected = per.checked_mul_int(rotations);
+                let t = Rational::from_int(
+                    u128::try_from(expected.ceil()).map_err(|_| overflow("readout T"))?,
+                );
+                let charged = eps.checked_mul_int(rotations);
                 Ok((
                     t,
                     rotations,
@@ -977,7 +1060,7 @@ impl WindowedModExp {
                     vec![(
                         "windowed.readout.synthesis".to_string(),
                         ErrorUnit::OperatorNorm,
-                        units60(&half),
+                        units60(&charged),
                     )],
                 ))
             }
@@ -1077,13 +1160,15 @@ mod tests {
     #[test]
     fn the_comparator_and_signed_steps_are_the_published_ones() {
         assert_eq!(u3_ands(2048).expect("u3") * 4, 16_388);
-        assert_eq!(u4_t(2048).expect("u4"), (5_748_596, U4Basis::PinnedExact));
+        assert_eq!(u4_price(2048).expect("u4"), (1_437_149, 5_748_596, U4Basis::PinnedExact));
+        assert_eq!(U4_ANDS_AT_PRIMARY * 4, U4_T_AT_PRIMARY);
         assert_eq!(u4_workspace(2048).expect("ws"), 8_270);
     }
 
     #[test]
     fn the_signed_step_bounds_every_other_width() {
-        let (t, basis) = u4_t(4096).expect("u4 at another width");
+        let (ands, t, basis) = u4_price(4096).expect("u4 at another width");
+        assert_eq!(ands * 4, t);
         assert_eq!(basis, U4Basis::WorstCaseBound);
         // every row plan of a 4096-bit modulus is covered: more rows and wider rows
         // than the published 2048-bit one
@@ -1092,8 +1177,8 @@ mod tests {
 
     #[test]
     fn the_words_give_the_published_readout_and_catalyst() {
-        assert_eq!(catalyst_prep_t().expect("prep"), 3_917);
-        assert_eq!(readout_words_t(4096).expect("readout"), 12_119_450);
+        assert_eq!(catalyst_prep().expect("prep").t, 3_917);
+        assert_eq!(readout_words(4096).expect("readout").t, 12_119_450);
         assert_eq!(readout_rotations(4096).expect("rotations"), 102_075);
     }
 
@@ -1220,6 +1305,7 @@ mod tests {
     #[derive(Default)]
     struct StubErase {
         seen: Mutex<Vec<(UnlookupVariant, Option<u64>, u64)>>,
+        controlled: Mutex<Vec<bool>>,
     }
 
     impl UnlookupPhaseFixupProvider for StubErase {
@@ -1231,6 +1317,7 @@ mod tests {
                 .lock()
                 .expect("lock")
                 .push((req.variant, req.table_width_out, req.addr_bits));
+            self.controlled.lock().expect("lock").push(req.under_coherent_control());
             // the published measured erase of a c-bit window
             let c = req.addr_bits;
             let ands = (1u128 << (c / 2)) + (1u128 << ((c + 1) / 2)) - 4;
@@ -1284,6 +1371,7 @@ mod tests {
             readout: Readout::Semiclassical,
             synthesis: Synthesis::RossSelinger,
             site_eps: None,
+            readout_eps: None,
         }
     }
 
@@ -1298,7 +1386,7 @@ mod tests {
         site: &StubSites,
     ) -> Result<WindowedDesign, Refusal> {
         let collab = WindowedCollaborators { lookup, erase, site };
-        WindowedModExp::new().decode(req, AdderChoice::Cuccaro, &delta(), &collab)
+        WindowedModExp::new().decode(req, AdderChoice::Cuccaro, &collab)
     }
 
     fn price_of_node(d: &WindowedDesign, id: &str) -> NodePrice {
@@ -1346,30 +1434,24 @@ mod tests {
     }
 
     #[test]
-    fn the_erase_request_carries_the_table_width_and_the_derived_form() {
+    fn the_erase_request_carries_the_table_width_and_measures_under_every_readout() {
         let lookup = StubLookup::default();
-        let erase = StubErase::default();
         let site = StubSites { t: 0, workspace: 1 };
-        decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
-            .expect("decodes");
-        let seen = erase.seen.lock().expect("lock").clone();
-        assert_eq!(seen.len(), 2, "one erase price per distinct window width");
-        for (variant, width, _) in &seen {
-            assert_eq!(*variant, UnlookupVariant::MeasuredGeneralSplit);
-            assert_eq!(*width, Some(4096), "the width of the table being erased");
+        for readout in [Readout::Semiclassical, Readout::Coherent] {
+            let mut req = design(2048, &NATIVE, pinned("native"));
+            req.readout = readout;
+            let erase = StubErase::default();
+            decode_with(&req, &lookup, &erase, &site).expect("decodes");
+            let seen = erase.seen.lock().expect("lock").clone();
+            assert_eq!(seen.len(), 2, "one erase price per distinct window width");
+            for (variant, width, _) in &seen {
+                // the readout decides the exponent register's fate, never the table's
+                assert_eq!(*variant, UnlookupVariant::MeasuredGeneralSplit, "{readout:?}");
+                assert_eq!(*width, Some(4096), "the width of the table being erased");
+            }
+            // the exponent window is the table's address, never its control
+            assert!(erase.controlled.lock().expect("lock").iter().all(|c| !c), "{readout:?}");
         }
-        // a coherent readout keeps the exponent register live, so the table cannot be
-        // measured out: the erase form is derived, never declared
-        let mut req = design(2048, &NATIVE, pinned("native"));
-        req.readout = Readout::Coherent;
-        let erase = StubErase::default();
-        decode_with(&req, &lookup, &erase, &site).expect("decodes");
-        assert!(erase
-            .seen
-            .lock()
-            .expect("lock")
-            .iter()
-            .all(|(v, _, _)| *v == UnlookupVariant::CoherentUnaryAdjoint));
     }
 
     #[test]
@@ -1431,20 +1513,129 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_site_prices_at_any_certified_width() {
+    fn a_policy_site_prices_at_another_certified_width() {
         let lookup = StubLookup::default();
         let erase = StubErase::default();
         let site = StubSites { t: 1_000, workspace: 7 };
-        let d = decode_with(&design(4096, &[(313, 26), (2, 27)], policy()), &lookup, &erase, &site)
+        // 1024 bits: an exponent of 2048 bits read as 78 x 26 + 1 x 20
+        let d = decode_with(&design(1024, &[(78, 26), (1, 20)], policy()), &lookup, &erase, &site)
             .expect("prices at another width");
-        assert_eq!(d.option_id, USER_SITE_OPTION_ID);
+        assert_eq!(d.option_id, ANY_N_OPTION_ID);
+        assert_eq!(d.receipt["site_kind"], USER_SITE_OPTION_ID);
         assert_eq!(d.receipt["u4_basis"], "bound");
+        assert_eq!(d.receipt["max_windows_basis"], "bound");
+        assert_eq!(d.receipt["t_kind"], "bound", "a bound term makes the run's T a bound");
         assert_eq!(d.receipt["at_primary_width"], false);
         assert!(!d.rankable);
         let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
             .expect("decodes");
         assert_eq!(d.option_id, CATALOG_OPTION_ID);
+        assert_eq!(d.receipt["site_kind"], CATALOG_OPTION_ID);
         assert_eq!(d.receipt["u4_basis"], "exact");
+        assert_eq!(d.receipt["t_kind"], "exact");
+    }
+
+    #[test]
+    fn a_modulus_above_the_certified_precisions_waits_for_the_schedule() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 1_000, workspace: 7 };
+        // 2086 is the widest certified modulus: it prices
+        decode_with(&design(2086, &[(160, 26), (1, 12)], policy()), &lookup, &erase, &site)
+            .expect("the widest certified width prices");
+        let e = err(decode_with(&design(4096, &[(313, 26), (2, 27)], policy()), &lookup, &erase, &site));
+        assert_eq!(e.code, WINDOWED_PRECISION_SCHEDULE_PENDING);
+        assert!(is_wait(&e.code));
+        assert!(e.reason.contains("n <= 2086 until the precision schedule lands"), "{}", e.reason);
+        let e = err(decode_with(&design(2087, &[(160, 26), (1, 14)], pinned("native")), &lookup, &erase, &site));
+        assert_eq!(e.code, WINDOWED_PRECISION_SCHEDULE_PENDING);
+    }
+
+    fn closed_form(c: u32) -> u128 {
+        8_803_668 + 4 * ((1u128 << (c - 7)) - 2) + 4 * ((1u128 << (c / 2)) + (1u128 << ((c + 1) / 2)) - 4)
+    }
+
+    #[test]
+    fn one_window_with_free_sites_costs_the_published_closed_form() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        for c in 9u8..=27 {
+            // 157 windows, one of them c bits wide
+            let runs = [(1u32, c), (40 - u32::from(c), 27), (116 + u32::from(c), 26)];
+            let d = decode_with(&design(2048, &runs, pinned("native")), &lookup, &erase, &site)
+                .expect("decodes");
+            let idx = usize::from(c - MIN_WINDOW_WIDTH);
+            let mut window = Rational::from_int(0u128);
+            for id in [
+                NODE_LOOKUP[idx], NODE_SITE_U1, NODE_QFT_WORK, NODE_QFT_DATA, NODE_SITE_U2,
+                NODE_QFT_DATA, NODE_U3, NODE_U4, NODE_QFT_WORK, NODE_SITE_U5, NODE_ERASE[idx],
+            ] {
+                window = window.add(&price_of_node(&d, id).t);
+            }
+            assert_eq!(window, Rational::from_int(closed_form(u32::from(c))), "c = {c}");
+        }
+    }
+
+    #[test]
+    fn the_frozen_words_charge_their_synthesis_error_and_nothing_is_invented() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        let readout = price_of_node(&d, NODE_READOUT);
+        assert_eq!(readout.errors.len(), 1);
+        assert_eq!(readout.errors[0].0, "windowed.readout.words");
+        let prep = price_of_node(&d, NODE_PREP);
+        assert_eq!(prep.errors[0].0, "windowed.prep.words");
+        // the recovery bound is named, not charged with a number nobody proved
+        assert_eq!(d.receipt["recovery"]["basis"], "certificate_pending");
+        for id in [NODE_READOUT, NODE_PREP, NODE_U4, NODE_SITE_U1] {
+            assert!(price_of_node(&d, id).errors.iter().all(|(n, _, _)| n != "windowed.recovery"));
+        }
+    }
+
+    #[test]
+    fn a_sampled_readout_charges_its_declared_precision_per_rotation() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 0, workspace: 1 };
+        let mut req = design(2048, &NATIVE, pinned("native"));
+        req.synthesis = Synthesis::Fallback;
+        let e = err(decode_with(&req, &lookup, &erase, &site));
+        assert_eq!(e.code, WINDOWED_READOUT_EPS_REQUIRED);
+        req.readout_eps = Some(ExactRat { num: "1".into(), den: "10207500".into() });
+        let d = decode_with(&req, &lookup, &erase, &site).expect("decodes");
+        let readout = price_of_node(&d, NODE_READOUT);
+        // 102075 rotations, each charged 1/10207500: exactly 1/100
+        let charged = Rational::new(BigUint::from(1u32), BigUint::from(100u32)).expect("rat");
+        assert_eq!(readout.errors, vec![(
+            "windowed.readout.synthesis".to_string(),
+            ErrorUnit::OperatorNorm,
+            units60(&charged),
+        )]);
+        assert_eq!(d.receipt["t_kind"], "expected");
+    }
+
+    #[test]
+    fn the_receipt_keys_sites_by_role_and_lookups_by_width() {
+        let lookup = StubLookup::default();
+        let erase = StubErase::default();
+        let site = StubSites { t: 5, workspace: 1 };
+        let d = decode_with(&design(2048, &NATIVE, pinned("native")), &lookup, &erase, &site)
+            .expect("decodes");
+        for role in ["U1", "U2", "U5"] {
+            let s = &d.receipt["sites"][role];
+            assert_eq!(s["source"], "pinned", "{role}");
+            assert_eq!(s["id"], "native", "{role}");
+            assert_eq!(s["t_exact"], "5/1", "{role}");
+            assert!(s.get("peak").is_some());
+        }
+        let lookups = d.receipt["lookup"].as_object().expect("a map");
+        assert_eq!(lookups.keys().cloned().collect::<Vec<_>>(), vec!["26".to_string(), "27".to_string()]);
+        assert_eq!(lookups["27"]["t_exact"], "6275064");
+        assert_ne!(lookups["26"]["t_exact"], lookups["27"]["t_exact"]);
     }
 
     #[test]
@@ -1456,7 +1647,6 @@ mod tests {
         let e = err(WindowedModExp::new().decode(
             &design(2048, &NATIVE, pinned("native")),
             AdderChoice::Gidney,
-            &delta(),
             &collab,
         ));
         assert_eq!(e.code, WINDOWED_ADDER_UNAVAILABLE);

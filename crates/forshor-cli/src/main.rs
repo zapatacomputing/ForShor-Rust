@@ -2090,11 +2090,14 @@ impl Session {
         // not a board of its own: the design carries its own schedule, lookup, sites and
         // readout, so it is decoded into the typed design tree and priced by the one
         // design pricer, and never reaches the composition below.
-        if kind == 2 && !historical {
+        if kind == 2 {
             if let Some(modexp) = msg
                 .get("submitted")
                 .and_then(|s| windowed_board::submitted_modexp(s))
             {
+                if historical {
+                    return Ok(windowed_board::historical_refusal());
+                }
                 return Ok(windowed_board::evaluate(modexp, &delta, msg));
             }
         }

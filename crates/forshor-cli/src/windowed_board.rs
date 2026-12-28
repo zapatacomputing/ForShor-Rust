@@ -18,7 +18,8 @@ use forshor_provider_lookup_anf::AnfLookupProvider;
 use forshor_provider_merged_window::MergedWindowProvider;
 use forshor_provider_pinned_site::PinnedSiteProvider;
 use forshor_provider_windowed_modexp::{
-    receipt_with_cost, WindowedCollaborators, WindowedModExp,
+    is_wait, receipt_with_cost, WindowedCollaborators, WindowedModExp,
+    WINDOWED_POLICY_SITE_PENDING,
 };
 use forshor_schema::adder_choice::AdderChoice;
 use forshor_schema::rational::Rational;
@@ -29,8 +30,9 @@ use serde_json::{json, Value};
 use crate::accounting::DeltaSpec;
 use crate::design::tokens_sha256;
 
-/// A policy site waits for the board session that prices it.
-const POLICY_SITE_PENDING: &str = "windowed_policy_site_pending";
+/// A full-board request that names a windowed design and a historical head: the windowed
+/// option has no historical form to replay.
+pub const WINDOWED_HISTORICAL_UNSUPPORTED: &str = "windowed_historical_unsupported";
 
 /// Routes a lookup request to the option that prices that variant. The windowed
 /// provider never names either of them: it asks this one trait object.
@@ -77,7 +79,7 @@ impl TypedSubroutineProvider for SiteRouter {
         match &req.source {
             SiteRef::Pinned { .. } => self.pinned.evaluate_typed(req),
             SiteRef::Policy { .. } => Err(Refusal::new(
-                POLICY_SITE_PENDING,
+                WINDOWED_POLICY_SITE_PENDING,
                 RefusalClass::Unsupported,
                 "rule: a participant policy installed as a window site is priced by the board that \
                  scores that policy, and this binary does not yet carry that seam. Fix: name a \
@@ -88,14 +90,31 @@ impl TypedSubroutineProvider for SiteRouter {
 }
 
 fn refusal_reply(stage: &str, r: &Refusal) -> Value {
-    json!({
+    let mut reply = json!({
         "ok": false,
         "stage": stage,
-        "state": "execution_error",
+        "state": "refused",
         "board": "full",
         "reason": r.code,
         "refusal": r,
-    })
+    });
+    if is_wait(&r.code) {
+        // waits for a later release; the design itself is not rejected
+        reply["class"] = Value::String("wait".to_string());
+    }
+    reply
+}
+
+/// The reply to a windowed design sent with a historical head.
+pub fn historical_refusal() -> Value {
+    refusal_reply(
+        "parse",
+        &Refusal::new(
+            WINDOWED_HISTORICAL_UNSUPPORTED,
+            RefusalClass::Rejection,
+            "rule: a windowed modular exponentiation is priced as submitted, and a historical head has no windowed form to replay. Fix: drop head from the request",
+        ),
+    )
 }
 
 /// Price a windowed design submitted on the full board. The adder is selected on the
@@ -130,7 +149,7 @@ pub fn evaluate(
         erase: &erase as &dyn UnlookupPhaseFixupProvider,
         site: &site,
     };
-    let design = match WindowedModExp::new().decode(&req, adder, &delta_rat, &collab) {
+    let design = match WindowedModExp::new().decode(&req, adder, &collab) {
         Ok(d) => d,
         Err(e) => return refusal_reply("pricing", &e),
     };
@@ -146,16 +165,9 @@ pub fn evaluate(
         Ok(t) => t,
         Err(e) => return refusal_reply("pricing", &e),
     };
-    let strict = match cost.peak_qubits.checked_add(1) {
-        Some(q) => q,
-        None => return refusal_reply("pricing", &Refusal::new(
-            "windowed_peak_overflow",
-            RefusalClass::Rejection,
-            "rule: the strict count is one wire above the live peak, and that peak does not fit \
-             a machine word. Fix: submit a schedule at a size this binary prices",
-        )),
-    };
-    let t_kind = block["readout"]["t_kind"].as_str().unwrap_or("expected");
+    // the block is the one place the strict count and the run's T kind are computed
+    let strict = block["strict_qubits"].clone();
+    let t_kind = block["t_kind"].clone();
     json!({
         "ok": true,
         "stage": "resolved",

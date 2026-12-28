@@ -7,6 +7,8 @@ composition has to reproduce; none of them is a target this binary may be tuned 
 
 Run: FORSHOR_BIN=/path/to/forshor python3 -m pytest oracle/tests/test_binary_windowed.py -q
 """
+import gzip
+import hashlib
 import json
 import os
 import subprocess
@@ -41,8 +43,8 @@ def _run(req):
 
 
 def design(runs, *, n=2048, pp=NATIVE_PP, ptp=NATIVE_PTP, readout="semiclassical",
-           synthesis="ross_selinger", shifted_add=False, lookup=None, sites=None):
-    return {
+           synthesis="ross_selinger", shifted_add=False, lookup=None, sites=None, readout_eps=None):
+    body = {
         "schema": "forshor.windowed/v1",
         "n": n,
         "runs": [{"count": c, "width": w} for c, w in runs],
@@ -56,6 +58,9 @@ def design(runs, *, n=2048, pp=NATIVE_PP, ptp=NATIVE_PTP, readout="semiclassical
         "readout": readout,
         "synthesis": synthesis,
     }
+    if readout_eps is not None:
+        body["readout_eps"] = readout_eps
+    return body
 
 
 def request(runs, **kw):
@@ -93,9 +98,12 @@ def test_short_first_schedule_parity():
 
 def test_native_site_sum():
     block = _priced(NATIVE_RUNS)["receipt"]["windowed"]
-    total = sum(int(s["t_exact"].split("/")[0]) for s in block["sites"])
+    sites = block["sites"]
+    assert sorted(sites) == ["U1", "U2", "U5"]
+    total = sum(int(sites[r]["t_exact"].split("/")[0]) for r in sites)
     assert total == NATIVE_SITE_SUM
-    assert [s["source"] for s in block["sites"]] == ["pinned"] * 3
+    assert [sites[r]["source"] for r in ("U1", "U2", "U5")] == ["pinned"] * 3
+    assert sites["U2"]["id"] == NATIVE_PP
 
 
 def _closed(c):
@@ -144,10 +152,35 @@ def test_width_and_count_refusals():
 
 
 def test_catalog_only_at_the_pinned_widths():
-    reply = _run(request([(313, 26), (2, 27)], n=4096))
+    # 1024 bits is inside the certified precisions, but the catalog was pinned at 2048
+    reply = _run(request([(78, 26), (1, 20)], n=1024))
     assert reply.get("ok") is False
     assert reply["reason"] == "windowed_catalog_width"
     assert "pp/ptp policy site" in json.dumps(reply["refusal"])
+
+
+def test_a_modulus_above_the_certified_precisions_waits():
+    reply = _run(request([(313, 26), (2, 27)], n=4096))
+    assert reply.get("ok") is False
+    assert reply["reason"] == "windowed_precision_schedule_pending"
+    assert reply["class"] == "wait"
+    assert "n <= 2086 until the precision schedule lands" in json.dumps(reply["refusal"])
+
+
+def test_a_historical_head_is_refused_not_replayed():
+    req = request(NATIVE_RUNS)
+    req["head"] = "0" * 40
+    reply = _run(req)
+    assert reply.get("ok") is False
+    assert reply["reason"] == "windowed_historical_unsupported"
+
+
+def test_the_run_states_its_error_charges_and_names_the_pending_one():
+    block = _priced(NATIVE_RUNS)["receipt"]["windowed"]
+    names = {item["name"] for item in block["error_items"]}
+    assert {"windowed.readout.words", "windowed.prep.words"} <= names
+    assert "windowed.recovery" not in names
+    assert block["recovery"]["basis"] == "certificate_pending"
 
 
 def test_the_option_is_never_ranked_here():
@@ -155,6 +188,48 @@ def test_the_option_is_never_ranked_here():
     assert reply["rankable"] is False
     assert reply["receipt"]["windowed"]["rankable"] is False
     assert reply["option"] == "full.modexp.windowed.catalog"
+    assert reply["bill"]["T_kind"] == "exact"
+
+
+GOLDEN = os.path.join(os.path.dirname(HERE), "fixtures", "windowed_catalog_golden.json.gz")
+GOLDEN_SHA256 = "2603ead5f516c2764c04623cf211e703d3556e719e2a96a3821d15cf7afa2692"
+DELTA = 1, 100
+
+
+def _golden_rows():
+    with open(GOLDEN, "rb") as f:
+        raw = f.read()
+    assert hashlib.sha256(raw).hexdigest() == GOLDEN_SHA256
+    return json.loads(gzip.decompress(raw))
+
+
+def _golden_request(row):
+    d = row["design"]
+    rotations = 102075 * (2 if d["readout"] == "coherent" else 1)
+    eps = None
+    if d["synthesis"] != "ross_selinger":
+        # the catalog held each readout rotation to delta / rotations
+        eps = {"num": str(DELTA[0]), "den": str(DELTA[1] * rotations)}
+    return request([tuple(r) for r in row["schedule"]["runs"]], pp=d["ppProvider"], ptp=d["ptpProvider"],
+                   readout=d["readout"], synthesis=d["synthesis"], shifted_add=d["shiftedAdd"],
+                   readout_eps=eps)
+
+
+def _golden_diff(row):
+    reply = _run(_golden_request(row))
+    if reply.get("ok") is not True:
+        return f"refused {reply.get('reason')}"
+    got = (int(reply["bill"]["T_ceil"]), reply["bill"]["Q"], reply["bill"]["Q_strict"], reply["bill"]["T_kind"])
+    want = (row["totalT"], row["livePeakQubits"], row["strictQubits"], row["tKind"])
+    return None if got == want else f"got {got} want {want}"
+
+
+def test_every_ross_selinger_catalog_row_matches_the_golden():
+    """Both readouts: the frozen-word rows are exact, so every one must match."""
+    rows = [r for r in _golden_rows() if r["design"]["synthesis"] == "ross_selinger"]
+    assert len(rows) == 144
+    diffs = [(r["design"], r["schedule"]["name"], d) for r in rows if (d := _golden_diff(r))]
+    assert not diffs, diffs[:5]
 
 
 def test_no_board_named_windowed():
