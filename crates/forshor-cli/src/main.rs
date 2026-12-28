@@ -9,6 +9,7 @@ mod component;
 mod compose;
 mod design;
 mod envelope_v2;
+mod geometry_cli;
 mod json;
 mod methods;
 mod modular_boards;
@@ -1858,6 +1859,7 @@ impl Session {
         if requests_a2z_squarer(data) {
             return Err(forshor_product::A2Z_REFUSAL);
         }
+        geometry_cli::check_range(data)?;
         if data["board"] == "capabilities_v2" {
             object(data, &["board"])?;
             return Ok(modular_boards::capabilities_v2_inventory());
@@ -1877,6 +1879,7 @@ impl Session {
             }
             Some("word") => return compose::fourier::word(data),
             Some("reference") => return reference::evaluate(data),
+            Some("geometry") => return geometry_cli::evaluate_request(data),
             Some("iqft") => return compose::fourier::standalone(data),
             Some("compose") if data.get("contract_version").is_none() => {
                 let mut reply = compose::evaluate(data, &mut self.product)?;
@@ -2319,6 +2322,7 @@ impl Session {
                     a.len() == if board == "ptp" { 3 } else { 2 } && a.iter().all(|v| v == 2048)
                 })
             }));
+            out["geometry_instance"] = json!(geometry_cli::widths_are_instance(widths));
         }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
@@ -2444,6 +2448,10 @@ const UNPRICED_RESULT: &str = "unpriced_result";
 
 /// Participant-facing sentences for refusal codes, shown after "Rejected: ".
 const REFUSAL_DETAILS: &[(&str, &str)] = &[
+    (
+        geometry_cli::WIDTH_OUT_OF_RANGE,
+        "n must be between 128 and 16384 bits. Declare a bit size n with 128 <= n <= 16384.",
+    ),
     (
         forshor_product::A2Z_REFUSAL,
         "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct; remove \"ptp_squarer_a2z\".",
@@ -3060,7 +3068,7 @@ mod review_regressions {
 
         // Compose emits Verus-checked circuit_ir!
         let comp_resp = sess.check(
-            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":16,"work":17,"rounds":31}]}"#,
+            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":128,"work":129,"rounds":31}]}"#,
         );
         assert_eq!(comp_resp["ok"], true, "{comp_resp}");
         assert_eq!(comp_resp["circuit_ir"]["schema_version"], "forshor.circuit_ir/v1");
@@ -4119,7 +4127,7 @@ mod review_regressions {
             "modules": {"m": "leaf"},
             "use": {"default": "m"},
             "readout": "semiclassical",
-            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+            "sizes": [{"n": 128, "work": 152, "rounds": 8}]
         });
         let r_cma = sess.check(&bytes(&cma_w_gt_64));
         assert_eq!(r_cma["ok"], true, "CMA W > 64 failed: {r_cma}");
@@ -4188,7 +4196,7 @@ mod scoring_rules {
 
     fn compose(module: Value, contract: bool) -> Value {
         let mut c = json!({"board": "compose", "modules": {"m": module}, "use": {"default": "m"},
-                           "readout": "coherent", "sizes": [{"n": 16, "work": 24, "rounds": 8}]});
+                           "readout": "coherent", "sizes": [{"n": 128, "work": 152, "rounds": 8}]});
         if contract {
             c["contract_version"] = json!(1);
         }

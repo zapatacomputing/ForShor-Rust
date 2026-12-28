@@ -112,3 +112,114 @@ fn aqft_tail_unchanged_at_or_below_4096() {
         assert_eq!(tail(w, "catalytic"), tail(w, "classic"), "catalytic w={w}");
     }
 }
+
+// ---- geometry request, width-derived limits, range refusal ----
+
+use serde_json::{json, Value};
+
+fn run_json(request: Value) -> Value {
+    serde_json::from_str(&run(&request.to_string())).expect("one JSON reply")
+}
+
+/// A board request at width `n`: the fixture with `n`, operand widths `[n]*k` and
+/// the order-finding sizes of an `n`-bit run substituted.
+fn template(board: &str, n: u32) -> Value {
+    if board == "geometry" {
+        return json!({"board": "geometry", "n": n});
+    }
+    let file = if board == "compose" { "compose_af" } else { board };
+    let path = format!("{}/tests/fixtures/width/{file}.json", env!("CARGO_MANIFEST_DIR"));
+    let mut req: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let n64 = u64::from(n);
+    match board {
+        "compose" => {
+            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]);
+        }
+        _ => {
+            let k = if board == "ptp" { 3 } else { 2 };
+            req["request"]["widths"] = json!(vec![n; k]);
+        }
+    }
+    req
+}
+
+fn priced(reply: &Value) -> bool {
+    reply["ok"] == true
+}
+
+#[test]
+fn geometry_bounds_inclusive_and_refusal() {
+    for n in [128u32, 16384] {
+        let r = run_json(json!({"board": "geometry", "n": n}));
+        assert_eq!(r["n"], n);
+        assert_eq!(r["geometry_instance"], true);
+        for b in ["pp", "ptp", "full", "compose"] {
+            let mut req = template(b, n);
+            if b == "full" {
+                // The full board prices only its fixed operand width and declares none:
+                // a declared width is refused (see the out-of-range arm below).
+                req["request"].as_object_mut().unwrap().remove("widths");
+            }
+            let r = run_json(req);
+            assert!(priced(&r), "{b} n={n}: {r}");
+        }
+    }
+    for n in [127u32, 16385] {
+        for b in ["geometry", "pp", "ptp", "full", "compose"] {
+            let r = run_json(template(b, n));
+            assert_eq!(r["ok"], false, "{b} n={n}: {r}");
+            assert_eq!(r["reason"], "width_out_of_range", "{b} n={n}: {r}");
+            assert!(
+                r["detail"].as_str().unwrap().contains("between 128 and 16384"),
+                "{b} n={n}: {r}"
+            );
+            assert!(r.get("bill").is_none() && r.get("evaluations").is_none(), "{b} n={n}: {r}");
+        }
+    }
+}
+
+#[test]
+fn geometry_2048_is_board_instance() {
+    let r = run_json(json!({"board": "geometry", "n": 2048}));
+    assert_eq!(
+        (r["data"].as_u64(), r["work"].as_u64(), r["scratch"].as_u64(), r["rounds"].as_u64()),
+        (Some(2048), Some(2347), Some(4398), Some(4095))
+    );
+    assert_eq!(r["exponent_bits"], 4096);
+    assert_eq!(r["geometry_instance"], true);
+    for b in ["pp", "ptp", "compose"] {
+        let r = run_json(template(b, 2048));
+        let flag = if b == "compose" { &r["evaluations"][0]["geometry_instance"] } else { &r["geometry_instance"] };
+        assert_eq!(flag, &json!(true), "{b}: {r}");
+    }
+}
+
+#[test]
+fn geometry_instance_is_false_off_the_derived_sizes() {
+    // widths that are not one common n, and sizes that are not for_n(n)
+    let mut pp = template("pp", 2048);
+    pp["request"]["widths"] = json!([2048, 1024]);
+    assert_eq!(run_json(pp)["geometry_instance"], false);
+    let mut c = template("compose", 2048);
+    c["sizes"][0]["work"] = json!(2348);
+    assert_eq!(run_json(c)["evaluations"][0]["geometry_instance"], false);
+}
+
+#[test]
+fn limits_are_derived_and_raise_only() {
+    use forshor_schema::geometry::limits::*;
+    assert_eq!(
+        (MAX_ROOT_WIDTH, MAX_SHIFT, MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_RATIONAL_CHARS, MAX_AF_ANGLE_BITS),
+        (65536, 32768, 32768, 8192, 32768, 131072)
+    );
+    assert_eq!(
+        (MAX_LEAF_WIDTH, MAX_SCRATCH_WIDTH, MAX_MODULUS_BITS, MAX_TREE_DEPTH, R_CAP),
+        (65536, 65536, 16384, 4096, 4096)
+    );
+    // Each cap that already existed at 2048 is only raised.
+    assert!(MAX_SHIFT >= 4096 && MAX_FF_J >= 16384 && MAX_INT_TOKEN_DIGITS >= 4096);
+    assert!(MAX_RATIONAL_CHARS >= 8192 && MAX_AF_ANGLE_BITS >= 16384);
+    assert!(MAX_LEAF_WIDTH >= 16384 && MAX_SCRATCH_WIDTH >= 32768 && MAX_MODULUS_BITS >= 8192);
+    // decimal_digits is the digit count of 2^MAX_N.
+    assert_eq!(decimal_digits as usize, (BigUint::from(1u8) << 16384usize).to_string().len());
+}

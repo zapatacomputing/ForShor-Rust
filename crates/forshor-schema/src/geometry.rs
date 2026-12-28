@@ -193,3 +193,42 @@ impl OrderFindingGeometry {
         })
     }
 }
+
+/// Width-derived ceilings. Every ceiling is a `const` expression in
+/// [`MAX_N`], chosen so that a cap that already existed at `n = 2048` is only
+/// raised. `MAX_TREE_DEPTH` and `R_CAP` are structural, not width-driven; they
+/// live here so there is one place for every cap.
+pub mod limits {
+    pub use super::{
+        MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_RATIONAL_CHARS, MAX_ROOT_WIDTH,
+        MAX_SHIFT_BITS as MAX_SHIFT,
+    };
+    use super::MAX_N;
+
+    const N: u64 = MAX_N as u64;
+
+    /// Largest angle denominator exponent in an approximate-Fourier rotation.
+    pub const MAX_AF_ANGLE_BITS: u64 = 8 * N;
+    /// Widest phase-leaf register.
+    pub const MAX_LEAF_WIDTH: u64 = 4 * N;
+    /// Widest scratch register.
+    pub const MAX_SCRATCH_WIDTH: u64 = 4 * N;
+    /// Widest modulus, in bits.
+    pub const MAX_MODULUS_BITS: u64 = N;
+    /// Deepest design tree (structural, not width-driven).
+    pub const MAX_TREE_DEPTH: u64 = N / 4;
+    /// Largest round count of a tree (structural, not width-driven).
+    pub const R_CAP: u64 = N / 4;
+    /// Decimal digits of `2^MAX_N`, i.e. `ceil(MAX_N * log10 2)`.
+    #[allow(non_upper_case_globals)]
+    pub const decimal_digits: u64 = (N * 30_103 + 99_999) / 100_000;
+
+    const _: () = {
+        assert!(MAX_ROOT_WIDTH == 4 * N);
+        assert!(MAX_SHIFT == 2 * N);
+        assert!(MAX_FF_J == 2 * N);
+        assert!(MAX_INT_TOKEN_DIGITS as u64 == N / 2);
+        assert!(MAX_RATIONAL_CHARS as u64 == 2 * N);
+        assert!(decimal_digits == 4933);
+    };
+}
