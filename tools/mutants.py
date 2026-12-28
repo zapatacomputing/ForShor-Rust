@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 19 ForShor-Rust Verus kernels (196 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 19 ForShor-Rust Verus kernels (190 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
