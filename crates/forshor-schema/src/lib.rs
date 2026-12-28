@@ -16,6 +16,7 @@ pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
+pub mod windowed;
 
 pub use budget::ErrorUnit;
 pub use rational::Rational;

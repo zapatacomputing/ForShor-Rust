@@ -241,6 +241,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forshor-kernel-windowed"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "forshor-provider-f2-phase-trace"
 version = "0.1.0"
 dependencies = [
