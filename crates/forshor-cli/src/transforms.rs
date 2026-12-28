@@ -369,7 +369,7 @@ pub fn price_at(
         ("exponent", "exponent", rounds, 1),
     ];
     let max_width = families.iter().map(|f| f.2).max().ok_or("widths")?;
-    if max_width > 32768 {
+    if max_width > forshor_schema::geometry::limits::MAX_SCRATCH_WIDTH {
         return Err("transform_width");
     }
     let scale = Scale::new(max_width as usize);
@@ -510,6 +510,7 @@ fn dynamic_step(
         "phase_grid_boundary" => "phase_grid_boundary",
         "no_catalytic_shape" => "no_catalytic_shape",
         "phase_round_worker" => "component_worker_error",
+        e if e.contains("time limit") => "component_timeout",
         _ => "phase_grid_limit",
     })?;
     let initial = part["base"].as_u64().ok_or("missing_phase_charge")?;

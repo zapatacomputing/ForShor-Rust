@@ -101,6 +101,7 @@ fn grid(
         "phase_grid_boundary" => "phase_grid_boundary",
         "no_catalytic_shape" => "no_catalytic_shape",
         "phase_round_worker" => "component_worker_error",
+        e if e.contains("time limit") => "component_timeout",
         _ => "phase_grid_limit",
     })?;
     let mut wide_saving = 0u64;

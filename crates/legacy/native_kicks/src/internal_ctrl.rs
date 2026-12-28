@@ -81,7 +81,7 @@ impl Angle {
     }
 
     fn new(mut num: BigInt, mut den: BigUint, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("internal tap expansion");
         }
         if num.is_zero() {

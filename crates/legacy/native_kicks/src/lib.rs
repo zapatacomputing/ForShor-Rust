@@ -60,7 +60,7 @@ fn controlled(
     } else {
         let table =
             native_controlled::bins(request, geo, part, step, rotations, rate).map_err(|reason| {
-                if reason.contains("time limit") {
+                if reason.contains("time limit") || reason.contains("work limit") {
                     "component_timeout"
                 } else {
                     "controlled_census_scope"
@@ -518,7 +518,7 @@ pub fn derive(
             g.saturating_sub(1)
                 .max(u64::from(owners[roles[index]]["channel_here"] == true))
         } else if index < 2 {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g as u32)

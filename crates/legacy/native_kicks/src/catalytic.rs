@@ -284,9 +284,11 @@ struct Rounds<'a> {
 
 impl<'a> Rounds<'a> {
     fn new(
+        geo: &OrderFindingGeometry,
         leaves: &[Leaf],
         multipliers: &'a [(BigInt, BigUint)],
     ) -> std::result::Result<Self, &'static str> {
+        let cap = legacy_shared::dims::rational_bits_cap(geo);
         if multipliers.is_empty() || multipliers.iter().any(|(_, den)| den.is_zero()) {
             return Err("phase_grid_limit");
         }
@@ -294,10 +296,10 @@ impl<'a> Rounds<'a> {
             || multipliers.len() > MAX_ROUNDS
             || leaves
                 .iter()
-                .any(|(a, b, ..)| a.bits().max(b.bits()) > 32_768)
+                .any(|(a, b, ..)| a.bits().max(b.bits()) > cap)
             || multipliers
                 .iter()
-                .any(|(a, b)| a.bits().max(b.bits()) > 32_768)
+                .any(|(a, b)| a.bits().max(b.bits()) > cap)
         {
             return Err("phase_grid_limit");
         }
@@ -525,7 +527,7 @@ pub fn controlled(geo: &OrderFindingGeometry,
     multipliers: &[(BigInt, BigUint)],
     allowance: &str,
     cutoff: Option<u64>) -> std::result::Result<Value, &'static str> {
-    let rounds = Rounds::new(leaves, multipliers)?;
+    let rounds = Rounds::new(geo, leaves, multipliers)?;
     choose_impl(geo,
         leaves,
         multipliers.len() as u64,

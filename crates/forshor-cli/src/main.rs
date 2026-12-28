@@ -2190,6 +2190,14 @@ impl Session {
             return Err("missing_phase_product_entry");
         }
 
+        // The ancilla-free (shave) routes price from product evidence that carries the run's width;
+        // the product layer still emits the 2048-bit instance, so they are priced at that width only
+        // until the evidence carries the run's.
+        if accounting::sizes_geometry(msg.get("sizes"))?.n != forshor_schema::geometry::PRIMARY_N
+            && request["overflow"] == "shave"
+        {
+            return Err("width_pending");
+        }
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
         if let Some(sizes) = msg.get("sizes") {
             binding["sizes"] = sizes.clone();

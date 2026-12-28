@@ -423,35 +423,43 @@ fn legacy_hrs_catalytic_2048_identical() {
     assert_legacy_2048_identical(&["hrs_catalytic"]);
 }
 
-fn assert_unpriced_at(name: &str, n: u64) {
+fn assert_refused_at(name: &str, n: u64, reason: &str) {
     let reply = run(&with_sizes(&legacy_request(name), n));
     assert!(reply.contains(r#""ok":false"#), "{name} n = {n}: {reply}");
-    assert!(reply.contains(r#""reason":"unpriced_result""#), "{name} n = {n}: {reply}");
+    assert!(reply.contains(&format!(r#""reason":"{reason}""#)), "{name} n = {n}: {reply}");
 }
 
 #[test]
 fn legacy_catalytic_steps_price_at_other_widths() {
     // The catalytic error grid is the run's scratch width, not the 2048 board's.
-    assert_priced_at("hrs_catalytic", &[128, 4096]);
-    assert_priced_at("grow", &[128, 4096]);
+    assert_priced_at("hrs_catalytic", &[128, 4096, 16384]);
+    assert_priced_at("grow", &[128, 4096, 16384]);
 }
 
 #[test]
 fn legacy_controlled_steps_price_at_other_widths() {
-    // Round numerators are sized by the run's width, so the controlled kick screen prices
-    // beyond 2048 bits.
+    // Round numerators are sized by the run's width, so the controlled kick screen prices beyond
+    // 2048 bits.
     assert_priced_at("kicks", &[128, 4096]);
     assert_priced_at("rounds", &[128]);
+    assert_priced_at("sliced", &[128, 4096]);
 }
 
 #[test]
-fn legacy_compute_limits_refuse_closed() {
-    // Compute budgets of the census walks, not width caps: the grow leaf census holds at most
-    // 256 MiB (n = 16384 exceeds it), the controlled kick screen 128M word-products, and the
-    // controlled catalytic grid 64M 2048-bit products per 4095 distinct round factors.
-    assert_unpriced_at("grow", 16384);
-    assert_unpriced_at("kicks", 16384);
-    assert_unpriced_at("rounds", 4096);
+fn legacy_controlled_compute_budgets_refuse_as_limits() {
+    // The controlled screens cost about n^3 (kicks: 0.5 s at 2048, 2.3 s at 4096, 40 s at 8192) and
+    // the controlled catalytic grid more (7.8 s at 2048, 87 s at 4096): past the budget they stop
+    // with the component time limit.
+    assert_refused_at("kicks", 16384, "component_timeout");
+    assert_refused_at("rounds", 4096, "component_timeout");
+}
+
+#[test]
+fn legacy_shave_routes_wait_for_the_run_width() {
+    for name in ["borrow", "j5hybrid", "kicks_shave"] {
+        assert_refused_at(name, 4096, "width_pending");
+        assert_refused_at(name, 128, "width_pending");
+    }
 }
 
 #[test]
@@ -477,7 +485,6 @@ fn legacy_sizes_must_name_the_geometry() {
         ("rounds", r#"[{"n":4096,"work":4395,"rounds":8190}]"#),
         ("extra key", r#"[{"n":4096,"work":4395,"rounds":8191,"x":1}]"#),
         ("missing key", r#"[{"n":4096,"work":4395}]"#),
-        ("string n", r#"[{"n":"4096","work":4395,"rounds":8191}]"#),
         ("two entries", r#"[{"n":4096,"work":4395,"rounds":8191},{"n":4096,"work":4395,"rounds":8191}]"#),
         ("not an array", r#"{"n":4096,"work":4395,"rounds":8191}"#),
     ] {
@@ -485,6 +492,9 @@ fn legacy_sizes_must_name_the_geometry() {
         assert!(reply.contains(r#""ok":false"#), "{what}: {reply}");
         assert!(reply.contains(r#""reason":"sizes""#), "{what}: {reply}");
     }
+    // A size that is not an integer is refused before pricing.
+    let reply = run(&with_raw_sizes("hrs", r#"[{"n":"4096","work":4395,"rounds":8191}]"#));
+    assert!(reply.contains(r#""ok":false"#), "{reply}");
     // The matching entry is priced.
     let reply = run(&with_raw_sizes("hrs", r#"[{"n":4096,"work":4395,"rounds":8191}]"#));
     assert!(reply.contains(r#""ok":true"#), "{reply}");

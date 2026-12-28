@@ -351,7 +351,7 @@ pub fn bins(
     let mut leaves = 0;
     let mut work = 128_000_000u64;
     for (num, den, x, z, m) in &paths {
-        if num.bits().max(den.bits()) > 32_768
+        if num.bits().max(den.bits()) > 32_768u64.max(2 * geo.scratch_w)
             || den.is_zero()
             || *x == 0
             || *z == 0

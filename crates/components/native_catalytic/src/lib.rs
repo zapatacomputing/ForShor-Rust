@@ -308,7 +308,7 @@ pub fn controlled_at(
     cutoff: Option<u64>,
     scale_bits: u64,
 ) -> Result<Value, String> {
-    let rounds = Rounds::new(leaves, multipliers)?;
+    let rounds = Rounds::new(leaves, multipliers, scale_bits)?;
     choose_impl(leaves, multipliers.len() as u64, allowance, cutoff, Some(rounds), scale_bits)
 }
 
@@ -586,14 +586,15 @@ struct Rounds<'a> {
 }
 
 impl<'a> Rounds<'a> {
-    fn new(leaves: &[Leaf], multipliers: &'a [(BigInt, BigUint)]) -> Result<Self, String> {
+    fn new(leaves: &[Leaf], multipliers: &'a [(BigInt, BigUint)], scale_bits: u64) -> Result<Self, String> {
+        let cap = 32_768u64.max(2 * scale_bits);
         if multipliers.is_empty() || multipliers.iter().any(|(_, den)| den.is_zero()) {
             return Err("invalid_phase_round".into());
         }
         if leaves.len() > 100_000
             || multipliers.len() > forshor_schema::MAX_CATALYTIC_ROUNDS as usize
-            || leaves.iter().any(|(a, b, ..)| a.bits().max(b.bits()) > 32_768)
-            || multipliers.iter().any(|(a, b)| a.bits().max(b.bits()) > 32_768)
+            || leaves.iter().any(|(a, b, ..)| a.bits().max(b.bits()) > cap)
+            || multipliers.iter().any(|(a, b)| a.bits().max(b.bits()) > cap)
         {
             return Err("phase_round_limit".into());
         }
@@ -641,7 +642,7 @@ impl<'a> Rounds<'a> {
                     * factors.len() as u64
                     * product_cost
                     * grid_cost;
-                self.remaining = self.remaining.checked_sub(work).ok_or("phase_round_limit")?;
+                self.remaining = self.remaining.checked_sub(work).ok_or("phase_round time limit")?;
 
                 let mut reduced = BTreeMap::new();
                 for &(weight, mult) in &weights {

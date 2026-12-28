@@ -46,6 +46,12 @@ const MODULUS: &str = concat!(
 );
 
 /// Bit width of the pinned board instance above.
+/// The largest numerator or denominator, in bits, a census walk keeps: 32768 up to the 2048-bit
+/// board, otherwise twice the scratch register, which holds every turn of the run's leaves.
+pub fn rational_bits_cap(geo: &OrderFindingGeometry) -> u64 {
+    32_768.max(2 * geo.scratch_w)
+}
+
 const BOARD_BITS: u64 = 2048;
 
 /// The board instance's modulus at its own width; at any other width, the leading `n` bits of the

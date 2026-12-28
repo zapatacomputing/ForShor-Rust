@@ -465,7 +465,7 @@ pub fn derive_companion(
             let bins =
                 native_controlled::bins(request, geo, &parts[idx], step, eff_rot_grow, rate_elig)
                     .map_err(|reason| {
-                        if reason.contains("time limit") {
+                        if reason.contains("time limit") || reason.contains("work limit") {
                             "component_timeout"
                         } else {
                             "controlled_census_scope"
@@ -691,7 +691,7 @@ pub fn derive_companion(
                 .saturating_sub(1)
                 .max(u64::from(owners[roles[idx]]["channel_here"] == true))
         } else if idx < 2 {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g_kick) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g_kick) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g_kick as u32)
@@ -1526,7 +1526,7 @@ pub fn derive_hybrid(
                     rate_elig,
                 )
                 .map_err(|reason| {
-                    if reason.contains("time limit") {
+                    if reason.contains("time limit") || reason.contains("work limit") {
                         "component_timeout"
                     } else {
                         "controlled_census_scope"
@@ -1684,7 +1684,7 @@ pub fn derive_hybrid(
         }
         let (n, z) = terms.widest;
         let extra = if controlled_step {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g_kick) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g_kick) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g_kick as u32)
