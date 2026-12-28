@@ -534,10 +534,10 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
         if leaf == 8 || ((1..=4).contains(&leaf) && (!measured || constructed)) {
             admission_limits.push("legacy:leaf_aqft");
         }
-        if matches!(leaf, 9 | 10) && (!measured || constructed) {
+        if leaf == 9 && (!measured || constructed) {
             admission_limits.push("legacy:driver_primitive_exclusive");
         }
-        if matches!(leaf, 9 | 10) && has_method {
+        if leaf == 9 && has_method {
             admission_limits.push("legacy:driver_primitive_synthesis");
         }
     }

@@ -572,7 +572,7 @@ fn unsigned_with_leaf(
         return Err("unsigned AF requires shave bands".into());
     }
     if cfg.kick_form == KickForm::B3 {
-        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+        return Err("adaptive B3 kicks need the shared B3 width".into());
     }
     let bands = request["bands"]
         .as_array()
@@ -826,7 +826,7 @@ fn arithmetic_ct_with_leaf(
         return Err("invalid J5 CT".into());
     }
     if cfg.kick_form == KickForm::B3 {
-        return Err("R:exclusive: adaptiveB3 is a standalone-board primitive".into());
+        return Err("adaptive B3 kicks need the shared B3 width".into());
     }
     let bands = opt_bands(request)?;
     let eval_ct = |run_cfg: NodeCfg| -> Result<OptCounts> { ct_census(&bands, run_cfg, leaf, width, t) };
@@ -1477,7 +1477,7 @@ mod tests {
             "AF-B2u identity SITE == CP + LIN violated"
         );
         // Verify B2r uses exact choose_b2r + G_of(m, signed, g),
-        // and B3 is refused on full board (R:exclusive).
+        // and B3 needs the shared B3 width.
         assert!(default_lin > 0);
         let b2r = ledger_with_cfg(
             &base_req,
@@ -1501,7 +1501,7 @@ mod tests {
             "B2r full-board undercount: {b2r_sum_base}"
         );
 
-        // Full-board B3 MUST be refused (R:exclusive standalone-board primitive).
+        // B3 without the shared B3 width is refused.
         assert!(ledger_with_cfg(
             &base_req,
             &base_prod,

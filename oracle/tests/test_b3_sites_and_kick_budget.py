@@ -378,3 +378,92 @@ def test_hybrid_grow_b3_probes_the_sites_b2_kicks():
     allowance = Fraction(*map(int, budget["b3_allowance"].split("/")))
     assert Fraction(sites, B3_ALLOWANCE) <= allowance < Fraction(sites, B3_ALLOWANCE) + Fraction(1, 10 ** 60)
     assert Fraction(int(budget["phase_units"]), den) == allowance
+
+
+# ----------------------------------------------------------------- b3 beside its partners
+
+def _design_of(steps=None, synthesis=None):
+    design = {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": steps or {}}
+    if synthesis:
+        design["synthesis"] = {"global": synthesis}
+    return {"submitted_readout": "semiclassical",
+            "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": design}}
+
+
+PARTNERS = {
+    "catalytic_step1": _design_of({"step1": {"backend": "catalytic", "max_error": "1e-4"}}),
+    "aqft_driver": {"submitted_aqft_driver": {"schema": "forshor.aqft-driver/v1",
+                                              "work": {"choice": "arithmeticCT", "t": 40}}},
+    "hrs_pp_hybrid": {"submitted_comparator": "HRS-PP-hybrid"},
+    "global_fallback": _design_of(synthesis="fallback"),
+}
+
+# Predicted from the current rule: on a grow tree adaptive B3 probes the sites catalytic B2
+# kicks; those sites exceed floor(225e9 * (1e-2) / 2) = 1_125_000_000, so the atlas check
+# refuses at the board's delta with the design's exact site count.  The sites are the grow
+# run's own (the plain walk's) leaf rotations, so each partner's count is the one its own
+# catalytic-B2 bill reports; the figures below are those counts.
+GROW_SITES_AT_BOARD_DELTA = {
+    "catalytic_step1": 11_651_650_920,
+    "aqft_driver": 11_307_123_100,
+    "hrs_pp_hybrid": 13_102_010_740,
+    "global_fallback": 12_158_407_170,
+}
+
+
+def _limits(reply):
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "admission_limits":
+                    found.extend(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(reply)
+    return found
+
+
+@pytest.mark.parametrize("partner", list(PARTNERS))
+@pytest.mark.parametrize("overflow", ["grow", "shave"])
+@pytest.mark.parametrize("delta", [None, "2e-1"])
+def test_b3_beside_partners_priced(partner, overflow, delta):
+    submitted = dict(PARTNERS[partner])
+    request = _module(overflow)
+    plain = _run(_req("full", request, submitted, delta))
+    reply = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp")), delta))
+    # Never the standalone-board refusal, never the legacy driver/primitive limits.
+    assert "R:exclusive" not in json.dumps(reply)
+    assert not [l for l in _limits(reply) if l.startswith("legacy:driver_primitive")]
+    if overflow == "shave":
+        # No scope is kicked on the full board's shave run: the price is the partner's own.
+        assert reply["ok"] == plain["ok"] and reply.get("reason") == plain.get("reason")
+        if reply["ok"]:
+            assert (reply["bill"]["Q"], reply["bill"]["T"]) == (plain["bill"]["Q"], plain["bill"]["T"])
+        return
+    if delta is None:
+        assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
+        assert int(reply["atlas_max_sites"]) <= _max_sites("1e-2")
+        expected = GROW_SITES_AT_BOARD_DELTA[partner]
+        if expected is not None:
+            assert int(reply["kick_sites"]) == expected
+        assert int(reply["kick_sites"]) > _max_sites("1e-2")
+    else:
+        bill = _bill(reply)
+        assert bill["T_kind"] == "expected"
+
+
+def test_b3_negative_controls_stay_refused():
+    # On the triple-product board a primitive and a declared kick form still name two circuits.
+    ptp = _run(_req("ptp", dict(_ptp("shave"), kick_form="b3"), _prim("adaptive-b3", "ptp")))
+    assert ptp["ok"] is False and ptp["reason"] == "phase_leaf_beside_kick_form"
+    assert ptp["detail"] == ("The selected phase leaf and the request's kick_form each choose how the "
+                             "ancilla-free walk's tap rotations are made, so together they name two "
+                             "different circuits; keep one of them.")
+    # Full-run partners are not offered on the product boards.
+    ptp = _run(_req("ptp", _ptp("shave"), dict(_prim("adaptive-b3", "ptp"), **PARTNERS["hrs_pp_hybrid"])))
+    assert ptp["ok"] is False and ptp["reason"] == "full_only_fields"
