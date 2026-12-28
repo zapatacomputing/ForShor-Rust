@@ -430,7 +430,7 @@ the weight register (checked on the component probe).
 | `split_step_compare`'s final compare | `4(split_hi+2)` T on the template's `own` row; its `split_hi+1` Gidney ANDs fall under the board's `Q_live`, the maximum over rows (n = 16: 19 against 41) |
 | `mlowgate` AddScaled | the adder law's Cuccaro circuit: `2e−3` Toffoli, 1 scratch qubit (`e = W − s` when sliced) |
 | template Step 3/4 adders (`own`) | the adder law on the template's `(n+1)`-bit add and four scratch-width adds: Cuccaro by default (`(2(n+1)−3) + 4(2s−3)` Toffoli, peak 3), Gidney when the modules ask (`n + 4(s−1)` ANDs, peak `s−1`); plus six scratch-width `oneQubit` negations |
-| `load_free_leaf_p` | `b−2` Toffoli per kick (the literature figure); the probe charges the product leaf's ancillas plus the live b-bit gradient, and the rounding pool is charged |
+| `load_free_leaf_p` | the product leaf with one site kick per product bit, built gate by gate in `sim/loadfree.py` from ForShor `AF.Kick.siteKickOps`: the low `b−3` bits ripple into the catalyst with one Gidney AND each onto `b−3` clean carries, the top three bits are eighth turns (one T on the carry-out, `T^Ktop` on the control). Worst case over the constant: `b−3` ANDs and `4(b−3)+2` T per site, `b−3` catalyst wires resident (the gradient is a product state; its top three wires are never touched), `b−3` carries transient. Exhaustive at `b = 4..7` on every constant, control and catalyst value, and on whole PP and PTP leaves (`tests/test_load_free_leaf_circuit.py`). The rounding pool is charged |
 
 ---
 
@@ -451,4 +451,4 @@ string names the construction, so a reader can tell which Pareto point was chose
 | signed leaf | `signed-shell/gidney` |
 | triple leaf | `ptp-leaf/gidney` |
 | Hamming-weight phasing | `hwp/gidney2018-kivlichan2020` |
-| load-free leaf | `load-free-leaf/b1-constkickback` |
+| load-free leaf | `load-free-leaf/site-kick` |
