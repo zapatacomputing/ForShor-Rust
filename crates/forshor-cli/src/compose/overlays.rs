@@ -37,8 +37,6 @@ use std::f64::consts::PI;
 type LeafRow = (BigInt, Nat, u64, u64, u64);
 
 const BILLION: u64 = 1_000_000_000;
-const B3_ATLAS_SHA256: &str =
-    "30fd0481b413753e564c48fc57ca430820447d312929cf388bdf70450d258a41";
 const MAX_SHAVE_CP: u64 = 20_000_000;
 
 fn pi_up_num() -> Nat {
@@ -3240,9 +3238,12 @@ fn apply_design_wide_leaf(
                 }
             }
         }
-        // siteAllowance = 1 / 225_000_000_000 -> ceil(sites / 225) ppb, outside the
-        // rotation pool like every transform reservation (checked with the whole ledger).
-        let allowance_ppb = loss_ppb((&total_sites + 224u64) / 225u64);
+        // The atlas's per-site allowance -> ceil(sites * 10^9 / allowance_den) ppb,
+        // outside the rotation pool like every transform reservation (checked with
+        // the whole ledger).
+        let atlas = &b3_atlas::ATLASES[0];
+        let allowance_den = Nat::from(atlas.allowance_den);
+        let allowance_ppb = loss_ppb((&total_sites * BILLION + &allowance_den - 1u32) / &allowance_den);
         if let Some(parts) = ledger["parts"].as_array_mut() {
             for part in parts.iter_mut() {
                 if !design_wide_target(roles, part) {
@@ -3256,8 +3257,8 @@ fn apply_design_wide_leaf(
                 let unit_r = nat(&part["per_call"]["rotations"])?;
                 let unit_b = nat(&part["per_call"]["base_T"])?;
                 let old_b = nat(&part["base_T"])?;
-                let phase_t = (&r * 114_001u64 + 99u64) / 100u64;
-                let unit_pt = (&unit_r * 114_001u64 + 99u64) / 100u64;
+                let phase_t = (&r * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
+                let unit_pt = (&unit_r * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let new_b = &old_b + &phase_t;
                 part["base_T"] = json!(new_b.to_string());
                 part["rotations"] = json!("0");
@@ -3279,14 +3280,14 @@ fn apply_design_wide_leaf(
                 "kind": "adaptive_b3",
                 "backend": "adaptive-b3",
                 "rule": "standalone-b3-certified-digits/v1",
-                "atlas_sha256": B3_ATLAS_SHA256,
+                "atlas_sha256": atlas.sha256,
                 "t_kind": "expected_adaptive",
-                "phase_expected_t_per_site": "114001/100",
+                "phase_expected_t_per_site": format!("{}/{}", atlas.t_num, atlas.t_den),
                 "sites": total_sites.to_string(),
                 "phase_expected_T": total_phase_t.to_string(),
                 "resident_catalyst": 0,
                 "site_allowance_ppb": allowance_ppb,
-                "site_allowance_units60": ((&total_sites * units60_scale() + 224_999_999_999u64) / 225_000_000_000u64).to_string(),
+                "site_allowance_units60": ((&total_sites * units60_scale() + (&allowance_den - 1u32)) / &allowance_den).to_string(),
                 "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
             })),
             allowance_ppb,

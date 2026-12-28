@@ -150,9 +150,9 @@ pub fn last_b3_refusal() -> Option<String> {
 /// Settle `submitted_primitive = adaptive-b3` on a grow HRS-PP-hybrid run.
 ///
 /// The probe replaces every rotation catalytic B2 would kick (the same
-/// sites, `settle_b2`'s rule): expected T 114001/100 per site, rounded up once
+/// sites, `settle_b2`'s rule): the atlas's expected T per site, rounded up once
 /// over the census; one probe qubit measured and reset, live only while its
-/// site runs; and the atlas's certified loss, 1/225000000000 per site, claimed
+/// site runs; and the atlas's certified loss per site, claimed
 /// from the pool after the declared losses. No gradient of its own: a scaled
 /// route's catalyst is prepared from the pool as without the primitive.
 ///
@@ -198,16 +198,12 @@ pub(crate) fn settle_b3<'a>(
         return Err("hybrid B3 has no active product site");
     }
     let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
-    let den = BigUint::from(225_000_000_000u64);
-    let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+    let atlas = native_synthesis::b3_standalone();
+    let allowance = native_synthesis::b3_units(&scale.unit, sites, atlas);
     let left = &pool - &claimed;
     if allowance >= left {
-        let max_sites = &left * &den / &scale.unit;
-        let text = format!(
-            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-             (1/225000000000 each, total within delta/2); required_ppb={}",
-            sites.div_ceil(225)
-        );
+        let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas);
+        let text = native_synthesis::b3_refusal_text(sites, &max_sites, atlas);
         LAST_B3.with(|c| *c.borrow_mut() = Some(text));
         return Err("kick_b3_atlas");
     }
@@ -225,8 +221,7 @@ pub(crate) fn settle_b3<'a>(
     if rs_rotations > 0 && synth_units.is_zero() {
         return Err("hybrid synthesis pool exhausted");
     }
-    let phase_t = u64::try_from((u128::from(sites) * 114_001).div_ceil(100))
-        .map_err(|_| "hybrid count overflow")?;
+    let phase_t = native_synthesis::b3_phase_t(sites, atlas).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run.cost.base.checked_add(phase_t).ok_or("hybrid count overflow")?;
     run.cost.rot = rs_rotations;
 
@@ -309,10 +304,10 @@ pub(crate) fn settle_b3<'a>(
     let detail = json!({
         "method": "adaptive-b3",
         "sites": sites,
-        "per_site_expected_T": "114001/100",
+        "per_site_expected_T": native_synthesis::b3_per_site_t(atlas),
         "phase_T": phase_t,
         "probe_qubits": 1,
-        "site_allowance": "1/225000000000",
+        "site_allowance": native_synthesis::b3_site_allowance(atlas),
         "resident": b_res,
         "t_kind": "expected_adaptive"
     });

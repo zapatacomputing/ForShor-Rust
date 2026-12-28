@@ -16,37 +16,72 @@ const B2: &str = "catalytic-b2";
 const B3: &str = "adaptive-b3";
 const SIGNED: &str = "signed_product";
 
-/// Adaptive B3 (`standalone-b3-certified-digits/v1`): each phase site is one
-/// repeat-until-success probe against the pinned word atlas, expected T
-/// 114001/100, certified to a loss of 1/B3_ALLOWANCE_DEN; the probe is
-/// measured and reset, so no catalyst stays resident.
-const B3_T_NUM: u64 = 114_001;
-const B3_T_DEN: u64 = 100;
-const B3_ALLOWANCE_DEN: u64 = 225_000_000_000;
+/// Adaptive B3: each phase site is one repeat-until-success probe against the
+/// pinned word atlas, with the expected T and certified loss the `b3_atlas`
+/// descriptor records; the probe is measured and reset, so no catalyst stays
+/// resident. Every figure below is read from the descriptor.
+pub use b3_atlas::{Atlas, ATLASES};
+
+/// The atlas every adaptive-B3 bill uses today (the standalone certified digits).
+pub fn b3_standalone() -> &'static Atlas {
+    &ATLASES[0]
+}
+
+/// The atlas's per-site expected T as printed in a record, `num/den`.
+pub fn b3_per_site_t(atlas: &Atlas) -> String {
+    format!("{}/{}", atlas.t_num, atlas.t_den)
+}
+
+/// The atlas's per-site certified loss as printed in a record, `1/den`.
+pub fn b3_site_allowance(atlas: &Atlas) -> String {
+    format!("1/{}", atlas.allowance_den)
+}
+
+/// `required_ppb`: the parts per billion of the pool `sites` sites need.
+pub fn b3_required_ppb(sites: u64, atlas: &Atlas) -> u128 {
+    (u128::from(sites) * 1_000_000_000).div_ceil(atlas.allowance_den)
+}
+
+/// The `kick_b3_atlas` refusal text for `sites` sites against a pool that
+/// fits `max_sites`.
+pub fn b3_refusal_text(sites: u64, max_sites: &dyn std::fmt::Display, atlas: &Atlas) -> String {
+    format!(
+        "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
+         ({} each, total within delta/2); required_ppb={}",
+        b3_site_allowance(atlas),
+        b3_required_ppb(sites, atlas)
+    )
+}
+
+/// The B3 sites' certified loss in `unit`-sized pool units, rounded up.
+pub fn b3_units(unit: &N, sites: u64, atlas: &Atlas) -> N {
+    let den = N::from(atlas.allowance_den);
+    (unit * sites + (&den - 1u32)) / den
+}
+
+/// The most B3 sites a share of `share` units (of size `unit`) certifies.
+pub fn b3_max_sites_in(share: &N, unit: &N, atlas: &Atlas) -> N {
+    share * N::from(atlas.allowance_den) / unit
+}
 
 /// The B3 sites' certified loss in pool units, rounded up, or the
 /// `kick_b3_atlas` refusal when the union bound over `sites` exceeds `share`.
-fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N) -> Result<N> {
+fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N, atlas: &Atlas) -> Result<N> {
     // In pool units (scale = 10^62 * driver_factor), rounded up to 62
     // decimal places so the reservation prints as an exact decimal.
     let places = N::from(10u8).pow(62);
-    let allowance = (places * sites + (B3_ALLOWANCE_DEN - 1)) / B3_ALLOWANCE_DEN * &cfg.driver_factor;
+    let allowance = b3_units(&places, sites, atlas) * &cfg.driver_factor;
     if allowance > *share {
-        // sites * 1/225e9 > share: the most sites that fit, from the share.
-        let max_sites = share * B3_ALLOWANCE_DEN / &cfg.scale;
-        return Err(format!(
-            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-             (1/225000000000 each, total within delta/2); required_ppb={}",
-            sites.div_ceil(225)
-        ));
+        // The most sites that fit, from the share.
+        let max_sites = b3_max_sites_in(share, &cfg.scale, atlas);
+        return Err(b3_refusal_text(sites, &max_sites, atlas));
     }
     Ok(allowance)
 }
 
 /// Expected T of `sites` B3 probes, rounded up once.
-fn b3_phase_t(sites: u64) -> Result<u64> {
-    let t = (u128::from(sites) * u128::from(B3_T_NUM)).div_ceil(u128::from(B3_T_DEN));
-    u64::try_from(t).map_err(|_| "B3 range".into())
+pub fn b3_phase_t(sites: u64, atlas: &Atlas) -> Result<u64> {
+    u64::try_from(b3_atlas::phase_t(sites, atlas)).map_err(|_| "B3 range".into())
 }
 
 /// Accepted numeric parameter ranges for synthesis, CMA, B2, QFT, and AQFT overlays.
@@ -806,14 +841,14 @@ mod tests {
     #[test]
     fn b3_allowance_is_the_union_bound_rounded_up() {
         let cfg = PoolCfg::default_1e2();
-        let a = b3_allowance(&cfg, 63_750, &cfg.pool).unwrap();
+        let a = b3_allowance(&cfg, 63_750, &cfg.pool, b3_standalone()).unwrap();
         // 63750 / 225e9 = 2.8333...e-7, up to 62 places.
         assert_eq!(cfg.amount(&a), "28333333333333333333333333333333333333333333333333333334e-62");
-        assert!(b3_allowance(&cfg, 1_125_000_000, &cfg.pool).is_ok());
-        let e = b3_allowance(&cfg, 1_125_000_001, &cfg.pool).unwrap_err();
+        assert!(b3_allowance(&cfg, 1_125_000_000, &cfg.pool, b3_standalone()).is_ok());
+        let e = b3_allowance(&cfg, 1_125_000_001, &cfg.pool, b3_standalone()).unwrap_err();
         assert!(e.starts_with("kick_b3_atlas: 1125000001 kick sites; the B3 atlas certifies at most 1125000000"), "{e}");
-        assert_eq!(b3_phase_t(63_750).unwrap(), 72_675_638);
-        assert_eq!(b3_phase_t(100).unwrap(), 114_001);
+        assert_eq!(b3_phase_t(63_750, b3_standalone()).unwrap(), 72_675_638);
+        assert_eq!(b3_phase_t(100, b3_standalone()).unwrap(), b3_standalone().t_num);
     }
 
     fn ptp_k2_band() -> V {

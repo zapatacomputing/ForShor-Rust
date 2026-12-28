@@ -139,13 +139,9 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
     })
 }
 
-/// Expected T of one adaptive-B3 kick site (`standalone-b3-certified-digits/v1`): 114001/100.
-pub const B3_SITE_T_NUM: u64 = 114_001;
-pub const B3_SITE_T_DEN: u64 = 100;
-/// The B3 atlas certifies 1/225_000_000_000 per site, so a run's sites must
-/// stay at or below 1_125_000_000 for its allowance to fit delta/2 = 0.005
-/// (at delta = 1e-2; `b3_max_sites` gives the bound at any delta).
-pub const B3_MAX_SITES: u64 = 1_125_000_000;
+// The adaptive-B3 kick sites' expected T and certified loss are the standalone
+// atlas descriptor's (`native_synthesis::b3_standalone`); a run's sites must
+// keep their summed loss within delta/2 (`b3_max_sites` gives the bound at any delta).
 
 /// The most adaptive-B3 kick sites whose certified losses fit delta/2.
 pub fn b3_max_sites(delta: Option<(u128, u128)>) -> u128 {
@@ -300,11 +296,7 @@ pub fn shared_width(
             let sites = total.kick_sites;
             let max_sites = b3_max_sites(cfg.delta);
             if u128::from(sites) > max_sites {
-                return Err(format!(
-                    "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-                     (1/225000000000 each, total within delta/2); required_ppb={}",
-                    sites.div_ceil(225)
-                ));
+                return Err(native_synthesis::b3_refusal_text(sites, &max_sites, native_synthesis::b3_standalone()));
             }
             Ok(KickWidth::B3)
         }
@@ -1159,11 +1151,7 @@ fn ledger_with_ext(
         }
         let max_sites = b3_max_sites(cfg.delta);
         if u128::from(sites) > max_sites {
-            return Err(format!(
-                "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-                 (1/225000000000 each, total within delta/2); required_ppb={}",
-                sites.div_ceil(225)
-            ));
+            return Err(native_synthesis::b3_refusal_text(sites, &max_sites, native_synthesis::b3_standalone()));
         }
         return Err("catalytic phase step beside the B3 kick form".into());
     }
@@ -1217,10 +1205,10 @@ fn ledger_with_ext(
             json!({
                 "form": "b3", "sites": coherent.kick_sites, "external_sites": ext_sites,
                 "probe_qubits": 1,
-                "per_site_expected_T": format!("{B3_SITE_T_NUM}/{B3_SITE_T_DEN}"),
+                "per_site_expected_T": native_synthesis::b3_per_site_t(native_synthesis::b3_standalone()),
                 "t_kind": "expected_adaptive",
                 "atlas_max_sites": b3_max_sites(cfg.delta).to_string(),
-                "site_allowance_ppb": sites.div_ceil(225)
+                "site_allowance_ppb": native_synthesis::b3_required_ppb(sites, native_synthesis::b3_standalone())
             })
         }
     };

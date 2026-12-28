@@ -2549,6 +2549,13 @@ const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
 const UNPRICED_RESULT: &str = "unpriced_result";
 
+/// The `kick_b3_atlas` detail: the figures are the standalone atlas descriptor's.
+fn b3_atlas_detail() -> String {
+    let den = b3_atlas::ATLASES[0].allowance_den;
+    let at_default = den / 200;
+    format!("Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/{den}, and a run's losses add up to at most delta/2, so a run may have at most {den} x delta/2 B3 sites (atlas_max_sites; {at_default} at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.")
+}
+
 /// Participant-facing sentences for refusal codes, shown after "Rejected: ".
 const REFUSAL_DETAILS: &[(&str, &str)] = &[
     (
@@ -2562,10 +2569,6 @@ const REFUSAL_DETAILS: &[(&str, &str)] = &[
     (
         UNPRICED_RESULT,
         "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
-    ),
-    (
-        "kick_b3_atlas",
-        "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
     ),
     (
         "j5_hybrid_kick_form",
@@ -2590,7 +2593,9 @@ fn attach_refusal_detail(reply: &mut Value) {
             reply[key] = value;
         }
     }
-    if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
+    if reason == "kick_b3_atlas" {
+        reply["detail"] = json!(b3_atlas_detail());
+    } else if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
         reply["detail"] = json!(text);
     }
     // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a

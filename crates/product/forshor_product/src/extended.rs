@@ -1335,10 +1335,8 @@ impl<'a> PpShaveMemo<'a> {
 
 /// Each adaptive-B3 kick site is certified to 1/B3_SITE_ALLOWANCE_DEN, and a
 /// run's sites share delta/2 (the union bound is the only certified bound).
-pub const B3_SITE_ALLOWANCE_DEN: u64 = 225_000_000_000;
-/// Expected T of one adaptive-B3 kick site: 114001/100.
-const B3_SITE_T_NUM: u64 = 114_001;
-const B3_SITE_T_DEN: u64 = 100;
+/// The figure is the standalone atlas descriptor's (`b3_atlas::ATLASES[0]`).
+pub const B3_SITE_ALLOWANCE_DEN: u64 = b3_atlas::ATLASES[0].allowance_den as u64;
 
 thread_local! {
     static REFUSAL_FACTS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
@@ -1605,12 +1603,14 @@ fn finalize_shave_receipt(
                 )
             }
             KickForm::B3 => {
-                // Each site's certified loss is 1/225_000_000_000; the sites'
+                // Each site's certified loss is the atlas descriptor's; the sites'
                 // union bound must fit delta/2.
                 let (dn, dd) = delta_of(cfg);
                 let max_sites = b3_max_sites(&dn, &dd);
                 if total_sites > max_sites {
-                    let required_ppb = (&total_sites + 224u32) / 225u32;
+                    let required_ppb = (&total_sites * 1_000_000_000u64
+                        + (b3_atlas::ATLASES[0].allowance_den - 1))
+                        / b3_atlas::ATLASES[0].allowance_den;
                     REFUSAL_FACTS.with(|cell| {
                         *cell.borrow_mut() = Some(json!({
                             "kick_sites": big_to_json(&total_sites),
@@ -1620,8 +1620,9 @@ fn finalize_shave_receipt(
                     });
                     return Err(Error::Refused("kick_b3_atlas"));
                 }
-                // Expected T = base_T + SITE * 114001/100, rounded up once.
-                let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
+                // Expected T = base_T + SITE * (the atlas's per-site T), rounded up once.
+                let atlas = &b3_atlas::ATLASES[0];
+                let phase_t = (&total_sites * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
                 let q = base_q + dirty_q + ctrl_q + transient_q + 1;
                 (
@@ -1631,9 +1632,10 @@ fn finalize_shave_receipt(
                     json!({
                         "form": "b3", "sites": big_to_json(&total_sites),
                         "kick_ands": big_to_json(&kick_ands), "transient": transient_q,
-                        "per_site_expected_T": 1140.01, "per_site_expected_T_exact": "114001/100", "phase_T": big_to_json(&phase_t),
+                        "per_site_expected_T": atlas.t_num as f64 / atlas.t_den as f64,
+                        "per_site_expected_T_exact": format!("{}/{}", atlas.t_num, atlas.t_den), "phase_T": big_to_json(&phase_t),
                         "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
-                        "site_allowance": "1/225000000000"
+                        "site_allowance": format!("1/{}", atlas.allowance_den)
                     }),
                 )
             }

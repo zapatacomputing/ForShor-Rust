@@ -309,6 +309,7 @@ dependencies = [
 name = "forshor_product"
 version = "0.1.0"
 dependencies = [
+ "b3_atlas",
  "borrow_cost",
  "column_check",
  "dispatch",
@@ -467,6 +468,7 @@ dependencies = [
 name = "native_borrow"
 version = "0.1.0"
 dependencies = [
+ "b3_atlas",
  "borrow_primitive",
  "forshor_product",
  "legacy_shared",
@@ -759,6 +761,7 @@ dependencies = [
 name = "native_synthesis"
 version = "0.1.0"
 dependencies = [
+ "b3_atlas",
  "exact_budget",
  "legacy_shared",
  "method_rules",

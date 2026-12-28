@@ -549,8 +549,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     let b3 = leaf == Some(B3);
     let mut b3_block = V::Null;
     if b3 {
-        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed))?;
-        let phase = b3_phase_t(leaf_count)?;
+        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed), b3_standalone())?;
+        let phase = b3_phase_t(leaf_count, b3_standalone())?;
         claimed += &allowance;
         if claimed >= cfg.pool {
             return Err("error_pool_exhausted".into());
@@ -558,8 +558,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         rotations -= leaf_count;
         base = base.checked_add(phase).ok_or("B3 range")?;
         b3_block = json!({
-            "sites": leaf_count, "phase_T": phase, "per_site_expected_T": "114001/100",
-            "probe_qubits": 1, "site_allowance": "1/225000000000",
+            "sites": leaf_count, "phase_T": phase, "per_site_expected_T": b3_per_site_t(b3_standalone()),
+            "probe_qubits": 1, "site_allowance": b3_site_allowance(b3_standalone()),
             "allowance": cfg.amount(&allowance), "t_kind": "expected_adaptive"
         });
     }

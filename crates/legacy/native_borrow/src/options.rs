@@ -147,11 +147,10 @@ impl OptCounts {
     }
 
     /// Adaptive-B3 charge: the walk's Toffoli-class base plus the kick sites'
-    /// expected T (114001/100 each), rounded up once over the part.
+    /// expected T (the standalone atlas's per-site figure), rounded up once over the part.
     pub fn kick_charge_b3(&self) -> Result<u64> {
         let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
-        let kicks = (u128::from(self.kick_sites) * u128::from(crate::B3_SITE_T_NUM))
-            .div_ceil(u128::from(crate::B3_SITE_T_DEN));
+        let kicks = b3_atlas::phase_t(self.kick_sites, &b3_atlas::ATLASES[0]);
         (base + kicks)
             .try_into()
             .map_err(|_| "kick B3 charge overflow".into())

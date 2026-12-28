@@ -241,16 +241,12 @@ impl KickPlan {
     /// Adaptive B3: the atlas's certified loss over `sites` probes, rounded up,
     /// claimed from what the declared losses leave; no gradient to prepare.
     fn b3_reserve(&mut self, scale: &Scale, sites: u64) -> Result<()> {
-        let den = BigUint::from(225_000_000_000u64);
-        let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+        let atlas = native_synthesis::b3_standalone();
+        let allowance = native_synthesis::b3_units(&scale.unit, sites, atlas);
         let left = &self.pool - &self.claims;
         if allowance >= left {
-            let max_sites = &left * &den / &scale.unit;
-            record_b3_refusal(format!(
-                "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-                 (1/225000000000 each, total within delta/2); required_ppb={}",
-                sites.div_ceil(225)
-            ));
+            let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas);
+            record_b3_refusal(native_synthesis::b3_refusal_text(sites, &max_sites, atlas));
             return Err("kick_b3_atlas");
         }
         self.rounding_units = allowance;
