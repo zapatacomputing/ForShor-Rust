@@ -1,0 +1,192 @@
+{
+ "_doc": "Shared by the Rust pebbling unit tests (kernel values) and oracle/tests/test_pebble_schedule.py (measured circuit). A three-level tree of ancilla-free adders: node i holds a width-w output; leaves add their own input register into it, inner nodes add both children's outputs. node_toffoli is one execution of each node.",
+ "width": 4,
+ "parents": [
+  2,
+  2,
+  6,
+  5,
+  5,
+  6,
+  6
+ ],
+ "node_toffoli": [
+  6,
+  6,
+  12,
+  6,
+  6,
+  12,
+  12
+ ],
+ "schedules": {
+  "bennett": {
+   "schedule": [
+    [
+     "compute",
+     0
+    ],
+    [
+     "compute",
+     1
+    ],
+    [
+     "compute",
+     2
+    ],
+    [
+     "compute",
+     3
+    ],
+    [
+     "compute",
+     4
+    ],
+    [
+     "compute",
+     5
+    ],
+    [
+     "compute",
+     6
+    ],
+    [
+     "uncompute",
+     5
+    ],
+    [
+     "uncompute",
+     4
+    ],
+    [
+     "uncompute",
+     3
+    ],
+    [
+     "uncompute",
+     2
+    ],
+    [
+     "uncompute",
+     1
+    ],
+    [
+     "uncompute",
+     0
+    ]
+   ],
+   "declared_peak": 7,
+   "pebble_peak": 28,
+   "multiplicity": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    1
+   ],
+   "toffoli": 108
+  },
+  "lower_peak": {
+   "schedule": [
+    [
+     "compute",
+     0
+    ],
+    [
+     "compute",
+     1
+    ],
+    [
+     "compute",
+     2
+    ],
+    [
+     "uncompute",
+     1
+    ],
+    [
+     "uncompute",
+     0
+    ],
+    [
+     "compute",
+     3
+    ],
+    [
+     "compute",
+     4
+    ],
+    [
+     "compute",
+     5
+    ],
+    [
+     "uncompute",
+     4
+    ],
+    [
+     "uncompute",
+     3
+    ],
+    [
+     "compute",
+     6
+    ],
+    [
+     "compute",
+     3
+    ],
+    [
+     "compute",
+     4
+    ],
+    [
+     "uncompute",
+     5
+    ],
+    [
+     "uncompute",
+     4
+    ],
+    [
+     "uncompute",
+     3
+    ],
+    [
+     "compute",
+     0
+    ],
+    [
+     "compute",
+     1
+    ],
+    [
+     "uncompute",
+     2
+    ],
+    [
+     "uncompute",
+     1
+    ],
+    [
+     "uncompute",
+     0
+    ]
+   ],
+   "declared_peak": 5,
+   "pebble_peak": 20,
+   "multiplicity": [
+    4,
+    4,
+    2,
+    4,
+    4,
+    2,
+    1
+   ],
+   "toffoli": 156
+  }
+ }
+}

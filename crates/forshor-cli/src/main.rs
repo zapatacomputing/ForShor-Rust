@@ -11,6 +11,7 @@ mod envelope_v2;
 mod json;
 mod methods;
 mod modular_boards;
+mod pebbling;
 mod reference;
 mod refine;
 mod size;
