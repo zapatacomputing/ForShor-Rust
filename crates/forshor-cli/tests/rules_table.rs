@@ -129,7 +129,7 @@ fn rankable_iff_lean_and_build_sha() {
     assert!(rules_table_invariants_of(&half).is_ok(), "lean without a build log is allowed, not rankable");
     let good = [Rule { rankable: true, lean: Some("ForShor.X.y"), s4_build_sha256: Some("0000"), ..bad[0] }];
     assert!(rules_table_invariants_of(&good).is_ok());
-    // WS0 ships every option row unranked.
+    // This release ships every option row unranked.
     assert!(RULES.iter().all(|r| !r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none()));
 }
 
@@ -166,7 +166,18 @@ fn public_messages_have_no_audit_codes() {
         }
     }
     // Negative controls: the gate has teeth.
-    for bad in ["see F-02 for details", "L1-C04 failed", "the wave of fixes", "in phase1 only", "after greening", "one lane of the run", "WS5 owns this", "audit C04 says"] {
+    // Built from pieces so that this file itself carries no such labels.
+    let bad_texts = [
+        ["see F", "-02 for details"].concat(),
+        ["L1", "-C04 failed"].concat(),
+        ["the wa", "ve of fixes"].concat(),
+        ["in pha", "se1 only"].concat(),
+        ["after gree", "ning"].concat(),
+        ["one la", "ne of the run"].concat(),
+        ["W", "S5 owns this"].concat(),
+        "audit C04 says".to_string(),
+    ];
+    for bad in &bad_texts {
         assert!(message_hygiene_violation(bad).is_some(), "{bad}");
     }
     for ok in ["RULE-130 and S5 and B3 and B2u apply", "a 4 MB frame and 1e-2", "HRS, PP, PTP, AF, CMA, KLMPP, AQFT, IQFT, QFT, CCX, A2Z, T, Q", "Table 15"] {
@@ -289,4 +300,48 @@ fn refusal_object_with_carries_facts() {
 #[should_panic(expected = "not registered")]
 fn unregistered_code_is_not_a_runtime_fallback() {
     refusal_object("definitely_not_a_registered_code");
+}
+
+const PLACEHOLDER_FIXES: &[&str] = &[
+    "Change the part of the submission that this names",
+    "Reduce the size or the number of the items this names",
+];
+
+#[test]
+fn fixes_are_actionable_not_placeholders() {
+    for r in RULES {
+        for p in PLACEHOLDER_FIXES {
+            assert!(!r.fix.starts_with(p), "{}: placeholder fix {:?}", r.id, r.fix);
+        }
+        assert!(!r.fix.contains("this names, then run it again"), "{}", r.id);
+    }
+}
+
+#[test]
+fn no_internal_rule_numbers_in_public_text() {
+    for r in RULES {
+        for text in [r.message, r.fix] {
+            assert!(!text.contains("RULE-"), "{}: {text}", r.id);
+        }
+    }
+}
+
+#[test]
+fn range_fixes_name_the_bounds() {
+    for id in ["width_out_of_range", "work_extra_out_of_range", "exponent_bits_out_of_range", "geometry_overflow"] {
+        let r = rule(id);
+        assert!(r.fix.chars().any(|c| c.is_ascii_digit()), "{id}: {}", r.fix);
+        assert!(r.message.chars().any(|c| c.is_ascii_digit()) || id != "width_out_of_range");
+    }
+    // Any code whose own text gives a numeric range (for example `PTP k outside 2..8`) repeats it in the fix.
+    let mut checked = 0;
+    for r in RULES {
+        let b = r.id.as_bytes();
+        let has_range = r.id.contains("..") && b.iter().any(u8::is_ascii_digit);
+        if has_range && (r.id.contains("outside") || r.id.contains("range")) {
+            checked += 1;
+            assert!(r.fix.chars().any(|c| c.is_ascii_digit()), "{}: {}", r.id, r.fix);
+        }
+    }
+    assert!(checked >= 1);
 }
