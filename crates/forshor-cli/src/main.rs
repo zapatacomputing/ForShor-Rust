@@ -7,6 +7,7 @@ mod allocation;
 mod certify;
 mod component;
 mod compose;
+mod design;
 mod envelope_v2;
 mod json;
 mod methods;
@@ -2858,6 +2859,23 @@ fn main() -> io::Result<()> {
         serde_json::to_writer(&mut output, &prov)?;
         output.write_all(b"\n")?;
         return output.flush();
+    }
+    if raw_args.first().map(String::as_str) == Some("design-tree") {
+        let Some(out) = design::parse_flags(&raw_args[1..]) else {
+            eprintln!("usage: forshor design-tree [--json | --tokens] < request");
+            std::process::exit(2);
+        };
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        if raw.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let (doc, ok) = design::run(out, &raw);
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &doc)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+        std::process::exit(if ok { 0 } else { 1 });
     }
     if raw_args.iter().any(|a| a == "--legacy-compat") {
         if raw_args.len() == 1 {
