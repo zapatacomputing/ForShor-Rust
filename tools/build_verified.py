@@ -3,7 +3,7 @@
 
 Enforces:
   - Extern digest verification: Records SHA-256 of every `.rlib` extern input + target identity in `build.json`
-    and verifies all 56 product crates (66-crate canonical workspace) against `graph.verify_product_build` before publishing.
+    and verifies all 56 product crates (67-crate canonical workspace) against `graph.verify_product_build` before publishing.
   - Transactional publication: Compiles strictly in a unique private temp staging directory, automatically
     discards staging outputs on ANY failure/signal, and publishes `forshor` + `build.json`
     to the public output path ONLY via atomic `os.replace()` after all checks succeed.
