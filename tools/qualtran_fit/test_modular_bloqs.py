@@ -324,12 +324,28 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             use_cuccaro_adder=True,
         )
         self.assertEqual(mb_b64_ver.ir_contract().assurance_ceiling, "S5")
-        # The streamed mode emits gidney_add when use_cuccaro_adder=False and cuccaro_add when True!
-        self.assertEqual(mb_a64.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "gidney_add")
-        mb_a64_cuccaro = qft.MbLinearQftBloq(width=64, block_size=8, use_cuccaro_adder=True)
-        self.assertEqual(
-            mb_a64_cuccaro.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "cuccaro_add"
-        )
+        # Mode A's IR is the wired circuit's own tally: no teleport adder, no workspace
+        # register and no measurement that the construction does not contain.
+        for bloq in (mb_a64, qft.MbLinearQftBloq(width=64, block_size=8, use_cuccaro_adder=True)):
+            ir = bloq.to_verified_ir()
+            tally = bloq.construction_tally()
+            kinds = {}
+            for node in ir["nodes"]:
+                k = node["kind"]
+                if "count" in k:
+                    kinds[k["node_kind"]] = kinds.get(k["node_kind"], 0) + k["count"]
+            self.assertEqual(kinds.get("and_compute", 0), tally["and_compute"])
+            self.assertEqual(kinds.get("and_uncompute", 0), tally["and_uncompute"])
+            self.assertEqual(kinds.get("t_gate", 0), tally["t_gate"])
+            self.assertEqual(kinds.get("rz_rotation", 0), tally["rz_rotation"])
+            self.assertEqual(kinds.get("cnot", 0), tally["cnot"])
+            for absent in ("gidney_add", "cuccaro_add", "mid_circuit_measure"):
+                self.assertNotIn(absent, kinds)
+            self.assertNotIn("choi_rs", [n["kind"].get("name") for n in ir["nodes"]])
+            # The same tally is what the call graph costs.
+            gates = get_cost_value(bloq, QECGatesCost())
+            self.assertEqual(int(gates.and_bloq), tally["and_compute"])
+            self.assertEqual(int(gates.measurement), tally["and_uncompute"])
 
         # Negative controls on MbLinearQftBloq
         with self.assertRaises(bloqs.SubroutineIrValidationError) as ctx_mb1:
