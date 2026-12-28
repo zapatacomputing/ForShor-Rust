@@ -513,7 +513,7 @@ pub fn weighted_total(items: &[LedgerItem], p: Pool) -> (r: Option<[u8; 60]>)
         let term = if weighs_half(unit, p) {
             half_ceil60(&units)
         } else {
-            units
+            copy60(&units)
         };
         assert(value(term@, 0) == item_units(items@[i as int], p));
         match add60(&acc, &term) {
