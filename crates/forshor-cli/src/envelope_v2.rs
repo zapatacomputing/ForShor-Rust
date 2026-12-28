@@ -2,7 +2,7 @@
 //! envelope divergence across all 15 ForShor-Rust boards.
 #![forbid(unsafe_code)]
 
-use forshor_schema::{EnvelopeV2, RefusalClass};
+use forshor_schema::{EnvelopeV2, RefusalClass, RefusalObject, VerdictClass};
 use serde_json::Value;
 
 /// Extract requested board name from raw bytes or parsed JSON without panicking.
@@ -43,6 +43,17 @@ fn cap_grade_at_s2(grade: &str) -> String {
     match grade {
         "S0" | "S1" | "S2" => grade.to_string(),
         _ => "S2".to_string(),
+    }
+}
+
+/// The envelope class of a refusal reply, from its `state`. The refusal object takes its class from here too
+/// (`VerdictClass::of_refusal`), so the two never disagree; the rule table's class is only the default.
+pub fn refusal_class_of_state(state: &str) -> RefusalClass {
+    match state {
+        "resource_limit" => RefusalClass::Limit,
+        "execution_error" => RefusalClass::Stop,
+        "unsupported" => RefusalClass::Unsupported,
+        _ => RefusalClass::Rejection,
     }
 }
 
@@ -163,19 +174,13 @@ pub fn wrap_value_v2(
             .get("state")
             .and_then(Value::as_str)
             .unwrap_or("refused");
-        let class = match state {
-            "resource_limit" => RefusalClass::Limit,
-            "execution_error" => RefusalClass::Stop,
-            "unsupported" => RefusalClass::Unsupported,
-            _ => RefusalClass::Rejection,
-        };
+        let class = refusal_class_of_state(state);
         let reason = raw_reply
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or("refused");
         let code = match raw_reply.get("refusal_code") {
             Some(Value::String(s)) => s.clone(),
-            Some(Value::Number(n)) => format!("E:w1-code-{n}:{reason}"),
             _ if reason.starts_with("E:") => reason.to_string(),
             _ => format!("E:{reason}"),
         };
@@ -183,7 +188,13 @@ pub fn wrap_value_v2(
             .get("detail")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
-        let env = EnvelopeV2::refused(board, edition, input_sha256, code, class, reason, detail);
+        // The object's class is the envelope's class, whatever the raw reply carried.
+        let refusal_object = raw_reply
+            .get("refusal_object")
+            .and_then(|v| serde_json::from_value::<RefusalObject>(v.clone()).ok())
+            .map(|o| RefusalObject { class: VerdictClass::of_refusal(class), ..o });
+        let env = EnvelopeV2::refused(board, edition, input_sha256, code, class, reason, detail)
+            .with_refusal_object(refusal_object);
         serde_json::to_value(env).expect("EnvelopeV2 serialize")
     }
 }
@@ -198,6 +209,7 @@ pub fn limit_refusal_v2(board: &str, edition: &str, input_sha256: &str, reason: 
         RefusalClass::Limit,
         reason,
         None,
-    );
+    )
+    .with_refusal_object(crate::refusal_object::try_refusal_object_in(reason, VerdictClass::Limit));
     serde_json::to_value(env).expect("EnvelopeV2 serialize")
 }

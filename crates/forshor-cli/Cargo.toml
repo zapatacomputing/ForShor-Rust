@@ -13,6 +13,11 @@ path = "src/main.rs"
 
 [features]
 default = []
+# Every legacy composition loop a priced path has left behind panics on entry.
+trap-legacy-fold = [
+    "forshor-components/trap-legacy-fold",
+    "native_param/trap-legacy-fold",
+]
 trap-forbidden-paths = [
     "forshor-components/trap-forbidden-paths",
     "forshor-provider-phase-baseline/trap-forbidden-paths",

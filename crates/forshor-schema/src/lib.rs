@@ -31,7 +31,7 @@ pub use comp_plan::{
 };
 pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,
-    GadgetDagRequest, GadgetNodeSpec, GadgetOp, ProvenanceTag, Refusal, RefusalClass, WireRole,
+    GadgetDagRequest, GadgetNodeSpec, GadgetOp, ProvenanceTag, Refusal, RefusalClass, RefusalObject, VerdictClass, WireRole,
     WireSpec, ENVELOPE_V2_SCHEMA, GADGET_DAG_SCHEMA, PROFILE_V2,
 };
 pub use geometry::{
