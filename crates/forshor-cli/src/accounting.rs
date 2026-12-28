@@ -1199,6 +1199,18 @@ fn fold_shave_leaf(binding: &Value, plan: &Value, product: &Value) -> Result<Opt
 /// catalyst has already claimed of this run's rotation pool (its gradient's
 /// rounding and its preparation): the rotations that survive the kick are
 /// synthesised inside what is left, never inside the whole pool.
+/// Entry hook of the ledger sums a priced walk has left for the design pricer.
+/// Under the `trap-legacy-fold` feature it panics, so a test run proves that no
+/// request the design pricer covers still reaches them.
+#[cfg(feature = "trap-legacy-fold")]
+fn trap_legacy_fold(site: &str) {
+    panic!("LEGACY_FOLD_REACHED(forshor_cli): {}", site);
+}
+
+#[cfg(not(feature = "trap-legacy-fold"))]
+#[inline]
+fn trap_legacy_fold(_site: &str) {}
+
 fn reference(row: &Value, choices: &Value, delta: &DeltaSpec) -> Result<Value> {
     reference_reserving(row, choices, delta, kick_claim(row))
 }
@@ -1218,14 +1230,6 @@ fn reference_reserving(
     {
         return Err("iqft_identity");
     }
-    let bases = parts
-        .iter()
-        .map(|p| number(&p["base"]))
-        .collect::<Result<Vec<_>>>()?;
-    let rotations = parts
-        .iter()
-        .map(|p| number(&p["rotations"]))
-        .collect::<Result<Vec<_>>>()?;
     let registers = number(&row["base_registers"])?;
     let measured = choices["submitted_readout"] == "semiclassical";
     let body = registers.checked_sub(rounds).ok_or("exponent_registers")?;
@@ -1240,10 +1244,26 @@ fn reference_reserving(
     if !measured && row["coherent_extra"] != extra {
         return Err("inconsistent_workspace");
     }
-    let (base, r, q) = method_rules::assemble(
-        &bases, &rotations, index, rounds, registers, extra, measured,
-    )
-    .ok_or("unsupported_component_range")?;
+    // The walk's base T, rotations and qubits are one design pass over the
+    // ledger. Only a walk the decoder does not write, or one past a limit of the
+    // tree, keeps the ledger sums.
+    let (base, r, q) = match crate::design::price_full::walk(row, measured) {
+        Ok(w) => (w.base_t, w.rotations, w.q),
+        Err(e) if crate::design::price_full::ledger_may_answer(&e) => {
+            trap_legacy_fold("accounting::reference_reserving part sums");
+            let bases = parts
+                .iter()
+                .map(|p| number(&p["base"]))
+                .collect::<Result<Vec<_>>>()?;
+            let rotations = parts
+                .iter()
+                .map(|p| number(&p["rotations"]))
+                .collect::<Result<Vec<_>>>()?;
+            method_rules::assemble(&bases, &rotations, index, rounds, registers, extra, measured)
+                .ok_or("unsupported_component_range")?
+        }
+        Err(e) => return Err(crate::design::price_full::price_refusal(&e)),
+    };
     if q != live + extra {
         return Err("inconsistent_workspace");
     }
@@ -1416,6 +1436,22 @@ fn is_uniform_or_primitive(choices: &Value) -> bool {
 }
 
 pub fn calculate_with_delta(
+    binding: &Value,
+    product: &Value,
+    plan: &Value,
+    census: &mut Census,
+    delta: &DeltaSpec,
+) -> Result<(&'static str, Value)> {
+    let (state, bill) = priced_at(binding, product, plan, census, delta)?;
+    if binding["board"] == "full" {
+        // A block composed in one piece is one opaque design node, so its
+        // figures are published through one design pass like every other.
+        crate::design::price_full::legacy_pass(state, &bill)?;
+    }
+    Ok((state, bill))
+}
+
+fn priced_at(
     binding: &Value,
     product: &Value,
     plan: &Value,
