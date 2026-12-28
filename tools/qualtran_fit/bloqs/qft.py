@@ -748,7 +748,9 @@ class ArithmeticCtAqftBloq(VerifiedBloqBase):
 # =============================================================================
 
 
-VALID_MB_QFT_MODES = frozenset({"direct_streaming", "batch_breeding"})
+#: The mode whose circuit this library wires; the other is declared but not constructed.
+MB_QFT_MODE_DIRECT = "direct_streaming"
+VALID_MB_QFT_MODES = frozenset({MB_QFT_MODE_DIRECT, "batch_breeding"})
 VALID_MB_QFT_ROLES = VALID_QFT_ROLES | frozenset({"exponent_coherent", "exponent_semiclassical"})
 MAX_MB_QFT_BATCH_M = 65_536
 MAX_MB_QFT_EXPANDER_DEGREE = 1_024
@@ -838,7 +840,7 @@ class MbLinearQftBloq(VerifiedBloqBase):
 
     width: int
     block_size: int
-    mode: str = "direct_streaming"
+    mode: str = MB_QFT_MODE_DIRECT
     role: str = "data"
     inverse: bool = False
     under_coherent_control: bool = False
@@ -944,7 +946,7 @@ class MbLinearQftBloq(VerifiedBloqBase):
 
     @property
     def breeding_rounds(self) -> int:
-        if self.mode == "direct_streaming":
+        if self.mode == MB_QFT_MODE_DIRECT:
             return 0
         return (2 * self.choi_copies_needed + self.batch_size_m - 1) // self.batch_size_m
 
@@ -956,7 +958,7 @@ class MbLinearQftBloq(VerifiedBloqBase):
         """
         p = 2 * self.block_size
         q_add = 1 if self.use_cuccaro_adder else max(1, p - 1)
-        if self.mode == "direct_streaming":
+        if self.mode == MB_QFT_MODE_DIRECT:
             return 7 * self.block_size + q_add
         breeding_ancillas = (6 if self.double_buffered else 3) * self.batch_size_m * p
         return breeding_ancillas + 3 * self.block_size + q_add
@@ -975,49 +977,17 @@ class MbLinearQftBloq(VerifiedBloqBase):
             engine_id="mb_linear_qft",
             supports_coherent_control=False,
             uses_midcircuit_measurement=True,
-            requires_fresh_rng=(self.mode == "batch_breeding"),
+            requires_fresh_rng=(self.mode != MB_QFT_MODE_DIRECT),
             error_channel_kind="diamond_norm_fresh_rng",
-            assurance_ceiling="S5" if (self.mode == "direct_streaming" or rust_v1_verified) else "S2",
+            assurance_ceiling="S5" if (self.mode == MB_QFT_MODE_DIRECT or rust_v1_verified) else "S2",
         )
 
     @cached_property
     def signature(self) -> Signature:
         return Signature([Register("target", QUInt(self.width))])
 
-    def build_composite_bloq(self, bb: BloqBuilder, target: SoquetT) -> Dict[str, SoquetT]:
-        """Small-width composite circuit realizing the exact block-truncated unitary `U_{n, b}`."""
-        if self.width > 6:
-            raise DecomposeTypeError(f"{self} uses O(n) call_graph for width > 6")
-        qs = list(bb.split(target))
-        blocks: List[int] = []
-        rem = self.width
-        while rem > 0:
-            b = min(self.block_size, rem)
-            blocks.append(b)
-            rem -= b
-        sign = -1.0 if self.inverse else 1.0
-        slices: List[List[SoquetT]] = []
-        pos = 0
-        for b in blocks:
-            slices.append(qs[pos : pos + b])
-            pos += b
-        for i in range(len(blocks)):
-            slices[i] = _add_banded_qft_msb(bb, slices[i], band_depth=blocks[i], inverse=self.inverse)
-            if i + 1 < len(blocks):
-                a_i = blocks[i]
-                a_n = blocks[i + 1]
-                for p_idx in range(a_i):
-                    for q_idx in range(a_n):
-                        # MSB-first weights: 2^(a_i - 1 - p) and 2^(a_n - 1 - q) -> phase 2*pi / 2^(p + q + 2)
-                        theta = sign * (2.0 * math.pi) / float(1 << (p_idx + q_idx + 2))
-                        slices[i][p_idx], slices[i + 1][q_idx] = _add_cp(bb, slices[i][p_idx], slices[i + 1][q_idx], theta)
-        out_qs: List[SoquetT] = []
-        for i in range(len(blocks) - 1, -1, -1):
-            out_qs.extend(slices[i])
-        return {"target": bb.join(np.array(out_qs, dtype=object), dtype=QUInt(self.width))}
-
     def _block_widths(self) -> List[int]:
-        """The block the construction cuts the register into, most significant first."""
+        """The blocks the construction cuts the register into, most significant first."""
         widths: List[int] = []
         rem = self.width
         while rem > 0:
@@ -1025,57 +995,87 @@ class MbLinearQftBloq(VerifiedBloqBase):
             rem -= widths[-1]
         return widths
 
-    def _qft_ladder_counts(self, counts: Counter, width: int) -> None:
-        """One textbook QFT on `width` qubits: a Hadamard per wire, then the CP ladder."""
-        angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
-        counts[Hadamard()] += width
-        cells = width * (width - 1) // 2
-        if cells:
-            # Each controlled phase is two CNOTs and three z-rotations, exactly.
-            counts[CNOT()] += 2 * cells
-            counts[Rz(angle)] += 3 * cells
+    def _construction(self):
+        """Every gate of the block-truncated unitary `U_{n, b}`, in the order it is wired.
+
+        One source for two readers: `build_composite_bloq` executes these operations and
+        `build_call_graph` tallies them, so the declared cost cannot drift from the
+        circuit. Each item is `("h", wire)`, `("cp", control, target, angle)` or
+        `("swap", a, b)`, with wire indices into the split register.
+        """
+        blocks = self._block_widths()
+        sign = -1.0 if self.inverse else 1.0
+        starts: List[int] = []
+        pos = 0
+        for b in blocks:
+            starts.append(pos)
+            pos += b
+        for i, w in enumerate(blocks):
+            s = starts[i]
+            if not self.inverse:
+                for j in range(w):
+                    yield ("h", s + j)
+                    for k in range(j + 1, w):
+                        yield ("cp", s + k, s + j, sign * (2.0 * math.pi) / float(1 << (k - j + 1)))
+                for t in range(w // 2):
+                    yield ("swap", s + t, s + w - 1 - t)
+            else:
+                for t in range(w // 2):
+                    yield ("swap", s + t, s + w - 1 - t)
+                for j in range(w - 1, -1, -1):
+                    for k in range(w - 1, j, -1):
+                        yield ("cp", s + k, s + j, sign * (2.0 * math.pi) / float(1 << (k - j + 1)))
+                    yield ("h", s + j)
+            if i + 1 < len(blocks):
+                # The cross-block phases: these are part of the circuit and are paid for.
+                for p_idx in range(blocks[i]):
+                    for q_idx in range(blocks[i + 1]):
+                        theta = sign * (2.0 * math.pi) / float(1 << (p_idx + q_idx + 2))
+                        yield ("cp", s + p_idx, starts[i + 1] + q_idx, theta)
+
+    def build_composite_bloq(self, bb: BloqBuilder, target: SoquetT) -> Dict[str, SoquetT]:
+        """Small-width composite circuit realizing the exact block-truncated unitary `U_{n, b}`."""
+        if self.width > 6:
+            raise DecomposeTypeError(f"{self} uses O(n) call_graph for width > 6")
+        qs = list(bb.split(target))
+        for op in self._construction():
+            if op[0] == "h":
+                qs[op[1]] = bb.add(Hadamard(), q=qs[op[1]])
+            elif op[0] == "cp":
+                _, c, t, theta = op
+                qs[c], qs[t] = _add_cp(bb, qs[c], qs[t], theta)
+            else:
+                _, a, b = op
+                qs[a], qs[b] = _swap_pair(bb, qs[a], qs[b])
+        out_qs: List[SoquetT] = []
+        pos = self.width
+        for w in reversed(self._block_widths()):
+            out_qs.extend(qs[pos - w : pos])
+            pos -= w
+        return {"target": bb.join(np.array(out_qs, dtype=object), dtype=QUInt(self.width))}
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        """Derived from the construction this bloq wires, block by block.
+        """The tally of the construction this bloq wires, gate for gate.
 
-        Per block: its own Fourier transform. Per Choi copy: the copy is prepared by a
-        Fourier transform on each of its two halves, teleported in through an addition
-        of the joined register, measured, and corrected. Breeding, when the mode asks
-        for it, runs its rounds of the same addition over the batch.
+        What is priced is the block-truncated unitary itself: the per-block transforms,
+        the cross-block phases between neighbouring blocks, and the reversals. The
+        measurement-based protocol that would realize this unitary by teleporting Choi
+        states is not constructed in this library, so nothing is charged for it here and
+        nothing is guessed about it either.
         """
-        b = self.block_size
-        p = 2 * b
-        blocks = self._block_widths()
-        copies = self.choi_copies_needed
-        angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
+        if self.mode != MB_QFT_MODE_DIRECT:
+            raise NotImplementedError(
+                f"{self}: mode {self.mode!r} is not constructed in this library, so it has "
+                "no cost here; only the directly streamed construction is wired"
+            )
         counts: Counter = Counter()
-
-        for width in blocks:
-            self._qft_ladder_counts(counts, width)
-
-        adder = (
-            CuccaroAdderBloq(label=f"{self.label}_teleport", width_bits=p)
-            if self.use_cuccaro_adder
-            else GidneyAdderBloq(label=f"{self.label}_teleport", width_bits=p)
-        )
-        for _ in range(copies):
-            # Choi preparation: a Fourier transform on each half of the pair.
-            self._qft_ladder_counts(counts, b)
-            self._qft_ladder_counts(counts, b)
-            counts[adder] += 1
-            # The pair is measured and its outcome drives the Pauli and phase correction.
-            counts[MeasureZ()] += p
-            counts[Rz(angle)] += p
-            counts[CNOT()] += p
-
-        if self.mode == "batch_breeding":
-            m = self.batch_size_m
-            per_round = 3 * m + 4 * m * self.expander_degree_d
-            rounds = self.breeding_rounds
-            counts[adder] += rounds * per_round
-            # Each bred copy is checked against its partner and the verdict read out.
-            counts[MeasureZ()] += 2 * rounds * m * b
-            counts[TGate()] += rounds * m
+        for op in self._construction():
+            if op[0] == "h":
+                counts[Hadamard()] += 1
+            elif op[0] == "cp":
+                counts[CZPowGate(exponent=op[3] / math.pi)] += 1
+            else:
+                counts[CNOT()] += 3
         return counts
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
@@ -1173,17 +1173,17 @@ class MbLinearQftBloq(VerifiedBloqBase):
         return res
 
     def to_verified_ir(self) -> Dict[str, Any]:
+        if self.mode != MB_QFT_MODE_DIRECT:
+            raise NotImplementedError(
+                f"{self}: mode {self.mode!r} is not constructed in this library, so there "
+                "is no circuit to report"
+            )
         q_copies = self.choi_copies_needed
         p = 2 * self.block_size
         # The IR reports what this bloq's own call graph says it costs.
         gates = get_cost_value(self, QECGatesCost())
         n_t_lit, n_rot, n_meas = int(gates.t), int(gates.rotation), int(gates.measurement)
-        breed_adders = (
-            self.breeding_rounds * (3 * self.batch_size_m + 4 * self.batch_size_m * self.expander_degree_d)
-            if self.mode == "batch_breeding"
-            else 0
-        )
-        add_calls = 2 * q_copies + breed_adders
+        add_calls = 2 * q_copies
         adder_kind: Dict[str, Any] = (
             {
                 "node_kind": "cuccaro_add",

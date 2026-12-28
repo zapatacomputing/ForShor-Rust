@@ -1,22 +1,34 @@
 """Leaf bloqs for the design tree, each costed from the circuit its builder wires.
 
 Every bloq here answers one question: *what does this leaf actually cost if you build
-it?* The call graph is never a transcription of a price computed elsewhere -- it is the
-tally of the very gate objects `build_composite_bloq` adds, so a leaf cannot claim a
-cost its circuit does not pay. Where a closed form appears it is the loop bound of that
-same construction, and `test_bloq_library.py` checks the two agree gate for gate.
+it?* Each one wires its circuit in `build_composite_bloq` and tallies the very same
+sub-bloqs, in the same loops, in `build_call_graph`; `test_bloq_library.py` decomposes
+each leaf and checks the two agree on every field of `QECGatesCost`. A leaf therefore
+cannot claim a cost its circuit does not pay.
+
+Uncompute is part of the construction, never a discount applied afterwards. A leaf that
+builds a value into scratch runs the builder backwards before it returns, and the
+backward pass is in the call graph with everything else: measurement-based `And` undo
+costs no T, a coherent Toffoli undo costs another Toffoli, and which one a leaf uses is
+the leaf's own choice, visible in its counts.
+
+A controlled leaf is a different circuit, not a discount or a surcharge on the plain one:
+it carries a `ctrl` register and wires the controlled construction (a controlled adder, a
+controlled phase, a Toffoli where the plain leaf has a CNOT). A leaf with no controlled
+construction refuses to be built under one rather than quoting the body's price.
 
 The leaves:
 
   * `PhaseCellGridLeafBloq` -- one controlled-phase per tap site (`rotations` form).
-  * `ProductAccumulatorLeafBloq` -- schoolbook product into an accumulator, one rotation
-    per accumulator bit, then uncompute (`uniform` and `signed_product` forms).
-  * `CatalyticProductLeafBloq` -- the same product, but each accumulator bit kicks a
-    resident gradient register instead of turning a rotation (`cma` form).
+  * `ProductAccumulatorLeafBloq` -- schoolbook product into an accumulator, one phase per
+    accumulator bit, then the multiplier run backwards (`uniform`, `signed_product`).
+  * `CatalyticProductLeafBloq` -- the same product, added once into a resident phase
+    gradient instead of turning any rotation at all (`cma`).
   * `ExactQftLeafBloq`, `RippleAdderLeafBloq` -- the textbook QFT and adder leaves.
-  * `HrsSignedLeafBloq` -- the signed comparator leaf.
+  * `HrsSignedLeafBloq` -- the comparator's carry ladder and sign read-out.
   * `SlicedAdderSplitBloq` -- one adder replaced by its shifted slices.
-  * `UnaryLookupLeafBloq` -- unary-iteration lookup, coherent or measured.
+  * `UnaryLookupLeafBloq` -- unary iteration over the address space, coherent or measured.
+  * `NegationLeafBloq`, `BandOwnBloq` -- the template's negation and a band's own round.
 
 Widths travel with the bloq as `NodeBuild(bloq, peak, live)`: `live` is what the leaf
 holds on entry and exit, `peak` its maximum. The design fold needs both, because the
@@ -25,30 +37,50 @@ parallel law is `max(peak_a + live_b, peak_b + live_a)` and not a sum.
 from __future__ import annotations
 
 from collections import Counter
+from fractions import Fraction
 from functools import cached_property
 import math
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import attrs
 import numpy as np
+import sympy
 
 from qualtran import (
     Bloq,
     BloqBuilder,
     DecomposeTypeError,
+    QAny,
     QBit,
     QUInt,
     Register,
     Signature,
     SoquetT,
 )
-from qualtran.bloqs.arithmetic import Add
-from qualtran.bloqs.basic_gates import CNOT, Hadamard, Rz, Toffoli, XGate, ZPowGate
+from qualtran.bloqs.arithmetic import Add, CAdd, Negate
+from qualtran.bloqs.basic_gates import (
+    CHadamard,
+    CNOT,
+    Hadamard,
+    Toffoli,
+    TwoBitCSwap,
+    XGate,
+    ZPowGate,
+)
 from qualtran.bloqs.mcmt import And
 from qualtran.resource_counting import BloqCountDictT, SympySymbolAllocator
 
 #: Largest leaf the explicit cell-by-cell constructions will walk.
 MAX_LEAF_CELLS = 1 << 22
+
+#: Widest leaf `build_composite_bloq` will wire out in full; above it the costs come from
+#: the call graph, which walks the same loops.
+MAX_WIRED_QUBITS = 10
+
+#: Below this exponent a phase written as a float is indistinguishable from no phase at
+#: all, and would be counted as a Clifford. A tap that fine is still a tap, so its angle
+#: is carried exactly instead, and it is counted as the rotation it is.
+MIN_FLOAT_EXPONENT = Fraction(1, 1 << 20)
 
 
 class LeafFormError(ValueError):
@@ -64,9 +96,20 @@ def _dtype(bits: int) -> Any:
 
 
 def check_width(name: str, value: Any, *, low: int = 1, high: int = 1 << 20) -> int:
-    if type(value) is not int or not (low <= value <= high):
+    if type(value) is bool or type(value) is not int or not (low <= value <= high):
         raise LeafFormError("leaf_width", f"{name}={value!r} outside {low}..{high}")
     return value
+
+
+def generic_exponent(bits: int) -> Fraction:
+    """A tap angle, in half turns, fine enough that no weighted multiple of it is free.
+
+    A leaf's phases are the angle times a power of two. Pick the angle too coarse and the
+    high weights wrap onto Clifford angles, which cost nothing and would flatter the
+    leaf; `1 / 2^(bits + 2)` of a half turn keeps every weight a genuine rotation. The
+    angle a design actually turns is its own business and travels as `angle_rad`.
+    """
+    return Fraction(1, 1 << (bits + 2))
 
 
 @attrs.frozen
@@ -92,26 +135,39 @@ class NodeBuild:
 
 
 # =============================================================================
-# Controlled-phase cell, the shared building block of the phase leaves
+# Shared pieces: the controlled-phase cell and register plumbing
 # =============================================================================
 
 
-def _cp_cell(bb: BloqBuilder, c: SoquetT, t: SoquetT, theta: float) -> Tuple[SoquetT, SoquetT]:
-    """Exact `CP(theta)` as two CNOTs and three `ZPowGate`s, global phase 1."""
-    half = (theta / math.pi) / 2.0
-    c = bb.add(ZPowGate(exponent=half), q=c)
-    t = bb.add(ZPowGate(exponent=half), q=t)
+def phase_gate(exponent: Fraction) -> ZPowGate:
+    """A `Z` phase of exactly this exponent (in half turns).
+
+    Written as a float where that is faithful, and as the exact rational where the float
+    would be too small to tell from no rotation at all. A tap too fine to write down is
+    still a tap the circuit has to turn, and this keeps it counted as one.
+    """
+    if abs(exponent) < MIN_FLOAT_EXPONENT:
+        return ZPowGate(exponent=sympy.Rational(exponent.numerator, exponent.denominator))
+    return ZPowGate(exponent=float(exponent))
+
+
+def _cp_cell(bb: BloqBuilder, c: SoquetT, t: SoquetT,
+             exponent: Fraction) -> Tuple[SoquetT, SoquetT]:
+    """Exact `CP` of this exponent as two CNOTs and three phases, global phase 1."""
+    half = exponent / 2
+    c = bb.add(phase_gate(half), q=c)
+    t = bb.add(phase_gate(half), q=t)
     c, t = bb.add(CNOT(), ctrl=c, target=t)
-    t = bb.add(ZPowGate(exponent=-half), q=t)
+    t = bb.add(phase_gate(-half), q=t)
     c, t = bb.add(CNOT(), ctrl=c, target=t)
     return c, t
 
 
-def _cp_cell_counts(counts: Counter, theta: float) -> None:
+def _cp_cell_counts(counts: Counter, exponent: Fraction) -> None:
     """The same five gates, tallied instead of wired."""
-    half = (theta / math.pi) / 2.0
-    counts[ZPowGate(exponent=half)] += 2
-    counts[ZPowGate(exponent=-half)] += 1
+    half = exponent / 2
+    counts[phase_gate(half)] += 2
+    counts[phase_gate(-half)] += 1
     counts[CNOT()] += 2
 
 
@@ -120,13 +176,30 @@ def _bit_weight(idx: int, width: int, signed: bool) -> int:
 
 
 def _lsb_split(bb: BloqBuilder, reg: SoquetT, width: int) -> List[SoquetT]:
-    return list(reversed(list(bb.split(reg)))) if width > 1 else [reg]
+    """The register's wires, least significant first."""
+    if width == 1:
+        return [reg]
+    return list(reversed(list(bb.split(reg))))
 
 
 def _lsb_join(bb: BloqBuilder, bits: Sequence[SoquetT], width: int) -> SoquetT:
     if width == 1:
         return bits[0]
     return bb.join(np.array(list(reversed(list(bits))), dtype=object), dtype=QUInt(width))
+
+
+def _alloc_bits(bb: BloqBuilder, width: int) -> List[SoquetT]:
+    """`width` fresh zeroed wires, least significant first."""
+    if width == 1:
+        return [bb.allocate(1)]
+    return list(reversed(list(bb.split(bb.allocate(width)))))
+
+
+def _free_bits(bb: BloqBuilder, bits: Sequence[SoquetT]) -> None:
+    if len(bits) == 1:
+        bb.free(bits[0])
+        return
+    bb.free(bb.join(np.array(list(reversed(list(bits))), dtype=object), dtype=QAny(len(bits))))
 
 
 # =============================================================================
@@ -139,13 +212,13 @@ class PhaseCellGridLeafBloq(Bloq):
     """`|x>|z> -> exp(i * angle * val(x) * val(z)) |x>|z>` as one `CP` per tap site.
 
     This is the leaf that turns a rotation at every site: `wx * wz` cells, each an exact
-    `CP`. Under control each cell gains an `And` pair that computes `ctrl AND x_i` into a
-    scratch wire, so the controlled cost is the controlled circuit's own, not the body's.
+    `CP`. Controlled, each cell is a doubly controlled phase, which is one `And` pair
+    around the same cell -- the controlled circuit's own cost, not the body's.
     """
 
     wx: int
     wz: int
-    angle_rad: float = math.pi / 16.0
+    angle_rad: float = 0.0
     signed: bool = False
     controlled: bool = False
 
@@ -157,78 +230,115 @@ class PhaseCellGridLeafBloq(Bloq):
                 "leaf_too_large", f"{self.wx}x{self.wz} exceeds {MAX_LEAF_CELLS} tap sites"
             )
 
+    @property
+    def _base_exponent(self) -> Fraction:
+        """The leaf's own angle, in half turns, exactly."""
+        if self.angle_rad:
+            return Fraction(self.angle_rad / math.pi)
+        return generic_exponent(self.wx + self.wz)
+
+    @property
+    def angle(self) -> float:
+        """The same angle in radians, for the small-width reference unitary."""
+        return float(self._base_exponent) * math.pi
+
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("x", _dtype(self.wx)), Register("z", _dtype(self.wz))])
+        regs = [Register("x", _dtype(self.wx)), Register("z", _dtype(self.wz))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
     def _cell_angles(self):
+        """`(x bit, z bit, exponent)` of every tap site, the exponent in half turns."""
+        base = self._base_exponent
         for i in range(self.wx):
             wi = _bit_weight(i, self.wx, self.signed)
             for j in range(self.wz):
-                yield self.angle_rad * wi * _bit_weight(j, self.wz, self.signed)
+                yield i, j, base * wi * _bit_weight(j, self.wz, self.signed)
 
-    def build_composite_bloq(self, bb: BloqBuilder, x: SoquetT, z: SoquetT) -> Dict[str, SoquetT]:
-        if self.controlled:
-            raise DecomposeTypeError(f"{self} wires its controlled form only through counts")
-        if self.wx + self.wz > 10:
-            raise DecomposeTypeError(f"{self} is wired only up to ten qubits")
-        xs = _lsb_split(bb, x, self.wx)
-        zs = _lsb_split(bb, z, self.wz)
-        for i in range(self.wx):
-            wi = _bit_weight(i, self.wx, self.signed)
-            for j in range(self.wz):
-                theta = self.angle_rad * wi * _bit_weight(j, self.wz, self.signed)
-                xs[i], zs[j] = _cp_cell(bb, xs[i], zs[j], theta)
-        return {"x": _lsb_join(bb, xs, self.wx), "z": _lsb_join(bb, zs, self.wz)}
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.wx + self.wz + int(self.controlled) > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        xs = _lsb_split(bb, soqs["x"], self.wx)
+        zs = _lsb_split(bb, soqs["z"], self.wz)
+        ctrl = soqs.get("ctrl")
+        for i, j, exponent in self._cell_angles():
+            if ctrl is None:
+                xs[i], zs[j] = _cp_cell(bb, xs[i], zs[j], exponent)
+            else:
+                # A doubly controlled phase: conjoin, phase the conjunction, undo it.
+                (ctrl, xs[i]), anc = bb.add(And(), ctrl=[ctrl, xs[i]])
+                anc, zs[j] = _cp_cell(bb, anc, zs[j], exponent)
+                ctrl, xs[i] = bb.add(And().adjoint(), ctrl=[ctrl, xs[i]], target=anc)
+        out = {"x": _lsb_join(bb, xs, self.wx), "z": _lsb_join(bb, zs, self.wz)}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
-        cells = 0
-        for theta in self._cell_angles():
-            _cp_cell_counts(counts, theta)
-            cells += 1
-        if self.controlled:
-            counts[And()] += cells
-            counts[And().adjoint()] += cells
+        for _, _, exponent in self._cell_angles():
+            _cp_cell_counts(counts, exponent)
+            if self.controlled:
+                counts[And()] += 1
+                counts[And().adjoint()] += 1
         return counts
 
     def reference_unitary(self) -> np.ndarray:
+        """The diagonal this leaf applies, controlled or not, in register order."""
         diag = np.zeros(1 << (self.wx + self.wz), dtype=np.complex128)
         for xv in range(1 << self.wx):
             sx = xv - (1 << self.wx) if (self.signed and (xv >> (self.wx - 1)) & 1) else xv
             for zv in range(1 << self.wz):
                 sz = zv - (1 << self.wz) if (self.signed and (zv >> (self.wz - 1)) & 1) else zv
-                diag[(xv << self.wz) | zv] = np.exp(1j * self.angle_rad * sx * sz)
-        return np.diag(diag)
+                diag[(xv << self.wz) | zv] = np.exp(1j * self.angle * sx * sz)
+        if not self.controlled:
+            return np.diag(diag)
+        return np.diag(np.concatenate([np.ones_like(diag), diag]))
+
+    @property
+    def widths(self) -> Tuple[int, int]:
+        live = self.wx + self.wz + (1 if self.controlled else 0)
+        return live + (1 if self.controlled else 0), live
 
     def __str__(self) -> str:
         return f"PhaseCellGridLeaf({self.wx}x{self.wz},ctrl={self.controlled})"
 
 
 # =============================================================================
-# 2. Schoolbook product into an accumulator, one rotation per accumulator bit
+# 2. Schoolbook product into an accumulator, one phase per accumulator bit
 # =============================================================================
 
 
 def _product_rows(wx: int, wz: int) -> Tuple[int, int]:
-    """Rows and row width of the schoolbook product: iterate over the narrower operand."""
+    """Rows and row width of the schoolbook product.
+
+    One row per bit of the *narrower* operand, each row as wide as the wider one. Row
+    zero costs no addition, so the fewer rows the better, and the arrangement spends
+    `wx * wz + (rows - 1) * width = 2 * wx * wz - max(wx, wz)` conjunctions per pass.
+    """
     return min(wx, wz), max(wx, wz)
 
 
 @attrs.frozen
 class ProductAccumulatorLeafBloq(Bloq):
-    """`exp(i * angle * val(x) * val(z))` by building the product, then phasing it.
+    """`exp(i * angle * val(x) * val(z))` by building the product, phasing it, undoing it.
 
     The circuit writes `val(x) * val(z)` into a `wx + wz` bit accumulator with a
-    schoolbook array multiplier (rows over the narrower operand, so the row count is
-    `min(wx, wz)`), turns one rotation per accumulator bit, and runs the multiplier
-    backwards. Its `And` count is therefore `wx * wz + (min - 1) * max`, which is
-    `2 * wx * wz - max(wx, wz)`, and it turns `wx + wz` rotations.
+    schoolbook array multiplier -- one row per bit of the narrower operand, each row as
+    wide as the wider one, added at its own offset -- phases every accumulator bit by its
+    weight, and then runs the multiplier backwards so the accumulator comes back to zero.
+
+    Both passes are in the call graph. The compute-side `And`s are
+    `wx * wz + (rows - 1) * width = 2 * wx * wz - max(wx, wz)` per pass, and the leaf
+    turns `wx + wz` phases (three times that when controlled, since each phase becomes a
+    controlled-phase cell).
     """
 
     wx: int
     wz: int
-    angle_rad: float = math.pi / 16.0
+    angle_rad: float = 0.0
     signed: bool = False
     controlled: bool = False
 
@@ -236,9 +346,24 @@ class ProductAccumulatorLeafBloq(Bloq):
         check_width("wx", self.wx)
         check_width("wz", self.wz)
 
+    @property
+    def _base_exponent(self) -> Fraction:
+        """The leaf's own angle, in half turns, exactly."""
+        if self.angle_rad:
+            return Fraction(self.angle_rad / math.pi)
+        return generic_exponent(self.wx + self.wz)
+
+    @property
+    def angle(self) -> float:
+        """The same angle in radians, for the small-width reference unitary."""
+        return float(self._base_exponent) * math.pi
+
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("x", _dtype(self.wx)), Register("z", _dtype(self.wz))])
+        regs = [Register("x", _dtype(self.wx)), Register("z", _dtype(self.wz))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
     @property
     def accumulator_bits(self) -> int:
@@ -253,38 +378,114 @@ class ProductAccumulatorLeafBloq(Bloq):
         return _product_rows(self.wx, self.wz)[1]
 
     @property
-    def and_pairs(self) -> int:
-        """Partial products plus the row additions: `2 * wx * wz - max(wx, wz)`."""
+    def and_pairs_per_pass(self) -> int:
+        """Compute-side `And`s of one pass: partial products plus the row additions."""
         rows, width = _product_rows(self.wx, self.wz)
         return self.wx * self.wz + (rows - 1) * width
 
-    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+    def _phase_exponent(self, k: int) -> Fraction:
+        """The phase on accumulator bit `k`, in half turns, exactly."""
+        return self._base_exponent * (1 << k)
+
+    def _multiplier(self, bb: BloqBuilder, rows_ops: List[SoquetT], cols: List[SoquetT],
+                    acc: List[SoquetT], *, forward: bool) -> None:
+        """Wire the array multiplier into `acc`, or (forward=False) back out of it.
+
+        Row zero is written straight into the low accumulator bits; every later row is
+        added at its own offset through a window one bit wider than the row, which is
+        where its carry goes.
+        """
+        width = len(cols)
+        order = range(len(rows_ops)) if forward else reversed(range(len(rows_ops)))
+        for i in order:
+            partial: List[SoquetT] = []
+            for j in range(width):
+                (rows_ops[i], cols[j]), t = bb.add(And(), ctrl=[rows_ops[i], cols[j]])
+                partial.append(t)
+            if i == 0:
+                for j in range(width):
+                    partial[j], acc[j] = bb.add(CNOT(), ctrl=partial[j], target=acc[j])
+            else:
+                adder: Bloq = Add(QUInt(width + 1))
+                carry_room = bb.allocate(1)
+                row = _lsb_join(bb, partial + [carry_room], width + 1)
+                window = _lsb_join(bb, acc[i : i + width + 1], width + 1)
+                row, window = bb.add(adder if forward else adder.adjoint(), a=row, b=window)
+                wires = _lsb_split(bb, row, width + 1)
+                partial, carry_room = wires[:width], wires[width]
+                acc[i : i + width + 1] = _lsb_split(bb, window, width + 1)
+                bb.free(carry_room)
+            for j in reversed(range(width)):
+                rows_ops[i], cols[j] = bb.add(
+                    And().adjoint(), ctrl=[rows_ops[i], cols[j]], target=partial[j]
+                )
+
+    def _multiplier_counts(self, counts: Counter, *, forward: bool) -> None:
         rows, width = _product_rows(self.wx, self.wz)
-        counts: Counter = Counter()
-        # Partial products: one And per tap site, undone after the phase.
-        counts[And()] += self.wx * self.wz
-        counts[And().adjoint()] += self.wx * self.wz
-        # Row additions into the accumulator, and their inverses.
+        counts[And()] += rows * width
+        counts[And().adjoint()] += rows * width
+        counts[CNOT()] += width
         if rows > 1:
-            counts[Add(QUInt(width))] += rows - 1
-            counts[Add(QUInt(width)).adjoint()] += rows - 1
-        # Two's-complement correction: one extra row subtraction per signed operand.
-        if self.signed:
-            counts[Add(QUInt(width))] += 1
-            counts[Add(QUInt(width)).adjoint()] += 1
+            adder: Bloq = Add(QUInt(width + 1))
+            counts[adder if forward else adder.adjoint()] += rows - 1
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.wx + self.wz > 6:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        xs = _lsb_split(bb, soqs["x"], self.wx)
+        zs = _lsb_split(bb, soqs["z"], self.wz)
+        ctrl = soqs.get("ctrl")
+        rows_ops, cols = (zs, xs) if self.wx >= self.wz else (xs, zs)
+        acc = _alloc_bits(bb, self.accumulator_bits)
+
+        self._multiplier(bb, rows_ops, cols, acc, forward=True)
         for k in range(self.accumulator_bits):
-            counts[Rz(self.angle_rad * (1 << k))] += 1
-        if self.controlled:
-            # The accumulator phase is turned through a single control wire.
-            counts[And()] += self.accumulator_bits
-            counts[And().adjoint()] += self.accumulator_bits
+            exponent = self._phase_exponent(k)
+            if ctrl is None:
+                acc[k] = bb.add(phase_gate(exponent), q=acc[k])
+            else:
+                ctrl, acc[k] = _cp_cell(bb, ctrl, acc[k], exponent)
+        self._multiplier(bb, rows_ops, cols, acc, forward=False)
+
+        _free_bits(bb, acc)
+        out = {"x": _lsb_join(bb, xs, self.wx), "z": _lsb_join(bb, zs, self.wz)}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        counts: Counter = Counter()
+        self._multiplier_counts(counts, forward=True)
+        for k in range(self.accumulator_bits):
+            exponent = self._phase_exponent(k)
+            if self.controlled:
+                _cp_cell_counts(counts, exponent)
+            else:
+                counts[phase_gate(exponent)] += 1
+        # The multiplier is run backwards, and the backward pass costs what it costs.
+        self._multiplier_counts(counts, forward=False)
         return counts
+
+    def reference_unitary(self) -> np.ndarray:
+        """`exp(i * angle * x * z)` on the computational basis, in register order.
+
+        The accumulator holds the product modulo `2^(wx + wz)`, which is exact for
+        unsigned operands; the phases are the accumulator's bit weights.
+        """
+        mod = 1 << self.accumulator_bits
+        diag = np.zeros(1 << (self.wx + self.wz), dtype=np.complex128)
+        for xv in range(1 << self.wx):
+            for zv in range(1 << self.wz):
+                diag[(xv << self.wz) | zv] = np.exp(1j * self.angle * ((xv * zv) % mod))
+        if not self.controlled:
+            return np.diag(diag)
+        return np.diag(np.concatenate([np.ones_like(diag), diag]))
 
     @property
     def widths(self) -> Tuple[int, int]:
-        """`(peak, live)`: operands stay resident; accumulator and carries are scratch."""
-        live = self.wx + self.wz
-        scratch = self.accumulator_bits + max(0, self.row_width - 1) + (1 if self.controlled else 0)
+        """`(peak, live)`: operands stay resident, accumulator and carries are scratch."""
+        live = self.wx + self.wz + (1 if self.controlled else 0)
+        scratch = self.accumulator_bits + (self.row_width + 1) + self.row_width
         return live + scratch, live
 
     def __str__(self) -> str:
@@ -294,10 +495,10 @@ class ProductAccumulatorLeafBloq(Bloq):
 
 @attrs.frozen
 class CatalyticProductLeafBloq(Bloq):
-    """The product accumulator, with each accumulator bit kicking a resident gradient.
+    """The product accumulator, added once into a resident gradient instead of phased.
 
-    No rotation is turned: a bit of the accumulator adds into a `catalyst_bits` wide
-    phase-gradient register, which stays resident across the leaf.
+    A phase gradient of `catalyst_bits` turns a phase into an addition: the accumulator is
+    added into it, and no rotation is turned anywhere in the leaf.
     """
 
     wx: int
@@ -309,33 +510,70 @@ class CatalyticProductLeafBloq(Bloq):
     def __attrs_post_init__(self) -> None:
         check_width("wx", self.wx)
         check_width("wz", self.wz)
-        check_width("catalyst_bits", self.catalyst_bits, low=3, high=512)
-
-    @cached_property
-    def signature(self) -> Signature:
-        return Signature([Register("x", _dtype(self.wx)), Register("z", _dtype(self.wz))])
+        check_width("catalyst_bits", self.catalyst_bits, low=2, high=512)
 
     @cached_property
     def _product(self) -> ProductAccumulatorLeafBloq:
         return ProductAccumulatorLeafBloq(self.wx, self.wz, signed=self.signed,
                                           controlled=self.controlled)
 
+    @cached_property
+    def signature(self) -> Signature:
+        regs = [
+            Register("x", _dtype(self.wx)),
+            Register("z", _dtype(self.wz)),
+            Register("gradient", _dtype(self.catalyst_bits)),
+        ]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
+
+    @property
+    def _kick_width(self) -> int:
+        return min(self.catalyst_bits, self._product.accumulator_bits)
+
+    @property
+    def _kick(self) -> Bloq:
+        w = self._kick_width
+        return CAdd(QUInt(w)) if self.controlled else Add(QUInt(w))
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.wx + self.wz + self.catalyst_bits > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        xs = _lsb_split(bb, soqs["x"], self.wx)
+        zs = _lsb_split(bb, soqs["z"], self.wz)
+        grad = _lsb_split(bb, soqs["gradient"], self.catalyst_bits)
+        ctrl = soqs.get("ctrl")
+        rows_ops, cols = (zs, xs) if self.wx >= self.wz else (xs, zs)
+        acc = _alloc_bits(bb, self._product.accumulator_bits)
+
+        self._product._multiplier(bb, rows_ops, cols, acc, forward=True)
+        w = self._kick_width
+        a_reg = _lsb_join(bb, acc[:w], w)
+        g_reg = _lsb_join(bb, grad[:w], w)
+        if ctrl is None:
+            a_reg, g_reg = bb.add(self._kick, a=a_reg, b=g_reg)
+        else:
+            ctrl, a_reg, g_reg = bb.add(self._kick, ctrl=ctrl, a=a_reg, b=g_reg)
+        acc[:w] = _lsb_split(bb, a_reg, w)
+        grad[:w] = _lsb_split(bb, g_reg, w)
+        self._product._multiplier(bb, rows_ops, cols, acc, forward=False)
+
+        _free_bits(bb, acc)
+        out = {
+            "x": _lsb_join(bb, xs, self.wx),
+            "z": _lsb_join(bb, zs, self.wz),
+            "gradient": _lsb_join(bb, grad, self.catalyst_bits),
+        }
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
+
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
-        rows, width = _product_rows(self.wx, self.wz)
-        counts[And()] += self.wx * self.wz
-        counts[And().adjoint()] += self.wx * self.wz
-        if rows > 1:
-            counts[Add(QUInt(width))] += rows - 1
-            counts[Add(QUInt(width)).adjoint()] += rows - 1
-        if self.signed:
-            counts[Add(QUInt(width))] += 1
-            counts[Add(QUInt(width)).adjoint()] += 1
-        # One kick into the gradient per accumulator bit, in place of a rotation.
-        counts[Add(QUInt(self.catalyst_bits))] += self.wx + self.wz
-        if self.controlled:
-            counts[And()] += self.wx + self.wz
-            counts[And().adjoint()] += self.wx + self.wz
+        self._product._multiplier_counts(counts, forward=True)
+        counts[self._kick] += 1
+        self._product._multiplier_counts(counts, forward=False)
         return counts
 
     @property
@@ -348,110 +586,172 @@ class CatalyticProductLeafBloq(Bloq):
 
 
 # =============================================================================
-# 3. Adder, QFT, comparator, sliced split and lookup leaves
+# 3. Adder, QFT, comparator, sliced split, lookup and negation leaves
 # =============================================================================
 
 
 @attrs.frozen
 class RippleAdderLeafBloq(Bloq):
-    """`|a>|b> -> |a>|(a + b) mod 2^w>`, the textbook ripple-carry adder."""
+    """`|a>|b> -> |a>|(a + b) mod 2^w>`, controlled by its own controlled adder."""
 
     width: int
+    controlled: bool = False
 
     def __attrs_post_init__(self) -> None:
         check_width("width", self.width)
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("a", QUInt(self.width)), Register("b", QUInt(self.width))])
+        regs = [Register("a", QUInt(self.width)), Register("b", QUInt(self.width))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
-    def build_composite_bloq(self, bb: BloqBuilder, a: SoquetT, b: SoquetT) -> Dict[str, SoquetT]:
-        a, b = bb.add(Add(QUInt(self.width)), a=a, b=b)
+    @property
+    def _adder(self) -> Bloq:
+        return CAdd(QUInt(self.width)) if self.controlled else Add(QUInt(self.width))
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.controlled:
+            ctrl, a, b = bb.add(self._adder, ctrl=soqs["ctrl"], a=soqs["a"], b=soqs["b"])
+            return {"ctrl": ctrl, "a": a, "b": b}
+        a, b = bb.add(self._adder, a=soqs["a"], b=soqs["b"])
         return {"a": a, "b": b}
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        return {Add(QUInt(self.width)): 1}
+        return {self._adder: 1}
 
     def reference_unitary(self) -> np.ndarray:
-        dim = 1 << (2 * self.width)
         mod = 1 << self.width
+        block = mod * mod
+        dim = block * (2 if self.controlled else 1)
         u = np.zeros((dim, dim), dtype=np.complex128)
         for av in range(mod):
             for bv in range(mod):
-                u[(av << self.width) | ((av + bv) % mod), (av << self.width) | bv] = 1.0
+                col = (av << self.width) | bv
+                row = (av << self.width) | ((av + bv) % mod)
+                if self.controlled:
+                    u[col, col] = 1.0
+                    u[block + row, block + col] = 1.0
+                else:
+                    u[row, col] = 1.0
         return u
 
     @property
     def widths(self) -> Tuple[int, int]:
-        return 2 * self.width + max(0, self.width - 1), 2 * self.width
+        live = 2 * self.width + (1 if self.controlled else 0)
+        return live + max(0, self.width - 1), live
 
     def __str__(self) -> str:
-        return f"RippleAdderLeaf(w={self.width})"
+        return f"RippleAdderLeaf(w={self.width},ctrl={self.controlled})"
 
 
 @attrs.frozen
 class ExactQftLeafBloq(Bloq):
-    """The textbook QFT on `width` qubits: Hadamards, a `CP` ladder and the bit reversal."""
+    """The textbook QFT: a Hadamard per wire, the `CP` ladder, then the bit reversal.
+
+    Controlled, every Hadamard becomes a controlled Hadamard and every `CP` cell gains an
+    `And` pair that conjoins the control -- the controlled transform's own circuit.
+    """
 
     width: int
     inverse: bool = False
+    controlled: bool = False
 
     def __attrs_post_init__(self) -> None:
         check_width("width", self.width, high=1 << 16)
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("q", _dtype(self.width))])
+        regs = [Register("q", _dtype(self.width))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
     def _ladder(self):
-        """`(control index, target index, angle)` of every `CP`, most significant first."""
-        sign = -1.0 if self.inverse else 1.0
+        """`(control, target, exponent)` of every `CP`, the exponent in half turns."""
+        sign = -1 if self.inverse else 1
         for i in range(self.width):
             for j in range(i + 1, self.width):
-                yield i, j, sign * 2.0 * math.pi / float(1 << (j - i + 1))
+                yield j, i, sign * Fraction(1, 1 << (j - i))
 
-    def build_composite_bloq(self, bb: BloqBuilder, q: SoquetT) -> Dict[str, SoquetT]:
-        if self.width > 6:
-            raise DecomposeTypeError(f"{self} is wired only up to six qubits")
-        qs = list(bb.split(q)) if self.width > 1 else [q]
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.width + int(self.controlled) > 6:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        qs = list(bb.split(soqs["q"])) if self.width > 1 else [soqs["q"]]
+        ctrl = soqs.get("ctrl")
+        ladder = list(self._ladder())
+        pos = 0
         for i in range(self.width):
-            qs[i] = bb.add(Hadamard(), q=qs[i])
-            for j in range(i + 1, self.width):
-                sign = -1.0 if self.inverse else 1.0
-                theta = sign * 2.0 * math.pi / float(1 << (j - i + 1))
-                qs[j], qs[i] = _cp_cell(bb, qs[j], qs[i], theta)
-        qs = list(reversed(qs))
-        if self.width == 1:
-            return {"q": qs[0]}
-        return {"q": bb.join(np.array(qs, dtype=object), dtype=QUInt(self.width))}
+            if ctrl is None:
+                qs[i] = bb.add(Hadamard(), q=qs[i])
+            else:
+                ctrl, qs[i] = bb.add(CHadamard(), ctrl=ctrl, target=qs[i])
+            while pos < len(ladder) and ladder[pos][1] == i:
+                c, t, exponent = ladder[pos]
+                pos += 1
+                if ctrl is None:
+                    qs[c], qs[t] = _cp_cell(bb, qs[c], qs[t], exponent)
+                else:
+                    (ctrl, qs[c]), anc = bb.add(And(), ctrl=[ctrl, qs[c]])
+                    anc, qs[t] = _cp_cell(bb, anc, qs[t], exponent)
+                    ctrl, qs[c] = bb.add(And().adjoint(), ctrl=[ctrl, qs[c]], target=anc)
+        if ctrl is None:
+            # Uncontrolled, the bit reversal is a relabelling and costs nothing.
+            qs = list(reversed(qs))
+        else:
+            # Controlled, it has to be swaps: the identity branch must stay the identity.
+            for i in range(self.width // 2):
+                ctrl, qs[i], qs[self.width - 1 - i] = bb.add(
+                    TwoBitCSwap(), ctrl=ctrl, x=qs[i], y=qs[self.width - 1 - i]
+                )
+        out = {"q": qs[0] if self.width == 1
+               else bb.join(np.array(qs, dtype=object), dtype=QUInt(self.width))}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
-        counts[Hadamard()] += self.width
-        for _, _, theta in self._ladder():
-            _cp_cell_counts(counts, theta)
+        counts[CHadamard() if self.controlled else Hadamard()] += self.width
+        for _, _, exponent in self._ladder():
+            _cp_cell_counts(counts, exponent)
+            if self.controlled:
+                counts[And()] += 1
+                counts[And().adjoint()] += 1
+        if self.controlled and self.width > 1:
+            counts[TwoBitCSwap()] += self.width // 2
         return counts
 
     def reference_unitary(self) -> np.ndarray:
         n = 1 << self.width
         sign = -1.0 if self.inverse else 1.0
         idx = np.arange(n)
-        return np.exp(sign * 2j * math.pi * np.outer(idx, idx) / n) / math.sqrt(n)
+        f = np.exp(sign * 2j * math.pi * np.outer(idx, idx) / n) / math.sqrt(n)
+        if not self.controlled:
+            return f
+        out = np.eye(2 * n, dtype=np.complex128)
+        out[n:, n:] = f
+        return out
 
     @property
     def widths(self) -> Tuple[int, int]:
-        return self.width, self.width
+        live = self.width + (1 if self.controlled else 0)
+        return live + (1 if self.controlled else 0), live
 
     def __str__(self) -> str:
-        return f"ExactQftLeaf(w={self.width},inv={self.inverse})"
+        return f"ExactQftLeaf(w={self.width},inv={self.inverse},ctrl={self.controlled})"
 
 
 @attrs.frozen
 class HrsSignedLeafBloq(Bloq):
-    """Signed comparator leaf: a borrow ladder, a sign read-out, and the ladder undone.
+    """Comparator leaf: a carry ladder, a sign read-out, and the ladder undone.
 
-    The ladder spends one `And` per bit above the first and keeps `width - 1` carries
-    while it runs; the uncompute is measurement based, so it carries no further T.
+    The ladder conjoins the operand's bits one at a time, which is the carry chain of the
+    comparison against the all-ones constant: `flag ^= [x == 2^w - 1]`. It spends one
+    `And` per bit above the first and holds `width - 1` carries while it runs; the undo
+    is measurement based, so it carries no further T. Controlled, the sign is written
+    through a conjunction with the control instead of a bare CNOT.
     """
 
     width: int
@@ -462,23 +762,70 @@ class HrsSignedLeafBloq(Bloq):
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("x", QUInt(self.width)), Register("flag", QBit())])
+        regs = [Register("x", QUInt(self.width)), Register("flag", QBit())]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.width + 1 + int(self.controlled) > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        xs = _lsb_split(bb, soqs["x"], self.width)
+        flag = soqs["flag"]
+        ctrl = soqs.get("ctrl")
+        chain: List[SoquetT] = []  # the running conjunction, one wire per rung
+        run = xs[0]
+        for k in range(1, self.width):
+            (run, xs[k]), node = bb.add(And(), ctrl=[run, xs[k]])
+            chain.append(run)
+            run = node
+        if ctrl is None:
+            run, flag = bb.add(CNOT(), ctrl=run, target=flag)
+        else:
+            (ctrl, run), anc = bb.add(And(), ctrl=[ctrl, run])
+            anc, flag = bb.add(CNOT(), ctrl=anc, target=flag)
+            ctrl, run = bb.add(And().adjoint(), ctrl=[ctrl, run], target=anc)
+        for k in reversed(range(1, self.width)):
+            prev = chain.pop()
+            prev, xs[k] = bb.add(And().adjoint(), ctrl=[prev, xs[k]], target=run)
+            run = prev
+        xs[0] = run
+        out = {"x": _lsb_join(bb, xs, self.width), "flag": flag}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        ladder = self.width - 1
         counts: Counter = Counter()
-        counts[And()] += ladder
-        counts[And().adjoint()] += ladder
-        counts[CNOT()] += 2 * self.width
-        counts[XGate()] += 2
+        counts[And()] += self.width - 1
+        counts[And().adjoint()] += self.width - 1
+        counts[CNOT()] += 1
         if self.controlled:
             counts[And()] += 1
             counts[And().adjoint()] += 1
         return counts
 
+    def reference_unitary(self) -> np.ndarray:
+        """`|x>|f> -> |x>|f xor [x == 2^w - 1]>`, the control in front when present."""
+        mod = 1 << self.width
+        block = 2 * mod
+        dim = block * (2 if self.controlled else 1)
+        u = np.zeros((dim, dim), dtype=np.complex128)
+        for xv in range(mod):
+            for f in range(2):
+                col = (xv << 1) | f
+                hit = 1 if xv == mod - 1 else 0
+                row = (xv << 1) | (f ^ hit)
+                if self.controlled:
+                    u[col, col] = 1.0
+                    u[block + row, block + col] = 1.0
+                else:
+                    u[row, col] = 1.0
+        return u
+
     @property
     def widths(self) -> Tuple[int, int]:
-        live = self.width + 1
+        live = self.width + 1 + (1 if self.controlled else 0)
         return live + (self.width - 1) + (1 if self.controlled else 0), live
 
     def __str__(self) -> str:
@@ -487,10 +834,13 @@ class HrsSignedLeafBloq(Bloq):
 
 @attrs.frozen
 class SlicedAdderSplitBloq(Bloq):
-    """One addition replaced by its shifted slices: an adder per shift, each narrower.
+    """One addition replaced by its shifted slices.
 
-    A shift of `s` leaves `width - s` significant bits, so the slice costs what an adder
-    of that width costs and nothing is charged for an empty slice.
+    A shift of `s` adds the low `width - s` bits of `a` into `b` from position `s` up, so
+    the slice costs what an adder of that width costs and an empty slice costs nothing.
+    There is no controlled construction here: a controlled sliced adder is a different
+    circuit, and this leaf refuses to be built under a control rather than quote this
+    one's price for it.
     """
 
     width: int
@@ -501,7 +851,7 @@ class SlicedAdderSplitBloq(Bloq):
         if not self.shifts:
             raise LeafFormError("sliced_shifts", "a sliced adder needs at least one shift")
         for s in self.shifts:
-            if type(s) is not int or s < 0:
+            if type(s) is bool or type(s) is not int or s < 0:
                 raise LeafFormError("sliced_shifts", f"shift {s!r} is not a non-negative integer")
 
     @cached_property
@@ -511,6 +861,24 @@ class SlicedAdderSplitBloq(Bloq):
     def _slice_widths(self) -> List[int]:
         return [max(0, self.width - s) for s in self.shifts]
 
+    def build_composite_bloq(self, bb: BloqBuilder, a: SoquetT, b: SoquetT) -> Dict[str, SoquetT]:
+        if 2 * self.width > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        abits = _lsb_split(bb, a, self.width)
+        bbits = _lsb_split(bb, b, self.width)
+        for s, w in zip(self.shifts, self._slice_widths()):
+            if w <= 0:
+                continue
+            if w == 1:
+                abits[0], bbits[s] = bb.add(CNOT(), ctrl=abits[0], target=bbits[s])
+                continue
+            a_reg = _lsb_join(bb, abits[:w], w)
+            b_reg = _lsb_join(bb, bbits[s : s + w], w)
+            a_reg, b_reg = bb.add(Add(QUInt(w)), a=a_reg, b=b_reg)
+            abits[:w] = _lsb_split(bb, a_reg, w)
+            bbits[s : s + w] = _lsb_split(bb, b_reg, w)
+        return {"a": _lsb_join(bb, abits, self.width), "b": _lsb_join(bb, bbits, self.width)}
+
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
         for w in self._slice_widths():
@@ -519,6 +887,21 @@ class SlicedAdderSplitBloq(Bloq):
             elif w == 1:
                 counts[CNOT()] += 1
         return counts
+
+    def reference_unitary(self) -> np.ndarray:
+        mod = 1 << self.width
+        u = np.zeros((mod * mod, mod * mod), dtype=np.complex128)
+        for av in range(mod):
+            for bv in range(mod):
+                out = bv
+                for s, w in zip(self.shifts, self._slice_widths()):
+                    if w <= 0:
+                        continue
+                    low = av & ((1 << w) - 1)
+                    high = (out >> s) + low
+                    out = (out & ((1 << s) - 1)) | ((high % (1 << w)) << s)
+                u[(av << self.width) | out, (av << self.width) | bv] = 1.0
+        return u
 
     @property
     def widths(self) -> Tuple[int, int]:
@@ -530,38 +913,127 @@ class SlicedAdderSplitBloq(Bloq):
         return f"SlicedAdderSplit(w={self.width},slices={len(self.shifts)})"
 
 
+def unary_iteration(bb: BloqBuilder, bits: List[SoquetT], k: int, sel: Optional[SoquetT],
+                    leaf: Callable[[BloqBuilder, SoquetT, int], SoquetT], *,
+                    measured: bool, prefix: int = 0) -> Optional[SoquetT]:
+    """Walk the address space depth first, one conjunction per pair of nodes.
+
+    At the first level the address bit is its own selector, so no conjunction is needed.
+    Below it a node is its parent conjoined with the next address bit, and its sibling is
+    that same wire flipped by the parent: one conjunction per pair, `len(bits) - 1` wires
+    alive at once. The pairs that need one are those at the second level and below, which
+    is `2^a - 2` of them.
+    """
+    if k == len(bits):
+        if sel is not None:
+            return leaf(bb, sel, prefix)
+        return sel
+    high = len(bits) - 1 - k
+    if sel is None:
+        bits[k] = bb.add(XGate(), q=bits[k])
+        bits[k] = unary_iteration(bb, bits, k + 1, bits[k], leaf, measured=measured,
+                                  prefix=prefix)
+        bits[k] = bb.add(XGate(), q=bits[k])
+        bits[k] = unary_iteration(bb, bits, k + 1, bits[k], leaf, measured=measured,
+                                  prefix=prefix | (1 << high))
+        return None
+    parent, b = sel, bits[k]
+    if measured:
+        (parent, b), node = bb.add(And(), ctrl=[parent, b])
+    else:
+        [parent, b], node = bb.add(Toffoli(), ctrl=[parent, b], target=bb.allocate(1))
+    node = unary_iteration(bb, bits, k + 1, node, leaf, measured=measured,
+                           prefix=prefix | (1 << high))
+    parent, node = bb.add(CNOT(), ctrl=parent, target=node)
+    node = unary_iteration(bb, bits, k + 1, node, leaf, measured=measured, prefix=prefix)
+    parent, node = bb.add(CNOT(), ctrl=parent, target=node)
+    if measured:
+        parent, b = bb.add(And().adjoint(), ctrl=[parent, b], target=node)
+    else:
+        [parent, b], node = bb.add(Toffoli(), ctrl=[parent, b], target=node)
+        bb.free(node)
+    bits[k] = b
+    return parent
+
+
 @attrs.frozen
 class UnaryLookupLeafBloq(Bloq):
-    """Unary-iteration lookup over `2^a` addresses, coherent or measured.
+    """Unary iteration over `2^a` addresses, coherent or measured.
 
-    The address is decoded by a binary tree: `2^a - 2` internal nodes, each one `And`,
-    held on `a - 1` levels of ancillas. Measured uncompute pays nothing further, so the
-    leaf spends `2^a - 2` `And`s; a coherent leaf must undo every node with a second
-    Toffoli, which is `2^(a+1) - 4`.
+    The address space is walked depth first. The first address bit selects its own half,
+    so the pairs that need a conjunction are those at the second level and below:
+    `2^a - 2` of them, on `a - 1` wires. Measured, each is one `And` undone by
+    measurement. Coherent, each is a Toffoli undone by a second Toffoli, which is
+    `2^(a+1) - 4` Toffolis in all.
     """
 
     address_bits: int
     data_bits: int = 1
     measured: bool = True
+    controlled: bool = False
 
     def __attrs_post_init__(self) -> None:
         check_width("address_bits", self.address_bits, low=1, high=24)
         check_width("data_bits", self.data_bits)
+        if self.measured and self.controlled:
+            raise LeafFormError(
+                "design_tree_ctrl_incoherent",
+                "a lookup whose undo is a measurement cannot be built under a coherent control",
+            )
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([
+        regs = [
             Register("addr", _dtype(self.address_bits)),
             Register("out", _dtype(self.data_bits)),
-        ])
+        ]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
 
     @property
     def tree_nodes(self) -> int:
+        """Pairs of nodes that need a conjunction.
+
+        Every level but the first, which is `2^a - 2`; under a control the first level
+        hangs off the control too, which is one pair more.
+        """
+        if self.controlled:
+            return (1 << self.address_bits) - 1
         return max(0, (1 << self.address_bits) - 2)
 
     @property
     def ancillas(self) -> int:
         return max(0, self.address_bits - 1)
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.address_bits + self.data_bits + int(self.controlled) > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        addr = _lsb_split(bb, soqs["addr"], self.address_bits)
+        addr.reverse()  # walk the address most significant bit first
+        out = _lsb_split(bb, soqs["out"], self.data_bits)
+        state: Dict[str, Any] = {"out": out}
+
+        def leaf(builder: BloqBuilder, sel: SoquetT, address: int) -> SoquetT:
+            bits = state["out"]
+            for j in range(len(bits)):
+                sel, bits[j] = builder.add(CNOT(), ctrl=sel, target=bits[j])
+            state["out"] = bits
+            return sel
+
+        if self.controlled:
+            # The control is the selector the first address bit hangs off, so the walk
+            # still reaches every address and the whole lookup rests on the control.
+            ctrl = unary_iteration(bb, addr, 0, soqs["ctrl"], leaf, measured=self.measured)
+        else:
+            unary_iteration(bb, addr, 0, None, leaf, measured=self.measured)
+
+        addr.reverse()
+        res = {"addr": _lsb_join(bb, addr, self.address_bits),
+               "out": _lsb_join(bb, state["out"], self.data_bits)}
+        if self.controlled:
+            res["ctrl"] = ctrl
+        return res
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
@@ -572,13 +1044,16 @@ class UnaryLookupLeafBloq(Bloq):
                 counts[And().adjoint()] += nodes
             else:
                 counts[Toffoli()] += 2 * nodes
+            counts[CNOT()] += 2 * nodes
+        if not self.controlled:
+            counts[XGate()] += 2
         counts[CNOT()] += (1 << self.address_bits) * self.data_bits
         return counts
 
     @property
     def widths(self) -> Tuple[int, int]:
-        live = self.address_bits + self.data_bits
-        return live + self.ancillas, live
+        live = self.address_bits + self.data_bits + (1 if self.controlled else 0)
+        return live + self.ancillas + (1 if self.controlled else 0), live
 
     def __str__(self) -> str:
         return f"UnaryLookupLeaf(a={self.address_bits},measured={self.measured})"
@@ -586,108 +1061,148 @@ class UnaryLookupLeafBloq(Bloq):
 
 @attrs.frozen
 class NegationLeafBloq(Bloq):
-    """Two's-complement negation: flip every bit, then add one."""
+    """Two's-complement negation, `x -> -x mod 2^w`, through Qualtran's own `Negate`."""
 
     width: int
     controlled: bool = False
 
     def __attrs_post_init__(self) -> None:
-        check_width("width", self.width)
+        check_width("width", self.width, low=2)
 
     @cached_property
     def signature(self) -> Signature:
-        return Signature([Register("x", _dtype(self.width))])
+        regs = [Register("x", QUInt(self.width))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
+
+    @property
+    def _negate(self) -> Bloq:
+        base = Negate(QUInt(self.width))
+        return base.controlled() if self.controlled else base
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.controlled:
+            ctrl, x = bb.add(self._negate, ctrl=soqs["ctrl"], x=soqs["x"])
+            return {"ctrl": ctrl, "x": x}
+        return {"x": bb.add(self._negate, x=soqs["x"])}
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        counts: Counter = Counter()
-        counts[XGate()] += self.width
-        if self.width >= 2:
-            counts[And()] += self.width - 1
-            counts[And().adjoint()] += self.width - 1
-            counts[CNOT()] += 2 * self.width - 1
-        if self.controlled:
-            counts[And()] += 1
-            counts[And().adjoint()] += 1
-        return counts
+        return {self._negate: 1}
+
+    def reference_unitary(self) -> np.ndarray:
+        mod = 1 << self.width
+        dim = mod * (2 if self.controlled else 1)
+        u = np.zeros((dim, dim), dtype=np.complex128)
+        for xv in range(mod):
+            if self.controlled:
+                u[xv, xv] = 1.0
+                u[mod + ((-xv) % mod), mod + xv] = 1.0
+            else:
+                u[(-xv) % mod, xv] = 1.0
+        return u
 
     @property
     def widths(self) -> Tuple[int, int]:
-        extra = max(0, self.width - 1) + (1 if self.controlled else 0)
-        return self.width + extra, self.width
+        live = self.width + (1 if self.controlled else 0)
+        return live + max(0, self.width - 1), live
 
     def __str__(self) -> str:
         return f"NegationLeaf(w={self.width},ctrl={self.controlled})"
 
 
+@attrs.frozen
+class BandOwnBloq(Bloq):
+    """What a band node owns: its own additions and the negations of the round.
+
+    The operands a band combines belong to its children; what the node itself runs is the
+    pair of additions that join them and the negations the round needs, so the circuit
+    here works on an addend of its own.
+    """
+
+    width: int
+    scratch: int
+    negations: int = 6
+    adders: int = 2
+    controlled: bool = False
+
+    def __attrs_post_init__(self) -> None:
+        check_width("width", self.width, low=2)
+        check_width("scratch", self.scratch, low=2)
+        if type(self.negations) is not int or self.negations < 0:
+            raise LeafFormError("band_negations", f"negations={self.negations!r} is not a count")
+        if type(self.adders) is not int or self.adders < 0:
+            raise LeafFormError("band_adders", f"adders={self.adders!r} is not a count")
+        if self.scratch > self.width:
+            raise LeafFormError(
+                "band_scratch", f"scratch {self.scratch} is wider than the band {self.width}"
+            )
+
+    @cached_property
+    def signature(self) -> Signature:
+        regs = [Register("band", QUInt(self.width))]
+        if self.controlled:
+            regs.insert(0, Register("ctrl", QBit()))
+        return Signature(regs)
+
+    @property
+    def _adder(self) -> RippleAdderLeafBloq:
+        return RippleAdderLeafBloq(self.width, self.controlled)
+
+    @property
+    def _negation(self) -> NegationLeafBloq:
+        return NegationLeafBloq(self.scratch, self.controlled)
+
+    def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
+        if self.width * 2 > MAX_WIRED_QUBITS:
+            raise DecomposeTypeError(f"{self} is costed from its call graph at this width")
+        band = soqs["band"]
+        ctrl = soqs.get("ctrl")
+        addend = bb.allocate(self.width, dtype=QUInt(self.width))
+        for _ in range(self.adders):
+            if ctrl is None:
+                addend, band = bb.add(self._adder, a=addend, b=band)
+            else:
+                ctrl, addend, band = bb.add(self._adder, ctrl=ctrl, a=addend, b=band)
+        if self.negations:
+            bits = _lsb_split(bb, addend, self.width)
+            target = _lsb_join(bb, bits[: self.scratch], self.scratch)
+            for _ in range(self.negations):
+                if ctrl is None:
+                    target = bb.add(self._negation, x=target)
+                else:
+                    ctrl, target = bb.add(self._negation, ctrl=ctrl, x=target)
+            bits[: self.scratch] = _lsb_split(bb, target, self.scratch)
+            addend = _lsb_join(bb, bits, self.width)
+        bb.free(addend, dirty=True)
+        out = {"band": band}
+        if ctrl is not None:
+            out["ctrl"] = ctrl
+        return out
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        counts: Counter = Counter()
+        if self.adders:
+            counts[self._adder] += self.adders
+        if self.negations:
+            counts[self._negation] += self.negations
+        return counts
+
+    @property
+    def widths(self) -> Tuple[int, int]:
+        live = self.width + (1 if self.controlled else 0)
+        adder_peak, adder_live = self._adder.widths
+        negate_peak, negate_live = self._negation.widths
+        scratch = max(adder_peak - adder_live, negate_peak - negate_live)
+        return live + self.width + scratch, live
+
+    def __str__(self) -> str:
+        return f"BandOwn(n={self.width},scratch={self.scratch})"
+
+
 # =============================================================================
 # 4. The leaf-form registry
 # =============================================================================
-
-
-def _uniform_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
-                  signed: bool = False, **_: Any) -> NodeBuild:
-    if len(shape) == 3:
-        return _triple_product(shape, controlled=controlled, angle_rad=angle_rad, signed=signed)
-    wx, wz = shape
-    bloq = ProductAccumulatorLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
-                                      controlled=controlled)
-    peak, live = bloq.widths
-    return NodeBuild(bloq, peak, live)
-
-
-def _signed_product_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
-                         **kw: Any) -> NodeBuild:
-    return _uniform_leaf(shape, controlled=controlled, angle_rad=angle_rad, signed=True)
-
-
-def _rotations_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
-                    signed: bool = False, **_: Any) -> NodeBuild:
-    if len(shape) == 3:
-        wx, wy, wz = shape
-        inner = PhaseCellGridLeafBloq(wx, wy, angle_rad=angle_rad, signed=signed,
-                                      controlled=controlled)
-        outer = PhaseCellGridLeafBloq(wx + wy, wz, angle_rad=angle_rad, signed=signed,
-                                      controlled=controlled)
-        bloq = _SeriesLeafBloq((inner, outer), label="ptp_rotations")
-        live = wx + wy + wz
-        return NodeBuild(bloq, live + (1 if controlled else 0), live)
-    wx, wz = shape
-    bloq = PhaseCellGridLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
-                                 controlled=controlled)
-    live = wx + wz
-    return NodeBuild(bloq, live + (1 if controlled else 0), live)
-
-
-def _cma_leaf(shape: Sequence[int], *, controlled: bool, catalyst_bits: int = 16,
-              signed: bool = False, **_: Any) -> NodeBuild:
-    if len(shape) == 3:
-        wx, wy, wz = shape
-        inner = CatalyticProductLeafBloq(wx, wy, catalyst_bits, signed=signed,
-                                         controlled=controlled)
-        outer = CatalyticProductLeafBloq(wx + wy, wz, catalyst_bits, signed=signed,
-                                         controlled=controlled)
-        bloq = _SeriesLeafBloq((inner, outer), label="ptp_cma")
-        ip, il = inner.widths
-        op, ol = outer.widths
-        return NodeBuild(bloq, max(ip, op), max(il, ol))
-    wx, wz = shape
-    bloq = CatalyticProductLeafBloq(wx, wz, catalyst_bits, signed=signed, controlled=controlled)
-    peak, live = bloq.widths
-    return NodeBuild(bloq, peak, live)
-
-
-def _triple_product(shape: Sequence[int], *, controlled: bool, angle_rad: float,
-                    signed: bool) -> NodeBuild:
-    """`x * y * z`: build `x * y` first, then multiply the partial product by `z`."""
-    wx, wy, wz = shape
-    inner = ProductAccumulatorLeafBloq(wx, wy, angle_rad=angle_rad, signed=signed,
-                                       controlled=controlled)
-    outer = ProductAccumulatorLeafBloq(wx + wy, wz, angle_rad=angle_rad, signed=signed,
-                                       controlled=controlled)
-    bloq = _SeriesLeafBloq((inner, outer), label="ptp")
-    ip, il = inner.widths
-    op, ol = outer.widths
-    return NodeBuild(bloq, max(ip, op), max(il, ol))
 
 
 @attrs.frozen
@@ -711,6 +1226,65 @@ class _SeriesLeafBloq(Bloq):
         return f"Series({self.label},{len(self.stages)})"
 
 
+def _series(stages: Sequence[Any], label: str) -> NodeBuild:
+    bloq = _SeriesLeafBloq(tuple(stages), label=label)
+    peaks = [s.widths[0] for s in stages]
+    lives = [s.widths[1] for s in stages]
+    return NodeBuild(bloq, max(peaks), max(lives))
+
+
+def _uniform_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
+                  signed: bool = False, **_: Any) -> NodeBuild:
+    if len(shape) == 3:
+        wx, wy, wz = shape
+        inner = ProductAccumulatorLeafBloq(wx, wy, angle_rad=angle_rad, signed=signed,
+                                           controlled=controlled)
+        outer = ProductAccumulatorLeafBloq(wx + wy, wz, angle_rad=angle_rad, signed=signed,
+                                           controlled=controlled)
+        return _series((inner, outer), "triple_product")
+    wx, wz = shape
+    bloq = ProductAccumulatorLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
+                                      controlled=controlled)
+    peak, live = bloq.widths
+    return NodeBuild(bloq, peak, live)
+
+
+def _signed_product_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
+                         **_: Any) -> NodeBuild:
+    return _uniform_leaf(shape, controlled=controlled, angle_rad=angle_rad, signed=True)
+
+
+def _rotations_leaf(shape: Sequence[int], *, controlled: bool, angle_rad: float,
+                    signed: bool = False, **_: Any) -> NodeBuild:
+    if len(shape) == 3:
+        wx, wy, wz = shape
+        inner = PhaseCellGridLeafBloq(wx, wy, angle_rad=angle_rad, signed=signed,
+                                      controlled=controlled)
+        outer = PhaseCellGridLeafBloq(wx + wy, wz, angle_rad=angle_rad, signed=signed,
+                                      controlled=controlled)
+        return _series((inner, outer), "triple_rotations")
+    wx, wz = shape
+    bloq = PhaseCellGridLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
+                                 controlled=controlled)
+    peak, live = bloq.widths
+    return NodeBuild(bloq, peak, live)
+
+
+def _cma_leaf(shape: Sequence[int], *, controlled: bool, catalyst_bits: int = 16,
+              signed: bool = False, **_: Any) -> NodeBuild:
+    if len(shape) == 3:
+        wx, wy, wz = shape
+        inner = CatalyticProductLeafBloq(wx, wy, catalyst_bits, signed=signed,
+                                         controlled=controlled)
+        outer = CatalyticProductLeafBloq(wx + wy, wz, catalyst_bits, signed=signed,
+                                         controlled=controlled)
+        return _series((inner, outer), "triple_catalytic")
+    wx, wz = shape
+    bloq = CatalyticProductLeafBloq(wx, wz, catalyst_bits, signed=signed, controlled=controlled)
+    peak, live = bloq.widths
+    return NodeBuild(bloq, peak, live)
+
+
 #: The form a node is built in when its params name none.
 DEFAULT_LEAF_FORM = "uniform"
 #: The form the signed providers ask for by name.
@@ -726,7 +1300,7 @@ LEAF_FORM_BLOQS: Dict[str, Callable[..., NodeBuild]] = {
 
 
 def leaf_form_bloq(form: str, shape: Sequence[int], *, controlled: bool = False,
-                   angle_rad: float = math.pi / 16.0, **params: Any) -> NodeBuild:
+                   angle_rad: float = 0.0, **params: Any) -> NodeBuild:
     """Build the leaf of the named form at this shape, in its own controlled construction."""
     if form not in LEAF_FORM_BLOQS:
         raise LeafFormError("leaf_form", f"unknown leaf form {form!r}")
@@ -742,34 +1316,45 @@ def leaf_form_bloq(form: str, shape: Sequence[int], *, controlled: bool = False,
 # =============================================================================
 
 
-def adder_leaf_bloq(width: int) -> RippleAdderLeafBloq:
-    return RippleAdderLeafBloq(width)
+def adder_leaf_bloq(width: int, *, controlled: bool = False) -> RippleAdderLeafBloq:
+    return RippleAdderLeafBloq(width, controlled)
 
 
-def adder_reference_unitary(width: int) -> np.ndarray:
-    return RippleAdderLeafBloq(width).reference_unitary()
+def adder_reference_unitary(width: int, *, controlled: bool = False) -> np.ndarray:
+    return RippleAdderLeafBloq(width, controlled).reference_unitary()
 
 
-def qft_leaf_bloq(width: int, *, inverse: bool = False) -> ExactQftLeafBloq:
-    return ExactQftLeafBloq(width, inverse)
+def qft_leaf_bloq(width: int, *, inverse: bool = False,
+                  controlled: bool = False) -> ExactQftLeafBloq:
+    return ExactQftLeafBloq(width, inverse, controlled)
 
 
-def qft_reference_unitary(width: int, *, inverse: bool = False) -> np.ndarray:
-    return ExactQftLeafBloq(width, inverse).reference_unitary()
+def qft_reference_unitary(width: int, *, inverse: bool = False,
+                          controlled: bool = False) -> np.ndarray:
+    return ExactQftLeafBloq(width, inverse, controlled).reference_unitary()
 
 
-def phase_leaf_bloq(wx: int, wz: int, *, angle_rad: float = math.pi / 16.0,
-                    signed: bool = False) -> PhaseCellGridLeafBloq:
-    return PhaseCellGridLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed)
+def phase_leaf_bloq(wx: int, wz: int, *, angle_rad: float = 0.0, signed: bool = False,
+                    controlled: bool = False) -> PhaseCellGridLeafBloq:
+    return PhaseCellGridLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
+                                 controlled=controlled)
 
 
-def phase_leaf_reference_unitary(wx: int, wz: int, *, angle_rad: float = math.pi / 16.0,
-                                 signed: bool = False) -> np.ndarray:
-    return PhaseCellGridLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed).reference_unitary()
+def phase_leaf_reference_unitary(wx: int, wz: int, *, angle_rad: float = 0.0,
+                                 signed: bool = False, controlled: bool = False) -> np.ndarray:
+    return phase_leaf_bloq(wx, wz, angle_rad=angle_rad, signed=signed,
+                           controlled=controlled).reference_unitary()
 
 
-def unary_lookup_leaf(address_bits: int, *, data_bits: int = 1, measured: bool = True) -> NodeBuild:
-    bloq = UnaryLookupLeafBloq(address_bits, data_bits, measured)
+def product_leaf_bloq(wx: int, wz: int, *, angle_rad: float = 0.0, signed: bool = False,
+                      controlled: bool = False) -> ProductAccumulatorLeafBloq:
+    return ProductAccumulatorLeafBloq(wx, wz, angle_rad=angle_rad, signed=signed,
+                                      controlled=controlled)
+
+
+def unary_lookup_leaf(address_bits: int, *, data_bits: int = 1, measured: bool = True,
+                      controlled: bool = False) -> NodeBuild:
+    bloq = UnaryLookupLeafBloq(address_bits, data_bits, measured, controlled)
     peak, live = bloq.widths
     return NodeBuild(bloq, peak, live)
 
@@ -780,17 +1365,21 @@ def hrs_signed_leaf(width: int, *, controlled: bool = False) -> NodeBuild:
     return NodeBuild(bloq, peak, live)
 
 
-def sliced_adder_split(width: int, shifts: Sequence[int]) -> NodeBuild:
+def sliced_adder_split(width: int, shifts: Sequence[int], *,
+                       controlled: bool = False) -> NodeBuild:
+    if controlled:
+        raise LeafFormError(
+            "design_tree_ctrl_incoherent",
+            "the sliced adder has no controlled construction in this library",
+        )
     bloq = SlicedAdderSplitBloq(width, tuple(int(s) for s in shifts))
     peak, live = bloq.widths
     return NodeBuild(bloq, peak, live)
 
 
 def template_adder(width: int, *, controlled: bool = False) -> NodeBuild:
-    bloq = RippleAdderLeafBloq(width)
+    bloq = RippleAdderLeafBloq(width, controlled)
     peak, live = bloq.widths
-    if controlled:
-        peak += 1
     return NodeBuild(bloq, peak, live)
 
 
@@ -800,76 +1389,65 @@ def template_negation(width: int, *, controlled: bool = False) -> NodeBuild:
     return NodeBuild(bloq, peak, live)
 
 
-@attrs.frozen
-class BandOwnBloq(Bloq):
-    """What a band node owns: its own adders and the six negations of the template round."""
-
-    width: int
-    scratch: int
-    negations: int = 6
-    controlled: bool = False
-
-    def __attrs_post_init__(self) -> None:
-        check_width("width", self.width)
-        if type(self.scratch) is not int or self.scratch < 0:
-            raise LeafFormError("band_scratch", f"scratch={self.scratch!r} is not a width")
-
-    @cached_property
-    def signature(self) -> Signature:
-        return Signature([Register("band", QUInt(self.width))])
-
-    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        counts: Counter = Counter()
-        counts[RippleAdderLeafBloq(self.width)] += 2
-        if self.scratch >= 1:
-            counts[NegationLeafBloq(self.scratch, self.controlled)] += self.negations
-        return counts
-
-    @property
-    def widths(self) -> Tuple[int, int]:
-        live = self.width
-        carries = max(self.width - 1, max(self.scratch - 1, 0), 3)
-        return live + carries + (1 if self.controlled else 0), live
-
-    def __str__(self) -> str:
-        return f"BandOwn(n={self.width},scratch={self.scratch})"
-
-
 def band_own(width: int, scratch: int, *, controlled: bool = False) -> NodeBuild:
     bloq = BandOwnBloq(width, scratch, controlled=controlled)
     peak, live = bloq.widths
     return NodeBuild(bloq, peak, live)
 
 
+def wired_leaves(*, controlled: bool) -> Tuple[Bloq, ...]:
+    """One small instance of every leaf that wires a circuit, for the covering tests."""
+    leaves: List[Bloq] = [
+        PhaseCellGridLeafBloq(2, 2, controlled=controlled),
+        ProductAccumulatorLeafBloq(3, 2, controlled=controlled),
+        CatalyticProductLeafBloq(2, 2, 4, controlled=controlled),
+        RippleAdderLeafBloq(3, controlled=controlled),
+        ExactQftLeafBloq(3, controlled=controlled),
+        HrsSignedLeafBloq(3, controlled=controlled),
+        NegationLeafBloq(3, controlled=controlled),
+        BandOwnBloq(4, 3, negations=2, controlled=controlled),
+        UnaryLookupLeafBloq(3, 1, measured=not controlled, controlled=controlled),
+    ]
+    if not controlled:
+        leaves.append(SlicedAdderSplitBloq(4, (0, 2)))
+    return tuple(leaves)
+
+
 __all__ = [
     "BandOwnBloq",
-    "DEFAULT_LEAF_FORM",
-    "SIGNED_PRODUCT_FORM",
-    "check_width",
     "CatalyticProductLeafBloq",
+    "DEFAULT_LEAF_FORM",
     "ExactQftLeafBloq",
     "HrsSignedLeafBloq",
     "LEAF_FORM_BLOQS",
     "LeafFormError",
     "MAX_LEAF_CELLS",
+    "MAX_WIRED_QUBITS",
     "NegationLeafBloq",
     "NodeBuild",
     "PhaseCellGridLeafBloq",
     "ProductAccumulatorLeafBloq",
     "RippleAdderLeafBloq",
+    "SIGNED_PRODUCT_FORM",
     "SlicedAdderSplitBloq",
     "UnaryLookupLeafBloq",
     "adder_leaf_bloq",
     "adder_reference_unitary",
     "band_own",
+    "check_width",
+    "generic_exponent",
+    "phase_gate",
     "hrs_signed_leaf",
     "leaf_form_bloq",
     "phase_leaf_bloq",
     "phase_leaf_reference_unitary",
+    "product_leaf_bloq",
     "qft_leaf_bloq",
     "qft_reference_unitary",
     "sliced_adder_split",
     "template_adder",
     "template_negation",
+    "unary_iteration",
     "unary_lookup_leaf",
+    "wired_leaves",
 ]

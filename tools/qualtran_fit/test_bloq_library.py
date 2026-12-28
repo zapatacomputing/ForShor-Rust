@@ -5,8 +5,13 @@ Rust pricer. These tests pin the properties that make the re-derivation worth ha
 
   * no count formula is copied from the Rust side (AST scan);
   * the connector and overlay vocabularies are read from the schema, never retyped;
+  * every leaf and every overlay costs exactly the circuit its builder wires, on every
+    field of `QECGatesCost`, controlled and plain;
   * the small-width leaves really implement the unitary they claim;
+  * uncompute is modelled, not discounted: a measured undo is free of T and a coherent
+    one is not, and the difference comes out of the two circuits;
   * a measured leaf's Kraus operators form a channel;
+  * an overlay reaches the nodes its scope names and nothing else;
   * a design at the primary width costs without flattening the call graph.
 """
 from __future__ import annotations
@@ -14,7 +19,9 @@ from __future__ import annotations
 import ast
 from fractions import Fraction
 import math
+import os
 from pathlib import Path
+import re
 import sys
 import time
 import unittest
@@ -33,10 +40,14 @@ for _p in (str(TOOLS), str(WS)):
 from qualtran.resource_counting import QECGatesCost, get_cost_value  # noqa: E402
 
 from qualtran_fit import design_tree_reader as dtr  # noqa: E402
-from qualtran_fit.bloqs import leaf_forms, overlays  # noqa: E402
+from qualtran_fit.bloqs import leaf_forms, overlays, qft, qrom_anf  # noqa: E402
 
 REPO = WS
 FORBIDDEN_IDENTIFIERS = ("_exact_gate_counts", "ts_per_rotation")
+
+#: Where the Clifford+T scaling model lives, for the test that re-reads its coefficients.
+#: Unset, that test checks the citations are well formed and leaves the values alone.
+MODEL_ROOT_ENV = "FORSHOR_CLIFFORD_T_MODEL"
 
 
 def _python_sources() -> list[Path]:
@@ -61,9 +72,30 @@ def _pp_leaf(wx: int = 64, wz: int = 64, form: str = "uniform") -> dict:
     return _node("pp.leaf", {"wx": wx, "wz": wz, "form": form})
 
 
+def _tree_node(arity: int, frame: int, *children: dict) -> dict:
+    """A `TreeNode` connector, with its fields named as the schema names them."""
+    arity_field, frame_field = dtr.load_schema().tree_node_fields
+    return _conn({"TreeNode": {arity_field: arity, frame_field: frame}}, *children)
+
+
 def _tree(root: dict, geometry: dict | None = None) -> dict:
     return {"schema": dtr.DESIGN_TREE_SCHEMA, "ok": True,
             "tree": {"schema": dtr.DESIGN_TREE_SCHEMA, "geometry": geometry, "root": root}}
+
+
+def _whole_run_scope() -> str:
+    """A scope that reaches every node beneath the overlay, whatever it is called."""
+    for scope, kind in overlays.SCOPE_KINDS.items():
+        if kind == overlays.SCOPE_WHOLE_RUN:
+            return scope
+    raise AssertionError("the schema declares no whole-run overlay scope")
+
+
+def _module_scope() -> str:
+    for scope, kind in overlays.SCOPE_KINDS.items():
+        if kind == overlays.SCOPE_MODULE_SLOT:
+            return scope
+    raise AssertionError("the schema declares no module-slot overlay scope")
 
 
 class NoCopiedFormulaTests(unittest.TestCase):
@@ -114,6 +146,7 @@ class SchemaEnumTests(unittest.TestCase):
         self.assertEqual(set(overlays.OVERLAY_BLOQS), set(schema.overlay_forms))
         self.assertEqual(set(leaf_forms.LEAF_FORM_BLOQS), set(schema.leaf_forms))
         self.assertEqual(set(overlays.MEASURED_OVERLAY_FORMS), set(schema.measured_forms))
+        self.assertEqual(set(overlays.SCOPE_KINDS), set(schema.overlay_scopes))
         self.assertIn(leaf_forms.DEFAULT_LEAF_FORM, schema.leaf_forms)
         self.assertIn(leaf_forms.SIGNED_PRODUCT_FORM, schema.leaf_forms)
 
@@ -129,43 +162,187 @@ class SchemaEnumTests(unittest.TestCase):
         )
         self.assertEqual(retyped, set())
 
+    def test_tree_node_fields_come_from_the_schema(self) -> None:
+        """The tree node's child-count field is read, not spelled out here or in the reader."""
+        schema = dtr.load_schema()
+        arity_field, frame_field = schema.tree_node_fields
+        self.assertNotEqual(arity_field, frame_field)
 
-class SmallWidthSemanticsTests(unittest.TestCase):
-    def test_small_width_unitary(self) -> None:
-        """Adder, QFT and phase-product leaves contract to their reference unitaries."""
-        for w in (2, 3, 4):
-            with self.subTest(width=w):
-                add = leaf_forms.adder_leaf_bloq(w)
-                u = add.decompose_bloq().tensor_contract()
-                self.assertLessEqual(
-                    float(np.linalg.norm(u - leaf_forms.adder_reference_unitary(w), ord=2)), 1e-12
-                )
+        text = (REPO / "crates" / "forshor-schema" / "src" / "design_tree.rs").read_text()
+        declared = re.search(r"TreeNode\s*\{([^}]*)\}", text)
+        self.assertIsNotNone(declared)
+        self.assertEqual(tuple(re.findall(r"(\w+)\s*:", declared.group(1))),
+                         (arity_field, frame_field))
 
-                qft = leaf_forms.qft_leaf_bloq(w)
-                u = qft.decompose_bloq().tensor_contract()
-                self.assertLessEqual(
-                    float(np.linalg.norm(u - leaf_forms.qft_reference_unitary(w), ord=2)), 1e-12
-                )
+        # A tree whose payload uses the schema's current names is accepted and folded.
+        own = _node("pp.band_own", {"n": 128, "scratch": 16})
+        kid = _pp_leaf(32, 32)
+        widths = dtr.widths_for(_tree(_tree_node(2, 48, own, kid, kid, kid)))
+        self.assertGreater(widths.peak, 48)
 
-                leaf = leaf_forms.phase_leaf_bloq(w, w, angle_rad=math.pi / 16)
-                u = leaf.decompose_bloq().tensor_contract()
-                ref = leaf_forms.phase_leaf_reference_unitary(w, w, angle_rad=math.pi / 16)
-                self.assertLessEqual(float(np.linalg.norm(u - ref, ord=2)), 1e-12)
+        # The reader does not spell the field out: it asks the schema for the name.
+        reader = (HERE / "design_tree_reader.py").read_text()
+        self.assertNotIn(f'"{arity_field}"', reader)
+
+
+class LeafCircuitTests(unittest.TestCase):
+    """Every leaf costs the circuit it wires, on every field, controlled and plain."""
 
     def test_call_graph_matches_the_built_circuit(self) -> None:
-        """Each leaf's call graph is the tally of the circuit its builder wires."""
+        for controlled in (False, True):
+            for bloq in leaf_forms.wired_leaves(controlled=controlled):
+                with self.subTest(bloq=str(bloq), controlled=controlled):
+                    declared = get_cost_value(bloq, QECGatesCost())
+                    built = get_cost_value(bloq.decompose_bloq(), QECGatesCost())
+                    self.assertEqual(declared, built)
+
+    def test_overlay_call_graph_matches_the_built_circuit(self) -> None:
+        for bloq in (
+            overlays.CatalyticKickBloq(4, 2),
+            overlays.AncillaFreeKickBloq(4, 2),
+            overlays.AncillaFreeKickBloq(3, 1, resident=True),
+            overlays.MeasuredFixupBloq(3, overlays.MEASURED_OVERLAY_FORMS[0]),
+        ):
+            with self.subTest(bloq=str(bloq)):
+                self.assertEqual(get_cost_value(bloq, QECGatesCost()),
+                                 get_cost_value(bloq.decompose_bloq(), QECGatesCost()))
+
+    def test_small_width_unitary(self) -> None:
+        """Each leaf with a stated semantics contracts to the unitary it states."""
+        angle = math.pi / 16
         for w in (2, 3, 4):
             for bloq in (
                 leaf_forms.adder_leaf_bloq(w),
                 leaf_forms.qft_leaf_bloq(w),
-                leaf_forms.phase_leaf_bloq(w, w, angle_rad=math.pi / 16),
+                leaf_forms.qft_leaf_bloq(w, inverse=True),
+                leaf_forms.phase_leaf_bloq(w, w, angle_rad=angle),
+                leaf_forms.NegationLeafBloq(w),
+                leaf_forms.HrsSignedLeafBloq(w),
             ):
                 with self.subTest(bloq=str(bloq)):
-                    declared = get_cost_value(bloq, QECGatesCost())
+                    u = bloq.decompose_bloq().tensor_contract()
+                    ref = bloq.reference_unitary()
+                    self.assertLessEqual(float(np.linalg.norm(u - ref, ord=2)), 1e-12)
+
+        for wx, wz in ((2, 2), (3, 2)):
+            for controlled in (False, True):
+                bloq = leaf_forms.product_leaf_bloq(wx, wz, angle_rad=angle,
+                                                    controlled=controlled)
+                with self.subTest(bloq=str(bloq)):
+                    u = bloq.decompose_bloq().tensor_contract()
+                    self.assertLessEqual(
+                        float(np.linalg.norm(u - bloq.reference_unitary(), ord=2)), 1e-12
+                    )
+
+        sliced = leaf_forms.SlicedAdderSplitBloq(2, (0, 1))
+        self.assertLessEqual(
+            float(np.linalg.norm(sliced.decompose_bloq().tensor_contract()
+                                 - sliced.reference_unitary(), ord=2)), 1e-12
+        )
+
+    def test_controlled_leaves_are_their_own_circuit(self) -> None:
+        """A controlled leaf contracts to the controlled unitary, not to the body's."""
+        for bloq in (
+            leaf_forms.adder_leaf_bloq(3, controlled=True),
+            leaf_forms.qft_leaf_bloq(3, controlled=True),
+            leaf_forms.NegationLeafBloq(3, controlled=True),
+            leaf_forms.HrsSignedLeafBloq(3, controlled=True),
+        ):
+            with self.subTest(bloq=str(bloq)):
+                u = bloq.decompose_bloq().tensor_contract()
+                ref = bloq.reference_unitary()
+                self.assertLessEqual(float(np.linalg.norm(u - ref, ord=2)), 1e-12)
+                half = ref.shape[0] // 2
+                # The zero branch really is the identity, which is what makes it a control.
+                self.assertLessEqual(
+                    float(np.linalg.norm(u[:half, :half] - np.eye(half), ord=2)), 1e-12
+                )
+
+    def test_product_leaf_and_count_is_the_compositions(self) -> None:
+        """`and_pairs_per_pass` is the circuit's own tally, not a number from elsewhere."""
+        for wx, wz in ((2, 2), (3, 2), (8, 5)):
+            bloq = leaf_forms.product_leaf_bloq(wx, wz)
+            with self.subTest(wx=wx, wz=wz):
+                self.assertEqual(bloq.and_pairs_per_pass, 2 * wx * wz - max(wx, wz))
+                if wx + wz <= 6:
                     built = get_cost_value(bloq.decompose_bloq(), QECGatesCost())
-                    self.assertEqual(declared.total_t_and_ccz_count()["n_ccz"],
-                                     built.total_t_and_ccz_count()["n_ccz"])
-                    self.assertEqual(declared.rotation, built.rotation)
+                    # Forward and backward pass, each paying its own conjunctions.
+                    self.assertEqual(int(built.and_bloq), 2 * bloq.and_pairs_per_pass)
+
+
+class ControlledProviderTests(unittest.TestCase):
+    """Under `Ctrl` every provider builds its own controlled circuit, or refuses."""
+
+    def _ctrl(self, node: dict) -> dtr.Counts:
+        return dtr.counts_for(_tree(_conn({"Ctrl": {"controls": 1}}, node)))
+
+    def test_controlled_cost_comes_from_the_provider(self) -> None:
+        leaf = _pp_leaf(8, 8)
+        plain = dtr.counts_for(_tree(leaf))
+        ctrl = self._ctrl(leaf)
+        direct = dtr.counts_for(_tree(_node("pp.leaf", {"wx": 8, "wz": 8, "form": "uniform",
+                                                        "controlled": True})))
+        self.assertEqual(ctrl.toffoli_and, direct.toffoli_and)
+        self.assertNotEqual(ctrl.rotations, plain.rotations)
+
+    def test_every_controllable_provider_builds_its_controlled_circuit(self) -> None:
+        for node in (
+            _node("adder.template", {"width": 32}),
+            _node("negate.template", {"width": 32}),
+            _node("qft.exact", {"width": 32}),
+            _node("pp.band_own", {"n": 128, "scratch": 16}),
+            _node("hrs.signed_leaf", {"width": 32}),
+            _node("lookup.unary", {"address_bits": 4, "data_bits": 2, "measured": False}),
+        ):
+            provider = node["Node"]["provider"]
+            with self.subTest(provider=provider):
+                plain = dtr.counts_for(_tree(node))
+                ctrl = self._ctrl(node)
+                self.assertNotEqual(
+                    (ctrl.toffoli_and, ctrl.rotations, ctrl.q),
+                    (plain.toffoli_and, plain.rotations, plain.q),
+                    f"{provider} charges the body's price under a control",
+                )
+
+    def test_providers_without_a_controlled_circuit_refuse(self) -> None:
+        for node, code in (
+            (_node("adder.sliced", {"width": 64, "shifts": [0, 8]}),
+             "design_tree_ctrl_incoherent"),
+            (_node("lookup.unary", {"address_bits": 4, "data_bits": 2, "measured": True}),
+             "design_tree_ctrl_incoherent"),
+        ):
+            with self.subTest(provider=node["Node"]["provider"]):
+                with self.assertRaises(dtr.DesignTreeError) as ctx:
+                    self._ctrl(node)
+                self.assertEqual(ctx.exception.code, code)
+
+
+class UncomputeAccountingTests(unittest.TestCase):
+    """Uncompute is part of the circuit, and its T follows from which undo was built."""
+
+    def test_measured_undo_is_free_of_t_and_a_coherent_one_is_not(self) -> None:
+        a = 4
+        measured = dtr.counts_for(_tree(
+            _node("lookup.unary", {"address_bits": a, "data_bits": 1, "measured": True})))
+        coherent = dtr.counts_for(_tree(
+            _node("lookup.unary", {"address_bits": a, "data_bits": 1, "measured": False})))
+        pairs = (1 << a) - 2
+        # Measured: one conjunction per pair, its undo a measurement, so four T a pair.
+        self.assertEqual(int(measured.gate_counts.and_bloq), pairs)
+        self.assertEqual(int(measured.gate_counts.measurement), pairs)
+        self.assertEqual(measured.t, Fraction(4 * pairs))
+        # Coherent: the undo is a second Toffoli and is charged like the first.
+        self.assertEqual(int(coherent.gate_counts.toffoli), 2 * pairs)
+        self.assertEqual(coherent.t, 2 * measured.t)
+
+    def test_no_dial_sets_what_a_conjunction_costs(self) -> None:
+        """There is no per-Toffoli knob to turn: the gates decide."""
+        import inspect
+
+        for fn in (dtr.counts_for, dtr.crosscheck):
+            self.assertEqual(
+                [p for p in inspect.signature(fn).parameters if "toffoli" in p], []
+            )
 
 
 class MeasuredChannelTests(unittest.TestCase):
@@ -184,8 +361,8 @@ class MeasuredChannelTests(unittest.TestCase):
         """Under the catalytic overlay the taps kick a resident gradient instead."""
         leaf = _pp_leaf(16, 16)
         plain = dtr.counts_for(_tree(leaf))
-        scope = dtr.load_schema().overlay_scopes[0]
-        kicked = _tree(_conn({"Overlay": {"scope": scope, "form": "catalytic"}}, leaf))
+        kicked = _tree(_conn({"Overlay": {"scope": _whole_run_scope(), "form": "catalytic"}},
+                             leaf))
         under = dtr.counts_for(kicked)
         self.assertGreater(plain.rotations, 0)
         self.assertEqual(under.rotations, 0)
@@ -193,35 +370,86 @@ class MeasuredChannelTests(unittest.TestCase):
         self.assertEqual(dtr.widths_for(kicked).live,
                          dtr.widths_for(_tree(leaf)).live + overlays.DEFAULT_CATALYST_BITS)
 
-    def test_ancilla_free_kick_holds_no_carry_when_the_scope_is_not_kicked(self) -> None:
-        scope = dtr.load_schema().overlay_scopes[0]
-
-        def widths(kicked: bool) -> dtr.Widths:
-            leaf = _node("pp.leaf", {"wx": 16, "wz": 16, "form": "uniform", "kicked": kicked})
-            return dtr.widths_for(_tree(_conn({"Overlay": {"scope": scope, "form": "b2u"}}, leaf)))
-
-        self.assertEqual(widths(False).peak, dtr.widths_for(_tree(_pp_leaf(16, 16))).peak)
-        self.assertGreater(widths(True).peak, widths(False).peak)
-
     def test_measured_overlay_refused_under_control(self) -> None:
         schema = dtr.load_schema()
         form = schema.measured_forms[0]
         child = _pp_leaf(8, 8)
         tree = _tree(_conn({"Ctrl": {"controls": 1}},
-                           _conn({"Overlay": {"scope": schema.overlay_scopes[0], "form": form}},
+                           _conn({"Overlay": {"scope": _whole_run_scope(), "form": form}},
                                  child)))
         with self.assertRaises(dtr.DesignTreeError) as ctx:
             dtr.bloq_for(tree)
         self.assertEqual(ctx.exception.code, "design_tree_overlay_measured_ctrl")
 
 
+class OverlayScopeTests(unittest.TestCase):
+    """An overlay reaches the nodes its scope names, and says so when it cannot."""
+
+    def test_module_scope_reaches_only_that_module(self) -> None:
+        schema = dtr.load_schema()
+        scope = _module_scope()
+        other = next(s for s in schema.module_slots if s != scope)
+        leaf = _pp_leaf(16, 16)
+        plain = dtr.counts_for(_tree(leaf))
+
+        inside = dtr.counts_for(_tree(
+            _conn({"Overlay": {"scope": scope, "form": "catalytic"}},
+                  _conn({"Module": {"slot": scope}}, leaf))))
+        outside = dtr.counts_for(_tree(
+            _conn({"Overlay": {"scope": scope, "form": "catalytic"}},
+                  _conn({"Module": {"slot": other}}, leaf))))
+
+        self.assertEqual(inside.rotations, 0)
+        self.assertGreater(inside.toffoli_and, plain.toffoli_and)
+        self.assertEqual(outside.rotations, plain.rotations)
+        self.assertEqual(outside.toffoli_and, plain.toffoli_and)
+
+    def test_a_scope_the_tree_cannot_place_is_refused(self) -> None:
+        schema = dtr.load_schema()
+        unplaceable = [s for s in schema.overlay_scopes
+                       if overlays.SCOPE_KINDS[s] == overlays.SCOPE_REGISTER_ROLE]
+        self.assertTrue(unplaceable)
+        for scope in unplaceable:
+            with self.subTest(scope=scope):
+                tree = _tree(_conn({"Overlay": {"scope": scope, "form": "catalytic"}},
+                                   _pp_leaf(16, 16)))
+                with self.assertRaises(dtr.DesignTreeError) as ctx:
+                    dtr.counts_for(tree)
+                self.assertEqual(ctx.exception.code, overlays.OVERLAY_SCOPE_UNPLACEABLE)
+
+    def test_nested_overlays_are_refused_rather_than_guessed(self) -> None:
+        scope = _whole_run_scope()
+        tree = _tree(_conn({"Overlay": {"scope": scope, "form": "catalytic"}},
+                           _conn({"Overlay": {"scope": scope, "form": "b2u"}},
+                                 _pp_leaf(16, 16))))
+        with self.assertRaises(dtr.DesignTreeError) as ctx:
+            dtr.counts_for(tree)
+        self.assertEqual(ctx.exception.code, overlays.OVERLAY_NESTED)
+
+    def test_the_kick_holds_its_carries_only_where_it_reaches(self) -> None:
+        """Carries are held where the overlay applies, and nowhere else."""
+        schema = dtr.load_schema()
+        scope = _module_scope()
+        other = next(s for s in schema.module_slots if s != scope)
+        leaf = _pp_leaf(16, 16)
+        bare = dtr.widths_for(_tree(leaf)).peak
+
+        def peak(slot: str) -> int:
+            return dtr.widths_for(_tree(
+                _conn({"Overlay": {"scope": scope, "form": "b2u"}},
+                      _conn({"Module": {"slot": slot}}, leaf)))).peak
+
+        self.assertEqual(peak(other), bare)
+        self.assertGreater(peak(scope), bare)
+
+
 class SymbolicScaleTests(unittest.TestCase):
     def test_symbolic_call_graph_n2048_no_flatten(self) -> None:
         """A design at the primary width costs from the call graph, never by flattening."""
         n = 2048
-        band = _conn({"TreeNode": {"radix": 2, "frame": 64}},
-                     _node("pp.band_own", {"n": n, "scratch": 64}),
-                     _pp_leaf(65, 65), _pp_leaf(65, 65), _pp_leaf(65, 65))
+        band = _tree_node(2, 64,
+                          _node("pp.band_own", {"n": n, "scratch": 64}),
+                          _pp_leaf(65, 65), _pp_leaf(65, 65), _pp_leaf(65, 65))
         root = _conn("Seq",
                      _conn({"Repeat": {"count": 2 * n}},
                            _conn({"Ctrl": {"controls": 1}}, band)),
@@ -268,19 +496,9 @@ class FoldLawTests(unittest.TestCase):
         own = _node("pp.band_own", {"n": 128, "scratch": 16})
         kid = _pp_leaf(32, 32)
         frame = 48
-        node = _conn({"TreeNode": {"radix": 2, "frame": frame}}, own, kid, kid, kid)
+        node = _tree_node(2, frame, own, kid, kid, kid)
         inner = max(dtr.widths_for(_tree(own)).peak, dtr.widths_for(_tree(kid)).peak)
         self.assertEqual(dtr.widths_for(_tree(node)).peak, inner + frame)
-
-    def test_controlled_cost_comes_from_the_provider(self) -> None:
-        """Ctrl asks the provider for its controlled construction, never a wrapped body."""
-        leaf = _pp_leaf(8, 8)
-        plain = dtr.counts_for(_tree(leaf))
-        ctrl = dtr.counts_for(_tree(_conn({"Ctrl": {"controls": 1}}, leaf)))
-        direct = dtr.counts_for(_tree(_node("pp.leaf", {"wx": 8, "wz": 8, "form": "uniform",
-                                                        "controlled": True})))
-        self.assertEqual(ctrl.toffoli_and, direct.toffoli_and)
-        self.assertNotEqual(ctrl.toffoli_and, plain.toffoli_and)
 
 
 class RotationPricingTests(unittest.TestCase):
@@ -294,6 +512,36 @@ class RotationPricingTests(unittest.TestCase):
         eps = pool / 1_000_000
         expected = Fraction(3075, 1000) * dtr.log2_inv_upper(eps) + Fraction(86, 100)
         self.assertAlmostEqual(float(dtr.t_per_rotation(1_000_000)), float(expected), places=6)
+
+    def test_a_tap_too_fine_to_write_down_is_still_a_rotation(self) -> None:
+        """A leaf turns one rotation per accumulator bit, however fine the angle is."""
+        for wx, wz in ((8, 8), (64, 64), (2048, 2048)):
+            with self.subTest(wx=wx, wz=wz):
+                bloq = leaf_forms.product_leaf_bloq(wx, wz)
+                self.assertEqual(int(get_cost_value(bloq, QECGatesCost()).rotation), wx + wz)
+        tiny = leaf_forms.phase_gate(leaf_forms.MIN_FLOAT_EXPONENT / 2)
+        self.assertEqual(int(get_cost_value(tiny, QECGatesCost()).rotation), 1)
+
+    def test_rotation_coefficients_cite_their_source(self) -> None:
+        """Every family's pair names the file and line it was taken from, and matches it."""
+        self.assertEqual(set(dtr.ROTATION_MODEL_SOURCES), set(dtr.ROTATION_MODELS))
+        root = os.environ.get(MODEL_ROOT_ENV)
+        for family, (rel, line_no, const) in dtr.ROTATION_MODEL_SOURCES.items():
+            slope, intercept, _norm = dtr.ROTATION_MODELS[family]
+            with self.subTest(family=family):
+                self.assertTrue(rel.endswith(".py") and line_no > 0 and const.isupper())
+                if not root:
+                    continue
+                path = Path(root) / rel
+                if not path.exists():
+                    continue
+                lines = path.read_text().splitlines()
+                self.assertLessEqual(line_no, len(lines))
+                line = lines[line_no - 1]
+                self.assertIn(const, line)
+                declared = tuple(Fraction(str(v)) for v in
+                                 re.findall(r"-?\d+\.\d+|-?\d+", line.split("=", 1)[1]))
+                self.assertEqual(declared, (slope, intercept))
 
 
 class CrosscheckTests(unittest.TestCase):
@@ -310,7 +558,8 @@ class CrosscheckTests(unittest.TestCase):
         self.assertEqual((zero.dQ, zero.dToffoli_plus_and, zero.dRot), (0, 0, 0))
         self.assertEqual(zero.dT, 0)
 
-        tampered = dict(receipt, toffoli=receipt["toffoli"] - 7, peak_qubits=receipt["peak_qubits"] + 1)
+        tampered = dict(receipt, toffoli=receipt["toffoli"] - 7,
+                        peak_qubits=receipt["peak_qubits"] + 1)
         delta = dtr.crosscheck(tree, tampered)
         self.assertEqual(delta.dToffoli_plus_and, 7)
         self.assertEqual(delta.dQ, -1)
@@ -327,6 +576,58 @@ class LookupPricingTests(unittest.TestCase):
                 self.assertEqual(get_cost_value(coherent.bloq, QECGatesCost()).toffoli,
                                  (1 << (a + 1)) - 4)
                 self.assertEqual(measured.peak - measured.live, a - 1)
+
+    def test_table_lookup_walks_the_same_tree(self) -> None:
+        """The table-driven lookup pays for the same walk, and still reads the table."""
+        table = (3, 1, 6, 4, 2, 7, 0, 5)
+        for mode, field, expected in (
+            ("clean_reversible_bennett", "toffoli", (1 << 4) - 4),
+            ("measurement_phase_fixup", "and_bloq", (1 << 3) - 2),
+        ):
+            with self.subTest(mode=mode):
+                bloq = qrom_anf.UnaryQromBloq(address_bits=3, data_bits=3, table=table,
+                                              uncompute_mode=mode)
+                declared = get_cost_value(bloq, QECGatesCost())
+                built = get_cost_value(bloq.decompose_bloq(), QECGatesCost())
+                self.assertEqual(declared, built)
+                self.assertEqual(int(getattr(declared, field)), expected)
+                self.assertEqual(bloq.selector_ancillas, 2)
+                self.assertTrue(bloq.verify_small_width_unitary_or_kraus()["passed"])
+
+
+class LinearQftConstructionTests(unittest.TestCase):
+    """The linear-size QFT prices the circuit it wires, and refuses what it does not."""
+
+    def test_streamed_mode_costs_its_own_construction(self) -> None:
+        for width, block in ((4, 2), (5, 2), (6, 3)):
+            for inverse in (False, True):
+                bloq = qft.MbLinearQftBloq(width=width, block_size=block, inverse=inverse)
+                with self.subTest(width=width, block=block, inverse=inverse):
+                    self.assertEqual(get_cost_value(bloq, QECGatesCost()),
+                                     get_cost_value(bloq.decompose_bloq(), QECGatesCost()))
+                    self.assertTrue(bloq.verify_small_width_unitary_or_kraus()["passed"])
+
+    def test_cross_block_phases_are_paid_for(self) -> None:
+        """The phases between neighbouring blocks are in the construction and in the bill."""
+        from qualtran.resource_counting import SympySymbolAllocator
+
+        two_blocks = qft.MbLinearQftBloq(width=6, block_size=2)
+        ops = [op for op in two_blocks._construction() if op[0] == "cp"]
+        within = 3 * 1  # one cell inside each of the three blocks
+        across = 2 * (2 * 2)  # a cell per pair of wires between neighbouring blocks
+        self.assertEqual(len(ops), within + across)
+        counts = two_blocks.build_call_graph(SympySymbolAllocator())
+        phases = sum(n for bloq, n in counts.items() if "CZ" in str(type(bloq).__name__))
+        self.assertEqual(phases, len(ops))
+
+    def test_an_unconstructed_mode_is_refused_not_estimated(self) -> None:
+        bloq = qft.MbLinearQftBloq(width=8, block_size=4, mode="batch_breeding",
+                                   rng_stream_id="stream", truncation_window_w0=8,
+                                   batch_size_m=8)
+        with self.assertRaises(NotImplementedError):
+            get_cost_value(bloq, QECGatesCost())
+        with self.assertRaises(NotImplementedError):
+            bloq.to_verified_ir()
 
 
 if __name__ == "__main__":  # pragma: no cover

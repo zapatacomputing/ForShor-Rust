@@ -268,7 +268,8 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             )
         self.assertEqual(ctx_sc.exception.code, "E:measure-under-control")
 
-        # 4. MbLinearQftBloq (arXiv:2612.35432v2): genuine Choi-teleportation Kraus + Lemma 3.1 + Mode B breeding
+        # 4. MbLinearQftBloq (arXiv:2612.35432v2): genuine Choi-teleportation Kraus + Lemma 3.1
+        #    plus Mode B's parameter contract, which is declared but not constructed here.
         for inv in (False, True):
             mb4 = qft.MbLinearQftBloq(width=4, block_size=2, inverse=inv)
             self.assertEqual(mb4.num_blocks, 2)
@@ -301,13 +302,15 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
         self.assertEqual(mb_b64.choi_workspace_qubits, 3 * 16 * p_64 + 3 * 8 + (p_64 - 1))
         self.assertGreater(mb_b64.choi_workspace_qubits, mb_a64.choi_workspace_qubits)
         gc_mba = get_cost_value(mb_a64, QECGatesCost())
-        gc_mbb = get_cost_value(mb_b64, QECGatesCost())
-        self.assertGreater(int(bloqs.toffoli_and_units(gc_mbb)), int(bloqs.toffoli_and_units(gc_mba)))
-        self.assertTrue(bloqs.QualtranBloqIrEmitter.verify_round_trip(mb_b64)["round_trip_exact"])
-        # Mode B unverified expander caps at S2; explicit_expander_verified=True + rng_stream_id -> S5;
-        # to_verified_ir() emits gidney_add when use_cuccaro_adder=False and cuccaro_add when True!
+        self.assertGreater(int(bloqs.toffoli_and_units(gc_mba)), 0)
+        # Mode B's circuit is not constructed here, so it is refused rather than costed:
+        # no gate count and no IR, in place of an estimate nothing builds.
+        with self.assertRaises(NotImplementedError):
+            get_cost_value(mb_b64, QECGatesCost())
+        with self.assertRaises(NotImplementedError):
+            mb_b64.to_verified_ir()
+        # Mode B unverified expander caps at S2; explicit_expander_verified=True + rng_stream_id -> S5.
         self.assertEqual(mb_b64.ir_contract().assurance_ceiling, "S2")
-        self.assertEqual(mb_b64.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "gidney_add")
         mb_b64_ver = qft.MbLinearQftBloq(
             width=64,
             block_size=8,
@@ -321,7 +324,12 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             use_cuccaro_adder=True,
         )
         self.assertEqual(mb_b64_ver.ir_contract().assurance_ceiling, "S5")
-        self.assertEqual(mb_b64_ver.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "cuccaro_add")
+        # The streamed mode emits gidney_add when use_cuccaro_adder=False and cuccaro_add when True!
+        self.assertEqual(mb_a64.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "gidney_add")
+        mb_a64_cuccaro = qft.MbLinearQftBloq(width=64, block_size=8, use_cuccaro_adder=True)
+        self.assertEqual(
+            mb_a64_cuccaro.to_verified_ir()["nodes"][1]["kind"]["node_kind"], "cuccaro_add"
+        )
 
         # Negative controls on MbLinearQftBloq
         with self.assertRaises(bloqs.SubroutineIrValidationError) as ctx_mb1:

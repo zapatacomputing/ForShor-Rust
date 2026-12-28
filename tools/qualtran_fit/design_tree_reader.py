@@ -18,6 +18,11 @@ Rotations are priced per epsilon with the Clifford+T model: the error pool is di
 among the rotations the design actually turns, and the T per rotation follows from that
 epsilon. There is no flat rate anywhere in this file.
 
+Everything else costs what Qualtran says it costs. There is no dial for what a Toffoli is
+worth: each provider wires its own uncompute, so a conjunction undone by measurement is
+free where a coherently undone one is a second Toffoli, and the T follows from the gates
+that are actually there.
+
 The vocabularies -- connectors, overlay forms and scopes, module slots, leaf forms -- are
 read out of the schema sources at load time rather than retyped here, so a word added on
 the Rust side cannot quietly go missing on this one.
@@ -49,16 +54,21 @@ from .bloqs.overlays import OverlayError
 
 DESIGN_TREE_SCHEMA = "forshor.design_tree/v1"
 
-#: T charged for one Toffoli-like unit (an `And` with measurement-based uncompute).
-#: ForShor-Rust prices the compute and the uncompute at four each on its product leaves;
-#: `crosscheck` takes the factor as an argument so a receipt can be read in its own
-#: convention instead of this one.
-T_PER_TOFFOLI_UNIT = 4
-
 #: The share of the global budget (delta = 1/100) that rotation synthesis may spend.
 ROTATION_POOL = Fraction(1, 200)
 
-#: Clifford+T cost per rotation: `a * log2(1 / eps) + b`, by synthesis family.
+#: Where each family's coefficients are declared, as `(file, line, name)` under the
+#: Clifford+T scaling model's own tree. `test_rotation_coefficients_cite_their_source`
+#: reads these lines and refuses any pair that has drifted from its source.
+ROTATION_MODEL_SOURCES: Dict[str, Tuple[str, int, str]] = {
+    overlays.FAMILY_ROSS_SELINGER: ("tcount/budget.py", 70, "C_SYN_MEASURED"),
+    overlays.FAMILY_FALLBACK: ("tcount/fair.py", 89, "FALLBACK"),
+    overlays.FAMILY_MIXED_FALLBACK: ("tcount/catalysis.py", 53, "MIXED_FALLBACK"),
+}
+
+#: Clifford+T cost per rotation: `a * log2(1 / eps) + b`, by synthesis family. Every pair
+#: is the one declared at `ROTATION_MODEL_SOURCES`, written as exact rationals:
+#: `C_SYN_MEASURED = (3.075, 0.86)`, `FALLBACK = (1.03, 5.75)`, `MIXED_FALLBACK = (0.53, 4.86)`.
 #: Ross-Selinger takes the operator-norm epsilon; the measured families take the
 #: diamond-norm epsilon, which is twice the operator-norm share.
 ROTATION_MODELS: Dict[str, Tuple[Fraction, Fraction, int]] = {
@@ -108,6 +118,10 @@ class DesignSchema:
     module_slots: Tuple[str, ...]
     measured_forms: Tuple[str, ...]
     connector_tags: Dict[str, int]
+    #: The `TreeNode` connector's own fields, in declaration order: how many children it
+    #: branches into, then the workspace it frames. The names are the schema's, so a
+    #: rename upstream travels here without a change to this reader.
+    tree_node_fields: Tuple[str, str]
     node_tag: int
     max_fold_depth: int
     max_tree_nodes: int
@@ -155,6 +169,18 @@ def _connector_tags(text: str) -> Tuple[Dict[str, int], int]:
     return {name: tags[name] for name in declared}, int(node.group(1))
 
 
+def _tree_node_fields(text: str) -> Tuple[str, str]:
+    """The `TreeNode` variant's two fields, in the order the schema declares them."""
+    match = re.search(r"TreeNode\s*\{([^}]*)\}", text)
+    if match is None:
+        raise _refuse("schema_unreadable", "the TreeNode connector is not declared")
+    fields = re.findall(r"(\w+)\s*:", match.group(1))
+    if len(fields) != 2:
+        raise _refuse("schema_unreadable",
+                      f"TreeNode declares {len(fields)} fields, this reader folds two")
+    return fields[0], fields[1]
+
+
 def _leaf_forms(text: str) -> Tuple[str, ...]:
     match = re.search(r'"leaf"\s*:\s*\{\s*"forms"\s*:\s*\[(.*?)\]', text, re.S)
     if match is None:
@@ -180,6 +206,7 @@ def load_schema(root: Optional[str] = None) -> DesignSchema:
         module_slots=_const_str_list(tree_text, "MODULE_SLOTS"),
         measured_forms=_const_str_list(tree_text, "MEASURED_FORMS"),
         connector_tags=tags,
+        tree_node_fields=_tree_node_fields(tree_text),
         node_tag=node_tag,
         max_fold_depth=_const_usize(tree_text, "MAX_FOLD_DEPTH"),
         max_tree_nodes=_const_usize(tree_text, "MAX_TREE_NODES"),
@@ -194,10 +221,13 @@ def load_schema(root: Optional[str] = None) -> DesignSchema:
 
 @attrs.frozen
 class NodeCtx:
-    """What a node is priced under: control, the nearest overlay, and adjointness."""
+    """What a node is priced under: control, adjointness, its module, its overlay."""
 
     controlled: bool = False
     adjoint: bool = False
+    #: The slot of the nearest enclosing module, which is what an overlay scope names.
+    module_slot: Optional[str] = None
+    #: The nearest enclosing overlay, as `(scope, form)`.
     overlay: Optional[Tuple[str, str]] = None
 
 
@@ -269,26 +299,28 @@ def _sliced_adder(params: Mapping[str, Any], ctx: NodeCtx, schema: DesignSchema)
     shifts = params.get("shifts")
     if not isinstance(shifts, (list, tuple)) or not shifts:
         raise _refuse("provider_params", f"shifts={shifts!r} is not a list of shifts")
-    return leaf_forms.sliced_adder_split(_width(params, "width"), shifts)
+    return leaf_forms.sliced_adder_split(_width(params, "width"), shifts,
+                                         controlled=ctx.controlled)
 
 
 def _unary_lookup(params: Mapping[str, Any], ctx: NodeCtx, schema: DesignSchema) -> NodeBuild:
     measured = params.get("measured", True)
     if type(measured) is not bool:
         raise _refuse("provider_params", f"measured={measured!r} is not a boolean")
-    if measured and (ctx.controlled or ctx.adjoint):
-        raise _refuse("design_tree_ctrl_incoherent", "a measured lookup cannot sit under Ctrl or Adj")
+    if measured and ctx.adjoint:
+        raise _refuse("design_tree_adj_not_adjointable",
+                      "a lookup undone by measurement cannot sit under Adj")
     return leaf_forms.unary_lookup_leaf(_width(params, "address_bits"),
                                         data_bits=_width(params, "data_bits", 1),
-                                        measured=measured)
+                                        measured=measured, controlled=ctx.controlled)
 
 
 def _qft(params: Mapping[str, Any], ctx: NodeCtx, schema: DesignSchema) -> NodeBuild:
     width = _width(params, "width")
     inverse = bool(params.get("inverse", False))
-    bloq = leaf_forms.ExactQftLeafBloq(width, inverse)
+    bloq = leaf_forms.ExactQftLeafBloq(width, inverse, controlled=ctx.controlled)
     peak, live = bloq.widths
-    return NodeBuild(bloq, peak + (1 if ctx.controlled else 0), live)
+    return NodeBuild(bloq, peak, live)
 
 
 #: Provider id -> how that node is built. A node naming anything else is refused.
@@ -349,7 +381,7 @@ class TreeNodeBloq(Bloq):
     """A tree node: its children in ledger order, then its own part, inside one frame."""
 
     children: Tuple[Bloq, ...]
-    radix: int
+    arity: int
     frame: int
 
     @cached_property
@@ -363,7 +395,7 @@ class TreeNodeBloq(Bloq):
         return counts
 
     def __str__(self) -> str:
-        return f"TreeNode(k={self.radix},frame={self.frame})"
+        return f"TreeNode(k={self.arity},frame={self.frame})"
 
 
 @attrs.frozen
@@ -488,9 +520,11 @@ def _build_node(node: Mapping[str, Any], ctx: NodeCtx, schema: DesignSchema) -> 
     try:
         build = PROVIDERS[provider](params, ctx, schema)
         if ctx.overlay is not None:
+            scope, form = ctx.overlay
             build = overlays.apply_overlay(
-                ctx.overlay[1], build, params=params, controlled=ctx.controlled,
-                adjoint=ctx.adjoint, measured_forms=schema.measured_forms,
+                form, build, scope=scope, module_slot=ctx.module_slot,
+                controlled=ctx.controlled, adjoint=ctx.adjoint,
+                measured_forms=schema.measured_forms,
             )
     except (LeafFormError, OverlayError) as err:
         raise _refuse(err.code, str(err)) from err
@@ -528,12 +562,13 @@ def _build(tree: Any, ctx: NodeCtx, schema: DesignSchema, depth: int) -> Built:
         if not children:
             raise _refuse("design_tree_empty", "a sequence or parallel block needs a child")
     elif tag == tree_tag:
-        radix = _count_field(payload, "radix")
-        if radix < 2:
-            raise _refuse("design_tree_arity", "a tree node's radix is at least two")
-        if len(children) != 2 * radix:
+        arity_field, _frame_field = schema.tree_node_fields
+        arity = _count_field(payload, arity_field)
+        if arity < 2:
+            raise _refuse("design_tree_arity", "a tree node branches into at least two")
+        if len(children) != 2 * arity:
             raise _refuse("design_tree_arity",
-                          f"radix {radix} needs {2 * radix} children, got {len(children)}")
+                          f"{arity_field} {arity} needs {2 * arity} children, got {len(children)}")
     elif len(children) != 1:
         raise _refuse("design_tree_arity",
                       f"connector {name} needs exactly one child, got {len(children)}")
@@ -552,11 +587,17 @@ def _build(tree: Any, ctx: NodeCtx, schema: DesignSchema, depth: int) -> Built:
         if form in schema.measured_forms and (ctx.controlled or ctx.adjoint):
             raise _refuse(overlays.OVERLAY_MEASURED_CTRL,
                           f"measured overlay form {form!r} under Ctrl or Adj")
+        if ctx.overlay is not None:
+            try:
+                overlays.refuse_nested(ctx.overlay[1], form)
+            except OverlayError as err:
+                raise _refuse(err.code, str(err)) from err
         child_ctx = attrs.evolve(ctx, overlay=(scope, form))
     elif tag == module_tag:
-        if payload.get("slot") not in schema.module_slots:
-            raise _refuse("design_tree_module_unknown",
-                          f"unknown module slot {payload.get('slot')!r}")
+        slot = payload.get("slot")
+        if slot not in schema.module_slots:
+            raise _refuse("design_tree_module_unknown", f"unknown module slot {slot!r}")
+        child_ctx = attrs.evolve(ctx, module_slot=slot)
 
     order = list(range(len(children)))
     if tag == tree_tag:  # ledger order: the children, then the node's own part
@@ -579,10 +620,11 @@ def _build(tree: Any, ctx: NodeCtx, schema: DesignSchema, depth: int) -> Built:
     elif tag == seq_tag:
         bloq = SeqBloq(kids)
     elif tag == tree_tag:
-        frame = payload.get("frame", 0)
+        arity_field, frame_field = schema.tree_node_fields
+        frame = payload.get(frame_field, 0)
         if type(frame) is bool or type(frame) is not int or frame < 0:
-            raise _refuse("design_tree_arity", f"frame={frame!r} is not a width")
-        bloq = TreeNodeBloq(kids, payload["radix"], frame)
+            raise _refuse("design_tree_arity", f"{frame_field}={frame!r} is not a width")
+        bloq = TreeNodeBloq(kids, payload[arity_field], frame)
         widths = Widths(widths.peak + frame, widths.live + frame)
     elif tag in (repeat_tag, window_tag):
         count = _count_field(payload, "count" if tag == repeat_tag else "windows")
@@ -675,15 +717,18 @@ class Counts:
     gate_counts: GateCounts
 
 
-def counts_for(document: Mapping[str, Any], *, pool: Fraction = ROTATION_POOL,
-               t_per_toffoli: int = T_PER_TOFFOLI_UNIT) -> Counts:
+def counts_for(document: Mapping[str, Any], *, pool: Fraction = ROTATION_POOL) -> Counts:
     """Cost the design: Qualtran counts per node, the fold's own laws across the tree."""
     built = build_design(document)
     gates = get_cost_value(built.bloq, QECGatesCost())
     units = int(gates.and_bloq) + int(gates.toffoli) + int(gates.cswap)
     by_family = {f: c for f, c in built.rotations.items() if c}
     total_rotations = sum(by_family.values())
-    t = Fraction(int(gates.t)) + Fraction(units * t_per_toffoli)
+    # Qualtran's own T for everything that is not a rotation: a conjunction compute, a
+    # coherent Toffoli, a controlled swap. A measured uncompute appears as a measurement
+    # and costs nothing, which is the whole point of writing the uncompute out. The
+    # rotations are set aside here and priced per epsilon below.
+    t = Fraction(int(attrs.evolve(gates, rotation=0).total_t_count()))
     for family, count in by_family.items():
         t += count * t_per_rotation(total_rotations, family=family, pool=pool)
     return Counts(built.widths.peak, units, total_rotations, t, by_family, gates)
@@ -733,13 +778,12 @@ def _receipt_rational(receipt: Mapping[str, Any], names: Sequence[str]) -> Fract
 
 
 def crosscheck(document: Mapping[str, Any], receipt: Mapping[str, Any], *,
-               pool: Fraction = ROTATION_POOL,
-               t_per_toffoli: int = T_PER_TOFFOLI_UNIT) -> Delta:
+               pool: Fraction = ROTATION_POOL) -> Delta:
     """Compare the re-derived cost of a design against a receipt for the same design."""
     if not isinstance(receipt, Mapping):
         raise _refuse("receipt_field", "a receipt is a JSON object")
     body = receipt.get("cost") if isinstance(receipt.get("cost"), Mapping) else receipt
-    counts = counts_for(document, pool=pool, t_per_toffoli=t_per_toffoli)
+    counts = counts_for(document, pool=pool)
     return Delta(
         dQ=counts.q - _receipt_int(body, ("peak_qubits", "Q", "Q_live")),
         dToffoli_plus_and=counts.toffoli_and - _receipt_int(body, ("toffoli", "toffoli_and")),
@@ -761,10 +805,10 @@ __all__ = [
     "ParBloq",
     "PassThroughBloq",
     "ROTATION_MODELS",
+    "ROTATION_MODEL_SOURCES",
     "ROTATION_POOL",
     "RepeatBloq",
     "SeqBloq",
-    "T_PER_TOFFOLI_UNIT",
     "TreeNodeBloq",
     "Widths",
     "bloq_for",
