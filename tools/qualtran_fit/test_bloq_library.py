@@ -224,9 +224,10 @@ class LeafCircuitTests(unittest.TestCase):
                     ref = bloq.reference_unitary()
                     self.assertLessEqual(float(np.linalg.norm(u - ref, ord=2)), 1e-12)
 
-        for wx, wz in ((2, 2), (3, 2)):
+        for wx, wz, signed in ((2, 2, False), (3, 2, False), (2, 2, True), (3, 2, True),
+                               (2, 3, True), (1, 2, True)):
             for controlled in (False, True):
-                bloq = leaf_forms.product_leaf_bloq(wx, wz, angle_rad=angle,
+                bloq = leaf_forms.product_leaf_bloq(wx, wz, angle_rad=angle, signed=signed,
                                                     controlled=controlled)
                 with self.subTest(bloq=str(bloq)):
                     u = bloq.decompose_bloq().tensor_contract()
@@ -249,6 +250,27 @@ class LeafCircuitTests(unittest.TestCase):
         cost_ctrl = get_cost_value(ctrl, QECGatesCost())
         self.assertGreater(cost_ctrl.total_t_count(), cost_body.total_t_count())
         self.assertEqual(get_cost_value(ctrl.decompose_bloq(), QECGatesCost()), cost_ctrl)
+
+    def test_signed_product_is_the_twos_complement_product(self) -> None:
+        """The signed leaf phases the true signed product, which differs from the unsigned one."""
+        angle = math.pi / 16
+        for wx, wz in ((2, 2), (3, 2)):
+            signed = leaf_forms.product_leaf_bloq(wx, wz, angle_rad=angle, signed=True)
+            plain = leaf_forms.product_leaf_bloq(wx, wz, angle_rad=angle)
+            diag = np.diag(signed.reference_unitary())
+            for xv in range(1 << wx):
+                for zv in range(1 << wz):
+                    sx = xv - (1 << wx) if xv >> (wx - 1) else xv
+                    sz = zv - (1 << wz) if zv >> (wz - 1) else zv
+                    expect = np.exp(1j * float(signed.angle) * sx * sz)
+                    self.assertAlmostEqual(diag[(xv << wz) | zv], expect, places=12)
+            self.assertFalse(np.allclose(diag, np.diag(plain.reference_unitary())))
+        # The signed circuit pays for its two sign corrections: a controlled adder each.
+        for wx, wz in ((3, 2), (8, 5)):
+            s_cost = get_cost_value(leaf_forms.product_leaf_bloq(wx, wz, signed=True),
+                                    QECGatesCost())
+            u_cost = get_cost_value(leaf_forms.product_leaf_bloq(wx, wz), QECGatesCost())
+            self.assertGreater(int(s_cost.and_bloq), int(u_cost.and_bloq))
 
     def test_controlled_leaves_are_their_own_circuit(self) -> None:
         """A controlled leaf contracts to the controlled unitary, not to the body's."""

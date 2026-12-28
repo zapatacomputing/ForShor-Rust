@@ -384,8 +384,51 @@ class ProductAccumulatorLeafBloq(Bloq):
         return self.wx * self.wz + (rows - 1) * width
 
     def _phase_exponent(self, k: int) -> Fraction:
-        """The phase on accumulator bit `k`, in half turns, exactly."""
-        return self._base_exponent * (1 << k)
+        """The phase on accumulator bit `k`, in half turns, exactly.
+
+        Signed, the accumulator holds the two's-complement product, whose top bit weighs
+        `-2^(W-1)`.
+        """
+        return self._base_exponent * _bit_weight(k, self.accumulator_bits, self.signed)
+
+    def _sign_corrections(self, bb: BloqBuilder, xs: List[SoquetT], zs: List[SoquetT],
+                          acc: List[SoquetT], *, forward: bool) -> None:
+        """Turn the unsigned product in `acc` into the two's-complement one, or back.
+
+        `val(x) * val(z) = xu * zu - 2^wx * x_top * zu - 2^wz * z_top * xu (mod 2^W)`: the
+        other terms vanish mod `2^W`. Each correction is a subtraction of one operand from
+        the accumulator's top window, gated by the other operand's sign bit, which is a
+        controlled adder run backwards (forward) or as it stands (the undo). The window
+        `acc[wx:]` is exactly `wz` wide and `acc[wz:]` exactly `wx` wide.
+        """
+        if not self.signed:
+            return
+        steps = [(xs, zs, self.wx), (zs, xs, self.wz)]  # (sign operand, addend operand, offset)
+        for sign_ops, addend_ops, offset in (steps if forward else reversed(steps)):
+            width = len(addend_ops)
+            sign = sign_ops[-1]
+            if width == 1:
+                [sign, addend_ops[0]], acc[offset] = bb.add(
+                    Toffoli(), ctrl=[sign, addend_ops[0]], target=acc[offset])
+            else:
+                adder: Bloq = CAdd(QUInt(width))
+                a_reg = _lsb_join(bb, addend_ops, width)
+                window = _lsb_join(bb, acc[offset : offset + width], width)
+                sign, a_reg, window = bb.add(adder.adjoint() if forward else adder,
+                                             ctrl=sign, a=a_reg, b=window)
+                addend_ops[:] = _lsb_split(bb, a_reg, width)
+                acc[offset : offset + width] = _lsb_split(bb, window, width)
+            sign_ops[-1] = sign
+
+    def _correction_counts(self, counts: Counter, *, forward: bool) -> None:
+        if not self.signed:
+            return
+        for width in (self.wz, self.wx):
+            if width == 1:
+                counts[Toffoli()] += 1
+            else:
+                adder: Bloq = CAdd(QUInt(width))
+                counts[adder.adjoint() if forward else adder] += 1
 
     def _multiplier(self, bb: BloqBuilder, rows_ops: List[SoquetT], cols: List[SoquetT],
                     acc: List[SoquetT], *, forward: bool) -> None:
@@ -439,12 +482,14 @@ class ProductAccumulatorLeafBloq(Bloq):
         acc = _alloc_bits(bb, self.accumulator_bits)
 
         self._multiplier(bb, rows_ops, cols, acc, forward=True)
+        self._sign_corrections(bb, xs, zs, acc, forward=True)
         for k in range(self.accumulator_bits):
             exponent = self._phase_exponent(k)
             if ctrl is None:
                 acc[k] = bb.add(phase_gate(exponent), q=acc[k])
             else:
                 ctrl, acc[k] = _cp_cell(bb, ctrl, acc[k], exponent)
+        self._sign_corrections(bb, xs, zs, acc, forward=False)
         self._multiplier(bb, rows_ops, cols, acc, forward=False)
 
         _free_bits(bb, acc)
@@ -456,6 +501,7 @@ class ProductAccumulatorLeafBloq(Bloq):
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
         self._multiplier_counts(counts, forward=True)
+        self._correction_counts(counts, forward=True)
         for k in range(self.accumulator_bits):
             exponent = self._phase_exponent(k)
             if self.controlled:
@@ -463,6 +509,7 @@ class ProductAccumulatorLeafBloq(Bloq):
             else:
                 counts[phase_gate(exponent)] += 1
         # The multiplier is run backwards, and the backward pass costs what it costs.
+        self._correction_counts(counts, forward=False)
         self._multiplier_counts(counts, forward=False)
         return counts
 
@@ -470,13 +517,21 @@ class ProductAccumulatorLeafBloq(Bloq):
         """`exp(i * angle * x * z)` on the computational basis, in register order.
 
         The accumulator holds the product modulo `2^(wx + wz)`, which is exact for
-        unsigned operands; the phases are the accumulator's bit weights.
+        unsigned operands; signed, the product is the two's-complement one and the top
+        accumulator bit weighs negatively. The phases are the accumulator's bit weights.
         """
         mod = 1 << self.accumulator_bits
         diag = np.zeros(1 << (self.wx + self.wz), dtype=np.complex128)
         for xv in range(1 << self.wx):
             for zv in range(1 << self.wz):
-                diag[(xv << self.wz) | zv] = np.exp(1j * self.angle * ((xv * zv) % mod))
+                sx, sz = xv, zv
+                if self.signed:
+                    sx = xv - (1 << self.wx) if (xv >> (self.wx - 1)) & 1 else xv
+                    sz = zv - (1 << self.wz) if (zv >> (self.wz - 1)) & 1 else zv
+                    value = sx * sz  # fits the W-bit two's complement range exactly
+                else:
+                    value = (sx * sz) % mod
+                diag[(xv << self.wz) | zv] = np.exp(1j * self.angle * value)
         if not self.controlled:
             return np.diag(diag)
         return np.diag(np.concatenate([np.ones_like(diag), diag]))
@@ -548,6 +603,7 @@ class CatalyticProductLeafBloq(Bloq):
         acc = _alloc_bits(bb, self._product.accumulator_bits)
 
         self._product._multiplier(bb, rows_ops, cols, acc, forward=True)
+        self._product._sign_corrections(bb, xs, zs, acc, forward=True)
         w = self._kick_width
         a_reg = _lsb_join(bb, acc[:w], w)
         g_reg = _lsb_join(bb, grad[:w], w)
@@ -557,6 +613,7 @@ class CatalyticProductLeafBloq(Bloq):
             ctrl, a_reg, g_reg = bb.add(self._kick, ctrl=ctrl, a=a_reg, b=g_reg)
         acc[:w] = _lsb_split(bb, a_reg, w)
         grad[:w] = _lsb_split(bb, g_reg, w)
+        self._product._sign_corrections(bb, xs, zs, acc, forward=False)
         self._product._multiplier(bb, rows_ops, cols, acc, forward=False)
 
         _free_bits(bb, acc)
@@ -572,7 +629,9 @@ class CatalyticProductLeafBloq(Bloq):
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
         counts: Counter = Counter()
         self._product._multiplier_counts(counts, forward=True)
+        self._product._correction_counts(counts, forward=True)
         counts[self._kick] += 1
+        self._product._correction_counts(counts, forward=False)
         self._product._multiplier_counts(counts, forward=False)
         return counts
 
@@ -1435,6 +1494,8 @@ def wired_leaves(*, controlled: bool) -> Tuple[Bloq, ...]:
         PhaseCellGridLeafBloq(2, 2, controlled=controlled),
         ProductAccumulatorLeafBloq(3, 2, controlled=controlled),
         CatalyticProductLeafBloq(2, 2, 4, controlled=controlled),
+        ProductAccumulatorLeafBloq(3, 2, signed=True, controlled=controlled),
+        CatalyticProductLeafBloq(2, 2, 4, signed=True, controlled=controlled),
         RippleAdderLeafBloq(3, controlled=controlled),
         ExactQftLeafBloq(3, controlled=controlled),
         HrsSignedLeafBloq(3, controlled=controlled),
