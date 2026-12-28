@@ -170,10 +170,14 @@ fn geometry_bounds_inclusive_and_refusal() {
             let r = run_json(template(b, n));
             assert_eq!(r["ok"], false, "{b} n={n}: {r}");
             assert_eq!(r["reason"], "width_out_of_range", "{b} n={n}: {r}");
+            assert_eq!(r["refusal_object"]["code"], "width_out_of_range", "{b} n={n}: {r}");
+            assert_eq!(r["refusal_object"]["rule_id"], "width_out_of_range", "{b} n={n}: {r}");
+            assert_eq!(r["refusal_object"]["class"], "rule", "{b} n={n}: {r}");
             assert!(
-                r["detail"].as_str().unwrap().contains("between 128 and 16384"),
+                r["refusal_object"]["message"].as_str().unwrap().contains("between 128 and 16384"),
                 "{b} n={n}: {r}"
             );
+            assert!(r["detail"].as_str().unwrap().contains("between 128 and 16384"), "{b} n={n}: {r}");
             assert!(r.get("bill").is_none() && r.get("evaluations").is_none(), "{b} n={n}: {r}");
         }
     }
@@ -267,6 +271,7 @@ fn substitute_requests_follow_the_width_range() {
     let mut s = substitute_at(128);
     s["replacement"]["sizes"] = json!([{"n": 127, "work": 426, "rounds": 253}]);
     assert_eq!(run_json(s)["reason"], "width_out_of_range");
+}
 
 // ---- band dispatch keyed by the run's root width ----
 
@@ -299,4 +304,30 @@ fn band_dispatch_above_2048_follows_the_root_width() {
     // 4097) take the 3000 band, whose children are leaves: 1 + 3 + 9 = 13 calls.
     assert_eq!(price_pp(&[5000, 3000], 4096).0, "\"4\"");
     assert_eq!(price_pp(&[5000, 3000], 8192).0, "\"13\"");
+}
+
+#[test]
+fn rules_table_carries_width_rows() {
+    use forshor_schema::geometry::limits::*;
+    let listing = std::process::Command::new(binary()).args(["rules", "--json"]).output().unwrap();
+    let doc: Value = serde_json::from_slice(&listing.stdout).unwrap();
+    let rows = doc["rules"].as_array().unwrap();
+    let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("no row {id}"));
+    let w = row("width_out_of_range");
+    assert_eq!(w["class"], "rule");
+    assert!(w["message"].as_str().unwrap().contains("between 128 and 16384"));
+    let limits: [(&str, u64); 12] = [
+        ("max_root_width", MAX_ROOT_WIDTH), ("max_shift", MAX_SHIFT), ("max_ff_j", MAX_FF_J),
+        ("max_int_token_digits", MAX_INT_TOKEN_DIGITS as u64), ("max_rational_chars", MAX_RATIONAL_CHARS as u64),
+        ("max_af_angle_bits", MAX_AF_ANGLE_BITS), ("max_leaf_width", MAX_LEAF_WIDTH),
+        ("max_scratch_width", MAX_SCRATCH_WIDTH), ("max_modulus_bits", MAX_MODULUS_BITS),
+        ("max_tree_depth", MAX_TREE_DEPTH), ("r_cap", R_CAP), ("decimal_digits", decimal_digits),
+    ];
+    for (id, v) in limits {
+        let r = row(id);
+        assert_eq!(r["class"], "limit", "{id}");
+        assert_eq!(r["value"], v.to_string(), "{id}");
+        assert_eq!(r["rankable"], false, "{id}");
+        assert!(r.get("lean").is_none(), "{id}");
+    }
 }

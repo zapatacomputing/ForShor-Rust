@@ -63,6 +63,11 @@ const fn rule(
     Rule { id, class, applies_to, message, fix, value: None, rankable: false, lean: None, s4_build_sha256: None }
 }
 
+/// A `limit` row: a width-derived ceiling with its numeric bound.
+const fn limit(id: &'static str, value: &'static str, message: &'static str, fix: &'static str) -> Rule {
+    Rule { value: Some(value), class: VerdictClass::Limit, ..rule(id, VerdictClass::Limit, &[Layer::Binary], message, fix) }
+}
+
 /// The row of `id`, if it is registered.
 pub fn find_rule(id: &str) -> Option<&'static Rule> {
     RULES.binary_search_by(|r| r.id.cmp(id)).ok().map(|i| &RULES[i])
@@ -802,6 +807,7 @@ pub static RULES: &[Rule] = &[
     rule("dag_cycle", VerdictClass::Rule, &[Layer::Binary], "The setting \"dag cycle\" of the cache is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("data reserve overflow", VerdictClass::Rule, &[Layer::Binary], "A size in the parameter table (data reserve) grew past the largest value the pricer can hold.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("data width", VerdictClass::Rule, &[Layer::Binary], "The setting \"data width\" of the kick form is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
+    limit("decimal_digits", "4933", "A decimal number in the request has more than 4933 digits, the length of 2^16384.", "Write each decimal integer with at most 4933 digits."),
     rule("depth_exceeded", VerdictClass::Rule, &[Layer::Binary], "A size in the request format (depth) grew past the largest value the pricer can hold.", "Nest the `comp_plan` JSON at most 64 levels deep."),
     rule("design schema", VerdictClass::Rule, &[Layer::Binary], "The setting \"design schema\" of the synthesis methods is not accepted as written.", "Set `submitted_full_run.design.schema` to `forshor.design-local/v1`."),
     rule("design_tree_adj_not_adjointable", VerdictClass::Rule, &[Layer::Binary], "An adjoint node of the design tree wraps a child that has no adjoint.", "Remove the adjoint, or replace the child with one that has an adjoint."),
@@ -1285,6 +1291,7 @@ pub static RULES: &[Rule] = &[
     rule("lowering_unavailable", VerdictClass::Rule, &[Layer::Binary], "Not supported by the refine board: lowering unavailable.", "Use a `spec` whose `calls` use `provider` `literal` or `reverse_pairs`, valid `direction` and `angle`, so the lowerer can emit it."),
     rule("malformed JSON literal", VerdictClass::Rule, &[Layer::Binary], "A value in the request format is not valid: malformed JSON literal.", "Spell literals exactly `true`, `false` or `null` in lowercase."),
     rule("malformed JSON number", VerdictClass::Rule, &[Layer::Binary], "A value in the request format is not valid: malformed JSON number.", "Write each number as an optional `-` followed by digits (for example `-12` or `0`), with no `+`, no leading `.` and no bare `-`."),
+    limit("max_af_angle_bits", "131072", "An approximate-Fourier rotation angle needs more than 131072 bits.", "Use an angle whose denominator exponent is at most 131072."),
     rule("max_error", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the catalytic option cannot be met: max error.", "Give each `transforms.catalytic` site a `max_error` string of at most 64 characters, written `<digits>e-<scale>` such as `1e-6`."),
     rule("max_error decimal", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the borrow option cannot be met: max error decimal.", "Write `max_error` in `phase_leaf`/`phase_steps` as digits with an optional `.digits` and optional exponent, e.g. `5e-9` or `0.000005`."),
     rule("max_error digits", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the method selection cannot be met: max error digits.", "Write digits before `e-` in `max_error`, e.g. `5e-9` (an empty or non-numeric mantissa is refused)."),
@@ -1295,7 +1302,16 @@ pub static RULES: &[Rule] = &[
     rule("max_error scale", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the QFT driver cannot be met: max error scale.", "Write `max_error` in the `fourier` entry as a string `<digits>e-<scale>` with scale at most 60, a value below 1, and no trailing zero in the digits (for example `5e-7`)."),
     rule("max_error scale exceeds 60", VerdictClass::Rule, &[Layer::Binary], "A size in the method selection (max error scale 60) grew past the largest value the pricer can hold.", "Use an exponent from 1 to 60 after `e-` in `max_error`."),
     rule("max_error units", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the QFT driver cannot be met: max error units.", "Write `max_error` in the `fourier` entry as a string `<digits>e-<scale>` with scale at most 60, a value below 1, and no trailing zero in the digits (for example `5e-7`)."),
+    limit("max_ff_j", "32768", "A feed-forward index is above 32768.", "Keep each feed-forward index `j` at most 32768."),
+    limit("max_int_token_digits", "8192", "An integer in the request has more than 8192 digits.", "Write each integer with at most 8192 decimal digits."),
     rule("max_leaf_bits must be positive", VerdictClass::Rule, &[Layer::Binary], "Max leaf bits must be positive.", "Set `max_leaf_bits` to a whole number of at least 1 on each `transforms.catalytic` site, or remove it."),
+    limit("max_leaf_width", "65536", "A phase-leaf register is wider than 65536 qubits.", "Use a leaf whose registers are at most 65536 qubits wide."),
+    limit("max_modulus_bits", "16384", "A modulus is wider than 16384 bits.", "Use a modulus of at most 16384 bits."),
+    limit("max_rational_chars", "32768", "A rational number in the request is longer than 32768 characters.", "Write each rational with at most 32768 characters."),
+    limit("max_root_width", "65536", "A root width is above 65536.", "Keep every root width at most 65536."),
+    limit("max_scratch_width", "65536", "A scratch register is wider than 65536 qubits.", "Use a scratch register of at most 65536 qubits."),
+    limit("max_shift", "32768", "A table shift is above 32768 bits.", "Keep each table shift at most 32768 bits."),
+    limit("max_tree_depth", "4096", "A design tree is deeper than 4096 levels.", "Use a design tree of at most 4096 levels."),
     rule("measure_under_control", VerdictClass::Rule, &[Layer::Binary], "The setting \"measure under control\" of the compose board is not accepted as written.", "For an `hwp` leaf, set `measured_uncompute` to `false` whenever the leaf is `controlled` (or a controlled part); use `measured_uncompute` `true` only on uncontrolled leaves."),
     rule("measured_has_no_iqft", VerdictClass::Rule, &[Layer::Binary], "The compose board is missing something it needs: measured has no iqft.", "With `readout` set to `semiclassical`, remove `iqft`; or set `readout` to `coherent` to keep `iqft`."),
     rule("measurement_count", VerdictClass::Rule, &[Layer::Binary], "The setting \"measurement count\" of the certify board is not accepted as written.", "Lower `repetitions` (1 to 1000000000) or the Fourier `rounds`: measured fallback occurrences times `repetitions` must fit in 64 bits."),
@@ -1611,6 +1627,7 @@ pub static RULES: &[Rule] = &[
     rule("qft_widths_range", VerdictClass::Rule, &[Layer::Binary], "A value in the request is outside its accepted range: qft widths range.", "Give `widths` between 1 and 64 entries."),
     rule("quotient_has_no_scratch", VerdictClass::Rule, &[Layer::Binary], "The compose board is missing something it needs: quotient has no scratch.", "With `multiplier` set to `quotient_stream`, remove `scratch` from `fourier`, or choose a different `multiplier`."),
     rule("quotient_has_no_step4", VerdictClass::Rule, &[Layer::Binary], "The compose board is missing something it needs: quotient has no step4.", "With `multiplier` set to `quotient_stream`, remove `step4` from every entry of `transforms`, or choose a different `multiplier`."),
+    limit("r_cap", "4096", "A design uses more than 4096 rounds of one tree.", "Use at most 4096 rounds in one tree."),
     rule("radix", VerdictClass::Rule, &[Layer::Binary], "The setting \"radix\" of the PhaseProduct is not accepted as written.", "Use `k` between 2 and 64 for every band."),
     rule("rational_malformed", VerdictClass::Rule, &[Layer::Binary], "A rational number in the request is not written as a fraction p/q of whole numbers.", "Write the number as p/q with whole numbers."),
     rule("rational_phase_domain", VerdictClass::Rule, &[Layer::Binary], "The setting \"rational phase domain\" of the certify board is not accepted as written.", "Use an `angle` denominator from 1 to 2^42 with a numerator of absolute value at most 2^100; for larger dyadic angles pass decimal strings whose denominator is a power of two up to 2^255."),
@@ -1986,7 +2003,7 @@ pub static RULES: &[Rule] = &[
     rule("use_gradient_lifetime", VerdictClass::Rule, &[Layer::Binary], "The field `repetitions` of the certify board is not accepted as written: use gradient lifetime.", "Remove `repetitions` from the gradient request and set `lifetime` (`shared` or `fresh`) instead."),
     rule("weight requires u64 0 < numerator <= denominator", VerdictClass::Rule, &[Layer::Binary], "The setting \"weight requires u64 0 < numerator <= denominator\" of the error channel is not accepted as written.", "Set each component `weight` to two integers `[numerator, denominator]` with 0 < numerator <= denominator, both below 2^64."),
     rule("weights must sum exactly to one", VerdictClass::Rule, &[Layer::Binary], "Weights must sum exactly to one.", "In a `mixed_fallback` spec make the `weight` pairs (`[numerator, denominator]`) of all `components` add up to exactly 1."),
-    rule("width_out_of_range", VerdictClass::Rule, &[Layer::Binary], "The register width n is outside the range this board prices: 128 ≤ n ≤ 16384.", "Choose a width n with 128 ≤ n ≤ 16384."),
+    rule("width_out_of_range", VerdictClass::Rule, &[Layer::Binary], "n must be between 128 and 16384 bits: 128 ≤ n ≤ 16384.", "Declare a bit size n with 128 ≤ n ≤ 16384."),
     rule("width_range", VerdictClass::Rule, &[Layer::Binary], "A value in the size board is outside its accepted range: width range.", "Write each size `n`, `work`, `rounds`, `x` and `z` as a positive whole number of at most 192 bits."),
     rule("widths", VerdictClass::Rule, &[Layer::Binary], "The setting \"widths\" of the QFT transforms is not accepted as written.", "Set `widths` to a list of exactly 2 integers (3 for a PhaseTripleProduct request), each between 1 and 65536, for example `[2048, 2048]`, or omit it to get 2048 for every entry."),
     rule("wire_direction", VerdictClass::Rule, &[Layer::Binary], "The setting \"wire direction\" of the compose board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
