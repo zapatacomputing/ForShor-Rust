@@ -390,7 +390,7 @@ def verify_product_build(ws_root: Path, manifest: dict, fixture_profile, fixture
     if manifest.get("adverse") or mut_total > 0:
         mbc = manifest.get("mutants_by_crate")
         _req(isinstance(mbc, dict) and set(mbc) == set(EXPECTED_VERUS_CRATES),
-             "per-crate mutant coverage must cover all 16 Verus crates")
+             "per-crate mutant coverage must cover all 17 Verus crates")
         for vc in EXPECTED_VERUS_CRATES:
             _req(isinstance(mbc[vc], int) and mbc[vc] >= 1, f"missing Verus mutant coverage for {vc}")
         _req(sum(mbc.values()) == mut_total, "mutants_by_crate sum mismatch")

@@ -5,9 +5,31 @@
 //! rendering must not depend on map ordering or on any formatting option.
 #![forbid(unsafe_code)]
 
+use std::io::Write;
+
 use b3_atlas::{atlases_pinned, AtlasId, ATLASES};
 
+pub const SUBCOMMAND: &str = "b3-atlases";
 pub const SCHEMA: &str = "forshor.b3-atlases/v1";
+const USAGE: &str = "usage: forshor b3-atlases --json";
+
+/// `forshor b3-atlases <args>`; returns the process exit code. Exactly
+/// `--json` prints the document; anything else is a usage error (2).
+pub fn run(args: &[String]) -> i32 {
+    if args.len() != 1 || args[0] != "--json" {
+        eprintln!("{USAGE}");
+        return 2;
+    }
+    let Some(doc) = descriptors_json() else {
+        eprintln!("pinned atlas table failed its check");
+        return 2;
+    };
+    let mut out = std::io::stdout().lock();
+    if out.write_all(doc.as_bytes()).and_then(|()| out.flush()).is_err() {
+        return 1;
+    }
+    0
+}
 
 /// Public identifier of an atlas: the allowance it certifies.
 pub fn atlas_id_str(id: AtlasId) -> &'static str {
@@ -65,6 +87,13 @@ mod tests {
         assert_eq!(a.matches('\n').count(), 1);
         assert!(a.ends_with("]}\n"));
         assert!(a.starts_with("{\"schema\":\"forshor.b3-atlases/v1\",\"atlases\":["));
+    }
+
+    #[test]
+    fn usage_errors_exit_two() {
+        assert_eq!(run(&[]), 2);
+        assert_eq!(run(&["--pretty".to_string()]), 2);
+        assert_eq!(run(&["--json".to_string(), "--json".to_string()]), 2);
     }
 
     #[test]

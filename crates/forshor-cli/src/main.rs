@@ -1,5 +1,5 @@
 //! ForShor-Rust offline verified CLI (`https://github.com/zapatacomputing/ForShor-Rust`).
-//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
+//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 17 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
 mod accounting;
@@ -114,7 +114,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 16,
+        "verus_crates": 17,
     })
 }
 
@@ -2860,21 +2860,8 @@ fn main() -> io::Result<()> {
         output.write_all(b"\n")?;
         return output.flush();
     }
-    if !raw_args.is_empty() && raw_args[0] == "b3-atlases" {
-        if raw_args.len() != 2 || raw_args[1] != "--json" {
-            eprintln!("usage: forshor b3-atlases --json");
-            std::process::exit(2);
-        }
-        let doc = match b3_atlases::descriptors_json() {
-            Some(doc) => doc,
-            None => {
-                eprintln!("pinned atlas table failed its check");
-                std::process::exit(2);
-            }
-        };
-        let mut output = io::stdout().lock();
-        output.write_all(doc.as_bytes())?;
-        return output.flush();
+    if raw_args.first().map(String::as_str) == Some(b3_atlases::SUBCOMMAND) {
+        std::process::exit(b3_atlases::run(&raw_args[1..]));
     }
     if raw_args.iter().any(|a| a == "--legacy-compat") {
         if raw_args.len() == 1 {
@@ -3110,7 +3097,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 16);
+        assert_eq!(prov["verus_crates"], 17);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 

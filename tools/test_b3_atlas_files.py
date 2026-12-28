@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -87,3 +88,16 @@ def test_sha_matches_descriptor() -> None:
     assert standalone["expected_t"] == by_id["standalone"]["siteExpectedT"]
     assert standalone["eps"] == by_id["standalone"]["siteAllowance"]
     assert len(verification["verify_atlas_py_sha256"]) == 64
+
+
+def test_verification_record_is_public_form() -> None:
+    raw = (DATA / "verification.json").read_text(encoding="utf-8")
+    # No absolute or Windows paths anywhere: every string value is a bare name.
+    assert re.search(r'"(?:/|[A-Za-z]:\\\\)', raw) is None
+    verification = json.loads(raw)
+    for aid, key in VERIFIED_KEYS.items():
+        assert verification["atlases"][key]["file"] == FILES[aid]
+        assert (DATA / FILES[aid]).is_file()
+    assert verification["atlases"]["standalone"]["file"] == "uniform-b3-digit-certificate.json"
+    for row in verification["atlases"].values():
+        assert "/" not in row["file"]

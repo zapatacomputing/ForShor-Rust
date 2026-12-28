@@ -4,10 +4,6 @@ fn atlas(id: AtlasId) -> &'static Atlas {
     ATLASES.iter().find(|a| a.id == id).expect("pinned atlas")
 }
 
-fn digits_value(d: &[u8; 60]) -> Vec<u8> {
-    d.to_vec()
-}
-
 #[test]
 fn phase_t_exact() {
     assert_eq!(phase_t(12158719300, atlas(AtlasId::J41)), 16_827_789_098_393);
@@ -85,7 +81,7 @@ fn claim_units60_ceil_matches_oracle() {
     ];
     for (sites, id) in cases {
         let a = atlas(id);
-        assert_eq!(digits_value(&claim_units60_ceil(sites, a)), oracle_claim(sites, a.allowance_den),
+        assert_eq!(claim_units60_ceil(sites, a).to_vec(), oracle_claim(sites, a.allowance_den),
                    "sites={sites} id={id:?}");
     }
 }

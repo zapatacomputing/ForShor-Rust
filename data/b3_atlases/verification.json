@@ -2,7 +2,7 @@
  "atlases": {
   "J40": {
    "name": "J40",
-   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-40.json",
+   "file": "atlas-2^-40.json",
    "file_sha256": "da285fc20507e7a9f8d229bcd5261c1c8514c17cca40489bd8e3369823781873",
    "eps": "1/1099511627776",
    "b": 45,
@@ -33,7 +33,7 @@
   },
   "J41": {
    "name": "J41",
-   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-41.json",
+   "file": "atlas-2^-41.json",
    "file_sha256": "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",
    "eps": "1/2199023255552",
    "b": 46,
@@ -65,7 +65,7 @@
   },
   "J45": {
    "name": "J45",
-   "file": "/Users/joshua/Desktop/Resource_Lab/projects/hrs-lean-rebuild/work/U17/b3atlas/atlas-45.json",
+   "file": "atlas-2^-45.json",
    "file_sha256": "255c5e7e21f7d4e077eba30efb6e71af7cfc9d295440ad18128d71e0741604cc",
    "eps": "1/35184372088832",
    "b": 50,
@@ -97,7 +97,7 @@
   },
   "standalone": {
    "name": "standalone",
-   "file": "/Users/joshua/Desktop/Resource_Lab/campaigns/2026-11_integration/readiness/circuits/uniform-b3-digit-certificate.json",
+   "file": "uniform-b3-digit-certificate.json",
    "file_sha256": "30fd0481b413753e564c48fc57ca430820447d312929cf388bdf70450d258a41",
    "eps": "1/225000000000",
    "b": 43,
