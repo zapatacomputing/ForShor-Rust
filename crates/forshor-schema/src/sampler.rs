@@ -4,7 +4,10 @@
 //! site and shot. Every weight is `p / 2^m`, so ONE uniform integer of `draw_bits` bits selects a
 //! component with exactly its weight (no sampling error term). The width comes from the pinned
 //! table (`klmpp-mixed-v1.json`, byte-identical to `data/synthesis/`, pinned in
-//! `data/synthesis/pin.json`), never from a cap.
+//! `data/synthesis/pin.json`): a row's `draw_bits` is the empirical maximum over the pinned
+//! 2,048-angle panel, not a proven bound. A protocol (e.g. for an angle outside the panel) whose
+//! weights need more bits is refused at selection or emission time by [`SamplerDecl::select`] /
+//! [`SamplerDecl::admits_weight`], never rounded.
 //!
 //! Sections are independent: the sampler declaration, then the table and its lookups.
 //! Exact integer and rational arithmetic only.
@@ -29,11 +32,29 @@ pub enum SamplerKind {
     ExactDyadicUniform,
 }
 
-/// The sampler a randomised site declares.
+/// The sampler a randomised site declares. `draw_bits >= 1`: zero is refused on construction and
+/// on deserialization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "SamplerDeclRaw")]
 pub struct SamplerDecl {
     pub kind: SamplerKind,
     pub draw_bits: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SamplerDeclRaw {
+    kind: SamplerKind,
+    draw_bits: u16,
+}
+
+impl TryFrom<SamplerDeclRaw> for SamplerDecl {
+    type Error = String;
+    fn try_from(r: SamplerDeclRaw) -> Result<Self, String> {
+        match r.kind {
+            SamplerKind::ExactDyadicUniform => Self::exact_dyadic(r.draw_bits).map_err(|e| e.reason),
+        }
+    }
 }
 
 fn sampler_refusal(reason: impl Into<String>) -> Refusal {
@@ -49,14 +70,19 @@ fn dyadic_exponent(w: &BigRat) -> Option<u64> {
 }
 
 impl SamplerDecl {
-    pub fn exact_dyadic(draw_bits: u16) -> Self {
-        Self { kind: SamplerKind::ExactDyadicUniform, draw_bits }
+    /// An exact-dyadic sampler of `draw_bits` bits; refuses zero bits.
+    pub fn exact_dyadic(draw_bits: u16) -> Result<Self, Refusal> {
+        if draw_bits == 0 {
+            return Err(sampler_refusal("a sampler needs at least one draw bit"));
+        }
+        Ok(Self { kind: SamplerKind::ExactDyadicUniform, draw_bits })
     }
 
     /// The declaration for a mixed site at diamond precision `eps_dia`, from the pinned table.
-    /// `None` when the precision is finer than every row (the site is priced as a direct word).
-    pub fn for_eps(eps_dia: &BigRat) -> Option<Self> {
-        try_draw_bits_for(eps_dia).ok().flatten().map(Self::exact_dyadic)
+    /// `Ok(None)` when the precision is finer than every row (the site is priced as a direct
+    /// word); an error when `eps_dia <= 0`.
+    pub fn for_eps(eps_dia: &BigRat) -> Result<Option<Self>, Refusal> {
+        try_draw_bits_for(eps_dia)?.map(Self::exact_dyadic).transpose()
     }
 
     /// Whether `w` is `p / 2^m` with `0 < w <= 1` and `m <= draw_bits`.
@@ -113,7 +139,10 @@ pub struct KlmppMixedRow {
     pub expected_t_hi: BigRat,
     /// Largest per-angle certified upper end of expected T (evidence only).
     pub expected_t_max: BigRat,
-    /// Largest certified diamond distance of one component run without re-drawing.
+    /// Largest certified diamond distance of one component run without re-drawing: the worst
+    /// case over every component of every panel angle, the only sound deterministic bound since
+    /// a fixed seed may select any component. At coarse k it can exceed the site eps; a fixed-seed
+    /// site then cannot meet its pool and takes the over-pool refusal or fallback path.
     pub max_component_distance: BigRat,
     pub draw_bits: u16,
     /// Largest certified diamond distance of an averaged channel; strictly below `k_grid`.
@@ -262,8 +291,10 @@ pub fn try_draw_bits_for(eps_dia: &BigRat) -> Result<Option<u16>, Refusal> {
 }
 
 /// Draw bits for a mixed site at `eps_dia`: derived from the table row that eps rounds down to,
-/// monotone in eps, never capped. Returns 0 (no draw) when there is no mixed row for eps (finer
-/// than every row, or eps not positive): such a site is priced as a direct word.
+/// monotone in eps, never capped. Returns the sentinel 0 (no draw) when there is no mixed row for
+/// eps (finer than every row) and also when eps is not positive. 0 is never a valid sampler width:
+/// callers that build a declaration should use [`try_draw_bits_for`] or [`SamplerDecl::for_eps`],
+/// which tell the two cases apart and refuse a non-positive eps.
 pub fn draw_bits_for(eps_dia: &BigRat) -> u16 {
     try_draw_bits_for(eps_dia).ok().flatten().unwrap_or(0)
 }
@@ -316,7 +347,9 @@ mod tests {
         }
         assert_eq!(draw_bits_for(&pow10(16)), 0);
         assert_eq!(try_draw_bits_for(&pow10(16)).unwrap(), None);
-        assert_eq!(SamplerDecl::for_eps(&pow10(16)), None);
+        assert_eq!(SamplerDecl::for_eps(&pow10(16)).unwrap(), None);
+        assert!(SamplerDecl::for_eps(&BigRat::zero()).is_err());
+        assert!(SamplerDecl::for_eps(&rat("-1/1000")).is_err());
         assert!(try_draw_bits_for(&BigRat::zero()).is_err());
     }
 
@@ -385,7 +418,7 @@ mod tests {
 
     #[test]
     fn weights_exact_dyadic() {
-        let d = SamplerDecl::for_eps(&pow10(12)).unwrap();
+        let d = SamplerDecl::for_eps(&pow10(12)).unwrap().unwrap();
         assert_eq!(d, SamplerDecl { kind: SamplerKind::ExactDyadicUniform, draw_bits: 168 });
         assert!(d.admits_weight(&dyadic(1, 168)));
         assert!(d.admits_weight(&dyadic(3, 2)));
@@ -399,7 +432,7 @@ mod tests {
 
     #[test]
     fn one_uniform_integer_selects_exactly() {
-        let d = SamplerDecl::exact_dyadic(3);
+        let d = SamplerDecl::exact_dyadic(3).unwrap();
         let w = [dyadic(1, 2), dyadic(1, 3), dyadic(3, 3), dyadic(1, 2)];
         // counts of draws per component over all 8 integers equal w_i * 8
         let mut counts = [0u32; 4];
@@ -409,7 +442,7 @@ mod tests {
         assert_eq!(counts, [2, 1, 3, 2]);
         assert!(d.select(&w, &BigUint::from(8u32)).is_err());
         assert!(d.select(&w[..3], &BigUint::zero()).is_err()); // sums to 3/4
-        assert!(SamplerDecl::exact_dyadic(2).select(&w, &BigUint::zero()).is_err()); // 1/8 needs 3 bits
+        assert!(SamplerDecl::exact_dyadic(2).unwrap().select(&w, &BigUint::zero()).is_err()); // 1/8 needs 3 bits
     }
 
     #[test]
@@ -429,7 +462,26 @@ mod tests {
 
     #[test]
     fn sampler_decl_serializes_snake_case() {
-        let s = serde_json::to_string(&SamplerDecl::exact_dyadic(168)).unwrap();
+        let s = serde_json::to_string(&SamplerDecl::exact_dyadic(168).unwrap()).unwrap();
         assert_eq!(s, r#"{"kind":"exact_dyadic_uniform","draw_bits":168}"#);
+        let back: SamplerDecl = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.draw_bits, 168);
+    }
+
+    #[test]
+    fn zero_draw_bits_refused() {
+        assert!(SamplerDecl::exact_dyadic(0).is_err());
+        assert!(serde_json::from_str::<SamplerDecl>(r#"{"kind":"exact_dyadic_uniform","draw_bits":0}"#).is_err());
+        assert!(serde_json::from_str::<SamplerDecl>(r#"{"kind":"exact_dyadic_uniform","draw_bits":8,"x":1}"#).is_err());
+    }
+
+    #[test]
+    fn site_coarser_than_every_row_uses_coarsest_row() {
+        let coarse = rat("1/100");
+        let row = klmpp_mixed_row(&coarse).unwrap().unwrap();
+        assert_eq!(row.k, 4);
+        assert_eq!(draw_bits_for(&coarse), klmpp_mixed_row(&pow10(4)).unwrap().unwrap().draw_bits);
+        assert_eq!(draw_bits_for(&coarse), 115);
+        assert_eq!(draw_bits_for(&BigRat::one()), 115);
     }
 }

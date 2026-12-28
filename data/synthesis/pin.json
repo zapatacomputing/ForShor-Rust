@@ -64,7 +64,7 @@
  "klmppMixed": {
   "file": "klmpp-mixed-v1.json",
   "schema": "forshor.klmpp_mixed/v1",
-  "fileSha256": "e052c33aacea3e47c1f7840528aca65ded973c028b9b80c989b13533fdaceb1d",
+  "fileSha256": "92751493fa0612ac87180753383459bb99c296092c47d07880beaa36fcda46e8",
   "sampledMeanSha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d",
   "sourceSha256": {
    "SHA256SUMS": "4f6660bc6b5fc54cf0d7838f861b457fa876c8fd4aa95fa19d6080b897ed5b03",
