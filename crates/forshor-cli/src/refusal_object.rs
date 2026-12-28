@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use crate::rules_table::find_rule;
-use forshor_schema::RefusalObject;
+use forshor_schema::{RefusalObject, VerdictClass};
 use serde_json::Value;
 
 /// The refusal object of a registered code, or `None` for a code the table does not hold.
@@ -19,6 +19,12 @@ pub fn try_refusal_object(code: &str) -> Option<RefusalObject> {
     })
 }
 
+/// The refusal object of a registered code as a reply in `class` emits it. The table's class is the default of
+/// the code's main emitting path; a reply's own state decides the class it carries.
+pub fn try_refusal_object_in(code: &str, class: VerdictClass) -> Option<RefusalObject> {
+    try_refusal_object(code).map(|o| RefusalObject { class, ..o })
+}
+
 /// The refusal object of `code`. Panics when the code is not registered in `RULES`.
 pub fn refusal_object(code: &str) -> RefusalObject {
     try_refusal_object(code).unwrap_or_else(|| panic!("refusal code {code:?} is not registered in RULES"))
@@ -27,4 +33,9 @@ pub fn refusal_object(code: &str) -> RefusalObject {
 /// As `refusal_object`, with machine-readable facts behind the refusal.
 pub fn refusal_object_with(code: &str, facts: Value) -> RefusalObject {
     RefusalObject { facts: Some(facts), ..refusal_object(code) }
+}
+
+/// As `refusal_object`, with the class of the reply that emits it. Panics when the code is not registered.
+pub fn refusal_object_in(code: &str, class: VerdictClass) -> RefusalObject {
+    RefusalObject { class, ..refusal_object(code) }
 }

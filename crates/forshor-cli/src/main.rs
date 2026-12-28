@@ -2399,11 +2399,7 @@ impl Session {
             };
             match settled {
                 Ok(checked) => bill["allocation"] = checked,
-                Err(reason) => {
-                    return Ok(
-                        json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason}),
-                    )
-                }
+                Err(reason) => return Ok(allocation_refusal(reason)),
             }
         }
         // Both schedules visit exactly the same set of labelled powers. The
@@ -2545,6 +2541,12 @@ impl Session {
     }
 }
 
+/// The reply of a bill that fails its allocation settle. The settle checks the binary's own bill, so this is an
+/// execution error (envelope class STOP), whatever the code's default class in the rule table.
+fn allocation_refusal(reason: &str) -> Value {
+    json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason})
+}
+
 /// Refusal code: the selected phase leaf or primitive has no price on this board.
 const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
@@ -2586,10 +2588,12 @@ fn attach_refusal_detail(reply: &mut Value) {
             }
         }
     }
-    if reply.get("refusal_object").is_none() {
-        if let Some(object) = refusal_object::try_refusal_object(reason) {
-            reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
-        }
+    // The class is the one the envelope gives this reply (from its `state`), not the table's default.
+    let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of_state(
+        reply["state"].as_str().unwrap_or("refused"),
+    ));
+    if let Some(object) = refusal_object::try_refusal_object_in(reason, class) {
+        reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
     }
 }
 
@@ -2944,11 +2948,9 @@ fn main() -> io::Result<()> {
             Some(dir) => match forshor_receipt::Fs5DagCache::open(&dir) {
                 Ok(c) => Some(c),
                 Err(r) => {
-                    let _ = writeln!(
-                        output,
-                        "{}",
-                        serde_json::to_string(&subroutine_cli::cache_refusal_json(&r)).unwrap()
-                    );
+                    let mut reply = subroutine_cli::cache_refusal_json(&r);
+                    attach_refusal_detail(&mut reply);
+                    let _ = writeln!(output, "{}", serde_json::to_string(&reply).unwrap());
                     let _ = output.flush();
                     std::process::exit(2);
                 }
@@ -2995,7 +2997,7 @@ fn main() -> io::Result<()> {
                     "state": "resource_limit",
                     "reason": "E:parse-oversized",
                     "refusal": refusal,
-                    "refusal_object": refusal_object::refusal_object("E:parse-oversized"),
+                    "refusal_object": refusal_object::refusal_object_in("E:parse-oversized", forshor_schema::VerdictClass::Limit),
                 }))
                 .unwrap()
             );
@@ -3052,7 +3054,7 @@ fn main() -> io::Result<()> {
     while let Some((line, truncated)) = read_next_json_record(&mut input, LIMIT)? {
         let reply = if truncated {
             json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE,
-                   "refusal_object":refusal_object::refusal_object("record_bytes")})
+                   "refusal_object":refusal_object::refusal_object_in("record_bytes", forshor_schema::VerdictClass::Limit)})
         } else {
             session.check(&line)
         };
@@ -4252,6 +4254,34 @@ mod scoring_rules {
 
     fn pp_module(cert: bool) -> Value {
         json!({"mode": "PhaseProduct", "overflow": "grow", "bands": [pp_band(cert)]})
+    }
+
+    /// A bill that fails its allocation settle is refused as an execution error, and its refusal object carries
+    /// the class the envelope gives it (fault), not the rule table's default.
+    #[test]
+    fn allocation_stop_refusal_object_follows_the_envelope_class() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let request: Value = serde_json::from_str(r#"{"bands":[{"k":3,"ops":[[3,1,2,0,0],[3,1,0,0,0],[4,0],[4,1],[4,2],[2,1],[3,1,0,0,0],[3,1,2,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[4,0],[4,1],[2,1],[3,1,2,0,1],[0,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[1,1,1]],"points":[[false,0],[false,1],[true,0],[false,-1],[false,-2]],"threshold":81}],"exact_widths":true,"mode":"PhaseProduct","overflow":"grow","scratch_negation":false}"#).unwrap();
+        let priced = sess.check(&bytes(&json!({"board": "full", "request": request, "submitted": {}})));
+        assert_eq!(priced["ok"], true, "{priced}");
+        let mut bill = priced["bill"].clone();
+        allocation::settle(&bill).expect("the priced bill settles");
+        bill["Q"] = json!(bill["Q"].as_u64().unwrap() + 1);
+        let reason = allocation::settle(&bill).unwrap_err();
+        assert_eq!(reason, "workspace_mismatch");
+        let mut reply = allocation_refusal(reason);
+        attach_refusal_detail(&mut reply);
+        let env = envelope_v2::wrap_value_v2(&reply, "full", "edition", "sha");
+        assert_eq!(env["refusal"]["class"], "STOP", "{env}");
+        assert_eq!(reply["refusal_object"]["class"], "fault", "{reply}");
+        assert_eq!(env["refusal_object"], reply["refusal_object"]);
+        // The same code on a reply in another state carries that state's class.
+        let mut refused = json!({"ok": false, "state": "refused", "reason": reason});
+        attach_refusal_detail(&mut refused);
+        assert_eq!(refused["refusal_object"]["class"], "rule");
+        let mut limited = json!({"ok": false, "state": "resource_limit", "reason": reason});
+        attach_refusal_detail(&mut limited);
+        assert_eq!(limited["refusal_object"]["class"], "limit");
     }
 
     fn assert_rejected(reply: &Value, code: &str) {
