@@ -1,0 +1,85 @@
+{
+ "board": "ptp",
+ "request": {
+  "bands": [
+   {
+    "k": 2,
+    "ops": [
+     [
+      4,
+      0
+     ],
+     [
+      4,
+      1
+     ],
+     [
+      3,
+      0,
+      1,
+      0,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      3,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      3,
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      3,
+      0,
+      1,
+      0,
+      0
+     ]
+    ],
+    "points": [
+     [
+      false,
+      0
+     ],
+     [
+      true,
+      0
+     ],
+     [
+      false,
+      1
+     ],
+     [
+      false,
+      -1
+     ]
+    ],
+    "threshold": 14
+   }
+  ],
+  "exact_widths": true,
+  "mode": "PhaseTripleProduct",
+  "overflow": "grow",
+  "scratch_negation": false,
+  "widths": [
+   2048,
+   2048,
+   2048
+  ]
+ },
+ "submitted": {}
+}

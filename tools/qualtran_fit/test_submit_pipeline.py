@@ -55,7 +55,7 @@ def _load_board_jobs() -> dict[str, dict]:
         "use": {"default": "base"},
         "readout": "semiclassical",
         "power_order": "descending",
-        "sizes": [{"n": 16, "work": 17, "rounds": 31}],
+        "sizes": [{"n": 128, "work": 427, "rounds": 255}],
     }
     return jobs
 

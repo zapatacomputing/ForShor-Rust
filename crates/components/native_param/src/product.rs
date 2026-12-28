@@ -117,15 +117,27 @@ impl Summary {
         self.signed_workspace = self.signed_peak.saturating_sub(self.peak);
     }
 
+    /// The fold half of [`Engine::visit`]: it composes a child's census into its
+    /// parent's. The product boards no longer consult it: they decode their
+    /// request into a design tree and fold it with the design kernel. Under
+    /// `trap-legacy-fold` any surviving caller on a priced path panics here.
     fn include(&mut self, child: Self, count: u64) -> Result<()> {
-        self.cost.add(child.cost, count)?;
-        self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
-        self.signed_workspace = self.signed_workspace.max(child.signed_workspace);
-        self.peak = self.peak.max(child.peak);
-        self.signed_peak = self.signed_peak.max(child.signed_peak);
-        self.rx = self.rx.max(child.rx);
-        self.rz = self.rz.max(child.rz);
-        Ok(())
+        #[cfg(feature = "trap-legacy-fold")]
+        {
+            let _ = (&child, count);
+            forshor_components::trap_legacy_fold("native_param::product::Summary::include")
+        }
+        #[cfg(not(feature = "trap-legacy-fold"))]
+        {
+            self.cost.add(child.cost, count)?;
+            self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
+            self.signed_workspace = self.signed_workspace.max(child.signed_workspace);
+            self.peak = self.peak.max(child.peak);
+            self.signed_peak = self.signed_peak.max(child.signed_peak);
+            self.rx = self.rx.max(child.rx);
+            self.rz = self.rz.max(child.rz);
+            Ok(())
+        }
     }
 
     pub fn workspace(self) -> Result<u64> {
@@ -330,5 +342,16 @@ impl Engine {
         out.finish();
         self.qfts.insert(n, out);
         Ok(out)
+    }
+}
+
+#[cfg(all(test, feature = "trap-legacy-fold"))]
+mod trap_tests {
+    use super::Summary;
+
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn the_legacy_fold_trap_fires() {
+        let _ = Summary::default().include(Summary::leaf(4, 4), 1);
     }
 }

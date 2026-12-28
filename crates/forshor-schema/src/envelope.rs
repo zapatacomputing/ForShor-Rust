@@ -128,6 +128,50 @@ pub enum ProvenanceTag {
     Unpriced,
 }
 
+/// Who may act on a refusal: only `rule` is a participant verdict.
+/// `wait` is never emitted by the binary; intake and the publisher use it for a pending entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictClass {
+    Rule,
+    Limit,
+    Fault,
+    Wait,
+}
+
+impl VerdictClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rule => "rule",
+            Self::Limit => "limit",
+            Self::Fault => "fault",
+            Self::Wait => "wait",
+        }
+    }
+
+    /// The class an envelope refusal of `class` carries in the rule table.
+    pub fn of_refusal(class: RefusalClass) -> Self {
+        match class {
+            RefusalClass::Rejection | RefusalClass::Unsupported => Self::Rule,
+            RefusalClass::Limit => Self::Limit,
+            RefusalClass::Stop => Self::Fault,
+        }
+    }
+}
+
+/// The machine-readable form of a refusal: its code, class, registered rule, message and fix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusalObject {
+    pub code: String,
+    pub class: VerdictClass,
+    pub rule_id: String,
+    pub message: String,
+    pub fix: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<Value>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnvelopeRefusal {
@@ -155,9 +199,17 @@ pub struct EnvelopeV2 {
     pub c_post: String,
     pub result: Option<Value>,
     pub refusal: Option<EnvelopeRefusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal_object: Option<RefusalObject>,
 }
 
 impl EnvelopeV2 {
+    /// Attach the machine-readable refusal object (a refusal only).
+    pub fn with_refusal_object(mut self, object: Option<RefusalObject>) -> Self {
+        self.refusal_object = object;
+        self
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn accepted(
         board: impl Into<String>,
@@ -183,6 +235,7 @@ impl EnvelopeV2 {
             c_post: "UNPRICED".to_string(),
             result: Some(result),
             refusal: None,
+            refusal_object: None,
         }
     }
 
@@ -221,6 +274,7 @@ impl EnvelopeV2 {
                 reason: reason.into(),
                 detail,
             }),
+            refusal_object: None,
         }
     }
 }

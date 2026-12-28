@@ -113,6 +113,162 @@ fn aqft_tail_unchanged_at_or_below_4096() {
     }
 }
 
+// ---- geometry request, width-derived limits, range refusal ----
+
+use serde_json::{json, Value};
+
+fn run_json(request: Value) -> Value {
+    serde_json::from_str(&run(&request.to_string())).expect("one JSON reply")
+}
+
+/// A board request at width `n`: the fixture with `n`, operand widths `[n]*k` and
+/// the order-finding sizes of an `n`-bit run substituted.
+fn template(board: &str, n: u32) -> Value {
+    if board == "geometry" {
+        return json!({"board": "geometry", "n": n});
+    }
+    let file = if board == "compose" { "compose_af" } else { board };
+    let path = format!("{}/tests/fixtures/width/{file}.json", env!("CARGO_MANIFEST_DIR"));
+    let mut req: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let n64 = u64::from(n);
+    match board {
+        "compose" => {
+            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]);
+        }
+        _ => {
+            let k = if board == "ptp" { 3 } else { 2 };
+            req["request"]["widths"] = json!(vec![n; k]);
+        }
+    }
+    req
+}
+
+fn priced(reply: &Value) -> bool {
+    reply["ok"] == true
+}
+
+#[test]
+fn geometry_bounds_inclusive_and_refusal() {
+    for n in [128u32, 16384] {
+        let r = run_json(json!({"board": "geometry", "n": n}));
+        assert_eq!(r["n"], n);
+        assert_eq!(r["geometry_instance"], true);
+        for b in ["pp", "ptp", "full", "compose"] {
+            let mut req = template(b, n);
+            if b == "full" {
+                // The full board has no declarable operand width yet: it is priced at its
+                // fixed width only, so no width is sent here (the range check on a declared
+                // width is exercised in the out-of-range arm below).
+                req["request"].as_object_mut().unwrap().remove("widths");
+            }
+            let r = run_json(req);
+            assert!(priced(&r), "{b} n={n}: {r}");
+        }
+    }
+    for n in [127u32, 16385] {
+        for b in ["geometry", "pp", "ptp", "full", "compose"] {
+            let r = run_json(template(b, n));
+            assert_eq!(r["ok"], false, "{b} n={n}: {r}");
+            assert_eq!(r["reason"], "width_out_of_range", "{b} n={n}: {r}");
+            assert!(
+                r["detail"].as_str().unwrap().contains("between 128 and 16384"),
+                "{b} n={n}: {r}"
+            );
+            assert!(r.get("bill").is_none() && r.get("evaluations").is_none(), "{b} n={n}: {r}");
+        }
+    }
+}
+
+#[test]
+fn geometry_2048_is_board_instance() {
+    let r = run_json(json!({"board": "geometry", "n": 2048}));
+    assert_eq!(
+        (r["data"].as_u64(), r["work"].as_u64(), r["scratch"].as_u64(), r["rounds"].as_u64()),
+        (Some(2048), Some(2347), Some(4398), Some(4095))
+    );
+    assert_eq!(r["exponent_bits"], 4096);
+    assert_eq!(r["geometry_instance"], true);
+    for b in ["pp", "ptp", "compose"] {
+        let r = run_json(template(b, 2048));
+        let flag = if b == "compose" { &r["evaluations"][0]["geometry_instance"] } else { &r["geometry_instance"] };
+        assert_eq!(flag, &json!(true), "{b}: {r}");
+    }
+}
+
+#[test]
+fn geometry_instance_is_false_off_the_derived_sizes() {
+    // widths that are not one common n, and sizes that are not for_n(n)
+    let mut pp = template("pp", 2048);
+    pp["request"]["widths"] = json!([2048, 1024]);
+    assert_eq!(run_json(pp)["geometry_instance"], false);
+    let mut c = template("compose", 2048);
+    c["sizes"][0]["work"] = json!(2348);
+    assert_eq!(run_json(c)["evaluations"][0]["geometry_instance"], false);
+}
+
+#[test]
+fn limits_are_derived_and_raise_only() {
+    use forshor_schema::geometry::limits::*;
+    assert_eq!(
+        (MAX_ROOT_WIDTH, MAX_SHIFT, MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_RATIONAL_CHARS, MAX_AF_ANGLE_BITS),
+        (65536, 32768, 32768, 8192, 32768, 131072)
+    );
+    assert_eq!(
+        (MAX_LEAF_WIDTH, MAX_SCRATCH_WIDTH, MAX_MODULUS_BITS, MAX_TREE_DEPTH, R_CAP),
+        (65536, 65536, 16384, 4096, 4096)
+    );
+    // Each cap that already existed at 2048 is only raised.
+    assert!(MAX_SHIFT >= 4096 && MAX_FF_J >= 16384 && MAX_INT_TOKEN_DIGITS >= 4096);
+    assert!(MAX_RATIONAL_CHARS >= 8192 && MAX_AF_ANGLE_BITS >= 16384);
+    assert!(MAX_LEAF_WIDTH >= 16384 && MAX_SCRATCH_WIDTH >= 32768 && MAX_MODULUS_BITS >= 8192);
+    // decimal_digits is the digit count of 2^MAX_N.
+    assert_eq!(decimal_digits as usize, (BigUint::from(1u8) << 16384usize).to_string().len());
+}
+
+#[test]
+// Floats never reach the range check: the request prescan refuses them on every board.
+fn non_integer_widths_are_refused_as_out_of_range() {
+    let bad = [json!(-1), json!("2048"), json!(4294967296u64), json!(true),
+               json!(18446744073709551616u128)];
+    for w in bad {
+        let r = run_json(json!({"board": "geometry", "n": w}));
+        assert_eq!(r["reason"], "width_out_of_range", "geometry n={w}: {r}");
+        let mut pp = template("pp", 2048);
+        pp["request"]["widths"] = json!([2048, w]);
+        let r = run_json(pp);
+        assert_eq!(r["reason"], "width_out_of_range", "pp widths [2048, {w}]: {r}");
+        let mut c = template("compose", 2048);
+        c["sizes"][0]["n"] = w.clone();
+        let r = run_json(c);
+        assert_eq!(r["reason"], "width_out_of_range", "compose n={w}: {r}");
+    }
+}
+
+fn substitute_at(n: u32) -> Value {
+    let n64 = u64::from(n);
+    json!({"board": "substitute", "contract_version": 1,
+           "before": {"board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
+                      "use": {"default": "m"}, "readout": "semiclassical",
+                      "sizes": [{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]},
+           "site": "step1", "name": "alt",
+           "replacement": {"terminal": true, "leaf_method": "signed"}})
+}
+
+#[test]
+fn substitute_requests_follow_the_width_range() {
+    for n in [127u32, 16385] {
+        let r = run_json(substitute_at(n));
+        assert_eq!(r["reason"], "width_out_of_range", "n={n}: {r}");
+    }
+    let r = run_json(substitute_at(128));
+    assert_ne!(r["reason"], "width_out_of_range", "{r}");
+    assert_eq!(r["ok"], true, "{r}");
+    // a replacement that carries its own sizes is checked too
+    let mut s = substitute_at(128);
+    s["replacement"]["sizes"] = json!([{"n": 127, "work": 426, "rounds": 253}]);
+    assert_eq!(run_json(s)["reason"], "width_out_of_range");
+}
+
 // ---- legacy full-board accounting ------------------------------------------------------------
 
 const LEGACY_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/width/legacy");

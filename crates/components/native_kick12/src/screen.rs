@@ -3,24 +3,34 @@
 use crate::grow::Leaf;
 use crate::Result;
 use num_bigint::BigUint;
+use forshor_schema::geometry::MAX_N;
 use num_traits::{ToPrimitive, Zero};
 use std::f64::consts::PI;
 
-const LIMBS: usize = 32; // 2048-bit round numerator
+// Round numerators are sized by the run's width: 32 limbs (2048 bits) up to
+// that width, otherwise ceil(bits / 64), never more than MAX_LIMBS.
+const DEFAULT_LIMBS: usize = 32;
+const MAX_LIMBS: usize = (MAX_N as usize).div_ceil(64);
+
+fn limbs_for(bits: u64) -> usize {
+    (bits as usize).div_ceil(64)
+}
 const SCALE: f64 = (1u128 << 127) as f64 * 2.0;
 const LIMIT: &str = "kick screen work limit";
 
 struct Round<'a> {
     r: &'a BigUint,
-    digits: [u64; LIMBS],
+    digits: Vec<u64>,
 }
 
 // B = 2^64. At bit offset h, a holds the reversed limbs of
-// A = floor((w/D) * 2^h * B^34), starting at limb 33. For each r_i,
-// only the middle three products affect floor(r*A/B^32) mod B^2,
+// A = floor((w/D) * 2^h * B^(limbs+2)), starting at limb limbs+1. For each r_i,
+// only the middle three products affect floor(r*A/B^limbs) mod B^2,
 // apart from < 1 unit of dropped low limbs and < 1 unit of rounding.
-// Truncating A itself loses < 1 further unit since r < B^32.
-const UNCERTAINTY: u128 = 2 * LIMBS as u128 + 1;
+// Truncating A itself loses < 1 further unit since r < B^limbs.
+fn uncertainty(limbs: usize) -> u128 {
+    2 * limbs as u128 + 1
+}
 
 fn window(a: &[u64], round: &Round) -> u128 {
     let mut sum = 0u128;
@@ -39,11 +49,12 @@ fn window(a: &[u64], round: &Round) -> u128 {
 // by 2^j. For a possible hit, shift the factor instead. One extra low
 // limb provides the exact input to window() at this bit, even at j=63.
 fn refine(prefix: &[u64], round: &Round, j: u64) -> u128 {
-    let mut shifted = [0; LIMBS + 2];
+    let mut buf = [0u64; MAX_LIMBS + 2];
+    let shifted = &mut buf[..round.digits.len() + 2];
     for (out, &[hi, lo]) in shifted.iter_mut().zip(prefix.array_windows::<2>()) {
         *out = (hi << j) | (lo >> (64 - j));
     }
-    window(&shifted, round)
+    window(shifted, round)
 }
 
 // F1 kicks/src/classify.rs::fraction: nearest-even, including subnormals.
@@ -152,9 +163,9 @@ impl Test {
     // None requests direct arithmetic. The whole interval must be in
     // one open grid cell, have the same nearest point, and round to the same
     // binary64 distance. Otherwise even a one-unit error could change a hit.
-    fn interval(&self, p: u128) -> Option<(u64, f64, u128)> {
+    fn interval(&self, p: u128, uncertainty: u128) -> Option<(u64, f64, u128)> {
         let low = p & (self.grid - 1);
-        let high = low + UNCERTAINTY;
+        let high = low + uncertainty;
         let quotient = p >> (128 - self.cap);
         let (k, near, far) = if low > 0 && high < self.grid / 2 {
             (quotient, low, high)
@@ -217,12 +228,18 @@ pub fn accumulate(
     modulus: &BigUint,
     test: &Test,
 ) -> Result<Vec<Counts>> {
-    let mut rounds = Vec::with_capacity(multipliers.len());
+    let mut max_bits = 0u64;
     for r in multipliers {
-        if r.bits() > 2048 {
+        if r.bits() > MAX_N as u64 {
             return Err(LIMIT.into());
         }
-        let mut digits = [0; LIMBS];
+        max_bits = max_bits.max(r.bits());
+    }
+    let limbs = if max_bits <= 2048 { DEFAULT_LIMBS } else { limbs_for(max_bits) };
+    let uncertainty = uncertainty(limbs);
+    let mut rounds = Vec::with_capacity(multipliers.len());
+    for r in multipliers {
+        let mut digits = vec![0u64; limbs];
         for (dst, v) in digits.iter_mut().zip(r.iter_u64_digits()) {
             *dst = v;
         }
@@ -234,7 +251,7 @@ pub fn accumulate(
     for (num, den, x, z, copies) in paths {
         let n = x + z;
         work = work.checked_sub(n.div_ceil(64) * rounds.len() as u64).ok_or(LIMIT)?;
-        if n > 16384 || num.bits().max(den.bits()) > 32768 || den.is_zero() {
+        if n > u64::from(MAX_N) || num.bits().max(den.bits()) > 32768 || den.is_zero() {
             return Err(LIMIT.into());
         }
         let d = den * modulus;
@@ -242,7 +259,7 @@ pub fn accumulate(
         // Reduce only against the combined modulus, never against den alone.
         let w = num.magnitude() % &d;
         let blocks = n.div_ceil(64) as usize;
-        let words = LIMBS + 2 + blocks;
+        let words = limbs + 2 + blocks;
         let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
         prefix.resize(words, 0);
         prefix.reverse();
@@ -261,14 +278,14 @@ pub fn accumulate(
                 let word = window(a, round);
                 for j in 0..64.min(n - offset) {
                     let p = word << j;
-                    let slack = UNCERTAINTY << j;
+                    let slack = uncertainty << j;
                     // The true residue is in [p,p+slack] modulo test.grid.
                     // Include both sides of zero, even across a carry.
                     if (p.wrapping_add(test.cutoff + slack) & (test.grid - 1)) > 2 * test.cutoff + slack {
                         continue;
                     }
                     let precise = if j == 0 { word } else { refine(a, round, j) };
-                    let hit = match test.interval(precise) {
+                    let hit = match test.interval(precise, uncertainty) {
                         Some((k, error, upper)) => test.kick(k, false, error, upper),
                         None => {
                             remaining = remaining.checked_sub(cost).ok_or(LIMIT)?;
@@ -326,6 +343,40 @@ mod tests {
         assert_eq!((tie.charge, tie.saving, tie.upper), (84, 392, 0));
         let above = single(16u32.into(), 12.0f64.next_up());
         assert_eq!((above.kicks, above.gradient, above.saving), (28, 4, 392));
+    }
+
+    #[test]
+    fn screen_2048_limbs_and_uncertainty_unchanged() {
+        assert_eq!(limbs_for(2048), 32);
+        assert_eq!(uncertainty(32), 65);
+        assert_eq!(DEFAULT_LIMBS, 32);
+    }
+
+    fn run_bits(bits: u64) -> Result<Vec<Counts>> {
+        let test = Test::new(5e-12, 120.0, 32).unwrap();
+        let modulus = (BigUint::from(1u32) << (bits as usize - 1)) + 1u32;
+        let r = (BigUint::from(1u32) << (bits as usize - 1)) + 1u32;
+        assert_eq!(r.bits(), bits);
+        accumulate(&[(1.into(), BigUint::from(16u32), 4, 4, 1)], &[r], &modulus, &test)
+    }
+
+    #[test]
+    fn screen_accepts_16384_bit_multiplier() {
+        for bits in [2049, 4096, 16384] {
+            let res = run_bits(bits).expect("screened");
+            // r == modulus: bits 0..3 kick (1/16..1/2), bits 4..7 are identities.
+            assert_eq!((res[0].identities, res[0].kicks, res[0].exact), (4, 4, 4));
+        }
+    }
+
+    #[test]
+    fn screen_refuses_16385_bit_multiplier() {
+        let test = Test::new(5e-12, 120.0, 32).unwrap();
+        let r = (BigUint::from(1u32) << 16384usize) + 1u32;
+        let modulus = (BigUint::from(1u32) << 16383usize) + 1u32;
+        let leaf = (1.into(), BigUint::from(16u32), 4, 4, 1);
+        let err = accumulate(&[leaf], &[r], &modulus, &test).err().expect("refused");
+        assert_eq!(err.to_string(), LIMIT);
     }
 
     #[test]

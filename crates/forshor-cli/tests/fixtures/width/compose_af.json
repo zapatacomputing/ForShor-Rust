@@ -1,0 +1,267 @@
+{
+ "board": "compose",
+ "contract_version": 1,
+ "fourier": {
+  "data": {
+   "backend": "ross_selinger",
+   "max_error": "2e-7",
+   "target": "approximate"
+  },
+  "work": {
+   "backend": "catalytic",
+   "max_error": "2e-7",
+   "target": "approximate"
+  }
+ },
+ "modules": {
+  "pp_entry": {
+   "bands": [
+    {
+     "k": 3,
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       1
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       2
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       2
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       2
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       2
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       1
+      ]
+     ],
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ],
+      [
+       false,
+       -2
+      ],
+      [
+       false,
+       2
+      ]
+     ],
+     "threshold": 40
+    },
+    {
+     "k": 2,
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ]
+     ],
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ]
+     ],
+     "threshold": 18
+    }
+   ],
+   "exact_widths": true,
+   "mode": "PhaseProduct",
+   "overflow": "shave",
+   "scratch_negation": false
+  }
+ },
+ "multiplier": "reference",
+ "power_order": "descending",
+ "readout": "semiclassical",
+ "sizes": [
+  {
+   "n": 2048,
+   "rounds": 4095,
+   "work": 2347
+  }
+ ],
+ "use": {
+  "default": "pp_entry"
+ }
+}
