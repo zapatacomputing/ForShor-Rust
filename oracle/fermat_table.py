@@ -56,12 +56,24 @@ def main():
         for name, r in (("min T", best_t), ("min Q", best_q), ("min QxT", best_qt)):
             print(f"| {n} | Fermat {name} | {r['Q']} | {r['T']} | {r['rotations']} | "
                   f"K={r['K']} L={r['L']} {r['adder']} |")
-        print(f"| {n} | Fermat free-everything bound | - | {best_lb['LB_T']} | - | "
+        print(f"| {n} | Fermat, transforms as bare adders, pointwise schoolbook | - | {best_lb['LB_T']} | - | "
               f"K={best_lb['K']} L={best_lb['L']} {best_lb['adder']} |")
         tt = toom["recursive_min_T"]
+        # measured sensitivity: pointwise stage priced at the binary's best Toom bill for an (L+1)-bit product
+        pw = {r["w"]: r["expect"] for r in ref["pointwise_rows"]}[best_t["L"] + 1]
+        leafN = int(pw["toffoli"]) + int(pw["and"])
+        lbk0 = F.band_lower_bound(n, best_t["K"], best_t["adder"])
+        sens_meas = 4 * (best_t["N_rest"] + best_t["K"] * leafN)
+        sens_bare = 4 * (lbk0["N_transforms"] + best_t["K"] * leafN)
+        print(f"| {n} | Fermat, pointwise priced at binary best Toom bill for a {best_t['L'] + 1}-bit product ({leafN} each), transforms measured | - | {sens_meas} | - | "
+              f"{sens_meas / int(tt['base_T']):.2f}x Toom |")
+        print(f"| {n} | same, transforms as bare adders | - | {sens_bare} | - | {sens_bare / int(tt['base_T']):.2f}x Toom |")
+        ks = {r["K"] for r in rows if r["adder"] == best_t["adder"]}
+        nbr = [min(r["T"] for r in rows if r["K"] == k and r["adder"] == best_t["adder"]) for k in (best_t["K"] // 2, best_t["K"] * 2) if k in ks]
+        print(f"| {n} | min T interior to the sweep (L cap {L_CAP}) | - | neighbours K/2, 2K: {nbr} | - | {'yes' if all(t > best_t['T'] for t in nbr) and len(nbr) == 2 else 'NO: on the edge of the sweep'} |")
         print(f"| {n} | **ratio Fermat min T / Toom min T** | "
               f"{best_t['Q'] / tt['Q']:.2f}x | {best_t['T'] / int(tt['base_T']):.2f}x | | "
-              f"bound/Toom {best_lb['LB_T'] / int(tt['base_T']):.2f}x |")
+              f"bare-adder transforms + schoolbook pointwise / Toom {best_lb['LB_T'] / int(tt['base_T']):.2f}x |")
         need = (int(tt["base_T"]) // 4 - best_t["N_rest"]) / best_t["N_pointwise"]
         print(f"| {n} | pointwise stage must cost at most this fraction of the measured schoolbook one for Fermat (same K, adder) to tie Toom min T | | | | "
               f"{need:.2f} (the rest of the band alone is {best_t['N_rest'] / (int(tt['base_T']) // 4):.2f} of Toom) |")

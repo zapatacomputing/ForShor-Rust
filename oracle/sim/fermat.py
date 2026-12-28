@@ -466,11 +466,12 @@ def leaf_N(wx, wz):
 
 
 def band_lower_bound(n, K, adder="gidney"):
-    """Everything a Fermat band could possibly save, granted for free: every ring addition is a
-    single bare (L+1)-bit adder (no reduction, no flag uncompute), every conversion and embedding
-    is free, and the K pointwise products are priced as PhaseProduct *phase* leaves of width
-    (L+1) x (L+1) (which hold no product register and need no reduction), with no uncompute
-    doubling for them.  Only the transforms' additions, run and undone, remain."""
+    """Transforms granted as bare adders, pointwise stage still schoolbook.  Every ring addition is
+    a single bare (L+1)-bit adder (no reduction, no flag uncompute), embeddings and conversions are
+    free, and the K pointwise products are priced as the binary's schoolbook PhaseProduct *phase*
+    leaves of width (L+1) x (L+1) (no product register, no reduction, no uncompute doubling).
+    This is NOT a bound against a cheaper pointwise multiplier: ``N_pointwise`` is ~95% of it at
+    n = 2048.  Only the transforms, run and undone (``N_transforms``), are lower-bounded."""
     l, b, L = band_params(n, K)
     nb_half, _, nb_dense = schedule(K)
     w = L + 1

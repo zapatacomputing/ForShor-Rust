@@ -313,3 +313,12 @@ def test_toom_reference_reprices_on_the_binary(price):
         e = row["expect"]
         assert (b["Q"], b["toffoli"], b["and"], b["base_T"], b["rotations"]) == \
             (e["Q"], e["toffoli"], e["and"], e["base_T"], e["rotations"]), (row["n"], row["role"])
+
+
+def test_toom_pointwise_reference_reprices_on_the_binary(price):
+    for row in _toom_reference()["pointwise_rows"]:
+        rep = price(row["request"])
+        assert rep.get("ok"), rep
+        b, e = rep["bill"], row["expect"]
+        assert (b["Q"], b["toffoli"], b["and"], b["base_T"]) == (e["Q"], e["toffoli"], e["and"], e["base_T"])
+        assert row["request"]["request"]["widths"] == [row["w"], row["w"]]

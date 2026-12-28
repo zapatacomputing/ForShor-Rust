@@ -11,10 +11,19 @@ circuits, before any provider is built.
 
 ## Result
 
-**No, at every n tested, in both Q and T.** The best Fermat band found costs 6.0x / 4.0x / 4.5x
-the T and 6.1x / 9.5x / 15.9x the qubits of the best Toom design (n = 128 / 2048 / 16384). Even
-when every ring addition is granted as a single bare adder and every conversion is free, the
-band is 2.9x / 2.9x / 3.5x the T of Toom.
+**No, at every n tested, in both Q and T.** The best Fermat band found costs 6.0x / 4.0x / 4.5x the T and
+6.1x / 9.5x / 15.9x the qubits of the best Toom design (n = 128 / 2048 / 16384).
+
+The Q ratio comes from the 2K(L+1) transform registers plus the K live 2L-bit products; it does not depend on how the
+pointwise multiplier is built, so no cheaper multiplier changes it.
+
+The T argument is the break-even: holding the rest of the band at its measured cost, the pointwise stage would have to
+cost at most **0.06x** (n = 2048; 0.03x at 16384) of the measured schoolbook one for Fermat to tie Toom, and still at most
+**0.27x** (0.23x at 16384) if the transforms are granted as bare single adders. Measured sensitivity: pricing the pointwise
+stage at the shipped binary's *best Toom bill* for a (L+1)-bit product (a self-uncomputing phase product, cheaper than
+the register product it stands in for; rows `pointwise_rows` of the fixture) still leaves Fermat at 4.5x / 2.5x / 2.3x the
+Toom T with measured transforms, and 2.9x / 1.8x / 1.6x with bare-adder transforms. The "transforms as bare adders,
+pointwise schoolbook" row is only a bound on the transforms, not on a cheaper pointwise multiplier.
 
 Toom: ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2 (binary sha256 f9135fb05fb8fdcf...)
 T = 4 * (Toffoli + AND), exact; rotations counted separately.
@@ -28,8 +37,11 @@ T = 4 * (Toffoli + AND), exact; rotations counted separately.
 | 128 | Fermat min T | 2712 | 1010936 | 511 | K=16 L=40 gidney |
 | 128 | Fermat min Q | 2234 | 2081128 | 385 | K=4 L=130 cuccaro |
 | 128 | Fermat min QxT | 2352 | 1034264 | 456 | K=8 L=68 gidney |
-| 128 | Fermat free-everything bound | - | 497024 | - | K=16 L=40 gidney |
-| 128 | **ratio Fermat min T / Toom min T** | 6.11x | 5.96x | | bound/Toom 2.93x |
+| 128 | Fermat, transforms as bare adders, pointwise schoolbook | - | 497024 | - | K=16 L=40 gidney |
+| 128 | Fermat, pointwise priced at binary best Toom bill for a 41-bit product (6766 each), transforms measured | - | 770680 | - | 4.54x Toom |
+| 128 | same, transforms as bare adders | - | 484224 | - | 2.85x Toom |
+| 128 | min T interior to the sweep (L cap 1100) | - | neighbours K/2, 2K: [1034264, 1608248] | - | yes |
+| 128 | **ratio Fermat min T / Toom min T** | 6.11x | 5.96x | | bare-adder transforms + schoolbook pointwise / Toom 2.93x |
 | 128 | pointwise stage must cost at most this fraction of the measured schoolbook one for Fermat (same K, adder) to tie Toom min T | | | | -0.25 (the rest of the band alone is 1.99 of Toom) |
 | 128 | same, with every ring add granted as one bare adder and conversions free | | | | 0.18 |
 | 128 | rotation cost at which Fermat min T ties Toom min T | | | | 120183 T per rotation |
@@ -40,8 +52,11 @@ T = 4 * (Toffoli + AND), exact; rotations counted separately.
 | 2048 | Fermat min T | 41544 | 38290232 | 8317 | K=64 L=160 gidney |
 | 2048 | Fermat min Q | 33872 | 115307512 | 7711 | K=16 L=520 cuccaro |
 | 2048 | Fermat min QxT | 41544 | 38290232 | 8317 | K=64 L=160 gidney |
-| 2048 | Fermat free-everything bound | - | 28100096 | - | K=64 L=160 gidney |
-| 2048 | **ratio Fermat min T / Toom min T** | 9.50x | 3.99x | | bound/Toom 2.92x |
+| 2048 | Fermat, transforms as bare adders, pointwise schoolbook | - | 28100096 | - | K=64 L=160 gidney |
+| 2048 | Fermat, pointwise priced at binary best Toom bill for a 161-bit product (61466 each), transforms measured | - | 23561528 | - | 2.45x Toom |
+| 2048 | same, transforms as bare adders | - | 17046016 | - | 1.77x Toom |
+| 2048 | min T interior to the sweep (L cap 1100) | - | neighbours K/2, 2K: [47114168, 54700088] | - | yes |
+| 2048 | **ratio Fermat min T / Toom min T** | 9.50x | 3.99x | | bare-adder transforms + schoolbook pointwise / Toom 2.92x |
 | 2048 | pointwise stage must cost at most this fraction of the measured schoolbook one for Fermat (same K, adder) to tie Toom min T | | | | 0.06 (the rest of the band alone is 0.81 of Toom) |
 | 2048 | same, with every ring add granted as one bare adder and conversions free | | | | 0.27 |
 | 2048 | rotation cost at which Fermat min T ties Toom min T | | | | 1556 T per rotation |
@@ -52,8 +67,11 @@ T = 4 * (Toffoli + AND), exact; rotations counted separately.
 | 16384 | Fermat min T | 526856 | 737278008 | 68986 | K=512 L=256 gidney |
 | 16384 | Fermat min Q | 271656 | 1838723896 | 64765 | K=64 L=1056 cuccaro |
 | 16384 | Fermat min QxT | 296584 | 775360056 | 65660 | K=128 L=576 gidney |
-| 16384 | Fermat free-everything bound | - | 570437632 | - | K=512 L=256 gidney |
-| 16384 | **ratio Fermat min T / Toom min T** | 15.85x | 4.49x | | bound/Toom 3.47x |
+| 16384 | Fermat, transforms as bare adders, pointwise schoolbook | - | 570437632 | - | K=512 L=256 gidney |
+| 16384 | Fermat, pointwise priced at binary best Toom bill for a 257-bit product (116328 each), transforms measured | - | 384202808 | - | 2.34x Toom |
+| 16384 | same, transforms as bare adders | - | 264454144 | - | 1.61x Toom |
+| 16384 | min T interior to the sweep (L cap 1100) | - | neighbours K/2, 2K: [742908984, 5150535736] | - | yes |
+| 16384 | **ratio Fermat min T / Toom min T** | 15.85x | 4.49x | | bare-adder transforms + schoolbook pointwise / Toom 3.47x |
 | 16384 | pointwise stage must cost at most this fraction of the measured schoolbook one for Fermat (same K, adder) to tie Toom min T | | | | 0.03 (the rest of the band alone is 0.89 of Toom) |
 | 16384 | same, with every ring add granted as one bare adder and conversions free | | | | 0.23 |
 | 16384 | rotation cost at which Fermat min T ties Toom min T | | | | 1420 T per rotation |
@@ -78,12 +96,16 @@ How to read it.
   the full built circuit's count, ancilla peak and rotations on 20 (n, K, adder) cases.
   K runs over powers of two with `L` the smallest multiple of K/2 holding `2b + ceil(log2 l)` bits
   (`K | 2L` is what gives a K-th root of unity `2^(2L/K)` with `w^(K/2) = -1`).
-* "Free-everything bound": each ring add is one bare (L+1)-bit adder, no reduction, no flag
-  uncompute, no embedding or conversion, and the K pointwise products are priced as PhaseProduct
-  *phase* leaves (no product register, no reduction, no uncompute doubling). Only the transforms,
-  run and undone, remain. It is a lower bound, not a circuit.
+* "Transforms as bare adders, pointwise schoolbook": each ring add is one bare (L+1)-bit adder, no reduction, no
+  flag uncompute, no embedding or conversion, and the K pointwise products are the binary's schoolbook PhaseProduct
+  *phase* leaf (no product register, no reduction, no uncompute doubling). The pointwise part is ~95% of it at
+  n = 2048, so it bounds the transforms only, not a cheaper multiplier. The "best Toom bill" rows replace the schoolbook
+  leaf by the binary's best bill for an (L+1)-bit PhaseProduct (v1.1.0, same scan as the Toom rows, frozen in the fixture).
+* `min T interior` row: K/2 and 2K both cost more at every n, including 16384 (K = 512; K = 1024, 2048 are inside the
+  L cap of 1100 and are worse).
 * Break-even rotation cost: Fermat has fewer rotations (8,317 vs 26,754 at n = 2048). The binary's own
-  fit prices a Toom rotation at about 70 T (11,469,411 - 9,607,592 over 26,754). Fermat would tie only at
+  fit (`bill.T` = `T_fit` 11,469,411.39 in the 2048 min-T Toom row, minus `base_T` 9,607,592, over 26,754 rotations)
+  prices a Toom rotation at about 70 T. Fermat would tie only at
   ~1,556 T per rotation.
 
 ## Why the band is a register computation
@@ -135,7 +157,7 @@ reach parity, not to win. Neither exists in the oracle.
 
 ## Not modelled
 
-* Sub-quadratic register multipliers for the pointwise stage (the bound above shows how much they must save).
+* Sub-quadratic register multipliers for the pointwise stage (the break-even fractions above say how much they must save).
 * Non-power-of-two K, sqrt(2) roots, truncated or negacyclic variants, mixed-radix transforms.
 * Measurement-based uncompute of the product garbage (only AND-structure is measured away here).
 * Operand sign: the binary's PhaseProduct leaf takes two's-complement operands; the Fermat band is built for
