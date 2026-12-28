@@ -11,6 +11,7 @@ pub mod envelope;
 pub mod ingress;
 pub mod rns_types;
 pub mod rotation_pricing;
+pub mod sampler;
 pub mod subroutine_ty;
 
 pub use circuit_ir::{
@@ -43,10 +44,12 @@ pub use rns_types::{
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
     lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
-    constructive_bound_t_per_rot, price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
-    RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
+    constructive_bound_t_per_rot, pi_upper, price_mixed_site, price_rotations, price_rotations_seeded,
+    rounding_bound_per_site, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
+    RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow, SeededSitePrice,
     APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
 };
+pub use sampler::SeedPolicy;
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,
     MetricBasis, MetricBasisVec, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy,

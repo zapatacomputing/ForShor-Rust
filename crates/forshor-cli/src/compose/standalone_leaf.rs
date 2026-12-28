@@ -105,8 +105,13 @@ pub fn price(
         apply_primitive_and_leaf(&roles, &mut ledger, None, Some(leaf), pool_ppb, 0, 0, u64::MAX)?;
     let evidence = evidence.ok_or("leaf_not_offered")?;
     // On a fixed board the leaf's rounding loss is reserved from the rotation share itself.
+    // A fixed seed's deterministic rounding that does not fit is named as such.
     if reserved_ppb > pool_ppb {
-        return Err("error_limit");
+        let fixed_mixed = matches!(
+            leaf,
+            LeafSpec::LoadFreeLeafP { mixed_rounding: true, seed_policy, .. } if !seed_policy.is_fresh()
+        );
+        return Err(if fixed_mixed { "seed_not_fresh" } else { "error_limit" });
     }
     let mut base_t = Nat::zero();
     let mut rot = Nat::zero();

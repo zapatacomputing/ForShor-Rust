@@ -947,6 +947,23 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                 results.push(value)
             }
             Ok((value, false)) => {
+                // The same ledger comparison refused it; when a fixed seed's deterministic
+                // rounding is in the ledger, the refusal names that bound.
+                if let Some(rounding) = fixed_seed_rounding(&value, msg.contains_key("pool_ppb")) {
+                    let ceiling = &value["additional_loss_ceiling_ppb"];
+                    let detail = fixed_seed_detail(ceiling, &rounding);
+                    let mut reply = if msg.contains_key("contract_version") {
+                        contract::decision("seed_not_fresh")
+                    } else {
+                        json!({"ok":false,"state":"refused","reason":"seed_not_fresh"})
+                    };
+                    reply["stage"] = json!("budget");
+                    reply["index"] = json!(index);
+                    reply["required_ppb"] = ceiling.clone();
+                    reply["plan_sha256"] = json!(id);
+                    reply["detail"] = json!(detail);
+                    return Ok(reply);
+                }
                 if msg.contains_key("contract_version") {
                     let mut reply = contract::decision("error_limit");
                     reply["stage"] = json!("budget");
@@ -989,6 +1006,57 @@ fn budget_detail(ceiling: &Value) -> String {
         "The design's additional-loss ledger (rotation pool, Fourier and catalytic reservations, \
          preparations and IQFT) totals {ceiling} ppb, not strictly below delta/2; lower pool_ppb or a \
          max_error so the ledger fits (required_ppb={ceiling})."
+    )
+}
+
+/// The rounding evidence of a fixed-seed mixed-rounding leaf in `value`'s instances, when that
+/// seed is what keeps the ledger from fitting: with the leaf's fresh-draw (quadratic) item in
+/// place of its deterministic one, the same exact comparison would accept the instance's total.
+/// When the design declared no `pool_ppb` the rotation pool is re-fitted (down to 1 ppb), so it
+/// is counted at that floor.
+fn fixed_seed_rounding(value: &Value, pool_declared: bool) -> Option<Value> {
+    let units = |v: &Value| v.as_str().and_then(|s| s.parse::<Nat>().ok());
+    value["instances"].as_array()?.iter().find_map(|inst| {
+        let ev = &inst["contracts"]["transform_evidence"]["primitive_leaf"];
+        if ev["seed_policy"] != "fixed" || ev["mixed_rounding"] != true {
+            return None;
+        }
+        let exact = &inst["error"]["exact"];
+        let mut total = units(&exact["total_units"])?;
+        let det = units(&ev["rounding_units60"])?;
+        if !pool_declared {
+            let pool = exact["items"]
+                .as_array()?
+                .iter()
+                .find(|i| i["item"] == "rotation_pool")
+                .and_then(|i| units(&i["units"]))
+                .unwrap_or_default();
+            total = (pool <= total).then(|| &total - &pool)? + exact_ledger::from_ppb(1);
+        }
+        let sites = units(&ev["sites"])?;
+        let b = ev["catalyst_bits"].as_u64()?;
+        let (n, d) = forshor_schema::rounding_bound_per_site(
+            &forshor_schema::SeedPolicy::FreshPerSiteShot,
+            true,
+            b,
+        );
+        let fresh = (n * sites * Nat::from(10u32).pow(60) + &d - 1u32) / &d;
+        let with_fresh = (det <= total).then(|| &total - &det)? + fresh;
+        exact_ledger::strictly_below_half_delta(&with_fresh).then(|| ev.clone())
+    })
+}
+
+/// The participant-facing refusal sentence for a fixed seed whose deterministic total misses
+/// the pool; `required_ppb=<n>` is machine-readable.
+fn fixed_seed_detail(ceiling: &Value, leaf: &Value) -> String {
+    format!(
+        "A fixed seed is priced at its deterministic bound: the leaf's rounding over {} sites is \
+         {} x 10^-60 ({} ppb, linear pi/2^b per site), and the additional-loss ledger totals \
+         {ceiling} ppb, not strictly below the pool delta/2 = {HALF_DELTA_PPB} ppb. Use fresh \
+         per-site draws or more catalyst bits (required_ppb={ceiling}).",
+        leaf["sites"].as_str().unwrap_or("?"),
+        leaf["rounding_units60"].as_str().unwrap_or("?"),
+        leaf["rounding_ppb_ceil"],
     )
 }
 
@@ -1219,7 +1287,7 @@ mod slot3_tests {
         assert_eq!(lf_ev["t_per_site"], 128);
         assert_eq!(lf_ev["cost_basis"], "MODEL");
 
-        // With explicit non-empty rng_stream_id transcript commitment -> earns honest BOUND.
+        // An rng_stream_id alone is not a committed transcript: the basis stays MODEL.
         let lf_bound = json!({
             "board": "compose",
             "contract_version": 1,
@@ -1232,8 +1300,53 @@ mod slot3_tests {
         let out_lf_b = evaluate(&lf_bound, &mut session).expect("load_free_leaf_p bound");
         assert_eq!(out_lf_b["ok"], true);
         let lf_ev_b = &out_lf_b["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
-        assert_eq!(lf_ev_b["cost_basis"], "BOUND");
+        assert_eq!(lf_ev_b["cost_basis"], "MODEL");
         assert_eq!(lf_ev_b["rng_stream_id"], "sha256:fresh-stream-001");
+
+        // A fixed seed is priced at its deterministic bound and earns BOUND.
+        let fixed_seed = json!({"kind": "fixed", "commitment": "ab".repeat(32)});
+        let lf_fixed = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "seed_policy": fixed_seed},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_fixed = evaluate(&lf_fixed, &mut session).expect("fixed seed");
+        assert_eq!(out_fixed["ok"], true);
+        let fixed_ev = &out_fixed["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+        assert_eq!(fixed_ev["cost_basis"], "BOUND");
+        assert_eq!(fixed_ev["seed_policy"], "fixed");
+
+        // fixed_seed_over_pool_refused: at b = 12 the fresh quadratic item fits delta/2 and the
+        // deterministic one does not; the ledger's own comparison refuses it as seed_not_fresh.
+        let at_b = |b: u64, policy: Option<Value>| {
+            let mut l = json!({"form": "load_free_leaf_p", "catalyst_bits": b, "mixed_rounding": true});
+            match policy {
+                Some(p) => l["seed_policy"] = p,
+                None => l["fresh_rng"] = json!(true),
+            }
+            json!({"board": "compose", "contract_version": 1, "leaf": l, "modules": {"m": "leaf"},
+                   "use": {"default": "m"}, "readout": "semiclassical",
+                   "sizes": [{"n": 16, "work": 24, "rounds": 8}]})
+        };
+        assert_eq!(evaluate(&at_b(12, None), &mut session).expect("fresh b=12")["ok"], true);
+        let over = evaluate(&at_b(12, Some(fixed_seed.clone())), &mut session).expect("refusal envelope");
+        assert_eq!(over["ok"], false);
+        assert_eq!(over["reason"], "seed_not_fresh");
+        assert_eq!(over["stage"], "budget");
+        let detail = over["detail"].as_str().unwrap();
+        assert!(detail.contains("deterministic"), "{detail}");
+        assert!(detail.contains("5000000 ppb"), "{detail}");
+        // A refusal the seed did not cause keeps its own reason: a declared pool of delta/2 is
+        // over with fresh draws too.
+        let mut whole_pool = at_b(32, Some(fixed_seed.clone()));
+        whole_pool["pool_ppb"] = json!(5_000_000);
+        let other = evaluate(&whole_pool, &mut session).expect("refusal envelope");
+        assert_eq!(other["ok"], false);
+        assert_eq!(other["reason"], "error_limit");
 
         // Hwp with measured_uncompute=true on HRS comparator (folded scratch with controlled sub-sites) MUST refuse.
         let hwp_hrs_bad = json!({
