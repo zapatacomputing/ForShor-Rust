@@ -683,7 +683,7 @@ pub fn capabilities_v2_inventory() -> Value {
         "repo": "https://github.com/zapatacomputing/ForShor-Rust",
         "profile": PROFILE_V2,
         "envelope_schema": ENVELOPE_V2_SCHEMA,
-        "verus_crates": 16,
+        "verus_crates": 17,
         "s5_kernels": 6,
         "compat_modes": ["default (compat-v1 JSONL)", "--envelope-v2 (forshor.envelope/v2)", "--legacy-compat"],
         "cache_modes": ["--clean", "--cache (in-memory DAG)", "--cache-dir <dir> (persistent atomic FS5 across all 15 boards)"],
@@ -705,7 +705,7 @@ mod tests {
         let inv = capabilities_v2_inventory();
         assert_eq!(inv["ok"], true);
         assert_eq!(inv["boards_count"], 15);
-        assert_eq!(inv["verus_crates"], 16);
+        assert_eq!(inv["verus_crates"], 17);
         assert_eq!(inv["s5_kernels"], 6);
         assert_eq!(inv["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
     }
