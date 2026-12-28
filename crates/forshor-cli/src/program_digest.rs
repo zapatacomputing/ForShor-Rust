@@ -5,7 +5,8 @@
 //! overflow rule, bands with their thresholds, radices, operations and
 //! evaluation points), the call tree, sliced addition, and the declared leaf
 //! and primitive. Key order, whitespace, display names and the spelling of a
-//! point never reach the preimage; an absent option is written as `null`.
+//! point never reach the preimage (the request form has one spelling of a point: a
+//! pair `[reciprocal, integer]`; any other spelling is refused by the validator); an absent option is written as `null`.
 
 use crate::json::{self, Result};
 use serde_json::{json, Map, Value};
@@ -54,12 +55,6 @@ impl From<&str> for Refusal {
     fn from(reason: &str) -> Self {
         Self::methods(reason)
     }
-}
-
-#[allow(dead_code)]
-fn leak(reason: String) -> &'static str {
-    // Reasons are the binary's own fixed codes; the process is one-shot.
-    Box::leak(reason.into_boxed_str())
 }
 
 /// The PhaseProduct request (with its leaf/primitive/adder axes) a submission
@@ -134,24 +129,6 @@ fn compose_product_module(doc: &Map<String, Value>) -> Option<Value> {
         }
     }
     None
-}
-
-/// A point's canonical form, as the site spells it: `inf` is `["frac",0]`,
-/// `a/b` with a = ±1 is `["frac", a*b]` (so `-1/3` and `1/-3` agree), and an
-/// integer is `["int", n]`.
-#[allow(dead_code)]
-pub fn point_from_text(text: &str) -> Option<Value> {
-    let t = text.trim();
-    if t == "inf" {
-        return Some(json!(["frac", 0]));
-    }
-    if let Some((a, b)) = t.split_once('/') {
-        let a: i8 = a.parse().ok().filter(|a| matches!(a, -1 | 1))?;
-        let b: num_bigint::BigInt = b.parse().ok()?;
-        return Some(json!(["frac", int_value(&(b * a))]));
-    }
-    let n: num_bigint::BigInt = t.parse().ok()?;
-    Some(json!(["int", int_value(&n)]))
 }
 
 fn int_value(n: &num_bigint::BigInt) -> Value {
@@ -252,7 +229,8 @@ fn canonical(v: &Value, out: &mut String) -> Result<()> {
     Ok(())
 }
 
-fn checked_digest(pp_req: &Value) -> std::result::Result<String, Refusal> {
+/// The program digest of a PhaseProduct request (hex, 64 characters), or the binary's refusal.
+pub fn program_digest(pp_req: &Value) -> std::result::Result<String, Refusal> {
     let mut product = pp_req.as_object().ok_or("request_object")?.clone();
     let leaf = product.remove("leaf").unwrap_or(Value::Null);
     let primitive = product.remove("primitive").unwrap_or(Value::Null);
@@ -304,12 +282,6 @@ fn checked_digest(pp_req: &Value) -> std::result::Result<String, Refusal> {
     Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
 }
 
-/// The program digest of a PhaseProduct request (hex, 64 characters).
-#[allow(dead_code)]
-pub fn program_digest(pp_req: &Value) -> Result<String> {
-    checked_digest(pp_req).map_err(|r| leak(r.reason))
-}
-
 /// Sole-argument mode: a submission or compose design on stdin, one line of
 /// canonical JSON on stdout (the digest, or a refusal in the binary's shape).
 pub fn run(raw: &[u8]) -> Value {
@@ -321,23 +293,8 @@ pub fn run(raw: &[u8]) -> Value {
             reason: v["reason"].as_str().unwrap_or("schema").to_owned(),
         })?;
         let pp_input = pp_input_of(&doc)?;
-        let digest = checked_digest(&pp_input)?;
+        let digest = program_digest(&pp_input)?;
         Ok(json!({"schema": DIGEST_SCHEMA, "digest": digest, "pp_input": pp_input}))
     };
     attempt().unwrap_or_else(|r| r.to_json())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn point_spellings_agree() {
-        assert_eq!(point_from_text("-1/3"), point_from_text("1/-3"));
-        assert_eq!(point_from_text("inf"), Some(json!(["frac", 0])));
-        assert_eq!(point_from_text("-1/3"), Some(json!(["frac", -3])));
-        assert_eq!(point_from_text("2"), Some(json!(["int", 2])));
-        assert_ne!(point_from_text("1/2"), point_from_text("2"));
-        assert_eq!(point_from_text("3/4"), None);
-    }
 }

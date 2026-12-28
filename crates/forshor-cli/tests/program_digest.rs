@@ -163,38 +163,41 @@ fn refuses_without_a_phase_product_input() {
     assert_eq!(r["reason"], "radix", "{r}");
 }
 
-fn apply(spec: &Value) -> Value {
-    let mut doc = load(spec["file"].as_str().unwrap());
-    for (path, v) in spec["set"].as_object().into_iter().flatten() {
-        doc = set(&doc, path, v.clone());
-    }
-    for path in spec["remove"].as_array().into_iter().flatten() {
-        doc = remove(&doc, path.as_str().unwrap());
-    }
-    if spec["reverse_keys"] == true {
-        doc = reverse_keys(&doc);
-    }
-    doc
-}
-
-/// Each pair's `publisher_same` is the verdict of the publisher's
-/// `sameProgram(a, b) && rowConditionsOf(a) == rowConditionsOf(b)` on the
-/// PhaseProduct board, derived by reading `core-v2.ts`. The digest covers the
-/// program, the tree, sliced addition, the leaf and the primitive; a pair that
-/// differs only on an axis outside the digest says so in `outside_digest`.
+/// Each pair's `publisher_same` is the verdict of the publisher's own `sameProgram` and `rowConditionsOf` (core-v2.ts),
+/// exported by running them (see the fixture's note). The digest covers the program, tree, sliced addition, leaf and
+/// primitive, and on these entries that is every axis the publisher's row key reads.
 #[test]
 fn digest_agrees_with_publisher_identity_on_corpus() {
     let corpus = load("publisher_pairs.json");
+    let entries = corpus["entries"].as_object().unwrap();
+    let digests: std::collections::BTreeMap<&String, String> = entries.iter().map(|(k, d)| (k, digest(d))).collect();
     let pairs = corpus["pairs"].as_array().unwrap();
-    assert!(pairs.len() >= 8);
+    assert!(entries.keys().filter(|k| k.starts_with("archive-")).count() >= 8);
+    assert!(pairs.iter().any(|p| p["publisher_same"] == true));
+    let mut agreed = 0;
     for p in pairs {
-        let (a, b) = (digest(&apply(&p["a"])), digest(&apply(&p["b"])));
-        let same = a == b;
-        let name = p["name"].as_str().unwrap();
-        if p["outside_digest"].is_string() {
-            assert!(same && p["publisher_same"] == false, "{name}: {}", p["outside_digest"]);
-        } else {
-            assert_eq!(same, p["publisher_same"].as_bool().unwrap(), "{name}: {}", p["reason"]);
-        }
+        let (a, b) = (p["a"].as_str().unwrap(), p["b"].as_str().unwrap());
+        let same = digests[&a.to_owned()] == digests[&b.to_owned()];
+        let publisher = p["publisher_same"].as_bool().unwrap();
+        assert_eq!(same, publisher, "{a} vs {b}");
+        agreed += 1;
+    }
+    assert!(agreed >= 100 && pairs.iter().filter(|p| p["publisher_same"] == true).count() >= 5);
+}
+
+/// A point has one spelling on the wire: the pair `[reciprocal, integer]`, with `-1/3` as `[true, -3]` (the corpus's archived entries carry such points). The site's text
+/// spellings (`-1/3`, `1/-3`) and respelled integers do not reach the digest: the binary's validation refuses them.
+#[test]
+fn respelled_points_are_refused_by_validation() {
+    let base = load("pp_submission.json");
+    let with_point = |p: Value| set(&base, "request.bands", {
+        let mut b = base["request"]["bands"].clone();
+        b[0]["points"][1] = p;
+        b
+    });
+    for p in [json!("1/-3"), json!("-1/3"), json!([true, "-3"]), json!([true, -3.0])] {
+        let r = run(&with_point(p.clone()));
+        assert_eq!(r["ok"], false, "{p}: {r}");
+        assert!(matches!(r["reason"].as_str(), Some("schema" | "invalid_or_duplicate_json")), "{p}: {r}");
     }
 }
