@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (147 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 16 ForShor-Rust Verus kernels (168 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -58,6 +58,9 @@ PRODUCT_KERNEL_MUTANTS = [
     ("pk-checkpoints-triple", "if triple { 3 * k as usize - 2 } else { 2 * k as usize - 1 }",
      "if triple { 3 * k as usize - 1 } else { 2 * k as usize - 1 }"),
     ("pk-plan-step-swap", "if tree { 0 } else { 2 }", "if tree { 1 } else { 2 }"),
+    # A table instruction's shift is admitted up to the shift bound, no further.
+    ("pk-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("pk-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
 ]
 
 TARIFFS_MUTANTS = [
@@ -72,11 +75,18 @@ TARIFFS_MUTANTS = [
     ("tariffs-signed-orientation", "(if a < b { a } else { b }) + 1", "(if a < b { b } else { a }) + 1"),
     ("tariffs-product-need-row", "x + z + 2*(if x > z { x } else { z })", "x + z + (if x > z { x } else { z })"),
     ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
+    # The leaf is priced for every width up to the bound and refused above it.
+    ("tariffs-width-cap-off-by-one", "width as u64 > ARITH_WIDTH_BOUND", "width as u64 > ARITH_WIDTH_BOUND + 1"),
 ]
 
 WIDE_CHECK_MUTANTS = [
     ("wide-certify-count", "let count = if triple { 3*size-2 } else { 2*size-1 };",
      "let count = if triple { 3*size-1 } else { 2*size-1 };"),
+    ("wide-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("wide-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    # The shift helpers must accept every admitted shift.
+    ("wide-bits-requires", "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits <= ARITH_SHIFT_BOUND,",
+     "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits < ARITH_SHIFT_BOUND,"),
 ]
 
 COLUMN_CHECK_MUTANTS = [
@@ -94,6 +104,10 @@ GUARD_MUTANTS = [
     ("guard-seal-nul", "if input[i] == 0 { return None; }", "if false && input[i] == 0 { return None; }"),
     ("guard-compat-drop-exact", "if !exact { 1 }", "if false && !exact { 1 }"),
     ("guard-identical-drop-len", "if left.len() != right.len() { return false; }", "if false && left.len() != right.len() { return false; }"),
+    # The root width is the request's, never a fixed literal.
+    ("guard-root-pin-2048", "g[0].width as u64 != root", "g[0].width as u64 != 2048", "graph.rs"),
+    ("guard-decimal-saturation", "{ root + 1 }", "{ root }", "decimal.rs"),
+    ("guard-units-cap", "q <= root + 1", "q <= root + 2", "units.rs"),
 ]
 
 BORROW_PRIMITIVE_MUTANTS = [
@@ -102,6 +116,7 @@ BORROW_PRIMITIVE_MUTANTS = [
     ("borrow-gidney-peak", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, 2*(a as u64) - 1, a - 1) }"),
     ("borrow-gidney-return", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, a as u64, a) }"),
     ("borrow-cuccaro-adders", "else { (4*(a as u64) - 2, 0, 0) }", "else { (4*(a as u64) - 4, 0, 1) }"),
+    ("borrow-cap", "if width > 65536 { return (0, 0); }", "if width >= 65536 { return (0, 0); }"),
 ]
 
 NATIVE_GUARDS_MUTANTS = [

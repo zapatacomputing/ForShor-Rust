@@ -288,6 +288,7 @@ fn price(
             req.scratch_negation,
             req.sliced_add,
             gidney,
+            2048,
         )
         .ok_or(Error::Disagreement)?;
         if terms != (sides * tof, sides * add, extra) {
@@ -528,6 +529,7 @@ pub fn build(
         &ends,
         &children,
         &parents,
+        2048,
     ) {
         return Err(Error::Disagreement);
     }

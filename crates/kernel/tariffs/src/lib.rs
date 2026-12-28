@@ -4,6 +4,10 @@ use vstd::prelude::*;
 
 verus! {
 
+// Widest operand the leaf price is proved overflow-free for. Admissibility of
+// a width is decided by the shared geometry; this is the arithmetic premise.
+pub const ARITH_WIDTH_BOUND: u64 = 65536;
+
 pub open spec fn product(x: int, y: int) -> int {
     2*x*y - if x > y { x } else { y }
 }
@@ -14,10 +18,10 @@ pub open spec fn fold(w: int) -> int {
 
 // Product and inverse followed by two or four controlled sign folds and
 // their inverses. PTP's second product consumes the untruncated double width.
-// A width outside 1..=2048 has no leaf: the caller must refuse (never price 0).
+// A width outside 1..=ARITH_WIDTH_BOUND has no leaf: the caller must refuse (never price 0).
 pub fn leaf(width: u32, triple: bool) -> (terms: Option<(u64, u64, u64)>)
     ensures
-        terms.is_none() <==> (width == 0 || width > 2048),
+        terms.is_none() <==> (width == 0 || width > ARITH_WIDTH_BOUND),
         terms.is_some() ==> ({
             let terms = terms.unwrap();
             let w = width as int;
@@ -26,10 +30,10 @@ pub fn leaf(width: u32, triple: bool) -> (terms: Option<(u64, u64, u64)>)
             &&& terms.2 == if triple { 3*w-2 } else { 2*w }
         }),
 {
-    if width == 0 || width > 2048 { return None; }
+    if width == 0 || width as u64 > ARITH_WIDTH_BOUND { return None; }
     let w = width as u64;
-    assert(w*w <= 4194304) by(nonlinear_arith) requires 1 <= w <= 2048;
-    assert(w*w >= w) by(nonlinear_arith) requires 1 <= w <= 2048;
+    assert(w*w <= 4294967296) by(nonlinear_arith) requires 1 <= w <= 65536;
+    assert(w*w >= w) by(nonlinear_arith) requires 1 <= w <= 65536;
     let square = w*w;
     assert(2*w*w == 2*square) by(nonlinear_arith) requires square == w*w;
     if triple {

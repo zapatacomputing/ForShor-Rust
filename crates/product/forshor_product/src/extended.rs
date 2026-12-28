@@ -2730,7 +2730,7 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
         if !(2..=max_k).contains(&band.k) {
             return Err(Error::Refused("radix"));
         }
-        let n = guard::threshold(raw.as_bytes()).ok_or(Error::Refused("threshold"))?;
+        let n = guard::threshold(raw.as_bytes(), 2048).ok_or(Error::Refused("threshold"))?;
         keys.push(if n > 2048 {
             2048 + (sp.bands.len() - i) as u64
         } else {
