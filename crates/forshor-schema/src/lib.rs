@@ -8,6 +8,7 @@
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
+pub mod design_tree;
 pub mod envelope;
 pub mod geometry;
 pub mod ingress;
@@ -499,3 +500,8 @@ pub fn parse_bases(modulus: BigUint, value: &Value) -> Result<GeneratorSchedule,
     }
     GeneratorSchedule::new(modulus, terms)
 }
+
+pub use design_tree::{
+    Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA, MAX_FOLD_DEPTH, MAX_TREE_NODES,
+    MODULE_SLOTS, OVERLAY_FORMS, OVERLAY_SCOPES,
+};
