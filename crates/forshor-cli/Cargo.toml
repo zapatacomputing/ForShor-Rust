@@ -30,6 +30,7 @@ sha2 = "0.10"
 forshor-schema = { path = "../forshor-schema" }
 forshor_product = { path = "../product/forshor_product" }
 guard = { path = "../kernel/guard" }
+dirty_adder = { path = "../kernel/dirty_adder" }
 borrow_primitive = { path = "../kernel/borrow_primitive" }
 method_rules = { path = "../kernel/method_rules" }
 tariffs = { path = "../kernel/tariffs" }

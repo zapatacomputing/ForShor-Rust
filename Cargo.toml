@@ -27,6 +27,7 @@ members = [
     "crates/kernel/exact_budget",
     "crates/kernel/native_guards",
     "crates/kernel/order_finding_s5",
+    "crates/kernel/dirty_adder",
     # Layer-2 order-finding components (14)
     "crates/components/native_words",
     "crates/components/native_channel14",

@@ -96,6 +96,19 @@ GUARD_MUTANTS = [
     ("guard-identical-drop-len", "if left.len() != right.len() { return false; }", "if false && left.len() != right.len() { return false; }"),
 ]
 
+DIRTY_ADDER_MUTANTS = [
+    ("dirty-adder-chain-off-by-one", "2 * (if i > 1 { i - 1 } else { 0int }) + b2i(k0)",
+     "2 * (if i > 2 { i - 2 } else { 0int }) + b2i(k0)"),
+    ("dirty-adder-ctrl-dropped", "if c { mcx_s(3) } else { 1 }", "1"),
+    ("dirty-adder-two-to-one", "2 * ctrl_tof_s(c) + 2 * chain_s(n - 2, true)", "ctrl_tof_s(c) + 2 * chain_s(n - 2, true)"),
+    ("dirty-adder-exec-ctrl-tof", "if c { 4 } else { 1 }", "if c { 4 } else { 2 }"),
+    ("dirty-adder-exec-two-to-one", "let t2 = 2 * ctrl_tof(ctrl);", "let t2 = ctrl_tof(ctrl);"),
+    ("dirty-adder-exec-chain", "let m = if i > 1 { i - 1 } else { 0 };", "let m = if i > 2 { i - 2 } else { 0 };"),
+    ("dirty-adder-split-floor", "let l = m / 2 + m % 2;", "let l = m / 2;"),
+    ("dirty-adder-fuel-decrement", "stack.push((fuel - 1, l));", "stack.push((fuel, l));"),
+    ("dirty-adder-ctrl-mod-add", "2 * carry_s(n, true) + 2 * offset_s(n, true)", "carry_s(n, true) + 2 * offset_s(n, true)"),
+]
+
 BORROW_PRIMITIVE_MUTANTS = [
     ("borrow-residue-carry", "else { (width - 1, false, 1) }", "else { (width, false, 0) }"),
     ("borrow-triple-grid", "(sq*w + 2*sq, 2*sq)", "(sq*w + sq, 2*sq)"),
@@ -692,6 +705,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_ip_modmul"), IP_MODMUL_MUTANTS),
         ("forshor-kernel-synth-seven", "kernel/forshor-kernel-synth-seven/src/lib.rs",
          cmd("forshor_kernel_synth_seven"), SYNTH_SEVEN_MUTANTS),
+        ("dirty_adder", "kernel/dirty_adder/src/lib.rs", cmd("dirty_adder"), DIRTY_ADDER_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

@@ -7,76 +7,13 @@
 //! The Lean statement `Numerals2048Stmt` fixes `step3UB 2049 = 178276`,
 //! `step4UB 2049 2347 = 836740653` and `indexWidth 2347 = 12`; the tests reproduce them.
 //!
+//! The dirty-borrow adder counts (`mcx`, `takahashi`, `increment`, `carryUB`, `offsetUB`) come from the
+//! verified `dirty_adder` kernel, the one census source.
+//!
 //! The lowering's hypotheses are `3 <= d`, `3 <= m`, `d <= m + 2` (`d` = dataCarry width
 //! `n + 1`, `m` = work width); `round` refuses any other geometry.
 
-fn mcx(k: u128) -> u128 {
-    if k > 2 {
-        4 * (k - 2)
-    } else if k == 2 {
-        1
-    } else {
-        0
-    }
-}
-
-fn ctrl_tof(controlled: bool) -> u128 {
-    if controlled {
-        mcx(3)
-    } else {
-        1
-    }
-}
-
-/// `chain i k0 = 2 * (i - 1) + [k0]` with natural subtraction.
-fn chain(i: u128, k0: bool) -> Option<u128> {
-    2u128.checked_mul(i.saturating_sub(1))?.checked_add(u128::from(k0))
-}
-
-fn takahashi(n: u128) -> Option<u128> {
-    if n <= 1 {
-        Some(0)
-    } else {
-        2u128.checked_mul(n)?.checked_sub(2)
-    }
-}
-
-fn increment(n: u128) -> Option<u128> {
-    if n <= 1 {
-        Some(0)
-    } else {
-        2u128.checked_mul(takahashi(n)?)
-    }
-}
-
-fn carry_ub(n: u128, controlled: bool) -> Option<u128> {
-    let c = u128::from(controlled);
-    match n {
-        0 => Some(0),
-        1 => Some(c),
-        2 => c.checked_add(ctrl_tof(controlled)),
-        _ => c
-            .checked_add(2u128.checked_mul(ctrl_tof(controlled))?)?
-            .checked_add(2u128.checked_mul(chain(n - 2, true)?)?),
-    }
-}
-
-/// `offsetUBAux fuel n controlled`.
-fn offset_ub_aux(fuel: u128, n: u128, controlled: bool) -> Option<u128> {
-    if fuel == 0 || n <= 1 {
-        return Some(0);
-    }
-    let l = (n + 1) / 2;
-    2u128
-        .checked_mul(carry_ub(l, controlled)?)?
-        .checked_add(2u128.checked_mul(increment(n - l + 1)?)?)?
-        .checked_add(offset_ub_aux(fuel - 1, l, controlled)?)?
-        .checked_add(offset_ub_aux(fuel - 1, n - l, controlled)?)
-}
-
-fn offset_ub(n: u128, controlled: bool) -> Option<u128> {
-    offset_ub_aux(n, n, controlled)
-}
+use dirty_adder::{carry_ub, mcx, offset_ub};
 
 /// `indexWidth m = Nat.log2 m + 1`.
 pub fn index_width(m: u128) -> u128 {
@@ -91,8 +28,8 @@ fn visit_ub(d: u128, m: u128) -> Option<u128> {
     let ib = index_width(m);
     carry_ub(d.checked_sub(1)?, false)?
         .checked_add(offset_ub(d - 1, true)?)?
-        .checked_add(mcx(ib))?
-        .checked_add(mcx(ib + 1))
+        .checked_add(mcx(ib)?)?
+        .checked_add(mcx(ib + 1)?)
 }
 
 pub fn step3_ub(d: u128) -> Option<u128> {
