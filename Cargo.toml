@@ -56,7 +56,7 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (9)
+    # Layer-1 modular & S5 Verus kernels (12)
     "crates/kernel/design_fold",
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
@@ -66,18 +66,22 @@ members = [
     "crates/kernel/forshor-kernel-op-ir",
     "crates/kernel/forshor-kernel-toomcook-fast",
     "crates/kernel/forshor-kernel-windowed",
+    "crates/kernel/forshor-kernel-ip-modmul",
+    "crates/kernel/forshor-kernel-mb-linear-qft",
+    "crates/kernel/forshor-kernel-synth-seven",
     # Layer-2/3 generic consumers & cost evaluators (4)
     "crates/forshor-components",
     "crates/components/forshor-consumer-qft-readout",
     "crates/components/forshor-consumer-ctrl-modmul",
     "crates/forshor-cost",
-    # Layer-2 lookup providers (2)
-    "providers/forshor-provider-merged-window",
-    "providers/forshor-provider-lookup-anf",
-    # Layer-2 phase & trace providers (3)
+    # Layer-2 phase, trace, lookup & arithmetic providers (7)
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
     "providers/forshor-provider-f2-phase-trace",
+    "providers/forshor-provider-ip-modmul",
+    "providers/forshor-provider-lookup-anf",
+    "providers/forshor-provider-mb-linear-qft",
+    "providers/forshor-provider-merged-window",
     # Layer-4 receipt & persistent cache (1)
     "crates/forshor-receipt",
     # Layer-5 unified CLI binary (1)

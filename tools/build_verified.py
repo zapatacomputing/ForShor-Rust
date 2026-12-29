@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Canonical offline verified build for all 61 ForShor-Rust product/kernel/legacy crates (20 Verus, 6 S5).
+"""Canonical offline verified build for all 66 ForShor-Rust product/kernel/legacy crates (23 Verus, 6 S5).
 
 Enforces:
   - Extern digest verification: Records SHA-256 of every `.rlib` extern input + target identity in `build.json`
-    and verifies all 61 product crates (71-crate canonical workspace) against `graph.verify_product_build` before publishing.
+    and verifies all 66 product crates (76-crate canonical workspace) against `graph.verify_product_build` before publishing.
   - Transactional publication: Compiles strictly in a unique private temp staging directory, automatically
     discards staging outputs on ANY failure/signal, and publishes `forshor` + `build.json`
     to the public output path ONLY via atomic `os.replace()` after all checks succeed.
@@ -109,8 +109,38 @@ def _copy_sources(stage: Path) -> None:
     bp.generate_catalog_index(stage, bp.WS / "data/catalog.json")
 
 
+def resolve_features(requested: list[str]) -> dict[str, list[str]]:
+    """Cargo-style `package/feature` requests, closed under each package's own
+    `[features]` table (entries `dep/feature` enable a dependency's feature),
+    as `{normalized crate name: sorted features}`."""
+    import tomllib
+    tables: dict[str, dict] = {}
+    for toml_path in bp.WS.glob("crates/**/Cargo.toml"):
+        doc = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+        if "package" in doc:
+            tables[doc["package"]["name"].replace("-", "_")] = doc.get("features", {})
+    enabled: dict[str, set[str]] = {}
+    todo = list(requested)
+    while todo:
+        item = todo.pop()
+        pkg, sep, feat = item.partition("/")
+        if not sep or not feat:
+            raise ValueError(f"feature {item!r} is not of the form package/feature")
+        pkg = pkg.replace("-", "_")
+        table = tables.get(pkg)
+        if table is None or feat not in table:
+            raise ValueError(f"package {pkg!r} declares no feature {feat!r}")
+        if feat in enabled.setdefault(pkg, set()):
+            continue
+        enabled[pkg].add(feat)
+        for entry in table[feat]:
+            todo.append(entry if "/" in entry else f"{pkg}/{entry}")
+    return {k: sorted(v) for k, v in sorted(enabled.items())}
+
+
 def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None,
-          rustc_wrapper: Path | None = None, keep_rlibs: bool = True, unit_tests: bool = False) -> dict:
+          rustc_wrapper: Path | None = None, keep_rlibs: bool = True, unit_tests: bool = False,
+          features: list[str] | None = None) -> dict:
     out = out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     pub_bin = (public_binary.resolve() if public_binary is not None else out / "forshor")
@@ -203,6 +233,10 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
         transport_digests = {k: bp.sha(p) for k, p in sorted(ext_deps.items())}
         transport_digests["vstd"] = bp.sha(verus_dir / "libvstd.rlib")
         rust = ["rustc", *flags, "-L", "dependency=.", "-L", f"dependency={verus_dir}"]
+        enabled = resolve_features(features or [])
+
+        def cfgs(rname: str) -> list[str]:
+            return [a for f in enabled.get(rname, []) for a in ("--cfg", f'feature="{f}"')]
         for sd in search_dirs:
             rust += ["-L", f"dependency={sd}"]
         libs: dict[str, Path] = {**ext_deps, **verus_libs}
@@ -214,12 +248,12 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             rname = pkg.replace("-", "_")
             if unit_tests:
                 t_args, _ = bp.declared_externs(bp.WS / ws_rel / "Cargo.toml", libs, stage)
-                test_targets.append((rname, [*rust, *t_args, "--test", f"--crate-name={rname}",
+                test_targets.append((rname, [*rust, *cfgs(rname), *t_args, "--test", f"--crate-name={rname}",
                                              "-o", f"test_{rname}", stage_src]))
             dest = stage / f"lib{rname}.rlib"
             dep_f = stage / f"lib{rname}.d"
             ext_args, ext_meta = bp.declared_externs(bp.WS / ws_rel / "Cargo.toml", libs, stage)
-            cmd = [*rust, *ext_args, "--crate-type=lib", f"--crate-name={rname}",
+            cmd = [*rust, *cfgs(rname), *ext_args, "--crate-type=lib", f"--crate-name={rname}",
                    f"--emit=dep-info={dep_f.name},link={dest.name}", stage_src]
             run(rname, cmd, wrap=True)
             libs[rname] = dest
@@ -249,14 +283,14 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
         staged_bin = stage / "forshor"
         cli_dep = stage / "forshor.d"
         cli_ext_args, cli_ext_meta = bp.declared_externs(bp.WS / "crates/forshor-cli/Cargo.toml", libs, stage)
-        cli_cmd = [*rust, *cli_ext_args, "--crate-name=forshor",
+        cli_cmd = [*rust, *cfgs("forshor_cli"), *cli_ext_args, "--crate-name=forshor",
                    f"--emit=dep-info={cli_dep.name},link={staged_bin.name}", "cli/main.rs"]
         run("link_cli", cli_cmd, wrap=True)
         bin_sha = bp.sha(staged_bin)
         if unit_tests:
             # Unit tests of every product crate and of the CLI. They never
             # touch the published artifact; any failure aborts publication.
-            test_targets.append(("forshor", [*rust, *cli_ext_args, "--test", "--crate-name=forshor",
+            test_targets.append(("forshor", [*rust, *cfgs("forshor_cli"), *cli_ext_args, "--test", "--crate-name=forshor",
                                              "-o", "test_forshor", "cli/main.rs"]))
             for rname, cmd in test_targets:
                 comp = subprocess.run(cmd, cwd=stage, env=env, capture_output=True, text=True)
@@ -287,6 +321,7 @@ def build(out: Path, *, adverse: bool = False, public_binary: Path | None = None
             "schema": "forshor.workspace-build/v2",
             "edition": edition,
             "adverse": adverse,
+            "features": enabled,
             "order_finding_s5_source_sha256": sources["kernel/order_finding_s5/src/lib.rs"],
             "gadget_dag_core_source_sha256": sources["kernel/gadget_dag_core/src/lib.rs"],
             "rns_arith_s5_core_source_sha256": sources["kernel/rns_arith_s5_core/src/lib.rs"],
@@ -371,8 +406,13 @@ def main() -> int:
     p.add_argument("--adverse", action="store_true", help="Run Verus proof-mutation suite across every Verus crate")
     p.add_argument("--public-binary", type=Path, help="Optional explicit public binary path")
     p.add_argument("--unit-tests", action="store_true", help="Also compile and run every crate's unit tests")
+    p.add_argument("--features", default="",
+                   help="Comma-separated Cargo features as package/feature (e.g. forshor-cli/trap-legacy-fold); "
+                        "each package's own [features] table is followed")
     args = p.parse_args()
-    m = build(args.out, adverse=args.adverse, public_binary=args.public_binary, unit_tests=args.unit_tests)
+    feats = [f for f in args.features.split(",") if f]
+    m = build(args.out, adverse=args.adverse, public_binary=args.public_binary, unit_tests=args.unit_tests,
+              features=feats)
     print(json.dumps({
         "verus_crates": len(m["verus_checks"]),
         "verus_total_checks": m["verus_total_checks"],

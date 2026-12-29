@@ -6,6 +6,9 @@ pub mod adder_choice;
 pub mod design_spec_traits;
 pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};
 
+pub mod modmul_slot;
+pub use modmul_slot::*;
+
 pub mod node_cost;
 pub use node_cost::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 

@@ -3,8 +3,8 @@
 //!
 //! Tokens, all `u32`: `0, idx` a node; `1, arity` a sequence; `2, arity` a
 //! parallel block; `3, controls` a control; `4` an adjoint; `5, lo, hi` a
-//! repeat; `6, radix, frame_lo, frame_hi` a tree node with `2 * radix`
-//! children; `7, lo, hi` a window step; `8, slot` a module; `9, scope, form`
+//! repeat; `6, arity, frame_lo, frame_hi` a tree node with `arity >= 2`
+//! children (its own part first); `7, lo, hi` a window step; `8, slot` a module; `9, scope, form`
 //! an overlay. A `u64` payload is carried low half first. The slice must be
 //! exactly one tree, with no tokens left over.
 //!
@@ -238,7 +238,7 @@ fn read_header(tokens: &[u32], n_nodes: usize, i: usize) -> (r: Option<(usize, u
                 hi <= 4294967295u64,
         ;
         let fr = (tokens[i + 2] as u64) + hi * 4294967296;
-        Some((4, 2 * (p1 as u64), fr))
+        Some((4, p1 as u64, fr))
     }
 }
 

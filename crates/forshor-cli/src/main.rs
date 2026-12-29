@@ -15,6 +15,8 @@ mod modular_boards;
 mod program_digest;
 mod reference;
 mod refine;
+mod refusal_object;
+mod rules_table;
 mod size;
 mod subroutine_cli;
 mod transforms;
@@ -115,7 +117,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 17,
+        "verus_crates": 22,
     })
 }
 
@@ -2239,7 +2241,19 @@ impl Session {
         }
         let request_data = bytes(&request);
         // Kick forms size their catalyst and B3 sites against the run's delta.
-        let mut product = if delta.is_default_one_percent() {
+        let mut product = if kind == 0 {
+            // The PhaseProduct board prices through the one design pricer.
+            let budget = forshor_schema::rational::Rational::new(delta.num.clone(), delta.den.clone())
+                .map_err(|_| "rational_zero_denominator")?;
+            let (reply, _) = design::price_pp::product_reply(
+                &mut self.product,
+                &request,
+                &request_data,
+                &budget,
+                delta.is_default_one_percent(),
+            )?;
+            reply
+        } else if delta.is_default_one_percent() {
             self.product.check(&request_data)
         } else {
             self.product.check_at(&request_data, &delta.num, &delta.den)
@@ -2453,11 +2467,7 @@ impl Session {
             };
             match settled {
                 Ok(checked) => bill["allocation"] = checked,
-                Err(reason) => {
-                    return Ok(
-                        json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason}),
-                    )
-                }
+                Err(reason) => return Ok(allocation_refusal(reason)),
             }
         }
         // Both schedules visit exactly the same set of labelled powers. The
@@ -2599,73 +2609,62 @@ impl Session {
     }
 }
 
+/// The reply of a bill that fails its allocation settle. The settle checks the binary's own bill, so this is an
+/// execution error (envelope class STOP), whatever the code's default class in the rule table.
+fn allocation_refusal(reason: &str) -> Value {
+    json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason})
+}
+
 /// Refusal code: the selected phase leaf or primitive has no price on this board.
 const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
 const UNPRICED_RESULT: &str = "unpriced_result";
 
-/// Participant-facing sentences for refusal codes, shown after "Rejected: ".
-const REFUSAL_DETAILS: &[(&str, &str)] = &[
-    (
-        forshor_product::A2Z_REFUSAL,
-        "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct; remove \"ptp_squarer_a2z\".",
-    ),
-    (
-        UNPRICED_LEAF,
-        "The selected phase leaf cannot be priced on this board, so there is no complete qubit and T count for this design; choose a leaf this board prices.",
-    ),
-    (
-        "direct_below_floor",
-        "per-rotation precision is finer than 1e-60. Fix: raise delta or use fallback or mixed_fallback.",
-    ),
-    (
-        UNPRICED_RESULT,
-        "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
-    ),
-    (
-        "kick_b3_atlas",
-        "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
-    ),
-    (
-        "j5_hybrid_kick_form",
-        "Under a kick form (kick_form, or the uniform or cma phase leaf) every rotation of the HRS-PP-hybrid's Steps 1, 2, 4 and 5 is already a kick site on the run's shared catalyst, so a selective_kick on one of those steps has no rotation left to screen: the two declarations describe two different circuits for the same sites. Keep the kick form, or the selective kick without the kick form.",
-    ),
-    (
-        "phase_leaf_beside_kick_form",
-        "The selected phase leaf and the request's kick_form each choose how the ancilla-free walk's tap rotations are made, so together they name two different circuits; keep one of them.",
-    ),
-];
-
+/// Attach what a refusal reply carries beyond its reason: the typed facts behind it, the participant sentence
+/// (`detail`, when the check gave none) and the machine-readable `refusal_object`. Both texts come from the one
+/// rule table.
 fn attach_refusal_detail(reply: &mut Value) {
-    if reply["ok"] != false || reply.get("detail").is_some() {
+    if reply["ok"] != false {
         return;
     }
     let Some(reason) = reply["reason"].as_str().map(str::to_owned) else {
         return;
     };
     let reason = reason.as_str();
-    if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
-        for (key, value) in facts {
-            reply[key] = value;
+    if reply.get("detail").is_none() {
+        if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
+            for (key, value) in facts {
+                reply[key] = value;
+            }
+        }
+        if let Some(rule) = rules_table::find_rule(reason) {
+            reply["detail"] = json!(rules_table::rule_detail(rule));
+        }
+        // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
+        // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
+        if reason == "kick_b3_atlas" {
+            let figure = |key: &str| reply[key].as_u64();
+            if let (Some(sites), Some(max_sites), Some(required)) = (
+                figure("kick_sites"),
+                figure("atlas_max_sites"),
+                figure("required_ppb"),
+            ) {
+                let text = reply["detail"].as_str().unwrap_or_default();
+                reply["detail"] = json!(format!(
+                    "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
+                ));
+            }
         }
     }
-    if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
-        reply["detail"] = json!(text);
-    }
-    // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
-    // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
-    if reason == "kick_b3_atlas" {
-        let figure = |key: &str| reply[key].as_u64();
-        if let (Some(sites), Some(max_sites), Some(required)) = (
-            figure("kick_sites"),
-            figure("atlas_max_sites"),
-            figure("required_ppb"),
-        ) {
-            let text = reply["detail"].as_str().unwrap_or_default();
-            reply["detail"] = json!(format!(
-                "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
-            ));
-        }
+    // The class is the one the envelope gives this reply (from its `state` and reason), not the table's default.
+    let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of(
+        reply["state"].as_str().unwrap_or("refused"),
+        reason,
+    ));
+    if let Some(mut object) = refusal_object::try_refusal_object_in(reason, class) {
+        // Facts a check already attached to the object (for example the atlas scopes) are kept.
+        object.facts = reply["refusal_object"].get("facts").cloned().or(object.facts);
+        reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
     }
 }
 
@@ -2921,7 +2920,7 @@ fn main() -> io::Result<()> {
     }
     if raw_args.first().map(String::as_str) == Some("design-tree") {
         let Some(out) = design::parse_flags(&raw_args[1..]) else {
-            eprintln!("usage: forshor design-tree [--json | --tokens] < request");
+            eprintln!("usage: forshor design-tree [--json | --tokens | --route] < request");
             std::process::exit(2);
         };
         let mut raw = Vec::new();
@@ -2947,6 +2946,12 @@ fn main() -> io::Result<()> {
         };
         let mut output = io::stdout().lock();
         serde_json::to_writer(&mut output, &reply)?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
+    if raw_args.len() == 2 && raw_args[0] == "rules" && raw_args[1] == "--json" {
+        let mut output = io::stdout().lock();
+        output.write_all(rules_table::rules_json(&compute_edition()).as_bytes())?;
         output.write_all(b"\n")?;
         return output.flush();
     }
@@ -3045,11 +3050,9 @@ fn main() -> io::Result<()> {
             Some(dir) => match forshor_receipt::Fs5DagCache::open(&dir) {
                 Ok(c) => Some(c),
                 Err(r) => {
-                    let _ = writeln!(
-                        output,
-                        "{}",
-                        serde_json::to_string(&subroutine_cli::cache_refusal_json(&r)).unwrap()
-                    );
+                    let mut reply = subroutine_cli::cache_refusal_json(&r);
+                    attach_refusal_detail(&mut reply);
+                    let _ = writeln!(output, "{}", serde_json::to_string(&reply).unwrap());
                     let _ = output.flush();
                     std::process::exit(2);
                 }
@@ -3096,6 +3099,7 @@ fn main() -> io::Result<()> {
                     "state": "resource_limit",
                     "reason": "E:parse-oversized",
                     "refusal": refusal,
+                    "refusal_object": refusal_object::refusal_object_in("E:parse-oversized", forshor_schema::VerdictClass::Limit),
                 }))
                 .unwrap()
             );
@@ -3151,7 +3155,8 @@ fn main() -> io::Result<()> {
     }
     while let Some((line, truncated)) = read_next_json_record(&mut input, LIMIT)? {
         let reply = if truncated {
-            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE})
+            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE,
+                   "refusal_object":refusal_object::refusal_object_in("record_bytes", forshor_schema::VerdictClass::Limit)})
         } else {
             session.check(&line)
         };
@@ -3184,7 +3189,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 17);
+        assert_eq!(prov["verus_crates"], 22);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -4351,6 +4356,51 @@ mod scoring_rules {
 
     fn pp_module(cert: bool) -> Value {
         json!({"mode": "PhaseProduct", "overflow": "grow", "bands": [pp_band(cert)]})
+    }
+
+    /// A bill that fails its allocation settle is refused as an execution error, and its refusal object carries
+    /// the class the envelope gives it (fault), not the rule table's default.
+    #[test]
+    fn allocation_stop_refusal_object_follows_the_envelope_class() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let request: Value = serde_json::from_str(r#"{"bands":[{"k":3,"ops":[[3,1,2,0,0],[3,1,0,0,0],[4,0],[4,1],[4,2],[2,1],[3,1,0,0,0],[3,1,2,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[4,0],[4,1],[2,1],[3,1,2,0,1],[0,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[1,1,1]],"points":[[false,0],[false,1],[true,0],[false,-1],[false,-2]],"threshold":81}],"exact_widths":true,"mode":"PhaseProduct","overflow":"grow","scratch_negation":false}"#).unwrap();
+        let priced = sess.check(&bytes(&json!({"board": "full", "request": request, "submitted": {}})));
+        assert_eq!(priced["ok"], true, "{priced}");
+        let mut bill = priced["bill"].clone();
+        allocation::settle(&bill).expect("the priced bill settles");
+        bill["Q"] = json!(bill["Q"].as_u64().unwrap() + 1);
+        let reason = allocation::settle(&bill).unwrap_err();
+        assert_eq!(reason, "workspace_mismatch");
+        let mut reply = allocation_refusal(reason);
+        attach_refusal_detail(&mut reply);
+        let env = envelope_v2::wrap_value_v2(&reply, "full", "edition", "sha");
+        assert_eq!(env["refusal"]["class"], "STOP", "{env}");
+        assert_eq!(reply["refusal_object"]["class"], "fault", "{reply}");
+        assert_eq!(env["refusal_object"], reply["refusal_object"]);
+        // The same code on a reply in another state carries that state's class.
+        let mut refused = json!({"ok": false, "state": "refused", "reason": reason});
+        attach_refusal_detail(&mut refused);
+        assert_eq!(refused["refusal_object"]["class"], "rule");
+        let mut limited = json!({"ok": false, "state": "resource_limit", "reason": reason});
+        attach_refusal_detail(&mut limited);
+        assert_eq!(limited["refusal_object"]["class"], "limit");
+    }
+
+    /// Rebuilding the refusal object keeps the facts a check attached to it, and sets the reply's class.
+    #[test]
+    fn attach_refusal_detail_keeps_existing_facts() {
+        let facts = json!({"scopes": [{"step": "step1", "sites": 3}]});
+        let mut reply = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas",
+            "refusal_object": refusal_object::refusal_object_with("kick_b3_atlas", facts.clone())});
+        reply["refusal_object"]["class"] = json!("fault");
+        attach_refusal_detail(&mut reply);
+        assert_eq!(reply["refusal_object"]["facts"], facts, "{reply}");
+        assert_eq!(reply["refusal_object"]["class"], "rule", "{reply}");
+        assert_eq!(reply["refusal_object"]["code"], "kick_b3_atlas");
+        // Without facts the object carries none.
+        let mut bare = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas"});
+        attach_refusal_detail(&mut bare);
+        assert!(bare["refusal_object"].get("facts").is_none(), "{bare}");
     }
 
     fn assert_rejected(reply: &Value, code: &str) {

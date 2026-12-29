@@ -6,7 +6,7 @@
 
 use forshor_schema::rational::Rational;
 use num_bigint::BigUint;
-use num_traits::One;
+use num_traits::{One, ToPrimitive};
 
 pub const LEGACY_FIT_NOT_FINITE: &str = "legacy_fit_not_finite";
 pub const LEGACY_FIT_NEGATIVE: &str = "legacy_fit_negative";
@@ -33,6 +33,17 @@ pub fn from_f64_exact(x: f64) -> Result<Rational, &'static str> {
     }
 }
 
+/// The legacy T fit a PhaseProduct design publishes as `T`: its base T plus,
+/// per rotation, `max(1, 3.075 · log2(rotations / 0.005) + 0.86)`. A pure
+/// function of the counts of the design pass (`base_t = 4 · (toffoli + and)`
+/// and `rotations`); `None` when it does not fit an `f64` (`FIT_OVERFLOW`).
+pub fn product_t_fit(base_t: &BigUint, rotations: &BigUint) -> Option<f64> {
+    base_t.to_f64().zip(rotations.to_f64()).and_then(|(t, r)| {
+        let cost = if r == 0.0 { t } else { t + r * (3.075 * (r / 0.005).log2() + 0.86).max(1.0) };
+        cost.is_finite().then_some(cost)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +58,15 @@ mod tests {
         assert_eq!(from_f64_exact(f64::from_bits(1)).unwrap().den(), &(BigUint::one() << 1074usize));
         assert_eq!(from_f64_exact(f64::NAN), Err(LEGACY_FIT_NOT_FINITE));
         assert_eq!(from_f64_exact(-1.0), Err(LEGACY_FIT_NEGATIVE));
+    }
+
+    #[test]
+    fn product_fit_is_the_published_t() {
+        let t = product_t_fit(&BigUint::from(4u8), &BigUint::from(0u8)).unwrap();
+        assert_eq!(t, 4.0);
+        let one = product_t_fit(&BigUint::from(0u8), &BigUint::from(1u8)).unwrap();
+        assert_eq!(one, 3.075 * (1.0f64 / 0.005).log2() + 0.86);
+        let huge = BigUint::from(1u8) << 2000usize;
+        assert_eq!(product_t_fit(&huge, &BigUint::from(1u8)), None);
     }
 }
