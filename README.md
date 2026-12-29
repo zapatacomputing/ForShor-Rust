@@ -72,7 +72,7 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 | Dual-run DAG cache & Darwin zero-Lean sandbox | **`15/15`** boards byte-identical (`7/7` active sandbox denials) |
 | 4-way SDK parity (`C == Rust == Python == ref_parser.py`) | **`100.0%`** (`79/79` cases, `0` disagreements) |
 | Qualtran `CompiledCircuitIrBloq` record cross-check (`pp`, `ptp`, `full`, `compose`) | **``4/4` boards: `ΔQ = ΔToffoli+And = ΔRot = ΔT = 0` (record against bill)`** |
-| Live `forshor-site` v2/v2.1 Zod & JSON-Schema (`Ajv2020`) suite | **`56/56`** publish requests (`218` panels, `6/6` schemas, `8/8` negative controls) |
+| Live site v2/v2.1 Zod & JSON-Schema (`Ajv2020`) suite | **`56/56`** publish requests (`218` panels, `6/6` schemas, `8/8` negative controls) |
 
 ### Sealed S5 Aeneas → Lean `v4.36.0` Kernels
 The six S5 kernels below are byte-pinned in [`provenance/PROVENANCE.json`](provenance/PROVENANCE.json) (the seven Layer-1 kernels of Waves A/B are listed there too):
@@ -132,8 +132,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B tools/qualtran_fit/test_submit_pipeline.py 
 # 6. Circuit oracle: every priced component against its own gate-level circuit
 FORSHOR_BIN=./out_build/forshor python3 -m pytest oracle/tests -q
 
-# 7. Live forshor-site v2/v2.1 contract & Zod validation (56/56 publish requests, 218 panels)
-PYTHONDONTWRITEBYTECODE=1 python3 -B tools/test_export_site_v2.py --binary ./out_build/forshor --site-repo /path/to/forshor-site
+# 7. Live site v2/v2.1 contract & Zod validation (56/56 publish requests, 218 panels)
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/test_export_site_v2.py --binary ./out_build/forshor --site-repo /path/to/site-checkout
 ```
 
 ---
