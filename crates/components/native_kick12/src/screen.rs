@@ -237,20 +237,30 @@ pub fn accumulate(
     }
     let limbs = if max_bits <= 2048 { DEFAULT_LIMBS } else { limbs_for(max_bits) };
     let uncertainty = uncertainty(limbs);
-    let mut rounds = Vec::with_capacity(multipliers.len());
+    let mut unique_rounds = Vec::<Round>::new();
+    let mut index_by_r = std::collections::HashMap::<&BigUint, usize>::new();
+    let mut round_indices = Vec::with_capacity(multipliers.len());
     for r in multipliers {
+        if let Some(&idx) = index_by_r.get(r) {
+            round_indices.push(idx);
+            continue;
+        }
         let mut digits = vec![0u64; limbs];
         for (dst, v) in digits.iter_mut().zip(r.iter_u64_digits()) {
             *dst = v;
         }
-        rounds.push(Round { r, digits });
+        let idx = unique_rounds.len();
+        index_by_r.insert(r, idx);
+        unique_rounds.push(Round { r, digits });
+        round_indices.push(idx);
     }
-    let mut totals = vec![Counts::default(); rounds.len()];
-    let mut work = 128_000_000u64;
-    let mut remaining = 4_000_000u64;
+    let mut unique_totals = vec![Counts::default(); unique_rounds.len()];
+    let scale = (limbs.div_ceil(DEFAULT_LIMBS) as u64).max(1).pow(3);
+    let mut work = 128_000_000u64.saturating_mul(scale);
+    let mut remaining = 4_000_000u64.saturating_mul(scale);
     for (num, den, x, z, copies) in paths {
         let n = x + z;
-        work = work.checked_sub(n.div_ceil(64) * rounds.len() as u64).ok_or(LIMIT)?;
+        work = work.checked_sub(n.div_ceil(64) * multipliers.len() as u64).ok_or(LIMIT)?;
         if n > u64::from(MAX_N) || num.bits().max(den.bits()) > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS || den.is_zero() {
             return Err(LIMIT.into());
         }
@@ -264,7 +274,7 @@ pub fn accumulate(
         prefix.resize(words, 0);
         prefix.reverse();
         let cost = d.bits().div_ceil(2304).pow(2);
-        for (round, bin) in rounds.iter().zip(&mut totals) {
+        for (round, bin) in unique_rounds.iter().zip(&mut unique_totals) {
             if w.is_zero() || round.r.is_zero() {
                 bin.identities += n * copies;
                 continue;
@@ -320,7 +330,10 @@ pub fn accumulate(
             }
         }
     }
-    Ok(totals)
+    Ok(round_indices
+        .into_iter()
+        .map(|idx| unique_totals[idx].clone())
+        .collect())
 }
 
 #[cfg(test)]

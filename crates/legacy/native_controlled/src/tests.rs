@@ -5,7 +5,11 @@ fn leaf(num: i128, den: BigUint, rate: f64) -> Value {
     let one = BigUint::from(1u32);
     let mut digits = vec![0; DEFAULT_LIMBS];
     digits[0] = 1;
-    let rounds = [Round { r: &one, digits }];
+    let rounds = [Round {
+        r: &one,
+        digits,
+        times: 1,
+    }];
     let test = Test::new(1_000_000_000, rate).unwrap();
     let paths = [(num.into(), den, 3, 3, 7)];
     cumulative(accumulate(&paths, &rounds, &one, &test).unwrap(), 42, 7)
@@ -70,6 +74,7 @@ fn every_offset(bits: usize) {
     let round = Round {
         r: &r,
         digits: vec![u64::MAX; limbs],
+        times: 1,
     };
     let uncertainty = uncertainty(limbs);
     let mask = BigUint::from(u128::MAX);
@@ -109,6 +114,31 @@ fn legacy_controlled_limbs_and_uncertainty_at_2048_unchanged() {
     assert_eq!(limbs_for(2049), 33);
     assert_eq!(limbs_for(u64::from(MAX_N)), MAX_LIMBS);
     assert_eq!(uncertainty(32), 65);
+}
+
+#[test]
+fn grouped_rounds_match_enumerating_rounds() {
+    let one = BigUint::from(1u32);
+    let zero = BigUint::from(0u32);
+    let mut d1 = vec![0; DEFAULT_LIMBS];
+    d1[0] = 1;
+    let d0 = vec![0; DEFAULT_LIMBS];
+    let test = Test::new(1_000_000_000, 120.0).unwrap();
+    let paths = [((-1i128).into(), 16u32.into(), 3, 3, 7)];
+    let enumerated = [
+        Round { r: &one, digits: d1.clone(), times: 1 },
+        Round { r: &one, digits: d1.clone(), times: 1 },
+        Round { r: &one, digits: d1.clone(), times: 1 },
+        Round { r: &zero, digits: d0.clone(), times: 1 },
+        Round { r: &zero, digits: d0.clone(), times: 1 },
+    ];
+    let grouped = [
+        Round { r: &one, digits: d1, times: 3 },
+        Round { r: &zero, digits: d0, times: 2 },
+    ];
+    let want = cumulative(accumulate(&paths, &enumerated, &one, &test).unwrap(), 210, 35);
+    let got = cumulative(accumulate(&paths, &grouped, &one, &test).unwrap(), 210, 35);
+    assert_eq!(got, want);
 }
 
 #[test]

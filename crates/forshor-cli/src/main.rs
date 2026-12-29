@@ -2198,20 +2198,6 @@ impl Session {
         {
             return Err("width_pending");
         }
-        // The controlled steps (1 and 5) cost about n^3 (a kick screen) or more (the catalytic round grid) to
-        // price, so past a fixed width they are not priced until their census is computed in closed form. The
-        // gate reads only the width and the selected backends, never a clock.
-        {
-            let n = accounting::sizes_geometry(msg.get("sizes"))?.n;
-            if n != forshor_schema::geometry::PRIMARY_N {
-                let steps = &choices["submitted_full_run"]["design"]["phase_product"];
-                let backend = |step: &str| steps[step]["backend"].as_str();
-                let controlled = |name: &str| ["step1", "step5"].iter().any(|s| backend(s) == Some(name));
-                if (controlled("selective_kick") && n > 4096) || (controlled("catalytic") && n > 2048) {
-                    return Err("width_compute_pending");
-                }
-            }
-        }
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
         if let Some(sizes) = msg.get("sizes") {
             binding["sizes"] = sizes.clone();

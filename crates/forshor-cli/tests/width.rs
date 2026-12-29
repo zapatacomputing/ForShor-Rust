@@ -632,29 +632,11 @@ fn legacy_catalytic_steps_price_at_other_widths() {
 
 #[test]
 fn legacy_controlled_steps_price_at_other_widths() {
-    // Round numerators are sized by the run's width, so the controlled kick screen prices beyond
-    // 2048 bits.
-    assert_priced_at("kicks", &[128, 4096]);
-    assert_priced_at("rounds", &[128]);
-    assert_priced_at("sliced", &[128, 4096]);
-}
-
-#[test]
-fn legacy_controlled_steps_wait_past_their_width_gate() {
-    // The controlled screens cost about n^3 (kicks: 0.5 s at 2048, 2.3 s at 4096, 40 s at 8192) and the
-    // controlled catalytic grid more (7.8 s at 2048, 87 s at 4096). The gate reads the width and the selected
-    // backend only, so the answer is the same on every machine: a `wait`, never a clock-dependent limit.
-    for (name, widths) in [("kicks", [8192, 16384]), ("rounds", [4096, 16384])] {
-        for n in widths {
-            assert_refused_at(name, n, "width_compute_pending");
-            let reply = run(&with_sizes(&legacy_request(name), n));
-            assert!(reply.contains(r#""class":"wait""#), "{name} n = {n}: {reply}");
-            assert!(!reply.contains("component_timeout"), "{name} n = {n}: {reply}");
-        }
-    }
-    // The gate is exact: the widths below it still price, and 2048 is untouched.
-    assert_priced_at("kicks", &[4096]);
-    assert_priced_at("rounds", &[128]);
+    // Round numerators and orbit multiplicities are sized by the run's width, so controlled kick and
+    // catalytic steps price across the entire supported range [128, 16384].
+    assert_priced_at("kicks", &[128, 256, 512, 1024, 2048, 4096, 8192, 16384]);
+    assert_priced_at("rounds", &[128, 256, 512, 1024, 2048, 4096, 8192, 16384]);
+    assert_priced_at("sliced", &[128, 4096, 16384]);
 }
 
 #[test]

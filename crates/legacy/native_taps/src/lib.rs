@@ -76,15 +76,34 @@ impl Angle {
     }
 }
 
-#[derive(Default)]
 struct Census {
     groups: BTreeMap<(BigInt, BigUint), BTreeMap<i32, u64>>,
     total: u64,
     distinct: usize,
     bytes: u64,
+    max_cp: u64,
+    max_bytes: u64,
+}
+
+impl Default for Census {
+    fn default() -> Self {
+        Self::with_width(2048)
+    }
 }
 
 impl Census {
+    fn with_width(n_bits: u64) -> Self {
+        let scale = n_bits.div_ceil(2048).max(1).pow(2);
+        Self {
+            groups: BTreeMap::new(),
+            total: 0,
+            distinct: 0,
+            bytes: 0,
+            max_cp: MAX_CP.saturating_mul(scale),
+            max_bytes: (1536u64 << 20).saturating_mul(scale),
+        }
+    }
+
     // All powers of two are kept exact, including whole turns and zero. Merge
     // equal angles by multiplicity only; no cancellation of physical taps.
     fn add(&mut self, angle: &Angle, shifts: impl Iterator<Item = (u32, u64)>) -> Result<()> {
@@ -92,7 +111,7 @@ impl Census {
         let bins = self.groups.entry(key).or_default();
         for (bit, copies) in shifts {
             self.total += copies;
-            if self.total > MAX_CP {
+            if self.total > self.max_cp {
                 return Err("J5 per-call CP limit".into());
             }
             let shift = if angle.num.is_zero() {
@@ -108,7 +127,7 @@ impl Census {
                     let bits =
                         angle.num.bits() + angle.den.bits() + u64::from(shift.unsigned_abs());
                     self.bytes += 320 + bits.div_ceil(8);
-                    if self.bytes > 1536 << 20 {
+                    if self.bytes > self.max_bytes {
                         return Err("J5 distinct CP storage limit".into());
                     }
                     self.distinct += 1;
@@ -205,12 +224,12 @@ pub fn stream(
         return Err("expected J5 internal-borrow PP macro".into());
     }
     let rotations = part["rotations"].as_u64().ok_or("missing E1 rotations")?;
-    if rotations > 3 * count * MAX_CP {
+    let mut census = Census::with_width(u64::from(geo.n));
+    if rotations > 3 * count * census.max_cp {
         return Err("J5 per-call CP limit".into());
     }
     let bands = bands(request)?;
     let n = BigInt::from(board_modulus(geo));
-    let mut census = Census::default();
     census.strip(&bands, geo.work_w as u32, z as u32, Angle::new(n, BigUint::one(), -(scale as i32))?)?;
     if rotations != 3 * count * census.total {
         return Err("J5 CP count disagrees with E1".into());
@@ -249,7 +268,8 @@ pub fn hybrid(
     if !supported(request) {
         return Err("expected hybrid internal-borrow PP bands".into());
     }
-    if rotations > 3 * MAX_CP {
+    let mut census = Census::with_width(u64::from(geo.n));
+    if rotations > 3 * census.max_cp {
         return Err("hybrid per-call CP limit".into());
     }
     let n = BigInt::from(board_modulus(geo));
@@ -260,7 +280,6 @@ pub fn hybrid(
         _ => return Err("unsupported hybrid CP site".into()),
     };
     let angle = Angle::new(numerator, BigUint::one(), -((geo.work_w + geo.data_carry_w) as i32))?;
-    let mut census = Census::default();
     census.child(&bands(request)?, geo.work_w as u32, geo.data_carry_w as u32, false, &angle)?;
     if rotations != 3 * census.total {
         return Err("hybrid CP count disagrees with unsigned AF".into());

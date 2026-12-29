@@ -577,10 +577,58 @@ impl Batch {
     }
 }
 
+struct ReducedWeight {
+    w: BigUint,
+    digits: Vec<u64>,
+    mult: u64,
+}
+
+fn middle_window(a_rev: &[u64], w_digits: &[u64], guard: usize) -> Option<(u64, u64)> {
+    let mut c_gm1 = 0u128;
+    let mut c_g = 0u128;
+    let mut top128 = 0u128;
+    for (j, &wj) in w_digits.iter().enumerate() {
+        if wj == 0 {
+            continue;
+        }
+        let w = u128::from(wj);
+        let a4 = a_rev[j + 1];
+        let a3 = u128::from(a_rev[j + 2]);
+        let a2 = u128::from(a_rev[j + 3]);
+        let a1 = u128::from(a_rev[j + 4]);
+        let a0 = u128::from(a_rev[j + 5]);
+
+        let p0 = w * a0;
+        let p1 = w * a1;
+        let p2 = w * a2;
+        let p3 = w * a3;
+        let p4_lo = wj.wrapping_mul(a4);
+
+        c_gm1 += (p0 >> 64) + (p1 & 0xffff_ffff_ffff_ffff);
+        c_g += (p1 >> 64) + (p2 & 0xffff_ffff_ffff_ffff);
+        top128 = top128
+            .wrapping_add(p2 >> 64)
+            .wrapping_add(p3)
+            .wrapping_add(u128::from(p4_lo) << 64);
+    }
+    let gm1_lo = c_gm1 as u64;
+    if gm1_lo > u64::MAX.saturating_sub(2 * guard as u64) {
+        return None;
+    }
+    c_g += c_gm1 >> 64;
+    let g_lo = c_g as u64;
+    if g_lo == u64::MAX {
+        return None;
+    }
+    top128 = top128.wrapping_add(c_g >> 64);
+    Some((top128 as u64, (top128 >> 64) as u64))
+}
+
 struct Rounds<'a> {
     // Group by denominator before reduction: an integer part of a rational
     // factor cannot be discarded when the path weight is non-integral.
     factors: BTreeMap<&'a BigUint, BTreeMap<&'a BigInt, u64>>,
+    reduced_cache: BTreeMap<(usize, BigUint), Vec<ReducedWeight>>,
     initial_budget: u64,
     remaining: u64,
 }
@@ -598,16 +646,18 @@ impl<'a> Rounds<'a> {
         {
             return Err("phase_round_limit".into());
         }
-        let mut factors = BTreeMap::new();
+        let mut factors: BTreeMap<&'a BigUint, BTreeMap<&'a BigInt, u64>> = BTreeMap::new();
         for (num, den) in multipliers {
             let group = factors.entry(den).or_insert_with(BTreeMap::new);
             *group.entry(num).or_insert(0) += 1;
         }
         let distinct: u64 = factors.values().map(|g| g.len() as u64).sum();
         let scale = distinct.div_ceil(4095).clamp(1, 16);
-        let budget = 64_000_000u64.saturating_mul(scale);
+        let width_scale = scale_bits.div_ceil(SCALE_BITS).max(1).pow(3);
+        let budget = 64_000_000u64.saturating_mul(scale).saturating_mul(width_scale);
         Ok(Self {
             factors,
+            reduced_cache: BTreeMap::new(),
             initial_budget: budget,
             remaining: budget,
         })
@@ -644,70 +694,158 @@ impl<'a> Rounds<'a> {
                     * grid_cost;
                 self.remaining = self.remaining.checked_sub(work).ok_or("phase_round_limit")?;
 
-                let mut reduced = BTreeMap::new();
-                for &(weight, mult) in &weights {
-                    *reduced.entry(residue(weight, &modulus)).or_insert(0u64) += mult;
-                }
-                let mut reduced: Vec<_> = reduced.into_iter().collect();
-                reduced.sort_unstable_by_key(|(_, mult)| *mult);
+                let cache_key = (rows.len(), modulus.clone());
+                let reduced = if let Some(cached) = self.reduced_cache.get(&cache_key) {
+                    cached
+                } else {
+                    let guard = modulus.bits().div_ceil(64) as usize;
+                    let pairs: Vec<(BigUint, u64)> = if weights.len() >= 1024 {
+                        let workers = 8usize.min(weights.len());
+                        std::thread::scope(|scope| -> Result<Vec<(BigUint, u64)>, String> {
+                            let mut handles = Vec::new();
+                            let mut chunks = weights.chunks(weights.len().div_ceil(workers));
+                            let first = chunks.next().unwrap_or(&[]);
+                            for chunk in chunks {
+                                let m_ref = &modulus;
+                                handles.push(
+                                    std::thread::Builder::new()
+                                        .spawn_scoped(scope, move || {
+                                            chunk
+                                                .iter()
+                                                .map(|&(w, mult)| (residue(w, m_ref), mult))
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .map_err(|_| "phase_round_worker")?,
+                                );
+                            }
+                            let mut out: Vec<(BigUint, u64)> = first
+                                .iter()
+                                .map(|&(w, mult)| (residue(w, &modulus), mult))
+                                .collect();
+                            for h in handles {
+                                out.extend(h.join().map_err(|_| "phase_round_worker")?);
+                            }
+                            Ok(out)
+                        })?
+                    } else {
+                        weights
+                            .iter()
+                            .map(|&(w, mult)| (residue(w, &modulus), mult))
+                            .collect()
+                    };
+                    let mut map = BTreeMap::new();
+                    for (rem, mult) in pairs {
+                        *map.entry(rem).or_insert(0u64) += mult;
+                    }
+                    let mut list: Vec<_> = map.into_iter().collect();
+                    list.sort_unstable_by_key(|(_, mult)| *mult);
+                    let built: Vec<ReducedWeight> = list
+                        .into_iter()
+                        .map(|(w, mult)| {
+                            let mut digits = w.to_u64_digits();
+                            digits.resize(guard, 0);
+                            ReducedWeight { w, digits, mult }
+                        })
+                        .collect();
+                    self.reduced_cache.insert(cache_key.clone(), built);
+                    self.reduced_cache.get(&cache_key).unwrap()
+                };
                 let rounds: Vec<_> = factors.iter().map(|(&num, &times)| (num, times)).collect();
-                accumulate_group(grid, &modulus, &reduced, &rounds)?;
+                accumulate_group(grid, &modulus, reduced, &rounds)?;
             }
         }
         Ok(())
     }
 }
 
-// For board-sized groups, split the rounds over at most three private grids.
+// For board-sized groups, split the work over private grids.
 // Only column sums are merged; the caller has already counted all occurrences
 // once for the rounding term, sites and shell charge.
 fn accumulate_group(
     grid: &mut Grid,
     modulus: &BigUint,
-    weights: &[(BigUint, u64)],
+    weights: &[ReducedWeight],
     rounds: &[(&BigInt, u64)],
 ) -> Result<(), String> {
-    if rounds.len() * weights.len() < 200_000 || rounds.len() < 3 {
+    if rounds.len() * weights.len() < 200_000 {
         accumulate_chunk(grid, modulus, weights, rounds);
         return Ok(());
     }
-    let mut chunks = rounds.chunks(rounds.len().div_ceil(3));
-    let first = chunks.next().ok_or("invalid_phase_round")?;
-    std::thread::scope(|scope| {
-        let mut workers = Vec::new();
-        for chunk in chunks {
-            let mut local = Grid::new(
-                grid.n,
-                grid.by_shape,
-                grid.w_min,
-                grid.w_max,
-                grid.g_extra,
-            );
-            let worker = std::thread::Builder::new()
-                .spawn_scoped(scope, move || {
-                    accumulate_chunk(&mut local, modulus, weights, chunk);
-                    local.cols
-                })
-                .map_err(|_| "phase_round_worker")?;
-            workers.push(worker);
-        }
-        accumulate_chunk(grid, modulus, weights, first);
-        for worker in workers {
-            let cols = worker.join().map_err(|_| "phase_round_worker")?;
-            for (out, add) in grid.cols.iter_mut().zip(cols) {
-                for (total, count) in out.iter_mut().zip(add) {
-                    *total += count;
+    let n_workers = 8usize;
+    if rounds.len() >= n_workers {
+        let mut chunks = rounds.chunks(rounds.len().div_ceil(n_workers));
+        let first = chunks.next().ok_or("invalid_phase_round")?;
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for chunk in chunks {
+                let mut local = Grid::new(
+                    grid.n,
+                    grid.by_shape,
+                    grid.w_min,
+                    grid.w_max,
+                    grid.g_extra,
+                );
+                let worker = std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        accumulate_chunk(&mut local, modulus, weights, chunk);
+                        local.cols
+                    })
+                    .map_err(|_| "phase_round_worker")?;
+                workers.push(worker);
+            }
+            accumulate_chunk(grid, modulus, weights, first);
+            for worker in workers {
+                let cols = worker.join().map_err(|_| "phase_round_worker")?;
+                for (out, add) in grid.cols.iter_mut().zip(cols) {
+                    for (total, count) in out.iter_mut().zip(add) {
+                        *total += count;
+                    }
                 }
             }
-        }
+            Ok(())
+        })
+    } else if weights.len() >= n_workers {
+        let mut chunks = weights.chunks(weights.len().div_ceil(n_workers));
+        let first = chunks.next().ok_or("invalid_phase_round")?;
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for chunk in chunks {
+                let mut local = Grid::new(
+                    grid.n,
+                    grid.by_shape,
+                    grid.w_min,
+                    grid.w_max,
+                    grid.g_extra,
+                );
+                let worker = std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        accumulate_chunk(&mut local, modulus, chunk, rounds);
+                        local.cols
+                    })
+                    .map_err(|_| "phase_round_worker")?;
+                workers.push(worker);
+            }
+            accumulate_chunk(grid, modulus, first, rounds);
+            for worker in workers {
+                let cols = worker.join().map_err(|_| "phase_round_worker")?;
+                for (out, add) in grid.cols.iter_mut().zip(cols) {
+                    for (total, count) in out.iter_mut().zip(add) {
+                        *total += count;
+                    }
+                }
+            }
+            Ok(())
+        })
+    } else {
+        accumulate_chunk(grid, modulus, weights, rounds);
         Ok(())
-    })
+    }
 }
 
 fn accumulate_chunk(
     grid: &mut Grid,
     modulus: &BigUint,
-    weights: &[(BigUint, u64)],
+    weights: &[ReducedWeight],
     rounds: &[(&BigInt, u64)],
 ) {
     let top = grid.first + grid.cols.len() as u64;
@@ -733,9 +871,28 @@ fn accumulate_chunk(
         // A*w <= r*w*2^P/D < A*w + w, w < 2^(shift-64).
         // Only an all-ones guard limb can carry into the window.
         let a = (&r << (shift + top as usize)) / modulus;
-        for (w, m) in weights {
+        let a_rev = if use_packed {
+            let mut rev = vec![0u64; 1];
+            let mut ad = a.to_u64_digits();
+            ad.resize(guard + 4, 0);
+            rev.extend_from_slice(&ad);
+            rev.reverse();
+            rev
+        } else {
+            Vec::new()
+        };
+        for rw in weights {
+            let w = &rw.w;
+            let mult = u128::from(times) * u128::from(rw.mult);
+            if use_packed {
+                if let Some((lo, hi)) = middle_window(&a_rev, &rw.digits, guard) {
+                    let word = (u128::from(lo) | (u128::from(hi) << 64))
+                        & (u128::MAX >> (128 - top));
+                    batch.add(grid, word, mult);
+                    continue;
+                }
+            }
             let product = &a * w;
-            let mult = u128::from(times) * u128::from(*m);
             let mut limbs = product.iter_u64_digits();
             if limbs.nth(guard) == Some(u64::MAX) {
                 let z = (((&r * w) % modulus) << top) / modulus;

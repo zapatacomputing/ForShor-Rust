@@ -32,6 +32,7 @@ const LIMIT: &str = "controlled kick work limit";
 struct Round<'a> {
     r: &'a BigUint,
     digits: Vec<u64>,
+    times: u64,
 }
 
 // B = 2^64. At bit offset h, a holds the reversed limbs of
@@ -222,7 +223,16 @@ fn accumulate(
     let mut bins = [Bin::default(); 33];
     let limbs = rounds.first().map_or(DEFAULT_LIMBS, |r| r.digits.len());
     let uncertainty = uncertainty(limbs);
-    let mut remaining = 4_000_000u64;
+    let scale = (limbs.div_ceil(DEFAULT_LIMBS) as u64).max(1).pow(3);
+    let mut remaining = 4_000_000u64.saturating_mul(scale);
+    let use_barrett = paths.len() >= 512 && modulus.bits() > 2048;
+    let k_limbs = limbs + 2;
+    let barrett_words = limbs + 3;
+    let barrett_inv = if use_barrett {
+        Some((BigUint::from(1u32) << (64 * (barrett_words + k_limbs))) / modulus)
+    } else {
+        None
+    };
     for (num, den, x, z, copies) in paths {
         let n = x + z;
         let d = den * modulus;
@@ -231,13 +241,27 @@ fn accumulate(
         let w = num.magnitude() % &d;
         let blocks = n.div_ceil(64) as usize;
         let words = limbs + 2 + blocks;
-        let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
+        let mut prefix = if let Some(inv) = barrett_inv.as_ref().filter(|_| den == &BigUint::from(1u32) && words == barrett_words) {
+            let prod: BigUint = &w * inv;
+            let mut plimbs = prod.to_u64_digits();
+            let guard = plimbs.get(k_limbs - 1).copied().unwrap_or(0);
+            if guard == u64::MAX {
+                ((&w << (64 * words)) / &d).to_u64_digits()
+            } else if plimbs.len() > k_limbs {
+                plimbs.split_off(k_limbs)
+            } else {
+                Vec::new()
+            }
+        } else {
+            ((&w << (64 * words)) / &d).to_u64_digits()
+        };
         prefix.resize(words, 0);
         prefix.reverse();
         let cost = d.bits().div_ceil(2304).pow(2);
         for round in rounds {
+            let mult = copies * round.times;
             if w.is_zero() || round.r.is_zero() {
-                bins[0].identities += n * copies;
+                bins[0].identities += n * mult;
                 continue;
             }
             let mut first = 33;
@@ -267,24 +291,26 @@ fn accumulate(
                         let bin = &mut bins[hit.width as usize];
                         if hit.width == 0 {
                             // Every higher bit is a signed multiple of this turn.
-                            bin.identities += (n - offset - j) * copies;
+                            bin.identities += (n - offset - j) * mult;
                             break 'blocks;
                         }
                         first = first.min(hit.width);
-                        bin.kicks += copies;
-                        bin.exact += u64::from(hit.exact) * copies;
-                        bin.charge += method_rules::kick_charge(hit.width) * copies;
-                        bin.deviation += hit.error * *copies as f64;
+                        bin.kicks += mult;
+                        bin.exact += u64::from(hit.exact) * mult;
+                        bin.charge += method_rules::kick_charge(hit.width) * mult;
+                        for _ in 0..round.times {
+                            bin.deviation += hit.error * *copies as f64;
+                        }
                     }
                 }
             }
             if first <= 32 {
                 let bin = &mut bins[first as usize];
-                bin.kicking_leaves += copies;
+                bin.kicking_leaves += mult;
                 bin.widest = bin.widest.max((n, *z));
                 // q = ctrl AND p retains the board's 4n T. Only the two
                 // arithmetic shells differ; credit once at the first hit.
-                bin.saving += 8 * (2 * n - 2 - x.max(z)) * copies;
+                bin.saving += 8 * (2 * n - 2 - x.max(z)) * mult;
             }
         }
     }
@@ -332,24 +358,33 @@ pub fn bins(
     }
     let max_bits = factors.iter().map(|(r, _)| r.bits()).max().unwrap_or(0);
     let limbs = limbs_for(max_bits);
-    let mut rounds = Vec::with_capacity(factors.len());
+    let mut rounds: Vec<Round> = Vec::with_capacity(factors.len());
+    let mut index_by_r = std::collections::HashMap::<&BigUint, usize>::new();
     for (r, den) in &factors {
         if den != &modulus || r.bits() > u64::from(MAX_N) {
             return Err("controlled modulus".into());
         }
+        let mag = r.magnitude();
+        if let Some(&idx) = index_by_r.get(mag) {
+            rounds[idx].times += 1;
+            continue;
+        }
         let mut digits = vec![0u64; limbs];
-        for (digit, value) in digits.iter_mut().zip(r.magnitude().iter_u64_digits()) {
+        for (digit, value) in digits.iter_mut().zip(mag.iter_u64_digits()) {
             *digit = value;
         }
+        index_by_r.insert(mag, rounds.len());
         rounds.push(Round {
-            r: r.magnitude(),
+            r: mag,
             digits,
+            times: 1,
         });
     }
     // factors() checks sum(n * copies) * x_w == sites; even 124 T
     // per site fits u64 under Test::new's original rotation bound.
     let mut leaves = 0;
-    let mut work = 128_000_000u64;
+    let work_scale = u64::from(geo.n).div_ceil(2048).max(1).pow(3);
+    let mut work = 128_000_000u64.saturating_mul(work_scale);
     for (num, den, x, z, m) in &paths {
         if num.bits().max(den.bits()) > 32_768u64.max(2 * geo.scratch_w)
             || den.is_zero()
@@ -362,28 +397,54 @@ pub fn bins(
         leaves += m * geo.x_w;
         work = work.checked_sub((x + z).div_ceil(64) * geo.x_w).ok_or(LIMIT)?;
     }
-    let workers = if paths.len() >= 48 { 3 } else { 1 };
-    let result = std::thread::scope(|scope| -> Result<Histogram> {
-        let mut chunks = rounds.chunks(rounds.len().div_ceil(workers));
-        let first = chunks.next().unwrap();
-        let mut handles = Vec::new();
-        for chunk in chunks {
-            handles.push(
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, || accumulate(&paths, chunk, &modulus, &test))
-                    .map_err(|_| "controlled worker start")?,
-            );
-        }
-        let mut total = accumulate(&paths, first, &modulus, &test)?;
-        for handle in handles {
-            for (bin, other) in total
-                .iter_mut()
-                .zip(handle.join().map_err(|_| "controlled worker")??)
-            {
-                bin.add(other);
+    let result = if rounds.len() < 64 && paths.len() >= 48 {
+        let workers = 8usize;
+        std::thread::scope(|scope| -> Result<Histogram> {
+            let mut chunks = paths.chunks(paths.len().div_ceil(workers));
+            let first = chunks.next().unwrap();
+            let mut handles = Vec::new();
+            for chunk in chunks {
+                handles.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, || accumulate(chunk, &rounds, &modulus, &test))
+                        .map_err(|_| "controlled worker start")?,
+                );
             }
-        }
-        Ok(total)
-    })?;
+            let mut total = accumulate(first, &rounds, &modulus, &test)?;
+            for handle in handles {
+                for (bin, other) in total
+                    .iter_mut()
+                    .zip(handle.join().map_err(|_| "controlled worker")??)
+                {
+                    bin.add(other);
+                }
+            }
+            Ok(total)
+        })?
+    } else {
+        let workers = if paths.len() >= 48 { 3 } else { 1 };
+        std::thread::scope(|scope| -> Result<Histogram> {
+            let mut chunks = rounds.chunks(rounds.len().div_ceil(workers));
+            let first = chunks.next().unwrap();
+            let mut handles = Vec::new();
+            for chunk in chunks {
+                handles.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, || accumulate(&paths, chunk, &modulus, &test))
+                        .map_err(|_| "controlled worker start")?,
+                );
+            }
+            let mut total = accumulate(&paths, first, &modulus, &test)?;
+            for handle in handles {
+                for (bin, other) in total
+                    .iter_mut()
+                    .zip(handle.join().map_err(|_| "controlled worker")??)
+                {
+                    bin.add(other);
+                }
+            }
+            Ok(total)
+        })?
+    };
     Ok(cumulative(result, sites, leaves))
 }
