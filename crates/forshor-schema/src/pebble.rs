@@ -84,6 +84,8 @@ pub const MAX_PEBBLE_NODES: usize = 1024;
 /// Longest schedule. Equal to the kernel's cap.
 pub const MAX_PEBBLE_STEPS: usize = 65536;
 
+/// The code design-tree validation returns for any `pebble` parameter in this release.
+pub const DESIGN_TREE_PEBBLE_WAIT: &str = "design_tree_pebble_wait";
 pub const DESIGN_TREE_PEBBLE_MALFORMED: &str = "design_tree_pebble_malformed";
 pub const DESIGN_TREE_PEBBLE_TOO_LARGE: &str = "design_tree_pebble_too_large";
 pub const DESIGN_TREE_PEBBLE_NOT_REVERSIBLE: &str = "design_tree_pebble_not_reversible";
@@ -355,17 +357,18 @@ pub fn check_pebbled(
     Ok((r, s))
 }
 
-/// Validates `tree`, then replaces every pebbled region by its expansion. A `pebble`
+/// Validates `tree` (the one walk that tolerates the `pebble` parameter, which
+/// `DesignTree::validate` refuses), then replaces every pebbled region by its expansion. A `pebble`
 /// parameter anywhere but on the own part of a band node is refused.
 pub fn expand_pebbles(
     tree: &DesignTree,
     schedule_ok: &dyn Fn(&PebbleRegion, &PebbleSchedule) -> bool,
 ) -> Result<DesignTree, Refusal> {
-    tree.validate()?;
+    tree.validate_structure()?;
     let mut budget = MAX_TREE_NODES;
     let root = expand_tree(&tree.root, schedule_ok, &mut budget)?;
     let out = DesignTree { schema: tree.schema.clone(), geometry: tree.geometry.clone(), root };
-    out.validate()?;
+    out.validate_structure()?;
     Ok(out)
 }
 

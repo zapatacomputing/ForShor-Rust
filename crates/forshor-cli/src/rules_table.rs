@@ -146,7 +146,7 @@ pub fn message_hygiene_violation(text: &str) -> Option<String> {
 }
 
 /// The table's invariants: ids strictly increasing, `rankable` exactly when `lean` and `s4_build_sha256` are
-/// both set, `value` only on limit rows, `wait` never a binary rule, and every message and fix passes the
+/// both set, `value` only on limit rows, `wait` only on a binary row that names the release it arrives in, and every message and fix passes the
 /// message hygiene gate.
 pub fn rules_table_invariants_of(rows: &[Rule]) -> Result<(), String> {
     for w in rows.windows(2) {
@@ -161,8 +161,8 @@ pub fn rules_table_invariants_of(rows: &[Rule]) -> Result<(), String> {
         if r.value.is_some() && r.class != VerdictClass::Limit {
             return Err(format!("{}: only a limit row carries a value", r.id));
         }
-        if r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary) {
-            return Err(format!("{}: the binary never emits a wait", r.id));
+        if r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary) && !r.message.contains("arrives in v") {
+            return Err(format!("{}: a binary wait row names the release it arrives in", r.id));
         }
         for text in [r.message, r.fix] {
             if let Some(bad) = message_hygiene_violation(text) {
@@ -812,6 +812,7 @@ pub static RULES: &[Rule] = &[
     rule("design_tree_module_unknown", VerdictClass::Rule, &[Layer::Binary], "A module named in the design tree is not defined by the submission or by this release.", "Define the module in the submission, or name one this release provides."),
     rule("design_tree_overlay_measured_ctrl", VerdictClass::Rule, &[Layer::Binary], "An overlay in the design tree sits under a control that its own measurement would drive.", "Move the overlay outside the controlled node, or remove the control."),
     rule("design_tree_overlay_unknown", VerdictClass::Rule, &[Layer::Binary], "An overlay named in the design tree is not one this release knows.", "Name an overlay from the list of options, or remove it."),
+    rule("design_tree_pebble_wait", VerdictClass::Wait, &[Layer::Binary], "The `pebble` parameter of a design tree node arrives in v1.2.0.", "Remove the `pebble` parameter from the design tree."),
     rule("design_tree_repeat_zero", VerdictClass::Rule, &[Layer::Binary], "A repeat node of the design tree repeats its child zero times.", "Use a repeat count of 1 or more, or remove the node."),
     rule("design_tree_too_deep", VerdictClass::Limit, &[Layer::Binary], "The design tree nests deeper than the supported depth.", "Flatten the tree so that it nests less deeply."),
     rule("design_tree_too_large", VerdictClass::Limit, &[Layer::Binary], "The design tree has more nodes than the supported size.", "Use fewer nodes, for example by repeating a child instead of listing it again."),

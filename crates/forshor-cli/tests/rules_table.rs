@@ -142,7 +142,11 @@ fn wait_class_serializes_and_binary_never_emits_it() {
     assert_eq!(serde_json::to_string(&VerdictClass::Rule).unwrap(), "\"rule\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Limit).unwrap(), "\"limit\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Fault).unwrap(), "\"fault\"");
-    assert!(RULES.iter().all(|r| r.class != VerdictClass::Wait || !r.applies_to.contains(&Layer::Binary)));
+    // The one binary wait row is a parameter the release does not offer yet; it names the release.
+    for r in RULES.iter().filter(|r| r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary)) {
+        assert_eq!(r.id, "design_tree_pebble_wait");
+        assert!(r.message.contains("arrives in v1.2.0"), "{}", r.message);
+    }
     for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
         let req = std::fs::read_to_string(format!("{}/tests/data/probes/{p}.json", manifest_dir())).unwrap();
         for mode in [&["--clean"][..], &["--clean", "--envelope-v2"][..]] {
@@ -172,7 +176,7 @@ fn public_messages_have_no_audit_codes() {
     // Built from pieces so that this file itself carries no such labels.
     let bad_texts = [
         ["see F", "-02 for details"].concat(),
-        ["L1", "-C04 failed"].concat(),
+        format!("L{}-C04 failed", 1),
         ["the wa", "ve of fixes"].concat(),
         ["in pha", "se1 only"].concat(),
         ["after gree", "ning"].concat(),
@@ -582,4 +586,19 @@ fn template_check_catches_a_code_inserting_template() {
     let distinct: std::collections::BTreeSet<String> = rows.iter().map(fix_without_id_words).collect();
     assert_eq!(distinct.len(), 1);
     assert!(rows.iter().all(|r| backticked(r.fix).iter().all(|n| is_own_id(n, r.id))));
+}
+
+#[test]
+fn design_tree_pebble_wait_row() {
+    let r = rule("design_tree_pebble_wait");
+    assert_eq!(r.class, VerdictClass::Wait);
+    assert_eq!(r.applies_to, &[Layer::Binary]);
+    assert!(!r.rankable && r.value.is_none());
+    assert!(r.message.contains("arrives in v1.2.0"), "{}", r.message);
+    assert_eq!(r.fix, "Remove the `pebble` parameter from the design tree.");
+    let listed = rules_json("test");
+    let doc: Value = serde_json::from_str(&listed).unwrap();
+    let row = doc["rules"].as_array().unwrap().iter().find(|x| x["id"] == "design_tree_pebble_wait").unwrap();
+    assert_eq!(row["class"], "wait");
+    assert_eq!(row["applies_to"], serde_json::json!(["binary"]));
 }

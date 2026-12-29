@@ -154,8 +154,32 @@ impl Connector {
 
 impl DesignTree {
     /// Structural validation; iterative, in preorder, so the first refusal is the
-    /// preorder-first defect.
+    /// preorder-first defect, except that a node carrying a `pebble` parameter is
+    /// refused first: that parameter is not offered in this release.
     pub fn validate(&self) -> Result<(), Refusal> {
+        let mut stack = vec![&self.root];
+        while let Some(t) = stack.pop() {
+            match t {
+                Tree::Node(n) if n.params.contains_key(crate::pebble::PEBBLE_PARAM) => {
+                    return Err(Refusal::new(
+                        crate::pebble::DESIGN_TREE_PEBBLE_WAIT,
+                        RefusalClass::Rejection,
+                        format!(
+                            "node {:?} carries a `pebble` parameter, which arrives in v1.2.0",
+                            n.provider
+                        ),
+                    ));
+                }
+                Tree::Conn { children, .. } => stack.extend(children.iter()),
+                Tree::Node(_) => {}
+            }
+        }
+        self.validate_structure()
+    }
+
+    /// The structural walk of [`DesignTree::validate`] without the `pebble` refusal;
+    /// the pebble expansion (not reachable from validation) reads trees through it.
+    pub(crate) fn validate_structure(&self) -> Result<(), Refusal> {
         let mut stack: Vec<(&Tree, usize, Ctx)> =
             vec![(&self.root, 0, Ctx { in_ctrl: false, in_adj: false })];
         let mut count = 0usize;

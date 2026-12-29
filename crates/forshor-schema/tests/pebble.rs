@@ -320,3 +320,33 @@ fn pebble_region_under_other_connectors_expands_in_place() {
     let r = region_of(&inner).unwrap();
     assert_eq!(out.root, seq(vec![leaf("before"), compute_uncompute(&r), leaf("after")]));
 }
+
+/// A `pebble` parameter is not offered: validation refuses it before any schedule is read.
+#[test]
+fn validation_refuses_a_pebble_parameter_with_the_wait_code() {
+    let t = band(with_pebble(leaf("a"), json!({"schedule": [["compute", 0]], "peak": 1})), vec![leaf("b")]);
+    for tree in [t.clone(), seq(vec![leaf("x"), t.clone()]), adj(t)] {
+        let r = design(tree).validate().unwrap_err();
+        assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_WAIT, RefusalClass::Rejection));
+        assert!(r.reason.contains("arrives in v1.2.0"), "{}", r.reason);
+    }
+    // Even a malformed value, or a defect that precedes it in preorder, reports the wait.
+    let bad = seq(vec![Tree::Conn { conn: Connector::Seq, children: vec![] }, with_pebble(leaf("a"), json!(7))]);
+    assert_eq!(design(bad).validate().unwrap_err().code, DESIGN_TREE_PEBBLE_WAIT);
+}
+
+#[test]
+fn a_tree_without_a_pebble_parameter_validates_as_before() {
+    let t = band(leaf("a"), vec![leaf("b"), leaf("c"), leaf("d")]);
+    design(t).validate().unwrap();
+    assert!(design(seq(vec![])).validate().is_err());
+}
+
+/// The expansion stays reachable for the next release, directly and not through validation.
+#[test]
+fn expansion_is_reached_directly_not_through_validation() {
+    let t = band(with_pebble(leaf("a"), PebbleSchedule::bennett(4).to_param()), vec![leaf("b"), leaf("c"), leaf("d")]);
+    let d = design(t);
+    assert_eq!(d.validate().unwrap_err().code, DESIGN_TREE_PEBBLE_WAIT);
+    assert!(expand_pebbles(&d, &accept).unwrap().validate().is_ok());
+}

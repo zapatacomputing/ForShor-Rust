@@ -336,8 +336,8 @@ def build_band(n, K, adder="gidney", L=None):
 
     Returns (C, xs, zs, info).  The phase accumulated on a basis state is exactly x * z.
     """
-    l, b, L0 = band_params(n, K)
-    L = L or L0
+    l, b, L_default = band_params(n, K)
+    L = L or L_default
     assert (2 * L) % K == 0 and L >= 2 * b + (l - 1).bit_length()
     widths = limb_widths(n, l, b)
     C = Circ()
