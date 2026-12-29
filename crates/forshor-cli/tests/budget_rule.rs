@@ -4,7 +4,7 @@
 //! - `blite_step4_alone_now_prices`: b3 on step4 only (S = 2,027,025,000, standalone atlas, delta = 1e-2, other claims < 4.95e-4) -> priced, phase_T == 2_310_828_770_250, and the ledger item unit == "half_diamond".
 //! - `blite_exact_boundary_refuses`: items op=[x] (OperatorNorm), hd=[y] (HalfDiamond) with x + y/2 == 1/200 exactly -> exact_ledger::fits(weighted_total, BudgetRule::V111BLite.pool()) == false. The refusal text from the binary names the bound 1/100 and "atlas-2^-41 fits".
 //! - `op_only_rows_unchanged`: for every ledger without half-diamond items, the V111BLite verdict and allocation equal v1.1.0's exact_budget::allocate (property over the board fixtures).
-//! - `pp_b3_row_half_weight`: PP board, S = 63,750 -> the hd item units == ceil(63750*10^60/225000000000), and the row's T is <= its v1.1.0 T.
+//! - `pp_b3_row_half_weight`: PP board, S = 63,750 -> the hd item units == ceil(63750*10^60/allowance_den), and the row's T is <= its v1.1.0 T.
 
 use forshor_cost::exact_ledger;
 use forshor_schema::budget::{BudgetRule, ErrorUnit};
@@ -165,7 +165,8 @@ fn blite_exact_boundary_refuses() {
             "submitted_primitive": {
                 "schema": "forshor.primitive-selection/v1",
                 "scope": "pp",
-                "backend": "adaptive-b3"
+                "backend": "adaptive-b3",
+                "atlas": "standalone"
             }
         }
     });
@@ -215,7 +216,7 @@ fn op_only_rows_unchanged() {
 
 #[test]
 fn pp_b3_row_half_weight() {
-    // PP board, S = 63,750 -> the hd item units == ceil(63750 * 10^60 / 225000000000), and the row's T is <= its v1.1.0 T.
+    // PP board, S = 63,750 -> the hd item units == ceil(63750 * 10^60 / allowance_den), and the row's T is <= its v1.1.0 T.
     let pp_req = json!({
         "board": "pp",
         "request": module("grow"),
@@ -235,9 +236,9 @@ fn pp_b3_row_half_weight() {
     assert_eq!(sites, 63_750);
     assert_eq!(attr["error_unit"], "half_diamond");
 
-    // Raw hd item units == ceil(63750 * 10^60 / 225_000_000_000)
+    // Raw hd item units == ceil(63750 * 10^60 / b3_standalone().allowance_den)
     let ten60 = BigUint::from(10u32).pow(60);
-    let den = BigUint::from(225_000_000_000u64);
+    let den = BigUint::from(native_synthesis::b3_standalone().allowance_den);
     let expected_units60 = (BigUint::from(sites) * &ten60 + (&den - 1u32)) / &den;
     assert_eq!(
         expected_units60.to_string(),
@@ -252,4 +253,72 @@ fn pp_b3_row_half_weight() {
     // so T == arithmetic_T + phase_T == 12741008 + 72675638 == 85416646 (<= v1.1.0 T).
     let t = bill["T"].as_f64().unwrap() as u64;
     assert_eq!(t, 85_416_646);
+}
+
+#[test]
+fn bfull_whole_run_same_atlas() {
+    // Under V120PoolDelta (pool = delta = 1/100, weight(HalfDiamond) = 1),
+    // S = 12,158,719,300 selects atlas 2^-41 (`12158719300 / 2^41 < 1/100`).
+    let sites = 12_158_719_300u64;
+    let rule = BudgetRule::V120PoolDelta;
+    let pool = rule.pool(); // 10^58 in units of 10^-60
+    let unit = BigUint::from(10u32).pow(60);
+
+    let atlas = native_synthesis::select_atlas(
+        sites,
+        &pool,
+        &rule,
+        native_synthesis::AtlasRequest::Auto,
+    )
+    .expect("whole run fits 2^-41 under V120PoolDelta");
+    assert_eq!(native_synthesis::atlas_id_str(atlas.id), "2^-41");
+
+    // 12158719300 / 2^41 < 1/100
+    let claim = native_synthesis::b3_charge(&unit, sites, atlas, &rule);
+    assert!(claim < pool, "claim={claim} must be < pool={pool}");
+    assert_eq!(
+        native_synthesis::b3_phase_t(sites, atlas).unwrap(),
+        16_827_789_098_393u64
+    );
+}
+
+#[test]
+fn bfull_rs_rotation_saves_3075_milli_t() {
+    // One RS rotation at a fixed eps pool under V120PoolDelta (pool = delta = 1/100)
+    // vs V111BLite (pool = delta/2 = 1/200) costs 3.075 T (3075 milli-T) less:
+    // RS rate(eps) = 3.075 * log2(1/eps) + 0.86, so doubling eps saves 3.075 * log2(2) = 3.075 T.
+    use forshor_schema::{ross_selinger_t_per_rot, BigRat};
+    let eps_lite = BigRat::from_biguints(BigUint::from(1u32), BigUint::from(200u32)).unwrap();
+    let eps_full = BigRat::from_biguints(BigUint::from(1u32), BigUint::from(100u32)).unwrap();
+    let t_lite = ross_selinger_t_per_rot(&eps_lite).unwrap();
+    let t_full = ross_selinger_t_per_rot(&eps_full).unwrap();
+    let diff = t_lite.sub(&t_full);
+    // Exact rational difference is 3075 / 1000 = 123 / 40 = 3.075 T (3075 milli-T).
+    let expected = BigRat::from_biguints(BigUint::from(3075u32), BigUint::from(1000u32)).unwrap();
+    assert_eq!(diff, expected);
+}
+
+#[test]
+fn bfull_boundary_strict() {
+    // Under V120PoolDelta, sum(op) + sum(hd) == 1/100 (10^58 units of 10^-60) -> refused.
+    let ten57 = BigUint::from(10u32).pow(57);
+    let op = BigUint::from(6u32) * &ten57; // 6 * 10^57 = 0.006
+    let hd = BigUint::from(4u32) * &ten57; // 4 * 10^57 = 0.004 (weight 1 -> 0.004)
+    let items_at_boundary = vec![
+        (op.clone(), ErrorUnit::OperatorNorm),
+        (hd.clone(), ErrorUnit::HalfDiamond),
+    ];
+    let total_at = exact_ledger::total(&items_at_boundary, BudgetRule::V120PoolDelta).unwrap();
+    assert_eq!(total_at, BudgetRule::V120PoolDelta.pool());
+    assert!(
+        !exact_ledger::fits(&total_at, &BudgetRule::V120PoolDelta.pool()),
+        "exact boundary 1/100 must be refused under V120PoolDelta"
+    );
+
+    let items_below = vec![
+        (op - 1u32, ErrorUnit::OperatorNorm),
+        (hd, ErrorUnit::HalfDiamond),
+    ];
+    let total_below = exact_ledger::total(&items_below, BudgetRule::V120PoolDelta).unwrap();
+    assert!(exact_ledger::fits(&total_below, &BudgetRule::V120PoolDelta.pool()));
 }

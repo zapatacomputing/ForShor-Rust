@@ -546,7 +546,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
             "atlas": atlas_descriptor_json(atlas),
             "sites": leaf_count, "phase_T": phase, "per_site_expected_T": b3_per_site_t(atlas),
             "probe_qubits": 1, "site_allowance": b3_site_allowance(atlas),
-            "allowance": cfg.amount(&allowance), "error_unit": "half_diamond", "t_kind": "expected_adaptive"
+            "allowance": cfg.amount(&allowance), "error_unit": "half_diamond",
+            "budget_rule": forshor_schema::BudgetRule::ACTIVE.id(), "t_kind": "expected_adaptive"
         });
     }
     let mut shell_saving = 0u64;
@@ -983,7 +984,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
             "atlas": result["attribution"]["B3"]["atlas"],
             "sites": result["attribution"]["B3"]["sites"],
             "phase_T": result["attribution"]["B3"]["phase_T"],
-            "error_unit": "half_diamond"
+            "error_unit": "half_diamond",
+            "budget_rule": forshor_schema::BudgetRule::ACTIVE.id()
         });
     }
     if !old_projection.is_null() {

@@ -2119,56 +2119,61 @@ impl Session {
             return Err("no_archived_board");
         }
         // A primitive on an ancilla-free (shave) walk is a kick form over the
-        // walk's scopes (ForShor `AF.KickLower.KScopes.ofDecl`):
-        //  * on a product board adaptive B3 is the walk's B3 kick at every
-        //    tap site;
-        //  * on the full board adaptive B3 is a product-board primitive and
-        //    kicks no scope (`ofDecl false`): the run is the plain
-        //    ancilla-free lowering, with the design's own step and family
-        //    forms;
-        //  * catalytic B2 is the B2u kick form everywhere an ancilla-free walk
-        //    carries it (`formOf .catalyticB2 = formOf .rossSelinger .uniform`):
-        //    on the PhaseProduct and PhaseTripleProduct boards the walk's own
-        //    B2u kick (`PTPKick.ptpKick` on the latter), on the full board's
-        //    hybrid comparator its `kick_form`, on J5 the uniform leaf's walk.
-        //    It is the plain walk's tap phases with the three rotations of each
-        //    pair merged into one kick per pair and one per wire: the same
-        //    phase function, fewer sites.
+        // walk's scopes (`native_borrow::kscopes_of_decl`, mirroring ForShor
+        // `AF.KickLower.KScopes.ofDecl`): adaptive B3 kicks every unowned tap
+        // site in B3 on every board; catalytic B2 (and the `uniform` leaf) kicks
+        // in B2u.
         let mut request = request;
-        let b3_scope = if kind == 1 { "ptp" } else { "pp" };
-        let shave_primitive = |backend: &str| {
-            !historical
-                && request["overflow"] == "shave"
-                && choices["submitted_primitive"]["backend"] == backend
-                && choices["submitted_primitive"]["scope"] == b3_scope
-        };
-        let b3_kick = shave_primitive("adaptive-b3") && kind != 2;
-        let b3_unkicked = shave_primitive("adaptive-b3") && kind == 2;
-        let b2_hybrid_kick = shave_primitive("catalytic-b2")
-            && kind == 2
-            && choices["submitted_comparator"] == "HRS-PP-hybrid";
-        let b2_j5_kick = shave_primitive("catalytic-b2") && kind == 2 && !b2_hybrid_kick;
-        // The same declaration in its leaf spelling (`PhaseLeaf.effectivePrimitive .uniform
-        // = .catalyticB2`): one submission, one circuit.
-        let uniform_leaf = !historical
+        let b3_board = native_borrow::Board::from_kind(kind);
+        let b3_scope = b3_board.expected_scope();
+        let prim_backend = if !historical
             && request["overflow"] == "shave"
-            && choices["submitted_phase_leaf"]
-                == json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"});
-        let b2_product_kick = kind != 2 && (shave_primitive("catalytic-b2") || uniform_leaf);
-        if b3_kick || b2_hybrid_kick || b2_product_kick {
+            && choices.get("submitted_phase_leaf").is_none()
+            && choices["submitted_primitive"]["schema"] == "forshor.primitive-selection/v1"
+            && choices["submitted_primitive"]["scope"] == b3_scope
+            && choices["submitted_primitive"].as_object().is_some_and(|o| {
+                o.keys().all(|k| {
+                    matches!(k.as_str(), "schema" | "scope" | "backend")
+                        || (k == "atlas" && choices["submitted_primitive"]["backend"] == "adaptive-b3")
+                })
+            })
+            && choices["submitted_primitive"].get("atlas").is_none_or(|a| {
+                matches!(a.as_str(), Some("auto" | "standalone" | "2^-40" | "2^-41" | "2^-45"))
+            })
+        {
+            choices["submitted_primitive"]["backend"].as_str().unwrap_or("")
+        } else {
+            ""
+        };
+        let shave_kick = if !historical && request["overflow"] == "shave" {
+            native_borrow::kscopes_of_decl(
+                b3_board,
+                prim_backend,
+                choices.get("submitted_phase_leaf"),
+                choices["submitted_comparator"].as_str(),
+            )
+        } else {
+            native_borrow::ShaveKick::None
+        };
+        if matches!(
+            shave_kick,
+            native_borrow::ShaveKick::B3
+                | native_borrow::ShaveKick::B2uProduct
+                | native_borrow::ShaveKick::B2uHybrid
+        ) {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
             }
-            request["kick_form"] = json!(if b3_kick { "b3" } else { "b2u" });
+            request["kick_form"] = json!(if shave_kick == native_borrow::ShaveKick::B3 { "b3" } else { "b2u" });
         }
         let declared_primitive = choices["submitted_primitive"].clone();
-        if b3_kick || b3_unkicked || b2_hybrid_kick || b2_j5_kick || b2_product_kick {
+        if shave_kick != native_borrow::ShaveKick::None {
             if let Some(map) = choices.as_object_mut() {
                 map.remove("submitted_primitive");
-                if b2_product_kick {
+                if shave_kick == native_borrow::ShaveKick::B2uProduct {
                     map.remove("submitted_phase_leaf");
                 }
-                if b2_j5_kick {
+                if shave_kick == native_borrow::ShaveKick::B2uJ5 {
                     map.insert(
                         "submitted_phase_leaf".into(),
                         json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"}),
@@ -2297,15 +2302,22 @@ impl Session {
         let (state, mut bill) = if let Some(archived) = price {
             ("archived_reference", archived.clone())
         } else {
+            let mut calc_binding = binding.clone();
+            if kind == 2 && shave_kick == native_borrow::ShaveKick::B3 {
+                calc_binding["request"]["b3_atlas"] = declared_primitive
+                    .get("atlas")
+                    .cloned()
+                    .unwrap_or_else(|| json!("auto"));
+            }
             let priced = accounting::calculate_with_delta(
-                &binding,
+                &calc_binding,
                 &product,
                 &plan,
                 &mut self.census,
                 &delta,
             );
             if let Some((refused, facts)) = product_b3_refusal.take() {
-                if priced != Err("kick_b3_atlas") {
+                if priced.is_err() && priced != Err("kick_b3_atlas") {
                     json::take_refusal_facts("kick_b3_atlas");
                     if let Some(facts) = facts {
                         json::record_refusal_facts("kick_b3_atlas", facts);
@@ -2322,7 +2334,7 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
-                Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
+                Err(reason @ ("kick_b3_atlas" | "R:leaf-no-site" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
@@ -2344,26 +2356,51 @@ impl Session {
             }
         };
         if bill.is_object() {
-            let realized = if b3_kick {
-                Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
-            } else if b2_product_kick && !declared_primitive.is_null() {
-                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
-            } else if b3_unkicked {
-                Some("no site of the full run: on the full board adaptive B3 kicks no scope of the \
-                      ancilla-free run (a PhaseProduct-board primitive), so the run is the plain \
-                      ancilla-free lowering with the design's own step and family forms")
-            } else if b2_hybrid_kick {
-                Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
-            } else if b2_j5_kick {
-                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
-            } else {
-                None
+            let realized = match shave_kick {
+                native_borrow::ShaveKick::B3 if kind == 2 => {
+                    Some("adaptive B3 kick at every tap site of the ancilla-free run")
+                }
+                native_borrow::ShaveKick::B3 => {
+                    Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
+                }
+                native_borrow::ShaveKick::B2uProduct if !declared_primitive.is_null() => {
+                    Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
+                }
+                native_borrow::ShaveKick::B2uHybrid => {
+                    Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
+                }
+                native_borrow::ShaveKick::B2uJ5 => {
+                    Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
+                }
+                _ => None,
             };
             if let Some(text) = realized {
                 let mut record = json!({"backend": declared_primitive["backend"],
                     "scope": b3_scope, "realized_as": text});
-                if b3_unkicked {
-                    record["kick_sites"] = json!(0);
+                if shave_kick == native_borrow::ShaveKick::B3 {
+                    let ks = bill["kick"]
+                        .get("kick_sites")
+                        .or_else(|| bill["kick"].get("sites"))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let pt = bill["kick"].get("phase_T").cloned().unwrap_or(Value::Null);
+                    let at = bill["kick"]
+                        .get("atlas")
+                        .cloned()
+                        .unwrap_or_else(|| native_synthesis::atlas_descriptor_json(native_synthesis::b3_standalone()));
+                    record["kick_sites"] = ks.clone();
+                    record["sites"] = ks.clone();
+                    record["phase_T"] = pt.clone();
+                    record["atlas"] = at.clone();
+                    record["error_unit"] = json!("half_diamond");
+                    record["budget_rule"] = json!(forshor_schema::BudgetRule::ACTIVE.id());
+                    if kind == 2 {
+                        bill["kick_sites"] = ks;
+                        bill["phase_T"] = pt;
+                        bill["atlas"] = at;
+                        bill["error_unit"] = json!("half_diamond");
+                        bill["budget_rule"] = json!(forshor_schema::BudgetRule::ACTIVE.id());
+                    }
                 }
                 bill["primitive"] = record;
             }
@@ -2570,6 +2607,43 @@ fn b3_atlases_that_fit(sites: u64, max_sites: u64) -> Vec<String> {
         .collect()
 }
 
+/// Format the actionable scope-move and atlas-selection guidance for `kick_b3_atlas`.
+fn format_b3_scope_fix(reply: &Value, sites: u64, max_sites: u64) -> Option<String> {
+    let scopes = reply.get("scopes")?.as_array()?;
+    if scopes.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(scopes.len());
+    for entry in scopes {
+        let scope = entry["scope"].as_str()?;
+        let cnt = entry["sites"].as_u64()?;
+        let rem = entry["removable_by"].as_str().unwrap_or("");
+        let how = match rem {
+            "qft_family_backend" => format!("qft.{scope}.backend = catalytic"),
+            "catalytic_step" => format!("phase_product.{scope}.backend = catalytic"),
+            "step_method" => format!("phase_product.{scope}.backend = ross_selinger"),
+            "semiclassical_readout" => "submitted_readout = semiclassical".to_string(),
+            _ => rem.to_string(),
+        };
+        parts.push(format!("{scope} ({cnt} sites, {how})"));
+    }
+    let atlas_part = if let Some(id) = reply.get("fits_with_atlas").and_then(Value::as_str) {
+        format!("select atlas {id}")
+    } else {
+        let fits = b3_atlases_that_fit(sites, max_sites);
+        if let Some(first) = fits.first() {
+            let id = first.strip_prefix("atlas-").and_then(|s| s.strip_suffix(" fits")).unwrap_or(first);
+            format!("select atlas {id}")
+        } else {
+            "no pinned atlas fits this site count at this delta".to_string()
+        }
+    };
+    Some(format!(
+        "Move the largest B3 scopes ({}) or {atlas_part}.",
+        parts.join("; ")
+    ))
+}
+
 /// Attach what a refusal reply carries beyond its reason: the typed facts behind it, the participant sentence
 /// (`detail`, when the check gave none) and the machine-readable `refusal_object`. Both texts come from the one
 /// rule table.
@@ -2581,8 +2655,10 @@ fn attach_refusal_detail(reply: &mut Value) {
         return;
     };
     let reason = reason.as_str();
+    let mut taken_facts: Option<Value> = None;
     if reply.get("detail").is_none() {
         if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
+            taken_facts = Some(Value::Object(facts.clone()));
             for (key, value) in facts {
                 reply[key] = value;
             }
@@ -2606,8 +2682,11 @@ fn attach_refusal_detail(reply: &mut Value) {
                 } else {
                     format!(" A pinned atlas with a smaller per-site loss can carry it: {}.", fits.join(", "))
                 };
+                let scope_fix = format_b3_scope_fix(reply, sites, max_sites)
+                    .map(|s| format!(" {s}"))
+                    .unwrap_or_default();
                 reply["detail"] = json!(format!(
-                    "{text} Under half-diamond weighting the bound on the B3 sum is 1/100 at delta = 1e-2. This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}.{fits}"
+                    "{text} Under half-diamond weighting the bound on the B3 sum is 1/100 at delta = 1e-2. This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}.{fits}{scope_fix}"
                 ));
             }
         }
@@ -2617,8 +2696,23 @@ fn attach_refusal_detail(reply: &mut Value) {
         reply["state"].as_str().unwrap_or("refused"),
     ));
     if let Some(mut object) = refusal_object::try_refusal_object_in(reason, class) {
+        if reason == "kick_b3_atlas" {
+            if let (Some(sites), Some(max_sites)) = (reply["kick_sites"].as_u64(), reply["atlas_max_sites"].as_u64()) {
+                object.message = format!(
+                    "{} (kick_sites={sites}, atlas_max_sites={max_sites})",
+                    object.message
+                );
+                if let Some(scope_fix) = format_b3_scope_fix(reply, sites, max_sites) {
+                    object.fix = format!("{} {scope_fix}", object.fix);
+                }
+            }
+        }
         // Facts a check already attached to the object (for example the atlas scopes) are kept.
-        object.facts = reply["refusal_object"].get("facts").cloned().or(object.facts);
+        object.facts = reply["refusal_object"]
+            .get("facts")
+            .cloned()
+            .or(taken_facts)
+            .or(object.facts);
         reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
     }
 }

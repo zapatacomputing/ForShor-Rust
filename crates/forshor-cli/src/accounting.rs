@@ -777,6 +777,49 @@ fn apply_delta_rescaling(mut bill: Value, binding: &Value, delta: &DeltaSpec) ->
             }
         }
     } else {
+        if let Some(b) = bill.get_mut("budget").and_then(Value::as_object_mut) {
+            if let Some(den) = b.get("denominator").and_then(parse_biguint_value) {
+                let new_den = &den * &half_d;
+                let new_pool = &den * &half_n;
+                let mut fixed_used = BigUint::zero();
+                let mut scaled_keys = Vec::new();
+                for key in [
+                    "reserved",
+                    "preparation",
+                    "cut_units",
+                    "family_units",
+                    "phase_units",
+                    "prep_units",
+                    "rounding_units",
+                    "preparation_units",
+                ] {
+                    if let Some(u) = b.get(key).and_then(parse_biguint_value) {
+                        let su = &u * &half_d;
+                        fixed_used += &su;
+                        scaled_keys.push((key, su));
+                    }
+                }
+                if fixed_used > new_pool {
+                    return Err(pool_err);
+                }
+                let rem = &new_pool - &fixed_used;
+                b.insert("denominator".into(), json!(new_den.to_string()));
+                b.insert("pool".into(), json!(new_pool.to_string()));
+                for (k, v) in scaled_keys {
+                    b.insert(k.into(), json!(v.to_string()));
+                }
+                if b.contains_key("synthesis") {
+                    b.insert("synthesis".into(), json!(rem.to_string()));
+                } else if b.contains_key("synthesis_units") {
+                    b.insert("synthesis_units".into(), json!(rem.to_string()));
+                } else if b.contains_key("residual_units") {
+                    b.insert("residual_units".into(), json!("0"));
+                    if b.contains_key("unused_units") {
+                        b.insert("unused_units".into(), json!(rem.to_string()));
+                    }
+                }
+            }
+        }
         let avail_s = if avail_n.is_zero() {
             "0".to_string()
         } else {
@@ -1141,6 +1184,10 @@ impl Census {
 
 /// The ancilla-free walk's refusal, typed where the walk says why.
 fn shave_refusal(error: String) -> &'static str {
+    if let Some(facts) = native_synthesis::take_b3_refusal_facts() {
+        crate::json::record_refusal_facts("kick_b3_atlas", facts);
+        return "kick_b3_atlas";
+    }
     if let Some(rest) = error.strip_prefix("kick_b3_atlas: ") {
         let sites = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok());
         let required = rest
@@ -1301,13 +1348,14 @@ fn reference_reserving(
         } else {
             (3.075 * (r as f64 / share).log2() + 0.86).max(1.0)
         };
+        let t_kind = if row["kick"]["form"] == "b3" { "expected" } else { "FIT" };
         return Ok(
             json!({"Q":q,"T":base as f64+r as f64*rate,"base_T":base,"rotations":r,
             "rate":rate,"delta":"1e-2","widths":row["widths"],"parts":terms,"registers":live,"peak_extra":extra,
             "readout":if measured {"semiclassical"}else{"coherent"},
             "readout_ledger":{"body_registers":body,"exponent_wires":live-body,"feedback":if measured {rounds-1}else{0},
                 "body_extra":row["measured_extra"],"active_iqft_extra":if measured {0}else{number(&row["iqft_extra"])?}},
-            "readout_rounds":if measured {rounds}else{1},"T_kind":"FIT",
+            "readout_rounds":if measured {rounds}else{1},"T_kind":t_kind,
             "scope":"one reference order-finding run; single-run logical circuit cost only"}),
         );
     }
@@ -1690,7 +1738,17 @@ fn priced_at(
         // The walk's one shared kick catalyst, with the shares of the run's
         // budget its rounding and its preparation each reserve.
         if !row["kick"].is_null() {
-            bill["kick"] = row["kick"].clone();
+            let mut k = row["kick"].clone();
+            if measured && k["form"] == "b3" && k["external_sites"].as_u64() == Some(0) {
+                if let Some(bs) = k["body_sites"].as_u64() {
+                    k["sites"] = json!(bs);
+                    k["kick_sites"] = json!(bs);
+                }
+                if let Some(bp) = k["body_phase_T"].as_u64() {
+                    k["phase_T"] = json!(bp);
+                }
+            }
+            bill["kick"] = k;
         }
         bill["pre_overlay_phase_peaks"] = row["phasePeaks"].clone();
         bill["currency"] = row["currency"].clone();
@@ -1743,7 +1801,9 @@ fn priced_at(
             bill["phasePeaks"] = row["phasePeaks"].clone();
             bill["shaveCensus"] = counts.clone();
             let rot_c = number(&bill["rotations"])?;
-            let rot_eps = if !non_default_delta {
+            let rot_eps = if rot_c == 0 {
+                f64::INFINITY
+            } else if !non_default_delta {
                 0.005 / rot_c as f64
             } else {
                 let (hn, hd) = delta.half_delta();
@@ -1765,6 +1825,20 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         .as_object()
         .is_some_and(|steps| steps.values().any(|v| v["backend"] == "catalytic"))
     {
+        if let Err(e) = native_synthesis::precheck_full_b3_and_leaf(
+            binding,
+            row,
+            &delta.num,
+            &delta.den,
+            &delta.label,
+        ) {
+            return Err(match e.as_str() {
+                _ if e.starts_with("kick_b3_atlas: ") => shave_refusal(e),
+                "error_pool_exhausted" => "transform_pool_exhausted",
+                "R:leaf-no-site" => "R:leaf-no-site",
+                _ => "full_overlay",
+            });
+        }
         components.to_mut()["phase_changes"] = crate::transforms::step_changes(binding, row)?;
     }
     for (role, name, width) in [
@@ -1817,7 +1891,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         }
         _ if e.starts_with("kick_b3_atlas: ") => shave_refusal(e.clone()),
         "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
-        "R:leaf-no-site" => "no_active_leaf",
+        "R:leaf-no-site" => "R:leaf-no-site",
         "different product shell required for J5" => "j5_shell_not_derived",
         "R:synthesis-table: finer than direct grid" => "direct_precision_unavailable",
         "unsupported full CMA angle census" => "full_cma_census",
