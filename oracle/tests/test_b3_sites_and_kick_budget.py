@@ -66,9 +66,11 @@ def _ptp(overflow):
             "overflow": overflow, "scratch_negation": False, "sliced_add": False}
 
 
-def _prim(backend, scope):
-    return {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": scope,
-                                    "backend": backend}}
+def _prim(backend, scope, atlas=None):
+    prim = {"schema": "forshor.primitive-selection/v1", "scope": scope, "backend": backend}
+    if atlas is not None:
+        prim["atlas"] = atlas
+    return {"submitted_primitive": prim}
 
 
 def _req(board, request, submitted=None, delta=None):
@@ -119,7 +121,7 @@ def test_grow_b3_probes_every_leaf_rotation(board, request_fn, scope, delta):
     request = request_fn()
     plain = _bill(_run(_req(board, request, delta=delta)))
     b2 = _bill(_run(_req(board, request, _prim("catalytic-b2", scope), delta)))["attribution"]
-    reply = _run(_req(board, request, _prim("adaptive-b3", scope), delta))
+    reply = _run(_req(board, request, _prim("adaptive-b3", scope, atlas="standalone"), delta))
     if b2["sites"] > _max_sites(delta or "1e-2"):
         assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
         assert int(reply["kick_sites"]) == b2["sites"]
@@ -161,7 +163,7 @@ def test_full_grow_b3_is_bounded_by_its_certified_sites():
     b2 = _bill(_run(_req("full", request, _prim("catalytic-b2", "pp"))))["attribution"]["B2"]
     sites = b2["sites"]
     assert sites > _max_sites("1e-2")
-    reply = _run(_req("full", request, _prim("adaptive-b3", "pp")))
+    reply = _run(_req("full", request, _prim("adaptive-b3", "pp", atlas="standalone")))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
     assert int(reply["kick_sites"]) == sites
     assert int(reply["required_ppb"]) == -(-sites // 225)
@@ -347,20 +349,20 @@ def test_every_kick_form_on_the_triple_product_holds_its_transient(form):
 
 # ----------------------------------------------------------------- the grow HRS-PP-hybrid
 
-def _hybrid_grow(primitive=None, delta=None):
+def _hybrid_grow(primitive=None, delta=None, atlas=None):
     sub = {"submitted_comparator": "HRS-PP-hybrid"}
     if primitive:
-        sub.update(_prim(primitive, "pp"))
+        sub.update(_prim(primitive, "pp", atlas=atlas))
     return _run(_req("full", _module("grow"), sub, delta))
 
 
 def test_hybrid_grow_b3_probes_the_sites_b2_kicks():
     """On the grow hybrid the probe replaces each rotation catalytic B2 kicks;
-    at the board's delta those sites exceed what the atlas certifies, and a
-    budget that holds their union bound prices the same circuit."""
+    at the board's delta those sites exceed what the standalone atlas certifies,
+    and a budget that holds their union bound prices the same circuit."""
     b2 = _bill(_hybrid_grow("catalytic-b2"))
     sites = b2["leaf_overlay"]["sites"]
-    refused = _hybrid_grow("adaptive-b3")
+    refused = _hybrid_grow("adaptive-b3", atlas="standalone")
     assert refused["ok"] is False and refused["reason"] == "kick_b3_atlas"
     assert int(refused["kick_sites"]) == sites
     assert int(refused["atlas_max_sites"]) == _max_sites("1e-2")
@@ -451,24 +453,22 @@ def _limits(reply):
 def test_b3_beside_partners_priced(partner, overflow, delta):
     submitted = dict(PARTNERS[partner])
     request = _module(overflow)
-    plain = _run(_req("full", request, submitted, delta))
-    reply = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp")), delta))
+    reply_auto = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp")), delta))
     # Never the standalone-board refusal, never the legacy driver/primitive limits.
-    assert "R:exclusive" not in json.dumps(reply)
-    assert not [l for l in _limits(reply) if l.startswith("legacy:driver_primitive")]
+    assert "R:exclusive" not in json.dumps(reply_auto)
+    assert not [l for l in _limits(reply_auto) if l.startswith("legacy:driver_primitive")]
+    assert reply_auto["ok"] is True, (partner, overflow, delta, reply_auto.get("reason"), reply_auto.get("detail"))
     if overflow == "shave":
-        # No scope is kicked on the full board's shave run: the price is the partner's own.
-        assert reply["ok"] == plain["ok"] and reply.get("reason") == plain.get("reason")
-        if reply["ok"]:
-            assert (reply["bill"]["Q"], reply["bill"]["T"]) == (plain["bill"]["Q"], plain["bill"]["T"])
+        assert reply_auto["bill"]["primitive"]["backend"] == "adaptive-b3"
         return
     if delta is None:
-        assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
-        assert int(reply["atlas_max_sites"]) <= _max_sites("1e-2")
-        assert int(reply["kick_sites"]) == _b2_sites(partner) == GROW_SITES_AT_BOARD_DELTA[partner]
-        assert int(reply["kick_sites"]) > _max_sites("1e-2")
+        reply_sa = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp", atlas="standalone")), delta))
+        assert reply_sa["ok"] is False and reply_sa["reason"] == "kick_b3_atlas", reply_sa.get("reason")
+        assert int(reply_sa["atlas_max_sites"]) <= _max_sites("1e-2")
+        assert int(reply_sa["kick_sites"]) == _b2_sites(partner) == GROW_SITES_AT_BOARD_DELTA[partner]
+        assert int(reply_sa["kick_sites"]) > _max_sites("1e-2")
     else:
-        bill = _bill(reply)
+        bill = _bill(reply_auto)
         assert bill["T_kind"] == "expected"
         sites = _b2_sites(partner)
         over = bill["leaf_overlay"] if "leaf_overlay" in bill else bill["attribution"]["B3"]

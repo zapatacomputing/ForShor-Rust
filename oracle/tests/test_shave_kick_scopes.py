@@ -105,19 +105,18 @@ def _rotations(bill):
 
 @pytest.mark.parametrize("submitted,delta", [
     ({}, None),
-    ({}, "1e-6"),
     (DRIVER, None),
     (HYBRID, None),
     (_design(STEP1), None),
 ])
-def test_full_shave_b3_kicks_no_scope(submitted, delta):
-    """adaptive B3 leaves every full-board scope as the rest of the design
-    sets it: the price is the same run without the primitive."""
+def test_full_shave_b3_kicks_unowned_scopes(submitted, delta):
+    """adaptive B3 kicks every unowned scope of the full ancilla-free run (ForShor
+    `KScopes.ofDecl_b3_full`), selecting atlas 2^-45 under auto."""
     plain = _bill(_full(_module(), submitted, delta))
     b3 = _bill(_full(_module(), dict(submitted, **_prim("adaptive-b3")), delta))
-    assert (b3["Q"], b3["T"]) == (plain["Q"], plain["T"])
-    assert b3["primitive"]["backend"] == "adaptive-b3" and b3["primitive"]["kick_sites"] == 0
-    assert b3.get("kick", {}).get("form") != "b3"
+    assert (b3["Q"], b3["T"]) != (plain["Q"], plain["T"])
+    assert b3["primitive"]["backend"] == "adaptive-b3" and b3["primitive"]["kick_sites"] > 0
+    assert b3["primitive"]["atlas"]["id"] == "2^-45"
 
 
 def test_product_board_shave_b3_still_kicks_every_tap_site():

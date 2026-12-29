@@ -3,9 +3,11 @@
 //! The B1.5 caller checks the submitted matrices. The AF program uses their ordered points, not their ops.
 #![forbid(unsafe_code)]
 
+pub mod kscopes;
 mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
+pub use kscopes::{kscopes_of_decl, Board, ShaveKick};
 use legacy_shared::unsigned::{Band, Counts, Walk};
 use num_traits::Zero;
 use options::{choose_b2r, kick_b2_width, kick_b2_width_share, node_cfg_json, CfgWalk, OptBand, OptCounts};
@@ -143,12 +145,52 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
 // atlas descriptor's (`native_synthesis::b3_standalone`); a run's sites must
 // keep their summed loss within delta/2 (`b3_max_sites` gives the bound at any delta).
 
-/// The most adaptive-B3 kick sites whose certified losses fit delta/2.
-pub fn b3_max_sites(delta: Option<(u128, u128)>) -> u128 {
+/// The most adaptive-B3 kick sites whose certified losses fit delta/2 under `atlas`.
+pub fn b3_max_sites_for(delta: Option<(u128, u128)>, atlas: &b3_atlas::Atlas) -> u128 {
     let (dn, dd) = delta.unwrap_or((1, 100));
-    forshor_product::b3_max_sites(&dn.into(), &dd.into())
-        .try_into()
-        .unwrap_or(u128::MAX)
+    let w = native_synthesis::BudgetRule::ACTIVE
+        .weight(native_synthesis::ErrorUnit::HalfDiamond);
+    let num = num_bigint::BigUint::from(atlas.allowance_den) * dn * w.den;
+    let den = num_bigint::BigUint::from(dd) * 2u32 * w.num;
+    if num.is_zero() {
+        return 0;
+    }
+    let max_big = (&num + &den - 1u32) / &den - 1u32;
+    max_big.try_into().unwrap_or(u128::MAX)
+}
+
+/// The most adaptive-B3 kick sites whose certified losses fit delta/2 on the standalone atlas.
+pub fn b3_max_sites(delta: Option<(u128, u128)>) -> u128 {
+    b3_max_sites_for(delta, native_synthesis::b3_standalone())
+}
+
+/// Select the adaptive-B3 atlas for `sites` kick sites at `delta` under `requested`.
+pub fn select_run_b3_atlas(
+    sites: u64,
+    delta: Option<(u128, u128)>,
+    requested: native_synthesis::AtlasRequest,
+) -> Result<&'static b3_atlas::Atlas> {
+    let fits = |a: &b3_atlas::Atlas| -> bool { u128::from(sites) <= b3_max_sites_for(delta, a) };
+    match requested {
+        native_synthesis::AtlasRequest::Auto => {
+            for a in &b3_atlas::ATLASES {
+                if fits(a) {
+                    return Ok(a);
+                }
+            }
+            let a = native_synthesis::b3_standalone();
+            let max_sites = b3_max_sites_for(delta, a);
+            Err(native_synthesis::b3_refusal_text(sites, &max_sites, a))
+        }
+        native_synthesis::AtlasRequest::Fixed(id) => {
+            let a = native_synthesis::atlas_by_id(id);
+            if fits(a) {
+                return Ok(a);
+            }
+            let max_sites = b3_max_sites_for(delta, a);
+            Err(native_synthesis::b3_refusal_text(sites, &max_sites, a))
+        }
+    }
 }
 
 /// The two shares of the run's failure budget a kick form spends: the
@@ -258,11 +300,19 @@ fn share_text(share: &(num_bigint::BigUint, num_bigint::BigUint)) -> String {
 
 /// Charge one part's census at the design's shared catalyst.
 fn charge_shared(counts: &OptCounts, width: KickWidth) -> Result<(u64, u64)> {
+    charge_shared_with(counts, width, &b3_atlas::ATLASES[0])
+}
+
+fn charge_shared_with(
+    counts: &OptCounts,
+    width: KickWidth,
+    b3_atlas: &b3_atlas::Atlas,
+) -> Result<(u64, u64)> {
     match width {
         KickWidth::None => counts.charge(),
         KickWidth::B2u { b } => Ok((counts.kick_charge_b2u(b)?, 0)),
         KickWidth::B2r { w, g, .. } => Ok((counts.kick_charge_b2r(w, g)?, 0)),
-        KickWidth::B3 => Ok((counts.kick_charge_b3()?, 0)),
+        KickWidth::B3 => Ok((counts.kick_charge_b3_with(b3_atlas)?, 0)),
     }
 }
 
@@ -294,10 +344,7 @@ pub fn shared_width(
         KickForm::B3 => {
             let total = census(cfg)?;
             let sites = total.kick_sites;
-            let max_sites = b3_max_sites(cfg.delta);
-            if u128::from(sites) > max_sites {
-                return Err(native_synthesis::b3_refusal_text(sites, &max_sites, native_synthesis::b3_standalone()));
-            }
+            let _ = select_run_b3_atlas(sites, cfg.delta, leaf.b3_atlas)?;
             Ok(KickWidth::B3)
         }
     }
@@ -336,11 +383,19 @@ pub struct LeafCfg {
     /// AF-B2r register kicks at its `max_leaf_bits` (0: the automatic
     /// threshold `mstar_for(W, g)`), on the run's one gradient.
     pub steps: [Option<u32>; 4],
+    /// Requested B3 atlas (`Fixed(Standalone)` when raw `kick_form: "b3"`,
+    /// `Auto` or explicit `Fixed(...)` when `submitted_primitive` is `adaptive-b3`).
+    pub b3_atlas: native_synthesis::AtlasRequest,
 }
 
 impl Default for LeafCfg {
     fn default() -> Self {
-        Self { signed: false, claim: (1, 400), steps: [None; 4] }
+        Self {
+            signed: false,
+            claim: (1, 400),
+            steps: [None; 4],
+            b3_atlas: native_synthesis::AtlasRequest::Fixed(b3_atlas::AtlasId::Standalone),
+        }
     }
 }
 
@@ -439,6 +494,9 @@ fn resolve_steps(request: &Value, leaf: &mut LeafCfg) -> Result<()> {
 pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
     let mut cfg = parse_node_cfg(request)?;
     let mut leaf = LeafCfg::default();
+    if let Some(atlas_val) = request.get("b3_atlas") {
+        leaf.b3_atlas = native_synthesis::AtlasRequest::parse_opt(Some(atlas_val))?;
+    }
     resolve_steps(request, &mut leaf)?;
     let Some(choice) = request.get("phase_leaf") else {
         return Ok((cfg, leaf));
@@ -525,6 +583,10 @@ pub fn unsigned_shared(
     };
     let bands = opt_bands(request)?;
     let mut walk = CfgWalk::new(bands, run_cfg).with_signed_leaf(leaf.signed);
+    let b3_atlas_ref = match leaf.b3_atlas {
+        native_synthesis::AtlasRequest::Fixed(id) => native_synthesis::atlas_by_id(id),
+        native_synthesis::AtlasRequest::Auto => &b3_atlas::ATLASES[3],
+    };
     calls
         .iter()
         .map(|&(x, z, controlled)| {
@@ -532,7 +594,7 @@ pub fn unsigned_shared(
                 return Err("unsigned hybrid rectangle out of range".into());
             }
             let counts = walk.call_child(x, z, false, false, controlled, None)?;
-            charge_shared(&counts, shared)
+            charge_shared_with(&counts, shared, b3_atlas_ref)
         })
         .collect()
 }
@@ -796,7 +858,11 @@ pub fn arithmetic_ct_shared(
         _ => cfg,
     };
     let total = ct_census(&bands, run_cfg, leaf, width, t)?;
-    let (base, rotations) = charge_shared(&total, shared)?;
+    let b3_atlas_ref = match leaf.b3_atlas {
+        native_synthesis::AtlasRequest::Fixed(id) => native_synthesis::atlas_by_id(id),
+        native_synthesis::AtlasRequest::Auto => &b3_atlas::ATLASES[3],
+    };
+    let (base, rotations) = charge_shared_with(&total, shared, b3_atlas_ref)?;
     let workspace = 2 + u64::from(cfg.external_borrow);
     let adder = u64::from(total.adder_need.max(total.leaf_need));
     let (_, carries) = shared.resident();
@@ -929,11 +995,12 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
         return Err("requires J5 exact internal-borrow PP bands".into());
     }
     let mut evidence = request.clone();
-    // The phase leaf and the catalytic phase steps are the design's
-    // selections, not part of the checked tables.
+    // The phase leaf, catalytic phase steps, and B3 atlas selector are the
+    // design's selections, not part of the checked tables.
     if let Some(obj) = evidence.as_object_mut() {
         obj.remove("phase_leaf");
         obj.remove("phase_steps");
+        obj.remove("b3_atlas");
     }
     if product["overflow"] == "grow"
         && request["bands"].as_array().is_some_and(|bands| {
@@ -1138,9 +1205,10 @@ fn ledger_with_ext(
         Ok(total)
     };
     // B3 on every scope but the steps': the B3 sites alone must fit the
-    // atlas. At the boards' deltas they never do (the run's other parts hold
-    // far more sites than the atlas certifies); where they would, the mixed
-    // B3 + B2r ledger is not built here.
+    // selected atlas. When the requested atlas does not fit, refuse with
+    // `kick_b3_atlas`; when it fits (e.g. `2^-45`), kick the step parts in B2r
+    // and the remaining parts in B3.
+    let mut b3_beside_steps_atlas: Option<&'static b3_atlas::Atlas> = None;
     if has_steps && cfg.kick_form == KickForm::B3 {
         let (_, (_, _, raw)) = eval_full(NodeCfg { kick_form: KickForm::B2r(14), ..cfg })?;
         let mut sites: u64 = ext_census(cfg)?.kick_sites;
@@ -1149,11 +1217,8 @@ fn ledger_with_ext(
                 sites = sites.checked_add(part.4.kick_sites).ok_or("kick site overflow")?;
             }
         }
-        let max_sites = b3_max_sites(cfg.delta);
-        if u128::from(sites) > max_sites {
-            return Err(native_synthesis::b3_refusal_text(sites, &max_sites, native_synthesis::b3_standalone()));
-        }
-        return Err("catalytic phase step beside the B3 kick form".into());
+        let atlas = select_run_b3_atlas(sites, cfg.delta, leaf.b3_atlas)?;
+        b3_beside_steps_atlas = Some(atlas);
     }
     // With a catalytic step the run's gradient is B2r (the automatic
     // threshold unless the run's own form declares one).
@@ -1167,7 +1232,16 @@ fn ledger_with_ext(
         cfg
     };
     let width = shared_width(gradient_cfg, leaf, shares, |run_cfg| {
-        let (mut total, _) = eval_full(run_cfg)?;
+        let (mut total, (_, _, raw)) = eval_full(run_cfg)?;
+        if b3_beside_steps_atlas.is_some() {
+            let mut step_only = OptCounts::default();
+            for (index, part) in raw.iter().enumerate() {
+                if leaf.steps.get(index).copied().flatten().is_some() {
+                    step_only.include(&part.4, 1)?;
+                }
+            }
+            return Ok(step_only);
+        }
         total.include(&ext_census(run_cfg)?, 1)?;
         Ok(total)
     })?;
@@ -1179,6 +1253,15 @@ fn ledger_with_ext(
     let ext_sites = ext_census(run_cfg)?.kick_sites;
     let (kick_catalyst, kick_carries) = width.resident();
     let kick_prep_t = width.prep_t(shares)?;
+    let selected_b3_atlas = if width == KickWidth::B3 {
+        Some(select_run_b3_atlas(
+            coherent.kick_sites + ext_sites,
+            cfg.delta,
+            leaf.b3_atlas,
+        )?)
+    } else {
+        b3_beside_steps_atlas
+    };
     let kick_meta = match width {
         KickWidth::None => Value::Null,
         KickWidth::B2u { b } => json!({
@@ -1201,14 +1284,30 @@ fn ledger_with_ext(
             })
         }
         KickWidth::B3 => {
+            let atlas = selected_b3_atlas.unwrap_or_else(native_synthesis::b3_standalone);
             let sites = coherent.kick_sites + ext_sites;
+            let body_sites = body.kick_sites + ext_sites;
+            let phase_t = u64::try_from(b3_atlas::phase_t(sites, atlas)).map_err(|_| "kick B3 charge overflow")?;
+            let body_phase_t = u64::try_from(b3_atlas::phase_t(body_sites, atlas)).map_err(|_| "kick B3 charge overflow")?;
+            let w_hd = native_synthesis::BudgetRule::ACTIVE
+                .weight(native_synthesis::ErrorUnit::HalfDiamond);
             json!({
-                "form": "b3", "sites": coherent.kick_sites, "external_sites": ext_sites,
+                "form": "b3",
+                "sites": coherent.kick_sites,
+                "body_sites": body.kick_sites,
+                "kick_sites": sites,
+                "external_sites": ext_sites,
+                "phase_T": phase_t,
+                "body_phase_T": body_phase_t,
+                "atlas": native_synthesis::atlas_descriptor_json(atlas),
                 "probe_qubits": 1,
-                "per_site_expected_T": native_synthesis::b3_per_site_t(native_synthesis::b3_standalone()),
+                "per_site_expected_T": native_synthesis::b3_per_site_t(atlas),
+                "site_allowance": native_synthesis::b3_site_allowance(atlas),
+                "rounding_share": format!("{}/{}", u128::from(sites) * u128::from(w_hd.num), atlas.allowance_den * u128::from(w_hd.den)),
+                "error_unit": "half_diamond",
                 "t_kind": "expected_adaptive",
-                "atlas_max_sites": b3_max_sites(cfg.delta).to_string(),
-                "site_allowance_ppb": native_synthesis::b3_required_ppb(sites, native_synthesis::b3_standalone())
+                "atlas_max_sites": b3_max_sites_for(cfg.delta, atlas).to_string(),
+                "site_allowance_ppb": native_synthesis::b3_required_ppb(sites, atlas)
             })
         }
     };
@@ -1223,12 +1322,63 @@ fn ledger_with_ext(
         }
         kick_meta["phase_steps"] = Value::Object(steps);
         kick_meta["unkicked_parts_keep_rotations"] = json!(cfg.kick_form == KickForm::None);
+        if let Some(b3_a) = b3_beside_steps_atlas {
+            kick_meta["atlas"] = native_synthesis::atlas_descriptor_json(b3_a);
+        }
     }
 
     let mut parts = Vec::with_capacity(10);
-    for (site, x, z, count, part, kicked) in &raw_parts {
-        let (base, rotations) = if *kicked { charge_shared(part, width)? } else { part.charge()? };
-        parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
+    if width == KickWidth::B3 {
+        let atlas = selected_b3_atlas.unwrap_or_else(native_synthesis::b3_standalone);
+        let body_phase_total = b3_atlas::phase_t(body.kick_sites, atlas);
+        let coh_phase_total = b3_atlas::phase_t(coherent.kick_sites, atlas);
+        let iqft_phase_part = coh_phase_total.saturating_sub(body_phase_total);
+        let mut body_floors_sum = 0u128;
+        let mut first_body_idx = None;
+        for (idx, (_site, x, z, _count, part, kicked)) in raw_parts.iter().enumerate() {
+            if *kicked && !(*x == X && *z == 0) {
+                if first_body_idx.is_none() {
+                    first_body_idx = Some(idx);
+                }
+                body_floors_sum += (u128::from(part.kick_sites) * u128::from(atlas.t_num))
+                    / u128::from(atlas.t_den);
+            }
+        }
+        let body_rem = body_phase_total.saturating_sub(body_floors_sum);
+        for (idx, (site, x, z, count, part, kicked)) in raw_parts.iter().enumerate() {
+            let (base, rotations) = if *kicked {
+                let arith = u128::from(part.kick_arith_base_t()?);
+                let phase_part = if *x == X && *z == 0 {
+                    iqft_phase_part
+                } else {
+                    let fl = (u128::from(part.kick_sites) * u128::from(atlas.t_num))
+                        / u128::from(atlas.t_den);
+                    if Some(idx) == first_body_idx {
+                        fl + body_rem
+                    } else {
+                        fl
+                    }
+                };
+                let b64: u64 = (arith + phase_part)
+                    .try_into()
+                    .map_err(|_| "kick B3 charge overflow")?;
+                (b64, 0)
+            } else {
+                part.charge()?
+            };
+            parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
+        }
+    } else {
+        for (index, (site, x, z, count, part, kicked)) in raw_parts.iter().enumerate() {
+            let (base, rotations) = if let Some(b3_a) = b3_beside_steps_atlas.filter(|_| leaf.steps.get(index).copied().flatten().is_none()) {
+                (part.kick_charge_b3_with(b3_a)?, 0)
+            } else if *kicked {
+                charge_shared(part, width)?
+            } else {
+                part.charge()?
+            };
+            parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
+        }
     }
     let (own, own_peak) = template(cfg.gidney);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));

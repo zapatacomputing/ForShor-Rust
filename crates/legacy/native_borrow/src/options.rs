@@ -151,11 +151,22 @@ impl OptCounts {
     /// Adaptive-B3 charge: the walk's Toffoli-class base plus the kick sites'
     /// expected T (the standalone atlas's per-site figure), rounded up once over the part.
     pub fn kick_charge_b3(&self) -> Result<u64> {
+        self.kick_charge_b3_with(&b3_atlas::ATLASES[0])
+    }
+
+    /// Adaptive-B3 charge with an explicit atlas descriptor.
+    pub fn kick_charge_b3_with(&self, atlas: &b3_atlas::Atlas) -> Result<u64> {
         let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
-        let kicks = b3_atlas::phase_t(self.kick_sites, &b3_atlas::ATLASES[0]);
+        let kicks = b3_atlas::phase_t(self.kick_sites, atlas);
         (base + kicks)
             .try_into()
             .map_err(|_| "kick B3 charge overflow".into())
+    }
+
+    /// Adaptive-B3 arithmetic base without the kick sites' phase T.
+    pub fn kick_arith_base_t(&self) -> Result<u64> {
+        let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
+        base.try_into().map_err(|_| "kick B3 charge overflow".into())
     }
 
     /// Exact AF-B2r deterministic T charge using per-register `G_of(m, signed, g)`.

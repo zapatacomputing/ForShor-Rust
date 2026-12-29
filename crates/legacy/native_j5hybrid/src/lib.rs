@@ -49,6 +49,7 @@ fn validate(binding: &Value, ledger: &Value) -> Result<()> {
                     | "external_borrow"
                     | "kick_form"
                     | "phase_leaf"
+                    | "b3_atlas"
             )
         })
         || request.get("exact_widths").is_some_and(|v| v != true)
@@ -231,6 +232,7 @@ struct KickPlan {
     width: native_borrow::KickWidth,
     /// The design-wide kick sites the width was chosen for.
     sites: u64,
+    b3_atlas: Option<&'static native_synthesis::Atlas>,
 }
 
 impl KickPlan {
@@ -240,20 +242,27 @@ impl KickPlan {
 
     /// Adaptive B3: the atlas's certified loss over `sites` probes, rounded up,
     /// claimed from what the declared losses leave; no gradient to prepare.
-    fn b3_reserve(&mut self, scale: &Scale, sites: u64) -> Result<()> {
-        let atlas = native_synthesis::b3_standalone();
+    fn b3_reserve(
+        &mut self,
+        scale: &Scale,
+        sites: u64,
+        requested: native_synthesis::AtlasRequest,
+    ) -> Result<&'static native_synthesis::Atlas> {
         let rule = forshor_schema::budget::BudgetRule::ACTIVE;
-        let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
         let left = &self.pool - &self.claims;
-        if allowance >= left {
-            let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas, &rule);
-            record_b3_refusal(native_synthesis::b3_refusal_text(sites, &max_sites, atlas));
-            return Err("kick_b3_atlas");
-        }
+        let atlas = match native_synthesis::select_atlas_in(sites, &left, &scale.unit, &rule, requested) {
+            Ok(a) => a,
+            Err(refusal) => {
+                record_b3_refusal(refusal.refusal_text());
+                return Err("kick_b3_atlas");
+            }
+        };
+        let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
         self.rounding_units = allowance;
         self.prep_units = BigUint::zero();
         self.prep_t = 0;
-        Ok(())
+        self.b3_atlas = Some(atlas);
+        Ok(atlas)
     }
 }
 
@@ -293,6 +302,7 @@ fn kick_settlement(scale: &Scale, delta: Option<(u128, u128)>, claims: &BigUint)
         prep_t: 0,
         width: native_borrow::KickWidth::None,
         sites: 0,
+        b3_atlas: None,
     })
 }
 
@@ -551,7 +561,7 @@ fn lower(
             };
             p.sites = census(run_cfg).map_err(|_| "unsigned AF census")?.kick_sites;
             if kick == native_borrow::KickWidth::B3 {
-                p.b3_reserve(scale, p.sites)?;
+                let _ = p.b3_reserve(scale, p.sites, leaf_cfg.b3_atlas)?;
             } else {
                 p.prep_t = kick.prep_t(&p.shares).map_err(|_| "kick preparation")?;
             }
@@ -1092,6 +1102,13 @@ fn compose(
             "prep_share": format!("{}/{}", plan.shares.prep.0, plan.shares.prep.1),
             "settlement": "declared losses first; of what they leave, a quarter for the kick's rounding, a quarter for its preparation, half for the hybrid's own rotations (B3: its certified atlas loss, no preparation)"
         });
+        if let Some(atlas) = plan.b3_atlas {
+            if let Ok(phase_t) = native_synthesis::b3_phase_t(plan.sites, atlas) {
+                output["kick"]["phase_T"] = json!(phase_t);
+            }
+            output["kick"]["atlas"] = native_synthesis::atlas_descriptor_json(atlas);
+            output["kick"]["error_unit"] = json!("half_diamond");
+        }
         // Two resident gradients: the scaled route's (if any) and the kick's.
         output["catalyst"] = json!(route_catalyst as u64 + kick_catalyst);
         output["workspace"]["catalyst"] = json!(route_catalyst as u64 + kick_catalyst);
