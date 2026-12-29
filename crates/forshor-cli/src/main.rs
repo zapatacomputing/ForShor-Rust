@@ -2363,6 +2363,15 @@ impl Session {
                 out["guard_reconciled"] = json!(true);
             }
         }
+        if board == "full" {
+            if let Some(sizes) = msg.get("sizes") {
+                out["order_finding_board"] = json!(sizes
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .is_some_and(|s| s["n"] == 2048));
+                out["geometry_instance"] = json!(true);
+            }
+        }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
                 "methods":r["methods"],"qualification":r["qualification"]});

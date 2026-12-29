@@ -23,6 +23,7 @@ trap-forbidden-paths = [
     "forshor-provider-phase-baseline/trap-forbidden-paths",
     "forshor-provider-phase-ext/trap-forbidden-paths",
 ]
+panic_trap = ["forshor_product/panic_trap"]
 
 [dependencies]
 num-bigint = "0.4"

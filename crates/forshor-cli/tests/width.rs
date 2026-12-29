@@ -132,7 +132,7 @@ fn template(board: &str, n: u32) -> Value {
     let mut req: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let n64 = u64::from(n);
     match board {
-        "compose" => {
+        "compose" | "compose_af" | "compose_hrs" => {
             req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64}]);
         }
         "full" => {
@@ -676,4 +676,142 @@ fn legacy_sizes_must_name_the_geometry() {
     // The matching entry is priced.
     let reply = run(&with_raw_sizes("hrs", r#"[{"n":4096,"work":4395,"rounds":8192}]"#));
     assert!(reply.contains(r#""ok":true"#), "{reply}");
+}
+
+// ---- width battery, n-only invariance, baseline Q and runner limits ---------------------------
+
+fn eval_scope(reply: &Value) -> &Value {
+    if reply["board"] == "compose" {
+        &reply["evaluations"][0]
+    } else {
+        reply
+    }
+}
+
+fn q(reply: &Value) -> u64 {
+    if reply["board"] == "compose" {
+        reply["evaluations"][0]["instances"][0]["Q_live"]
+            .as_u64()
+            .unwrap()
+    } else {
+        reply["bill"]["Q"].as_u64().unwrap()
+    }
+}
+
+fn compose_with_modulus(n: u32, m: BigUint) -> Value {
+    let n64 = u64::from(n);
+    let mut req = template("compose_af", n);
+    req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64}]);
+    req["transforms"] = json!({
+        "modulus": m.to_string(),
+        "catalytic": {"step2": {"max_error": "2e-7"}}
+    });
+    req
+}
+
+fn strip_echo(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, val) in map {
+                if matches!(
+                    k.as_str(),
+                    "modulus" | "N" | "base" | "a" | "input_sha256" | "binding_sha256" | "plan_sha256"
+                ) {
+                    continue;
+                }
+                out.insert(k.clone(), strip_echo(val));
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(strip_echo).collect()),
+        other => other.clone(),
+    }
+}
+
+fn time_rss(request: Value) -> (f64, u64) {
+    let start = std::time::Instant::now();
+    let mut child = Command::new("/usr/bin/time")
+        .args(["-l", &binary(), "--clean"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn /usr/bin/time");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{request}\n").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let secs = start.elapsed().as_secs_f64();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let reply: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert!(priced(&reply), "refused: {reply}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let rss_bytes: u64 = stderr
+        .lines()
+        .find(|l| l.contains("maximum resident set size"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|tok| tok.parse().ok())
+        .unwrap_or(0);
+    (secs, rss_bytes / (1024 * 1024))
+}
+
+#[test]
+fn positive_controls_every_board() {
+    for n in [128u32, 256, 512, 1024, 2048, 3072, 4096, 8192, 16384] {
+        for b in ["pp", "ptp", "full", "compose_af", "compose_hrs"] {
+            let r = run_json(template(b, n));
+            assert!(priced(&r), "{b} n={n}: {r}");
+            let scope = eval_scope(&r);
+            assert_eq!(scope["geometry_instance"], true, "{b} n={n}: {r}");
+            assert_eq!(
+                scope["order_finding_board"]
+                    .as_bool()
+                    .or(scope["board_operands"].as_bool()),
+                Some(n == 2048),
+                "{b} n={n}: {r}"
+            );
+        }
+    }
+}
+
+#[test]
+fn v110_baseline_q() {
+    assert_eq!(q(&run_json(template("compose_af", 2048))), 8944);
+    assert_eq!(q(&run_json(template("compose_af", 16384))), 66303);
+    assert_eq!(q(&run_json(template("compose_hrs", 2048))), 10595);
+    assert_eq!(q(&run_json(template("compose_hrs", 16384))), 82281);
+    assert_eq!(q(&run_json(template("pp", 2048))), 4300);
+    assert_eq!(q(&run_json(template("pp", 16384))), 33178);
+    assert_eq!(q(&run_json(template("ptp", 2048))), 7578);
+    assert_eq!(q(&run_json(template("ptp", 16384))), 51870);
+}
+
+#[test]
+fn price_independent_of_modulus() {
+    for n in [128u32, 2048, 16384] {
+        let a = run_json(compose_with_modulus(n, (BigUint::from(1u32) << (n - 1)) + 1u32));
+        let b = run_json(compose_with_modulus(n, (BigUint::from(1u32) << n) - 1u32));
+        assert!(priced(&a) && priced(&b), "n={n}: a={a} b={b}");
+        assert_eq!(strip_echo(&a), strip_echo(&b), "n={n}");
+    }
+}
+
+#[test]
+fn negative_controls() {
+    assert!(refused(&run_json(compose_with_modulus(
+        2048,
+        BigUint::from(1u32) << 2047u32
+    ))));
+}
+
+#[test]
+fn runner_limits_16384() {
+    for b in ["pp", "ptp", "compose_af", "compose_hrs"] {
+        let (s, mb) = time_rss(template(b, 16384));
+        assert!(s < 5.0 && mb < 512, "{b}: {s:.3}s, {mb} MB");
+    }
 }

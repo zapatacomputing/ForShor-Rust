@@ -3510,4 +3510,16 @@ mod tests {
             Err("overlay_census_exceeds_charge")
         );
     }
+
+    #[test]
+    fn far_threshold_16384_rounds_no_saturation() {
+        for rounds in [32_767u64, 32_768] {
+            let original_rotations = rounds * (16_384 + 16_683);
+            let eps = 0.005 / original_rotations as f64;
+            for cap in 4..=32 {
+                let far = far_threshold(eps, cap);
+                assert!(far.is_some_and(|v| v < (1u128 << 62)), "cap={cap} far={far:?}");
+            }
+        }
+    }
 }
