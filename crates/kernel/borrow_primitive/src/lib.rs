@@ -64,15 +64,16 @@ pub fn term(src: u32, signed: bool, md: u32, shift: u32) -> (r: (u32, u32, u64, 
 // law. Departure: the in-place add of the a source bits into the destination
 // window, carry-in = the borrowed destination bit, carry-out tapped mid-add.
 // Return: the same add without its carry-out.
-//   cuccaro (Cuccaro 2004 ripple; the carries live in the source, no clean
-//     qubit): 2a + 2(a-1) Toffoli.
+//   cuccaro (Cuccaro 2004 ripple; the carries live in the source, and each
+//     dirty-target Toffoli holds 1 clean helper qubit): 2a + 2(a-1) Toffoli, 1
+//     clean qubit live during the adder.
 //   gidney (Gidney 2018, measured uncompute): carries c1..ca on clean qubits,
 //     ca tapped, so a + (a-1) ANDs and a clean qubits live during the departure.
 // Result: (Toffoli, AND, clean qubits live at the adder's peak).
 pub open spec fn adder_units(a: int, gidney: bool) -> (int, int, int) {
     if a <= 0 { (0, 0, 0) }
     else if gidney { (0, 2*a - 1, a) }
-    else { (4*a - 2, 0, 0) }
+    else { (4*a - 2, 0, 1) }
 }
 
 pub fn term_adders(a: u32, gidney: bool) -> (r: (u64, u64, u32))
@@ -81,7 +82,7 @@ pub fn term_adders(a: u32, gidney: bool) -> (r: (u64, u64, u32))
 {
     if a == 0 { (0, 0, 0) }
     else if gidney { (0, 2*(a as u64) - 1, a) }
-    else { (4*(a as u64) - 2, 0, 0) }
+    else { (4*(a as u64) - 2, 0, 1) }
 }
 
 // One flush per nonempty group. The phase channel is CP or CCP at the caller.

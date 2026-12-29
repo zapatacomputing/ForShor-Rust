@@ -13,6 +13,7 @@ pub mod rns_types;
 pub mod rotation_pricing;
 pub mod sampler;
 pub mod subroutine_ty;
+pub mod toffoli;
 
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,

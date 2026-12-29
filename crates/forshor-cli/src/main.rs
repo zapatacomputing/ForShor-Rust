@@ -3257,6 +3257,65 @@ mod review_regressions {
             assert_eq!(row["id"], id);
         }
 
+        // Ancilla-free (shave) Cuccaro row charges +1 clean helper qubit at its dirty-target
+        // Toffoli sites where no idle clean qubit exists (pp Q 4096 -> 4097, full Q 12893 -> 12894,
+        // T unchanged), while grow-route Cuccaro rows with idle clean qubits keep ΔQ = 0.
+        {
+            let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+            let shave_req = json!({
+                "mode": "PhaseProduct",
+                "bands": [{
+                    "threshold": 81,
+                    "k": 3,
+                    "points": [[false, 0], [false, 1], [true, 0], [false, -1], [false, -2]],
+                    "ops": [
+                        [4, 0], [3, 0, 1, 0, 0], [3, 0, 2, 0, 0], [4, 0],
+                        [3, 0, 2, 1, 0], [3, 0, 1, 1, 0], [4, 2], [3, 0, 1, 1, 0],
+                        [3, 0, 2, 0, 0], [4, 0], [3, 0, 2, 1, 0], [3, 0, 1, 0, 0],
+                        [3, 0, 1, 1, 1], [3, 0, 2, 0, 2], [4, 0], [3, 0, 2, 1, 2],
+                        [3, 0, 1, 0, 1]
+                    ]
+                }],
+                "exact_widths": true,
+                "overflow": "shave",
+                "scratch_negation": false
+            });
+            let pp_out = sess.check(&bytes(&json!({
+                "board": "pp",
+                "request": shave_req,
+                "submitted": {},
+            })));
+            assert_eq!(pp_out["ok"], true, "shave pp: {pp_out}");
+            assert_eq!(pp_out["bill"]["Q"], 4097);
+            assert_eq!(pp_out["bill"]["base"], 697728u64);
+            let pp_t = pp_out["bill"]["T"].as_f64().unwrap();
+            let exp_pp_t = 284352171.1491191f64;
+            assert!((pp_t - exp_pp_t).abs() / exp_pp_t <= 1e-12, "pp T changed: {pp_t} vs {exp_pp_t}");
+
+            let full_out = sess.check(&bytes(&json!({
+                "board": "full",
+                "request": shave_req,
+                "submitted": {"submitted_readout": "coherent"},
+                "experiment": true,
+            })));
+            assert_eq!(full_out["ok"], true, "shave full: {full_out}");
+            assert_eq!(full_out["bill"]["Q"], 12894);
+            assert_eq!(full_out["bill"]["base_T"], 186326981868u64);
+            assert_eq!(full_out["bill"]["rotations"], 358182943563u64);
+            assert_eq!(full_out["bill"]["T"].as_f64().unwrap().to_bits(), 51187716129822.12f64.to_bits());
+
+            // Grow-route Cuccaro row with idle clean workspace keeps ΔQ = 0 (4454).
+            let grow_row = by_id("1f05d77cfbd3406be8d3547e9b6b1a7bb8faa360").unwrap();
+            let grow_req = set_identity(&grow_row).unwrap();
+            let grow_pp = sess.check(&bytes(&json!({
+                "board": "pp",
+                "request": grow_req,
+                "submitted": {},
+            })));
+            assert_eq!(grow_pp["ok"], true, "grow pp: {grow_pp}");
+            assert_eq!(grow_pp["bill"]["Q"], 4454);
+        }
+
         // Archived full-board entries with literal phaseProductEntry succeed with exact Q, T.
         let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
         for (id, exp_q, exp_t) in [
