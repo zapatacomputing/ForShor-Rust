@@ -163,6 +163,7 @@ pub(crate) fn settle_b3<'a>(
     options: &'a Selection<'a>,
     scale: &Scale,
     delta: Option<(u128, u128)>,
+    requested_atlas: native_synthesis::AtlasRequest,
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
@@ -198,16 +199,17 @@ pub(crate) fn settle_b3<'a>(
         return Err("hybrid B3 has no active product site");
     }
     let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
-    let atlas = native_synthesis::b3_standalone();
     let rule = forshor_schema::budget::BudgetRule::ACTIVE;
-    let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
     let left = &pool - &claimed;
-    if allowance >= left {
-        let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas, &rule);
-        let text = native_synthesis::b3_refusal_text(sites, &max_sites, atlas);
-        LAST_B3.with(|c| *c.borrow_mut() = Some(text));
-        return Err("kick_b3_atlas");
-    }
+    let atlas = match native_synthesis::select_atlas_in(sites, &left, &scale.unit, &rule, requested_atlas) {
+        Ok(a) => a,
+        Err(refusal) => {
+            let text = refusal.refusal_text();
+            LAST_B3.with(|c| *c.borrow_mut() = Some(text));
+            return Err("kick_b3_atlas");
+        }
+    };
+    let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
     let avail = &left - &allowance;
     let b_res = run.catalyst;
     let global = options.global.unwrap_or("ross_selinger");
@@ -305,6 +307,7 @@ pub(crate) fn settle_b3<'a>(
     });
     let detail = json!({
         "method": "adaptive-b3",
+        "atlas": native_synthesis::atlas_descriptor_json(atlas),
         "sites": sites,
         "per_site_expected_T": native_synthesis::b3_per_site_t(atlas),
         "phase_T": phase_t,

@@ -11,6 +11,23 @@ pub enum ErrorUnit {
     HalfDiamond,
 }
 
+/// Optional atlas selector on an `adaptive-b3` `submitted_primitive` declaration;
+/// absent means `Auto` (coarsest pinned atlas whose weighted claim fits the share).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrimitiveAtlas {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "standalone")]
+    Standalone,
+    #[serde(rename = "2^-40")]
+    Pow2Neg40,
+    #[serde(rename = "2^-41")]
+    Pow2Neg41,
+    #[serde(rename = "2^-45")]
+    Pow2Neg45,
+}
+
 /// The rule that fixes the error pool and what each unit weighs in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

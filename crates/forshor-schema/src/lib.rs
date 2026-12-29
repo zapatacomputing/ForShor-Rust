@@ -24,7 +24,7 @@ pub mod rotation_pricing;
 pub mod subroutine_ty;
 
 pub use anf_lookup::*;
-pub use budget::{BudgetRule, ErrorUnit, Weight};
+pub use budget::{BudgetRule, ErrorUnit, PrimitiveAtlas, Weight};
 pub use expander_cert::*;
 pub use ip_modmul::*;
 pub use mb_linear_qft::*;

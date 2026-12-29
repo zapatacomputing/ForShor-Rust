@@ -418,7 +418,7 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
         let settled = if hybrid_opts.b2 {
             leaf::settle_b2(&mut run, options, &scale, delta)?
         } else if hybrid_opts.b3 {
-            leaf::settle_b3(&mut run, options, &scale, delta)?
+            leaf::settle_b3(&mut run, options, &scale, delta, hybrid_opts.b3_atlas)?
         } else {
             leaf::settle_cma(request, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale, delta)?
         };

@@ -169,7 +169,8 @@ fn integer(v: &V) -> Result<u64> {
         .filter(|n| *n <= 1 << 53)
         .ok_or_else(|| "unsupported single-product count".into())
 }
-pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolCfg) -> Result<V> {
+pub(super) fn price(req: &V, p: &V, sub: &V, m: &str, triple: bool, cfg: &PoolCfg) -> Result<V> {
+    let leaf = &sub["submitted_phase_leaf"];
     let resources = &p["resources"];
     let q = nat(&resources["Q"])?;
     let internal = req["overflow"] == "shave";
@@ -209,23 +210,41 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         if m == B3 {
             // One B3 probe replaces each synthesised rotation; the probe is
             // measured and reset, one qubit live while it runs.
-            let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone(), &BudgetRule::ACTIVE)?;
-            let phase = b3_phase_t(r, b3_standalone())?;
+            let requested_atlas = AtlasRequest::parse_opt(sub["submitted_primitive"].get("atlas"))?;
+            let (atlas, allowance) = b3_allowance_select(
+                cfg,
+                r,
+                &cfg.pool,
+                &BudgetRule::ACTIVE,
+                requested_atlas,
+            )
+            .map_err(|refusal| refusal.refusal_text())?;
+            let phase = b3_phase_t(r, atlas)?;
             let total = base.checked_add(phase).ok_or("B3 range")?;
-            return answer_in(
+            let atlas_doc = atlas_descriptor_json(atlas);
+            let mut res = answer_in(
                 cfg,
                 q + 1,
                 total as f64,
                 true,
                 json!({
                     "method": B3, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
-                    "sites": r, "per_site_expected_T": b3_per_site_t(b3_standalone()), "probe_qubits": 1,
-                    "site_allowance": b3_site_allowance(b3_standalone()), "allowance": cfg.amount(&allowance),
-                    "error_unit": "half_diamond", "t_kind": "expected_adaptive"
+                    "sites": r, "per_site_expected_T": b3_per_site_t(atlas), "probe_qubits": 1,
+                    "site_allowance": b3_site_allowance(atlas), "allowance": cfg.amount(&allowance),
+                    "atlas": atlas_doc, "error_unit": "half_diamond", "t_kind": "expected_adaptive"
                 }),
                 &(&cfg.pool - &allowance),
                 0,
-            );
+            )?;
+            res["primitive"] = json!({
+                "backend": B3,
+                "scope": if triple { "ptp" } else { "pp" },
+                "atlas": atlas_doc,
+                "sites": r,
+                "phase_T": phase,
+                "error_unit": "half_diamond"
+            });
+            return Ok(res);
         }
         if m == B2 {
             let half = &cfg.pool / 2u32;
@@ -335,8 +354,16 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         // leaf) is one B3 probe. The probe holds one qubit beside the leaf's
         // product register while it runs and is reset after; nothing stays
         // resident.
-        let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone(), &BudgetRule::ACTIVE)?;
-        let phase = b3_phase_t(r, b3_standalone())?;
+        let requested_atlas = AtlasRequest::parse_opt(sub["submitted_primitive"].get("atlas"))?;
+        let (atlas, allowance) = b3_allowance_select(
+            cfg,
+            r,
+            &cfg.pool,
+            &BudgetRule::ACTIVE,
+            requested_atlas,
+        )
+        .map_err(|refusal| refusal.refusal_text())?;
+        let phase = b3_phase_t(r, atlas)?;
         let peak = |s| {
             layout.peak(|w| {
                 if triple {
@@ -348,21 +375,31 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         };
         let qubits = q + peak(1).saturating_sub(peak(0));
         let total = arithmetic.checked_add(phase).ok_or("B3 range")?;
-        return answer_in(
+        let atlas_doc = atlas_descriptor_json(atlas);
+        let mut res = answer_in(
             cfg,
             qubits,
             total as f64,
             true,
             json!({
                 "method": B3, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
-                "per_site_expected_T": b3_per_site_t(b3_standalone()), "probe_qubits": 1,
-                "site_allowance": b3_site_allowance(b3_standalone()), "allowance": cfg.amount(&allowance),
-                "leaf_saving_T": saved, "error_unit": "half_diamond", "t_kind": "expected_adaptive",
-                "sliced_add": sliced, "scratch_negation": scratch_neg
+                "per_site_expected_T": b3_per_site_t(atlas), "probe_qubits": 1,
+                "site_allowance": b3_site_allowance(atlas), "allowance": cfg.amount(&allowance),
+                "atlas": atlas_doc, "leaf_saving_T": saved, "error_unit": "half_diamond",
+                "t_kind": "expected_adaptive", "sliced_add": sliced, "scratch_negation": scratch_neg
             }),
             &(&cfg.pool - &allowance),
             0,
-        );
+        )?;
+        res["primitive"] = json!({
+            "backend": B3,
+            "scope": if triple { "ptp" } else { "pp" },
+            "atlas": atlas_doc,
+            "sites": r,
+            "phase_T": phase,
+            "error_unit": "half_diamond"
+        });
+        return Ok(res);
     }
     let half = &cfg.pool / 2u32;
     let bits = cfg.b2_width(r, &half)?;

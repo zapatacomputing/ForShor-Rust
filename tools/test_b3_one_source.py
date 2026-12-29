@@ -18,12 +18,21 @@ PATTERN = r"114_?001|225_?000_?000_?000|1140\.01"
 BASELINE = WS / "tools/b3_layering_baseline.json"
 
 
+# The v1.1.0 participant-sentence pin (`V110_DETAILS` in `rules_table.rs` / `tests/rules_table.rs`)
+# reproduces the archived v1.1.0 refusal sentence verbatim by contract; no pricing or kernel
+# code reads from it.
+EXCLUDED_SENTENCE_PINS = {
+    "crates/forshor-cli/src/rules_table.rs",
+    "crates/forshor-cli/tests/rules_table.rs",
+}
+
+
 def test_no_b3_literals_outside_kernel():
     pat = re.compile(PATTERN)
     hits = []
     for path in sorted((WS / "crates").rglob("*")):
         rel = path.relative_to(WS).as_posix()
-        if not path.is_file() or rel.startswith("crates/kernel/b3_atlas/"):
+        if not path.is_file() or rel.startswith("crates/kernel/b3_atlas/") or rel in EXCLUDED_SENTENCE_PINS:
             continue
         if "/target/" in rel or path.suffix in {".png", ".bin", ".rlib", ".rmeta"}:
             continue

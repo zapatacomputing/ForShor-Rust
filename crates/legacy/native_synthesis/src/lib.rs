@@ -5,7 +5,7 @@ mod cma;
 mod full;
 mod single;
 mod walk;
-use forshor_schema::budget::{BudgetRule, ErrorUnit};
+pub use forshor_schema::budget::{BudgetRule, ErrorUnit};
 use legacy_shared::synthesis_data as data;
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
@@ -21,9 +21,127 @@ const SIGNED: &str = "signed_product";
 /// pinned word atlas, with the expected T and certified loss the `b3_atlas`
 /// descriptor records; the probe is measured and reset, so no catalyst stays
 /// resident. Every figure below is read from the descriptor.
-pub use b3_atlas::{Atlas, ATLASES};
+pub use b3_atlas::{Atlas, AtlasId, ATLASES};
 
-/// The atlas every adaptive-B3 bill uses today (the standalone certified digits).
+/// Requested adaptive-B3 atlas: `Auto` selects the coarsest atlas in `ATLASES`
+/// whose weighted claim fits the available pool share; `Fixed` never upgrades.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AtlasRequest {
+    #[default]
+    Auto,
+    Fixed(AtlasId),
+}
+
+impl AtlasRequest {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "auto" => Some(Self::Auto),
+            "standalone" => Some(Self::Fixed(AtlasId::Standalone)),
+            "2^-40" => Some(Self::Fixed(AtlasId::Pow2Neg40)),
+            "2^-41" => Some(Self::Fixed(AtlasId::Pow2Neg41)),
+            "2^-45" => Some(Self::Fixed(AtlasId::Pow2Neg45)),
+            _ => None,
+        }
+    }
+
+    pub fn parse_opt(val: Option<&V>) -> Result<Self> {
+        match val {
+            None => Ok(Self::Auto),
+            Some(v) => v
+                .as_str()
+                .and_then(Self::from_name)
+                .ok_or_else(|| "unsupported primitive or scope".into()),
+        }
+    }
+}
+
+/// Public identifier of a pinned adaptive-B3 atlas.
+pub fn atlas_id_str(id: AtlasId) -> &'static str {
+    match id {
+        AtlasId::Standalone => "standalone",
+        AtlasId::Pow2Neg40 => "2^-40",
+        AtlasId::Pow2Neg41 => "2^-41",
+        AtlasId::Pow2Neg45 => "2^-45",
+    }
+}
+
+/// Look up a pinned atlas descriptor by its `AtlasId`.
+pub fn atlas_by_id(id: AtlasId) -> &'static Atlas {
+    match id {
+        AtlasId::Standalone => &ATLASES[0],
+        AtlasId::Pow2Neg40 => &ATLASES[1],
+        AtlasId::Pow2Neg41 => &ATLASES[2],
+        AtlasId::Pow2Neg45 => &ATLASES[3],
+    }
+}
+
+/// Canonical JSON descriptor of an atlas as emitted in `primitive.atlas` / `B3.atlas`.
+pub fn atlas_descriptor_json(atlas: &Atlas) -> V {
+    json!({
+        "id": atlas_id_str(atlas.id),
+        "rule": atlas.rule,
+        "sha256": atlas.sha256,
+        "siteAllowance": b3_site_allowance(atlas),
+        "siteExpectedT": b3_per_site_t(atlas),
+    })
+}
+
+/// Typed refusal returned when `sites` B3 probes exceed the requested atlas's
+/// certified share of the pool.
+#[derive(Clone)]
+pub struct AtlasRefusal {
+    pub sites: u64,
+    pub max_sites: N,
+    pub required_ppb: u128,
+    pub atlas: &'static Atlas,
+    pub fits_with_atlas: Option<&'static str>,
+}
+
+impl std::fmt::Debug for AtlasRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AtlasRefusal")
+            .field("sites", &self.sites)
+            .field("max_sites", &self.max_sites)
+            .field("required_ppb", &self.required_ppb)
+            .field("atlas", &self.atlas.id)
+            .field("fits_with_atlas", &self.fits_with_atlas)
+            .finish()
+    }
+}
+
+impl PartialEq for AtlasRefusal {
+    fn eq(&self, other: &Self) -> bool {
+        self.sites == other.sites
+            && self.max_sites == other.max_sites
+            && self.required_ppb == other.required_ppb
+            && self.atlas.id == other.atlas.id
+            && self.fits_with_atlas == other.fits_with_atlas
+    }
+}
+
+impl Eq for AtlasRefusal {}
+
+impl AtlasRefusal {
+    pub fn refusal_text(&self) -> String {
+        b3_refusal_text(self.sites, &self.max_sites, self.atlas)
+    }
+}
+
+thread_local! {
+    static LAST_B3_FACTS: std::cell::RefCell<Option<V>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Record typed `kick_b3_atlas` facts for the current thread's refusal.
+pub fn record_b3_refusal_facts(facts: V) {
+    LAST_B3_FACTS.with(|c| *c.borrow_mut() = Some(facts));
+}
+
+/// Take the last typed `kick_b3_atlas` facts recorded on this thread.
+pub fn take_b3_refusal_facts() -> Option<V> {
+    LAST_B3_FACTS.with(|c| c.borrow_mut().take())
+}
+
+/// The standalone certified-digit atlas (`ATLASES[0]`).
 pub fn b3_standalone() -> &'static Atlas {
     &ATLASES[0]
 }
@@ -81,6 +199,112 @@ pub fn b3_max_sites_in(share: &N, unit: &N, atlas: &Atlas, rule: &BudgetRule) ->
     cap * N::from(atlas.allowance_den) / unit
 }
 
+/// Select the adaptive-B3 atlas for `sites` probes against a `share` of `unit`-sized
+/// pool units under `rule`.
+pub fn select_atlas_in(
+    sites: u64,
+    share: &N,
+    unit: &N,
+    rule: &BudgetRule,
+    requested: AtlasRequest,
+) -> std::result::Result<&'static Atlas, AtlasRefusal> {
+    let fits = |a: &Atlas| -> bool { !share.is_zero() && b3_charge(unit, sites, a, rule) < *share };
+    match requested {
+        AtlasRequest::Auto => {
+            for a in &ATLASES {
+                if fits(a) {
+                    return Ok(a);
+                }
+            }
+            let a = b3_standalone();
+            let max_sites = b3_max_sites_in(share, unit, a, rule);
+            Err(AtlasRefusal {
+                sites,
+                max_sites,
+                required_ppb: b3_required_ppb(sites, a),
+                atlas: a,
+                fits_with_atlas: None,
+            })
+        }
+        AtlasRequest::Fixed(id) => {
+            let a = atlas_by_id(id);
+            if fits(a) {
+                return Ok(a);
+            }
+            let fits_with = ATLASES.iter().find(|cand| fits(cand)).map(|c| atlas_id_str(c.id));
+            let max_sites = b3_max_sites_in(share, unit, a, rule);
+            Err(AtlasRefusal {
+                sites,
+                max_sites,
+                required_ppb: b3_required_ppb(sites, a),
+                atlas: a,
+                fits_with_atlas: fits_with,
+            })
+        }
+    }
+}
+
+/// Select the adaptive-B3 atlas for `sites` probes against `share` in `10^-60` units
+/// (matching `BudgetRule::pool()`).
+pub fn select_atlas(
+    sites: u64,
+    share: &N,
+    rule: &BudgetRule,
+    requested: AtlasRequest,
+) -> std::result::Result<&'static Atlas, AtlasRefusal> {
+    let unit = N::from(10u8).pow(60);
+    select_atlas_in(sites, share, &unit, rule, requested)
+}
+
+/// Select the adaptive-B3 atlas and compute its 62-place pool allowance in `cfg` units.
+fn b3_allowance_select(
+    cfg: &PoolCfg,
+    sites: u64,
+    share: &N,
+    rule: &BudgetRule,
+    requested: AtlasRequest,
+) -> std::result::Result<(&'static Atlas, N), AtlasRefusal> {
+    let fits = |a: &Atlas| -> Option<N> {
+        b3_allowance(cfg, sites, share, a, rule).ok()
+    };
+    match requested {
+        AtlasRequest::Auto => {
+            for a in &ATLASES {
+                if let Some(allowance) = fits(a) {
+                    return Ok((a, allowance));
+                }
+            }
+            let a = b3_standalone();
+            let max_sites = b3_max_sites_in(share, &cfg.scale, a, rule);
+            Err(AtlasRefusal {
+                sites,
+                max_sites,
+                required_ppb: b3_required_ppb(sites, a),
+                atlas: a,
+                fits_with_atlas: None,
+            })
+        }
+        AtlasRequest::Fixed(id) => {
+            let a = atlas_by_id(id);
+            if let Some(allowance) = fits(a) {
+                return Ok((a, allowance));
+            }
+            let fits_with = ATLASES
+                .iter()
+                .find(|cand| fits(cand).is_some())
+                .map(|c| atlas_id_str(c.id));
+            let max_sites = b3_max_sites_in(share, &cfg.scale, a, rule);
+            Err(AtlasRefusal {
+                sites,
+                max_sites,
+                required_ppb: b3_required_ppb(sites, a),
+                atlas: a,
+                fits_with_atlas: fits_with,
+            })
+        }
+    }
+}
+
 /// The B3 sites' pool charge in pool units, rounded up, or the `kick_b3_atlas`
 /// refusal when it does not stay strictly below `share`.
 fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N, atlas: &Atlas, rule: &BudgetRule) -> Result<N> {
@@ -101,7 +325,7 @@ pub fn b3_phase_t(sites: u64, atlas: &Atlas) -> Result<u64> {
     u64::try_from(b3_atlas::phase_t(sites, atlas)).map_err(|_| "B3 range".into())
 }
 
-/// Accepted numeric parameter ranges for synthesis, CMA, B2, QFT, and AQFT overlays.
+/// Accepted numeric parameter ranges for synthesis, CMA, B2, B3, QFT, and AQFT overlays.
 pub fn parameter_ranges() -> V {
     json!({
         "schema": "forshor.synthesis-parameter-ranges/v1",
@@ -121,6 +345,9 @@ pub fn parameter_ranges() -> V {
         },
         "catalytic_b2": {
             "gradient_width_b": [4, 64]
+        },
+        "adaptive_b3": {
+            "atlas": ["auto", "standalone", "2^-40", "2^-41", "2^-45"]
         },
         "qft_approximate": {
             "min_depth": 4,
@@ -690,9 +917,13 @@ fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
             return Err("R:leaf-twice".into());
         }
         let scope = if triple { "ptp" } else { "pp" };
-        for backend in [B2, B3] {
-            if *p == json!({"schema":"forshor.primitive-selection/v1","scope":scope,"backend":backend}) {
-                return Ok(Some(backend));
+        if p["schema"] == "forshor.primitive-selection/v1" && p["scope"] == scope {
+            if p["backend"] == B2 && fields(p, &["schema", "scope", "backend"]).is_ok() {
+                return Ok(Some(B2));
+            }
+            if p["backend"] == B3 && fields(p, &["schema", "scope", "backend", "atlas"]).is_ok() {
+                let _ = AtlasRequest::parse_opt(p.get("atlas"))?;
+                return Ok(Some(B3));
             }
         }
         return Err("unsupported primitive or scope".into());
@@ -729,6 +960,30 @@ fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
         }
         _ => Err("unsupported leaf or scope".into()),
     }
+}
+
+/// Fast census pre-check for a full-board grow design with a leaf or primitive before
+/// running catalytic step round factorizations (`step_changes`). When no catalytic step
+/// declares `max_leaf_bits`, each catalytic step removes all of its rotations, so both
+/// `R:leaf-no-site` and `kick_b3_atlas` can be decided in milliseconds from the component
+/// census alone.
+pub fn precheck_full_b3_and_leaf(
+    binding: &V,
+    row: &V,
+    delta_num: &N,
+    delta_den: &N,
+    delta_label: &str,
+) -> Result<()> {
+    let req = &binding["request"];
+    let sub = &binding["submitted"];
+    if binding["board"] != "full" || req["overflow"] != "grow" {
+        return Ok(());
+    }
+    let Ok(Some(leaf)) = leaf_method(sub, false) else {
+        return Ok(());
+    };
+    let cfg = PoolCfg::from_delta(delta_num, delta_den, delta_label)?;
+    full::precheck(req, sub, row, Some(leaf), &cfg)
 }
 
 /// `ledger` must be the caller's trusted coherent reference row for this request.
@@ -830,7 +1085,7 @@ pub fn derive_with_delta(
         single::price(
             req,
             product,
-            &sub["submitted_phase_leaf"],
+            sub,
             leaf.unwrap_or(RS),
             triple,
             &cfg,

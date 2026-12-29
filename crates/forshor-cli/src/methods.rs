@@ -82,14 +82,22 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
         return Err("exclusive_primitive_leaf");
     }
     if let Some(v) = obj.get("submitted_primitive") {
-        let p = object(v, &["schema", "backend", "scope"])?;
+        let p = object(v, &["schema", "backend", "scope", "atlas"])?;
         version(p, "forshor.primitive-selection/v1")?;
         if tag(p, "scope", "")? != if triple { "ptp" } else { "pp" } {
             return Err("primitive_scope");
         }
         return match tag(p, "backend", "")? {
-            "catalytic-b2" => Ok(9),
-            "adaptive-b3" => Ok(10),
+            "catalytic-b2" if !p.contains_key("atlas") => Ok(9),
+            "adaptive-b3" => {
+                if !matches!(
+                    tag(p, "atlas", "auto")?,
+                    "auto" | "standalone" | "2^-40" | "2^-41" | "2^-45"
+                ) {
+                    return Err("primitive_scope");
+                }
+                Ok(10)
+            }
             _ => Err("primitive_scope"),
         };
     }
