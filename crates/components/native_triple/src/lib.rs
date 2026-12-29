@@ -21,6 +21,21 @@ struct Band {
     add_shifts: Vec<u64>,
 }
 
+/// The 3-operand `signed_product` shell at `(wx, wy, wz)`:
+/// `p1 = x*y` (signed shell, `4*wx*wy` Toffoli-class units) held while
+/// `p2 = p1*z` (signed shell, `4*(wx+wy)*wz` Toffoli-class units) runs,
+/// `max(wx+wy+wz-2, 1)` rotations, and `tariffs::triple_leaf_need(wx, wy, wz, true)`
+/// clean qubits while it runs.
+pub fn signed_shell(wx: u32, wy: u32, wz: u32) -> Option<(u64, u64, u64)> {
+    let wxy = wx.checked_add(wy)?;
+    let (tof1, _, _) = forshor_product::signed_shell(wx, wy)?;
+    let (tof2, _, _) = forshor_product::signed_shell(wxy, wz)?;
+    let tof = tof1.checked_add(tof2)?;
+    let rot = (u64::from(wxy) + u64::from(wz)).saturating_sub(2).max(1);
+    let need = forshor_product::triple_leaf_need(wx, wy, wz, true);
+    Some((tof, rot, need))
+}
+
 pub fn validate(request: &Value) -> Result<()> {
     if request.get("tree").is_some() {
         return Err("PTP tree unavailable".into());
@@ -197,5 +212,16 @@ mod tests {
         }
         assert_eq!(both["Q"], sc["Q"]);
         assert_eq!(both["rotations"], sc["rotations"]);
+    }
+
+    #[test]
+    fn signed_triple_shell_law() {
+        for (w, need) in [(1u32, 8u64), (2, 15), (3, 22), (4, 29)] {
+            let (tof, rot, n) = signed_shell(w, w, w).unwrap();
+            assert_eq!(tof, 12 * u64::from(w) * u64::from(w));
+            assert_eq!(rot, (3 * u64::from(w) - 2).max(1));
+            assert_eq!(n, need);
+        }
+        assert_eq!(signed_shell(0, 2, 2), None);
     }
 }

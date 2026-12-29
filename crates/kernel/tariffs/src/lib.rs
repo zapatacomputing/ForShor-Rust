@@ -153,6 +153,11 @@ pub open spec fn triple_need(x: int, y: int, z: int) -> int {
     (x + y) + product_need(x + y, z)
 }
 
+// PTP signed shell: p1 = x*y (signed shell) held while p2 = p1*z (signed shell) is formed.
+pub open spec fn signed_triple_need(x: int, y: int, z: int) -> int {
+    (x + y) + signed_need(x + y, z)
+}
+
 pub fn leaf_need(x: u32, z: u32, signed: bool) -> (q: u64)
     ensures q == if signed { signed_need(x as int, z as int) } else { product_need(x as int, z as int) },
 {
@@ -197,12 +202,18 @@ pub fn signed_shell(x: u32, z: u32) -> (r: Option<(u64, u64, u64)>)
     Some((4*units, a + b, leaf_need(x, z, true)))
 }
 
-pub fn triple_leaf_need(x: u32, y: u32, z: u32) -> (q: u64)
-    ensures q == triple_need(x as int, y as int, z as int),
+pub fn triple_leaf_need(x: u32, y: u32, z: u32, signed: bool) -> (q: u64)
+    ensures q == if signed { signed_triple_need(x as int, y as int, z as int) } else { triple_need(x as int, y as int, z as int) },
 {
     let (x, y, z) = (x as u64, y as u64, z as u64);
     let xy = x + y;
-    xy + xy + z + 2*(if xy > z { xy } else { z })
+    if signed {
+        let a = xy + 3*z;
+        let b = z + 3*xy;
+        xy + (if a < b { a + 1 } else { b + 1 })
+    } else {
+        xy + xy + z + 2*(if xy > z { xy } else { z })
+    }
 }
 
 // The workspace of one constant-multiply-accumulate leaf beyond its operand
@@ -293,4 +304,21 @@ pub fn load_free_site(catalyst_bits: u32, mixed_rounding: bool) -> (r: Option<(u
     Some((ands, 4*ands, b, b - 2))
 }
 
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_triple_need_matches_oracle() {
+        for (w, expected) in [(1u32, 8u64), (2, 15), (3, 22), (4, 29)] {
+            assert_eq!(triple_leaf_need(w, w, w, true), expected, "w={w}");
+            assert_eq!(triple_leaf_need(w, w, w, false), 9 * u64::from(w), "w={w}");
+        }
+        assert_eq!(triple_leaf_need(2, 3, 4, true), 23);
+        assert_eq!(triple_leaf_need(4, 2, 3, true), 22);
+        assert_eq!(triple_leaf_need(3, 4, 2, true), 21);
+        assert_eq!(triple_leaf_need(2, 2, 5, true), 22);
+    }
 }

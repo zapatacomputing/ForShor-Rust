@@ -668,7 +668,7 @@ fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
             fields(leaf, &["schema", "form"])?;
             Ok(Some(B2))
         }
-        Some(SIGNED) if !triple => {
+        Some(SIGNED) => {
             fields(leaf, &["schema", "form"])?;
             Ok(Some(SIGNED))
         }

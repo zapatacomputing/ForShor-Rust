@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 23 ForShor-Rust Verus kernels (295 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 23 ForShor-Rust Verus kernels (297 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -92,6 +92,9 @@ TARIFFS_MUTANTS = [
     ("tariffs-signed-orientation", "(if a < b { a } else { b }) + 1", "(if a < b { b } else { a }) + 1"),
     ("tariffs-product-need-row", "x + z + 2*(if x > z { x } else { z })", "x + z + (if x > z { x } else { z })"),
     ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
+    ("tariffs-triple-signed-branch-swap", "xy + (if a < b { a + 1 } else { b + 1 })",
+     "xy + xy + z + 2*(if xy > z { xy } else { z })"),
+    ("tariffs-triple-xy-max", "let xy = x + y;", "let xy = if x > y { x } else { y };"),
 ]
 
 # The row law: each mutant is an off-by-one in one of its four places.

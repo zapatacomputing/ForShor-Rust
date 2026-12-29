@@ -546,3 +546,58 @@ def test_grow_tree_keeps_its_spelling(board):
         r = _priced(_board(board, dict(copy.deepcopy(plain), tree=tree)), f"grow {tree}")
         assert "canonicalised" not in r["resolved"]
         assert r["product"]["tree"] is True
+
+
+def test_shave_gidney_oracle_matches_binary():
+    """Shave with Gidney adders holds the widest term's e-1 carries: PP 4777, PTP 6655 at n = 2048."""
+    from sim.rsim import Circ
+    from sim.shave import TERMS, term_cost
+    for a in range(1, 6):
+        depart, ret = TERMS["gidney"]
+        C = Circ()
+        A = C.alloc(a)
+        B = C.alloc(a)
+        cin = C.alloc(1)[0]
+        C.inputs_done()
+        depart(C, A, B, cin, 1)
+        ret(C, A, B, cin)
+        counts = C.counts()
+        assert (counts["toffoli"], counts["and"], counts["ancilla_peak"]) == term_cost(a, "gidney")
+        assert counts["ancilla_peak"] == a
+    pp = _priced(_board("pp", dict(copy.deepcopy(STARTER_PP), adder="gidney")), "pp shave gidney")["bill"]
+    ptp_req = {
+        "mode": "PhaseTripleProduct",
+        "exact_widths": True,
+        "scratch_negation": False,
+        "overflow": "shave",
+        "adder": "gidney",
+        "bands": [copy.deepcopy(STARTER_PTP_BAND)],
+    }
+    ptp = _priced(_board("ptp", ptp_req), "ptp shave gidney")["bill"]
+    assert pp["Q"] == 4777
+    assert ptp["Q"] == 6655
+
+
+def test_controlled_on_pp_and_ptp_accepted():
+    """Controlled products are accepted on both pp and ptp, and the rules table records the row."""
+    pp = _priced(
+        _board("pp", dict(copy.deepcopy(STARTER_PP), overflow="grow", controlled=True)),
+        "pp controlled",
+    )["bill"]
+    ptp_req = {
+        "mode": "PhaseTripleProduct",
+        "exact_widths": True,
+        "scratch_negation": False,
+        "overflow": "grow",
+        "controlled": True,
+        "bands": [copy.deepcopy(STARTER_PTP_BAND)],
+    }
+    ptp = _priced(_board("ptp", ptp_req), "ptp controlled")["bill"]
+    assert pp["Q"] == 4302
+    assert ptp["Q"] == 7580
+    p = subprocess.run([_bin(), "rules", "--json"], capture_output=True, timeout=60)
+    assert p.returncode == 0
+    rules = {r["id"]: r for r in json.loads(p.stdout.decode().strip())["rules"]}
+    assert rules["shave.adder.gidney"]["lean"] == "node_sound_shave_gidney"
+    assert rules["product.controlled"]["lean"] == "node_sound_ppLeafCtrl,node_sound_ptp_ctrl"
+    assert rules["leaf.uniform"]["lean"] == "node_sound_ptp_leaf_uniform"

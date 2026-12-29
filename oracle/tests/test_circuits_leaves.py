@@ -3,8 +3,10 @@
 import pytest
 
 from sim.leaves import (build_cphase_leaf, build_product_leaf, build_signed_leaf,
-                        build_triple_leaf, check_leaf, priced_product_leaf,
-                        priced_signed_leaf, priced_triple_leaf)
+                        build_signed_triple_leaf, build_triple_leaf, check_leaf,
+                        priced_product_leaf, priced_signed_leaf,
+                        priced_signed_triple_leaf, priced_triple_leaf,
+                        signed_shell_need, signed_triple_shell_need)
 
 PP_SHAPES = [(2, 2), (3, 3), (4, 4), (2, 5), (5, 2), (3, 5), (4, 6)]
 
@@ -66,6 +68,23 @@ def test_triple_leaf(wx, wy, wz):
     assert c["T"] == p["T"]
     assert c["rotations"] == p["rotations"]
     assert c["ancilla_peak"] == (wx + wy) + (wx + wy + wz) + 2 * max(wx + wy, wz)
+
+
+def test_signed_triple_shell_diagonal():
+    """Exhaustive diagonal check at w = 2, 3 plus measured peak and T at w = 1..4."""
+    for w, expected_peak in [(1, 8), (2, 15), (3, 22), (4, 29)]:
+        c = check_leaf(build_signed_triple_leaf, (w, w, w), exhaustive_limit=512)
+        p = priced_signed_triple_leaf(w, w, w)
+        assert c["T"] == p["T"] == 48 * w * w
+        assert c["rotations"] == p["rotations"] == max(3 * w - 2, 1)
+        assert c["ancilla_peak"] == expected_peak == (w + w) + signed_shell_need(w + w, w)
+        assert signed_triple_shell_need(w, w, w) == expected_peak
+    for wx, wy, wz in [(2, 3, 4), (4, 2, 3), (3, 4, 2), (2, 2, 5)]:
+        c = check_leaf(build_signed_triple_leaf, (wx, wy, wz), exhaustive_limit=512)
+        p = priced_signed_triple_leaf(wx, wy, wz)
+        assert c["T"] == p["T"]
+        assert c["rotations"] == p["rotations"]
+        assert c["ancilla_peak"] == (wx + wy) + signed_shell_need(wx + wy, wz)
 
 
 @pytest.mark.parametrize("wx,wz,controlled",

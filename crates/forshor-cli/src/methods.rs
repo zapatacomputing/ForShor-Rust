@@ -111,7 +111,7 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
             object(v, &["schema", "form"])?;
             Ok(9)
         }
-        "signed_product" if !triple => {
+        "signed_product" => {
             object(v, &["schema", "form"])?;
             Ok(7)
         }
@@ -259,11 +259,6 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
     let measured = readout(obj, board)?;
     let mut budget = Budget::default();
     let leaf = leaf(obj, triple, board != 2, &mut budget)?;
-    // On an ancilla-free PhaseTripleProduct walk the cma leaf is the walk's
-    // own register kick (`b2r`), which carries no declared ceiling yet.
-    if leaf == 8 && triple && shave {
-        return Err("leaf_not_offered");
-    }
     // `hwp` / `load_free_leaf_p` replace the product's leaf rotations only; every method rule
     // below sees the default leaf. The full board offers them in compose designs only.
     let (leaf, leaf_method) = match leaf {

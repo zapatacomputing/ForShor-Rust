@@ -136,6 +136,7 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
         kick_form,
         gidney,
         delta: None,
+        claim: None,
     })
 }
 

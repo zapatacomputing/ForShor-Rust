@@ -165,6 +165,52 @@ def signed_shell(C, x, z, adder="gidney", ctrl=None):
     C.free(p)
 
 
+def build_signed_triple_leaf(wx, wy, wz, adder="gidney", controlled=False):
+    """PTP ``signed_product`` shell exp(i phi x y z): p1 = x*y (signed shell),
+    held while p2 = p1*z (signed shell) runs, rotations on p2."""
+    C = Circ()
+    x = C.alloc(wx)
+    y = C.alloc(wy)
+    z = C.alloc(wz)
+    ctrl = C.alloc(1)[0] if controlled else None
+    C.inputs_done()
+    wxy = wx + wy
+    p1 = C.alloc(wxy)
+    start = C.mark()
+    if wy <= wx:
+        _signed_mul_into(C, x, y, p1, adder=adder)
+    else:
+        _signed_mul_into(C, y, x, p1, adder=adder)
+    p2 = C.alloc(wxy + wz)
+    if wz <= wxy:
+        _signed_mul_into(C, p1, z, p2, adder=adder)
+    else:
+        _signed_mul_into(C, z, p1, p2, adder=adder)
+    compute = C.block(start)
+    _rotations(C, p2, ctrl, width=max(wxy + wz - 2, 1))
+    C.extend(inverse(compute))
+    C.free(p1)
+    return C, x, y, z, ctrl
+
+
+def _signed_mul_into(C, x, z, p, adder="gidney"):
+    """Add two's-complement ``x * z`` into freshly allocated ``(len(x)+len(z))``-bit ``p``."""
+    wx, wz = len(x), len(z)
+    for i in range(wx):
+        t = C.alloc(wz + 1)
+        for j in range(wz):
+            C.and_(x[i], z[j], t[j])
+        C.cx(t[wz - 1], t[wz])
+        if i > 0:
+            C.cx(p[i + wz - 1], p[i + wz])
+        win = p[i:i + wz + 1]
+        add_into(C, t, win, adder, subtract=(i == wx - 1))
+        C.cx(t[wz - 1], t[wz])
+        for j in range(wz):
+            C.andi(x[i], z[j], t[j])
+        C.free(t)
+
+
 def build_triple_leaf(wx, wy, wz, adder="gidney", controlled=False):
     """PTP leaf exp(i phi x y z): p1 = x*y (product form), p2 = p1*z, rotations on p2."""
     C = Circ()
@@ -318,3 +364,19 @@ def signed_shell_need(wx, wz):
 def priced_signed_leaf(wx, wz):
     """The signed_product shell price: 16*wx*wz T, wx+wz rotations."""
     return {"toffoli": 4 * wx * wz, "and": 0, "rotations": wx + wz, "T": 16 * wx * wz}
+
+
+def signed_triple_shell_need(wx, wy, wz):
+    """Clean qubits the 3-operand ``signed_product`` shell holds while it runs,
+    measured from its circuit (:func:`build_signed_triple_leaf`):
+    ``(wx + wy) + signed_shell_need(wx + wy, wz)``."""
+    return build_signed_triple_leaf(wx, wy, wz)[0].counts()["ancilla_peak"]
+
+
+def priced_signed_triple_leaf(wx, wy, wz):
+    """The 3-operand signed_product shell price: 16*(wx*wy + (wx+wy)*wz) T,
+    max(wx+wy+wz-2, 1) rotations."""
+    wxy = wx + wy
+    tof = 4 * (wx * wy + wxy * wz)
+    rot = max(wxy + wz - 2, 1)
+    return {"toffoli": tof, "and": 0, "rotations": rot, "T": 4 * tof}

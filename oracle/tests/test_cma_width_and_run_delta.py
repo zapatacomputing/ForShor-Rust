@@ -336,12 +336,23 @@ def test_ptp_cma_leaf_prices():
     assert plain["Q"] - bill["Q"] == product_hold - cma_hold - W
 
 
-def test_ptp_cma_on_an_ancilla_free_walk_is_refused():
-    """`shave` turns the leaf into the walk's own register kick (`b2r`), which
-    does not yet carry a declared ceiling on three operands: the leaf is not
-    offered there, as before, rather than priced against a claim it ignores."""
-    reply = _run(_req("ptp", board("ptp", overflow="shave"), _cma("1e-3")))
-    assert reply["ok"] is False and reply["reason"] == "leaf_not_offered"
+def test_shave_ptp_cma_prices_as_b2r():
+    """On an ancilla-free PhaseTripleProduct walk, the cma leaf prices as the
+    walk's catalytic register kick (`b2r`) at the chosen cutoff `mstar`."""
+    bill = _bill(_run(_req("ptp", board("ptp", overflow="shave"), _cma("1e-3"))))
+    a = bill["attribution"]
+    assert a["method"] == "cma" and a["overflow"] == "shave" and a["kick_form"] == "b2r"
+    kick = _bill(
+        _run(
+            _req(
+                "ptp",
+                board("ptp", overflow="shave", kick_form={"form": "b2r", "mstar": a["mstar"]}),
+            )
+        )
+    )
+    assert int(a["sites"]) == int(kick["kick"]["sites"])
+    assert int(a["reg_kicks"]) == int(kick["kick"]["reg_kicks"])
+    assert bill["Q"] == 3 * 2048 + 1 + a["gradient"] + a["carries"]
 
 
 @pytest.mark.parametrize("board_name", ["pp", "ptp"])

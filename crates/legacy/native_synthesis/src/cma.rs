@@ -458,7 +458,7 @@ pub(super) fn price(
 /// The operand width is the product's (`widths`), and the pool is the run's
 /// (`cfg`): the claim fixes the gradient, the preparation shares what the claim
 /// leaves of delta / 2.
-pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Result<V> {
+pub(super) fn price_shave(req: &V, product: &V, leaf: &V, triple: bool, cfg: &PoolCfg) -> Result<V> {
     let cutoff = leaf.get("max_leaf_bits").map(nat).transpose()?;
     let rest = leaf.get("rest").map(method).transpose()?.unwrap_or(RS);
     if cutoff == Some(0) || leaf.get("rest").is_some() && (cutoff.is_none() || rest == RS) {
@@ -498,7 +498,8 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
             return Err("invalid shave CMA band k".into());
         }
         let raw_pts = b["points"].as_array().ok_or("missing points")?;
-        if raw_pts.len() != (2 * k - 1) as usize {
+        let expected_pts = if triple { 3 * k - 2 } else { 2 * k - 1 } as usize;
+        if raw_pts.len() != expected_pts {
             return Err("invalid shave CMA point arity".into());
         }
         let mut pts = Vec::with_capacity(raw_pts.len());
@@ -515,6 +516,20 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
             points: pts,
         });
     }
+    let mk_slice_band = |threshold: u64, k: u32, pts: &[(bool, u32)]| AfBand {
+        threshold,
+        k,
+        points: pts.iter().map(|&(r, m)| (r, N::from(m))).collect(),
+    };
+    let slice_bands = [
+        mk_slice_band(
+            1025,
+            4,
+            &[(false, 0), (true, 0), (false, 1), (false, 1), (false, 2), (true, 2), (true, 2)],
+        ),
+        mk_slice_band(74, 3, &[(false, 0), (true, 0), (false, 1), (false, 1), (true, 2)]),
+        mk_slice_band(44, 2, &[(false, 0), (true, 0), (false, 1)]),
+    ];
 
     let tree_toks: Vec<u32> = match req.get("tree") {
         Some(v) => v
@@ -557,16 +572,24 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
         tof: u128,
         cnot: u128,
         sites: u128,
+        kick_ands: u128,
         regs: BTreeMap<(u32, bool), u128>,
     }
     impl KickCensus {
-        fn add(&mut self, other: &Self) {
-            self.tof += other.tof;
-            self.cnot += other.cnot;
-            self.sites += other.sites;
-            for (&k, &v) in &other.regs {
-                *self.regs.entry(k).or_insert(0) += v;
+        fn add_scaled(&mut self, other: &Self, scale: u128) {
+            if scale == 0 {
+                return;
             }
+            self.tof += other.tof * scale;
+            self.cnot += other.cnot * scale;
+            self.sites += other.sites * scale;
+            self.kick_ands += other.kick_ands * scale;
+            for (&k, &v) in &other.regs {
+                *self.regs.entry(k).or_insert(0) += v * scale;
+            }
+        }
+        fn add(&mut self, other: &Self) {
+            self.add_scaled(other, 1);
         }
     }
 
@@ -604,6 +627,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
         c: &mut KickCensus,
         blocks: &[(u128, Vec<(u32, bool)>)],
         union: &[(u32, bool)],
+        ctrl: bool,
         mstar: u32,
     ) {
         let mut any = false;
@@ -620,6 +644,9 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
             for &(m, s) in &active {
                 c.cnot += 2 * u128::from(m) * *n;
                 kick_reg(c, m, s, mstar, *n);
+            }
+            if ctrl {
+                c.kick_ands += *n;
             }
         }
         if !any {
@@ -720,8 +747,8 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
         children: &'a [Vec<usize>],
         mstar: u32,
         ext: bool,
-        pp: BTreeMap<(u32, u32, bool, bool, Route), KickCensus>,
-        ch: BTreeMap<(u32, u32, bool, bool, Route, Option<u32>), KickCensus>,
+        pp: BTreeMap<(u32, u32, bool, bool, Route, bool), KickCensus>,
+        ch: BTreeMap<(u32, u32, bool, bool, Route, bool, Option<u32>), KickCensus>,
     }
     impl<'a> Eval<'a> {
         fn route_at(&self, pos: usize) -> Route {
@@ -731,7 +758,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                 Route::Node(pos)
             }
         }
-        fn leaf(&self, wx: u32, wz: u32, sz: bool) -> KickCensus {
+        fn leaf(&self, wx: u32, wz: u32, sz: bool, ctrl: bool) -> KickCensus {
             let mut c = KickCensus::default();
             if wx == 0 || wz == 0 {
                 return c;
@@ -740,6 +767,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                 &mut c,
                 &[(u128::from(wx), vec![(wz, sz)])],
                 &[(wz, sz)],
+                ctrl,
                 self.mstar,
             );
             c
@@ -751,12 +779,13 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
             sx: bool,
             sz: bool,
             route: Route,
+            ctrl: bool,
             bound: Option<u32>,
         ) -> KickCensus {
             if wx == 0 || wz == 0 {
                 return KickCensus::default();
             }
-            let key = (wx, wz, sx, sz, route, bound);
+            let key = (wx, wz, sx, sz, route, ctrl, bound);
             if let Some(hit) = self.ch.get(&key) {
                 return hit.clone();
             }
@@ -772,26 +801,109 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                     blocks.push((1, vec![(wx - 1, false)]));
                     union.push((wx - 1, false));
                 }
-                kick_inst(&mut c, &blocks, &union, self.mstar);
+                kick_inst(&mut c, &blocks, &union, ctrl, self.mstar);
             } else if !sx {
-                kick_inst(&mut c, &[(1, vec![(wz, true)])], &[(wz, true)], self.mstar);
+                kick_inst(&mut c, &[(1, vec![(wz, true)])], &[(wz, true)], ctrl, self.mstar);
             } else if !sz {
-                kick_inst(&mut c, &[(1, vec![(wx, true)])], &[(wx, true)], self.mstar);
+                kick_inst(&mut c, &[(1, vec![(wx, true)])], &[(wx, true)], ctrl, self.mstar);
             }
             let body = if bound.is_some_and(|b| wx.max(wz) >= b) {
-                self.leaf(wx, wz, true)
+                self.leaf(wx, wz, true, ctrl)
             } else {
-                self.pp(wx, wz, true, true, route)
+                self.pp(wx, wz, true, true, route, ctrl)
             };
             c.add(&body);
             self.ch.insert(key, c.clone());
             c
         }
-        fn pp(&mut self, wx: u32, wz: u32, sx: bool, sz: bool, route: Route) -> KickCensus {
+        #[allow(clippy::too_many_arguments)]
+        fn eval_pp_rows(
+            &mut self,
+            row: &[N],
+            xl: &[u32],
+            fx: &[bool],
+            zl: &[u32],
+            fz: &[bool],
+            route: Route,
+            ctrl: bool,
+            bound: Option<u32>,
+        ) -> KickCensus {
+            let supp: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.is_zero())
+                .map(|(j, _)| j)
+                .collect();
+            if supp.len() == 1 {
+                let j = supp[0];
+                return self.call_child(xl[j], zl[j], fx[j], fz[j], route, ctrl, bound);
+            }
+            let mut c = KickCensus::default();
+            let (mdx, nbx, tofx, cnotx) = side_eval(xl, fx, row, self.ext);
+            c.tof += tofx;
+            c.cnot += cnotx;
+            let zregs: Vec<(u32, bool)> = supp.iter().map(|&j| (zl[j], fz[j])).collect();
+            kick_inst(&mut c, &[(u128::from(nbx), zregs.clone())], &zregs, ctrl, self.mstar);
+            let (mdz, nbz, tofz, cnotz) = side_eval(zl, fz, row, self.ext);
+            c.tof += tofz;
+            c.cnot += cnotz;
+            kick_inst(
+                &mut c,
+                &[(u128::from(nbz), vec![(mdx, false)])],
+                &[(mdx, false)],
+                ctrl,
+                self.mstar,
+            );
+            let sub = self.call_child(mdx, mdz, false, false, route, ctrl, bound);
+            c.add(&sub);
+            c
+        }
+        fn eval_slice_reg_row(
+            &mut self,
+            mdx: u32,
+            row: &[N],
+            zl: &[u32],
+            fz: &[bool],
+            ctrl: bool,
+        ) -> KickCensus {
+            let supp: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.is_zero())
+                .map(|(j, _)| j)
+                .collect();
+            if supp.len() == 1 {
+                let j = supp[0];
+                return self.call_child(mdx, zl[j], false, fz[j], Route::Bands, ctrl, None);
+            }
+            let mut c = KickCensus::default();
+            let (mdz, nbz, tofz, cnotz) = side_eval(zl, fz, row, self.ext);
+            c.tof += tofz;
+            c.cnot += cnotz;
+            kick_inst(
+                &mut c,
+                &[(u128::from(nbz), vec![(mdx, false)])],
+                &[(mdx, false)],
+                ctrl,
+                self.mstar,
+            );
+            let sub = self.call_child(mdx, mdz, false, false, Route::Bands, ctrl, None);
+            c.add(&sub);
+            c
+        }
+        fn pp(
+            &mut self,
+            wx: u32,
+            wz: u32,
+            sx: bool,
+            sz: bool,
+            route: Route,
+            ctrl: bool,
+        ) -> KickCensus {
             if wx == 0 || wz == 0 {
                 return KickCensus::default();
             }
-            let key = (wx, wz, sx, sz, route);
+            let key = (wx, wz, sx, sz, route, ctrl);
             if let Some(hit) = self.pp.get(&key) {
                 return hit.clone();
             }
@@ -809,14 +921,14 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                 },
             };
             let Some(bi) = bi_opt.filter(|&i| i < self.bands.len()) else {
-                let r = self.leaf(wx, wz, sz);
+                let r = self.leaf(wx, wz, sz, ctrl);
                 self.pp.insert(key, r.clone());
                 return r;
             };
             let k = self.bands[bi].k;
             let w_low = (wx / k).min(wz / k);
             if w_low == 0 {
-                let r = self.leaf(wx, wz, sz);
+                let r = self.leaf(wx, wz, sz, ctrl);
                 self.pp.insert(key, r.clone());
                 return r;
             }
@@ -847,33 +959,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                     None => Route::Bands,
                     Some(pos) => self.route_at(self.children[pos][p_idx]),
                 };
-                let supp: Vec<usize> = row
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| !v.is_zero())
-                    .map(|(j, _)| j)
-                    .collect();
-                if supp.len() == 1 {
-                    let j = supp[0];
-                    let sub = self.call_child(xl[j], zl[j], fx[j], fz[j], next_route, bound);
-                    c.add(&sub);
-                    continue;
-                }
-                let (mdx, nbx, tofx, cnotx) = side_eval(&xl, &fx, &row, self.ext);
-                c.tof += tofx;
-                c.cnot += cnotx;
-                let zregs: Vec<(u32, bool)> = supp.iter().map(|&j| (zl[j], fz[j])).collect();
-                kick_inst(&mut c, &[(u128::from(nbx), zregs.clone())], &zregs, self.mstar);
-                let (mdz, nbz, tofz, cnotz) = side_eval(&zl, &fz, &row, self.ext);
-                c.tof += tofz;
-                c.cnot += cnotz;
-                kick_inst(
-                    &mut c,
-                    &[(u128::from(nbz), vec![(mdx, false)])],
-                    &[(mdx, false)],
-                    self.mstar,
-                );
-                let sub = self.call_child(mdx, mdz, false, false, next_route, bound);
+                let sub = self.eval_pp_rows(&row, &xl, &fx, &zl, &fz, next_route, ctrl, bound);
                 c.add(&sub);
             }
             self.pp.insert(key, c.clone());
@@ -892,6 +978,130 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
     let mut census_cache: BTreeMap<u32, KickCensus> = BTreeMap::new();
     let pi_s = pi();
 
+    let eval_ptp_census = |ms: u32| -> KickCensus {
+        let mut slice_ev = Eval {
+            bands: &slice_bands,
+            toks: &[],
+            children: &[],
+            mstar: ms,
+            ext: external_borrow,
+            pp: BTreeMap::new(),
+            ch: BTreeMap::new(),
+        };
+        type PtpKey = (u32, u32, u32, bool, bool, bool, Route);
+        let mut pending: BTreeMap<(u32, PtpKey), u128> = BTreeMap::new();
+        pending.insert((width, (width, width, width, true, true, true, root_route)), 1);
+        let mut out = KickCensus::default();
+        while let Some((max_w, (wx, wy, wz, fx, fy, fz, route))) =
+            pending.keys().next_back().cloned()
+        {
+            let calls = pending.remove(&(max_w, (wx, wy, wz, fx, fy, fz, route))).unwrap();
+            if wx == 0 || wy == 0 || wz == 0 {
+                continue;
+            }
+            let (selected, exp_pos) = match route {
+                Route::Bands => (
+                    bands.iter().position(|b| b.threshold <= u64::from(max_w)),
+                    None,
+                ),
+                Route::Node(pos) => match tree_toks[pos] {
+                    0 => (None, Some(pos)),
+                    2 => (Some(tree_toks[pos + 1] as usize), Some(pos)),
+                    _ => (None, None),
+                },
+            };
+            let min_w = wx.min(wy).min(wz);
+            let Some(bi) = selected.filter(|&i| i < bands.len() && min_w >= bands[i].k) else {
+                let (x128, y128) = (u128::from(wx), u128::from(wy));
+                let mut one_leaf = KickCensus::default();
+                kick_inst(&mut one_leaf, &[(1, vec![(wz, fz)])], &[(wz, fz)], false, ms);
+                let mut leaf3 = KickCensus::default();
+                leaf3.add_scaled(&one_leaf, x128 * y128);
+                leaf3.cnot += 2 * x128 * y128;
+                kick_inst(&mut leaf3, &[(x128, vec![(wz, fz)])], &[(wz, fz)], false, ms);
+                kick_inst(&mut leaf3, &[(y128, vec![(wz, fz)])], &[(wz, fz)], false, ms);
+                out.add_scaled(&leaf3, calls);
+                continue;
+            };
+            let k = bands[bi].k;
+            let ku = k as usize;
+            let w_low = min_w / k;
+            let mut xl = vec![w_low; ku];
+            xl[ku - 1] = wx - (k - 1) * w_low;
+            let mut gx = vec![false; ku];
+            gx[ku - 1] = fx;
+            let mut yl = vec![w_low; ku];
+            yl[ku - 1] = wy - (k - 1) * w_low;
+            let mut gy = vec![false; ku];
+            gy[ku - 1] = fy;
+            let mut zl = vec![w_low; ku];
+            zl[ku - 1] = wz - (k - 1) * w_low;
+            let mut gz = vec![false; ku];
+            gz[ku - 1] = fz;
+            for (p_idx, (recip, mag)) in bands[bi].points.iter().enumerate() {
+                let mut row = Vec::with_capacity(ku);
+                let mut pow = N::from(1u8);
+                for j in 0..ku {
+                    row.push(pow.clone());
+                    if j + 1 < ku {
+                        pow *= mag;
+                    }
+                }
+                if *recip {
+                    row.reverse();
+                }
+                let next_route = match exp_pos {
+                    None => Route::Bands,
+                    Some(pos) => {
+                        let cpos = tree_children[pos][p_idx];
+                        if tree_toks[cpos] == 1 {
+                            Route::Bands
+                        } else {
+                            Route::Node(cpos)
+                        }
+                    }
+                };
+                let supp: Vec<usize> = row
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !v.is_zero())
+                    .map(|(j, _)| j)
+                    .collect();
+                if supp.len() == 1 {
+                    let j = supp[0];
+                    let (cx, cy, cz) = (xl[j], yl[j], zl[j]);
+                    if cx > 0 && cy > 0 && cz > 0 {
+                        let cm = cx.max(cy).max(cz);
+                        *pending
+                            .entry((cm, (cx, cy, cz, gx[j], gy[j], gz[j], next_route)))
+                            .or_insert(0) += calls;
+                    }
+                    continue;
+                }
+                let sx = side_eval(&xl, &gx, &row, external_borrow);
+                let sy = side_eval(&yl, &gy, &row, external_borrow);
+                let sz = side_eval(&zl, &gz, &row, external_borrow);
+                out.tof += calls * (sx.2 + sy.2 + sz.2);
+                out.cnot += calls * (sx.3 + sy.3 + sz.3);
+                let part_x =
+                    slice_ev.eval_pp_rows(&row, &yl, &gy, &zl, &gz, Route::Bands, true, None);
+                let part_y = slice_ev.eval_slice_reg_row(sx.0, &row, &zl, &gz, true);
+                let part_z =
+                    slice_ev.call_child(sx.0, sy.0, false, false, Route::Bands, true, None);
+                out.add_scaled(&part_x, calls * u128::from(sx.1));
+                out.add_scaled(&part_y, calls * u128::from(sy.1));
+                out.add_scaled(&part_z, calls * u128::from(sz.1));
+                if sx.0 > 0 && sy.0 > 0 && sz.0 > 0 {
+                    let cm = sx.0.max(sy.0).max(sz.0);
+                    *pending
+                        .entry((cm, (sx.0, sy.0, sz.0, false, false, false, next_route)))
+                        .or_insert(0) += calls;
+                }
+            }
+        }
+        out
+    };
+
     let mut search_b2r = |w_lo: u64, w_hi: u64| -> Option<(u128, u64, u64, u32)> {
         let mut best: Option<(u128, u64, u64, u32)> = None;
         for g in 0..=4u64 {
@@ -902,16 +1112,20 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                     mstar_for(w, g)
                 };
                 let cen = census_cache.entry(ms).or_insert_with(|| {
-                    let mut ev = Eval {
-                        bands: &bands,
-                        toks: &tree_toks,
-                        children: &tree_children,
-                        mstar: ms,
-                        ext: external_borrow,
-                        pp: BTreeMap::new(),
-                        ch: BTreeMap::new(),
-                    };
-                    ev.pp(width, width, true, true, root_route)
+                    if triple {
+                        eval_ptp_census(ms)
+                    } else {
+                        let mut ev = Eval {
+                            bands: &bands,
+                            toks: &tree_toks,
+                            children: &tree_children,
+                            mstar: ms,
+                            ext: external_borrow,
+                            pp: BTreeMap::new(),
+                            ch: BTreeMap::new(),
+                        };
+                        ev.pp(width, width, true, true, root_route, false)
+                    }
                 });
                 let mut twice_units = N::from(cen.sites);
                 for (&(m, signed), &cnt) in &cen.regs {
@@ -929,7 +1143,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
                     for (&(m, signed), &cnt) in &cen.regs {
                         phase_t += cnt * u128::from(reg_t(m, signed, w, g));
                     }
-                    let obj = phase_t + 4 * cen.tof;
+                    let obj = phase_t + 4 * (cen.tof + 2 * cen.kick_ands);
                     if best.as_ref().is_none_or(|(old, ..)| obj < *old) {
                         best = Some((obj, w, g, ms));
                     }
@@ -953,13 +1167,16 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
         reg_t_total += rt;
         reg_kicks += cnt;
     }
-    let arith_t = 4 * cen.tof;
+    let arith_t = 4 * (cen.tof + 2 * cen.kick_ands);
     let prep_cost = prep_t_in(cfg, w, &prep, RS)?;
     let t = (arith_t + phase_t) as f64 + prep_cost;
     let carries = if cen.regs.is_empty() { w - 3 } else { w - 2 };
-    // Two operand registers of the product's width, the borrowed outside
-    // qubit if any, the gradient and its add's carries.
-    let q = 2 * u64::from(width) + u64::from(external_borrow) + w + carries;
+    // Operand registers of the product's width (two for PP, three for PTP),
+    // the borrowed outside qubit if any, the transient clean wire when a
+    // slice kick is controlled, the gradient and its add's carries.
+    let sides: u64 = if triple { 3 } else { 2 };
+    let transient = u64::from(cen.kick_ands > 0);
+    let q = sides * u64::from(width) + u64::from(external_borrow) + transient + w + carries;
     answer_in(
         cfg,
         q,

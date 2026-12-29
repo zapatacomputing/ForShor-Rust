@@ -104,7 +104,13 @@ fn signed_need(x: u64, z: u64) -> u64 {
 
 // PTP leaf on equal widths w: p1 = x*y (2w) held while p2 = p1*z is formed.
 pub(super) fn triple_need(w: u64) -> u64 {
-    2 * w + product_need(2 * w, w)
+    let w = w as u32;
+    tariffs::triple_leaf_need(w, w, w, false)
+}
+
+fn signed_triple_need(w: u64) -> u64 {
+    let w = w as u32;
+    tariffs::triple_leaf_need(w, w, w, true)
 }
 
 fn nat_or_str(v: &V) -> Result<u64> {
@@ -289,12 +295,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                 r,
             );
         }
-        if triple {
-            // The ancilla-free triple walk's register kicks are priced by the
-            // walk itself (`kick_form: b2r`); there is no second pricer here.
-            return Err("cma leaf on an ancilla-free PhaseTripleProduct walk is not offered".into());
-        }
-        return cma::price_shave(req, p, leaf, cfg);
+        return cma::price_shave(req, p, leaf, triple, cfg);
     }
 
     let shapes = census(p, triple, r)?;
@@ -306,13 +307,16 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
     let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;
     if m == SIGNED {
         // Q already holds the product leaf (`tariffs::leaf_need`); the shell
-        // holds its own need instead, so charge only where it is larger.
-        let extra = layout
-            .peak(|w| if triple { triple_need(w) } else { signed_need(w, w) })
-            .saturating_sub(layout.peak(|w| if triple { triple_need(w) } else { product_need(w, w) }));
+        // holds its own need instead, so charge only where it is larger, and
+        // on a triple leaf where it is smaller (`signed_triple_need` vs
+        // `triple_need`), credit the difference.
+        let new_peak = layout.peak(|w| if triple { signed_triple_need(w) } else { signed_need(w, w) });
+        let old_peak = layout.peak(|w| if triple { triple_need(w) } else { product_need(w, w) });
+        let extra = new_peak.saturating_sub(old_peak);
+        let saved_q = old_peak.saturating_sub(new_peak);
         return answer_in(
             cfg,
-            q + extra,
+            (q + extra).saturating_sub(saved_q),
             t - saved as f64,
             false,
             json!({

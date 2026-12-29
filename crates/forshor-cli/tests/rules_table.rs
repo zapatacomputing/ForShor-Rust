@@ -132,8 +132,11 @@ fn rankable_iff_lean_and_build_sha() {
     assert!(rules_table_invariants_of(&half).is_ok(), "lean without a build log is allowed, not rankable");
     let good = [Rule { rankable: true, lean: Some("ForShor.X.y"), s4_build_sha256: Some("0000"), ..bad[0] }];
     assert!(rules_table_invariants_of(&good).is_ok());
-    // This release ships every option row unranked.
-    assert!(RULES.iter().all(|r| !r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none()));
+    // This release ships every option row unranked until its S4 build digest is recorded.
+    assert!(RULES.iter().all(|r| !r.rankable && r.s4_build_sha256.is_none()));
+    assert_eq!(rule("leaf.uniform").lean, Some("node_sound_ptp_leaf_uniform"));
+    assert_eq!(rule("product.controlled").lean, Some("node_sound_ppLeafCtrl,node_sound_ptp_ctrl"));
+    assert_eq!(rule("shave.adder.gidney").lean, Some("node_sound_shave_gidney"));
 }
 
 #[test]
