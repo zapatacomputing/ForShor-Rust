@@ -205,6 +205,23 @@ pub struct CtrlPin {
     pub polarity: bool,
 }
 
+/// The kind of rotation gate a leaf's rotations are. Under a control each is rebuilt:
+/// a controlled `Rz` is two synthesized words, a controlled phase is three. A leaf
+/// that does not say is a phase: the conservative (larger) bill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationGate {
+    #[default]
+    Phase,
+    Rz,
+}
+
+impl RotationGate {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Phase
+    }
+}
+
 /// The 6 algebraic combinators of `CompPlanIR` (`forshor.comp_plan/v1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -228,6 +245,9 @@ pub enum CompNode {
         /// Explicit attestation that this leaf's `ty.cost` already prices its controlled implementation.
         #[serde(default, skip_serializing_if = "core::ops::Not::not")]
         pre_controlled: bool,
+        /// Gate kind of this leaf's rotations, priced as emitted when a `Ctrl` encloses the leaf.
+        #[serde(default, skip_serializing_if = "RotationGate::is_default")]
+        rotation_gate: RotationGate,
     },
     Seq {
         id: String,

@@ -159,16 +159,42 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                         return Err("catalyst_bits");
                     }
                     // The product leaf, then one b-bit gradient kick per product bit
-                    // instead of a rotation; the gradient register stays live.
+                    // instead of a rotation; one site's b - 2 carries run while the
+                    // product register is held, and the b-bit gradient stays live.
                     let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                     let sites = wx + wz;
-                    let kick = b - 2;
-                    let need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false) + b;
+                    let kick = b.saturating_sub(2);
+                    let leaf_need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false);
+                    let need = leaf_need.max(sites + kick) + b;
                     Ok(reply("leaf", t, a + sites * kick + ctrl_ands(sites), 0, need, "load-free-leaf/b1-constkickback"))
                 }
                 _ => Err("leaf_form"),
             }
         }
         _ => Err("component"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate;
+    use serde_json::json;
+
+    #[test]
+    fn load_free_leaf_probe_takes_max_over_product_and_site_carries() {
+        let product = evaluate(&json!({
+            "board": "component", "component": "leaf", "form": "product",
+            "adder": "gidney", "wx": 6, "wz": 9, "controlled": false
+        }))
+        .unwrap();
+        let got = evaluate(&json!({
+            "board": "component", "component": "leaf", "form": "load_free_leaf_p",
+            "wx": 6, "wz": 9, "controlled": false, "b": 32
+        }))
+        .unwrap();
+        let leaf_need = product["ancilla_peak"].as_u64().unwrap();
+        let sites_plus_carries = (6 + 9) + (32 - 2);
+        assert!(sites_plus_carries > leaf_need);
+        assert_eq!(got["ancilla_peak"], json!(sites_plus_carries + 32));
     }
 }
