@@ -161,6 +161,11 @@ pub struct WindowedRequest {
     /// Per-site synthesis error for U1, U2, U5; `None` uses the site defaults.
     #[serde(default)]
     pub site_eps: Option<[ExactRat; 3]>,
+    /// Per-rotation synthesis error the readout's rotations are held to under a sampled
+    /// protocol (fallback, mixed fallback). A Ross-Selinger readout spends frozen words, whose
+    /// error is pinned data, and reads no value here.
+    #[serde(default)]
+    pub readout_eps: Option<ExactRat>,
 }
 
 impl WindowedRequest {
@@ -304,6 +309,10 @@ mod tests {
             other => panic!("unexpected lookup {other:?}"),
         }
         assert_eq!(r.site_eps.as_ref().map(|e| e.len()), Some(3));
+        let mut with_readout = native();
+        with_readout["readout_eps"] = json!({"num": "1", "den": "10207500"});
+        let parsed = WindowedRequest::from_value(&with_readout).expect("readout eps parses");
+        assert_eq!(parsed.readout_eps.map(|e| e.den), Some("10207500".to_string()));
         let mut v = native();
         v["lookup"] = json!({"merged": {}});
         assert_eq!(WindowedRequest::from_value(&v).expect("parses").lookup, LookupChoice::Merged {});

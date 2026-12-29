@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use forshor_schema::windowed::SiteRef;
 use forshor_schema::{
     AncillaDiscipline, AssuranceCert, AssuranceGrade, CompPlanIR, ContextAlgebra, CostAlgebra,
     CostBasis, ErrorChannel, ErrorScope, ExactRat, ExponentSpec, MetricBasis, MetricBasisVec,
@@ -487,6 +488,79 @@ pub trait QftReadoutProvider: Send + Sync {
     fn qft_provider_id(&self) -> &'static str;
     fn evaluate_qft_readout(&self, req: &QftReadoutRequest) -> Result<QftReadoutReport, Refusal>;
 }
+
+// ============================================================================
+// 6b. Window sites (a windowed modular exponentiation's U1, U2 and U5 slots)
+// ============================================================================
+
+/// Which of a window's three phase-product sites is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSiteRole {
+    U1,
+    U2,
+    U5,
+}
+
+impl WindowSiteRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::U1 => "u1",
+            Self::U2 => "u2",
+            Self::U5 => "u5",
+        }
+    }
+}
+
+/// The operand widths one site is installed at: two for a phase product, three
+/// for a phase triple product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum WindowSiteDims {
+    Pair([u64; 2]),
+    Triple([u64; 3]),
+}
+
+impl WindowSiteDims {
+    pub fn widths(&self) -> &[u64] {
+        match self {
+            Self::Pair(d) => d,
+            Self::Triple(d) => d,
+        }
+    }
+
+    pub fn max_width(&self) -> u64 {
+        self.widths().iter().copied().max().unwrap_or(0)
+    }
+}
+
+/// One window site, asked of a `TypedSubroutineProvider` that prices sites.
+///
+/// `source` says where the subroutine comes from, so one request type serves
+/// every site provider: a built-in catalog prices the `Pinned` arm and refuses
+/// the other; a session-backed provider does the reverse. The windowed design
+/// never has to know which provider it is talking to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowSiteRequest {
+    pub role: WindowSiteRole,
+    pub dims: WindowSiteDims,
+    /// The participant-declared error this site may spend; never a split this
+    /// binary invents.
+    pub eps: ExactRat,
+    /// True when the window installs this site's shifted-add form, which is a
+    /// different circuit and so a different price.
+    #[serde(default)]
+    pub shifted_add: bool,
+    pub source: SiteRef,
+}
+
+/// The refusal a site catalog raises when the asked-for widths are not the ones
+/// its receipts were pinned at. One concept, one wording, wherever it is raised.
+pub const WINDOWED_CATALOG_WIDTH_CODE: &str = "windowed_catalog_width";
+pub const WINDOWED_CATALOG_WIDTH_MESSAGE: &str =
+    "the built-in window-site catalog holds receipts for one pinned set of operand widths, and this design asks for others";
+pub const WINDOWED_CATALOG_WIDTH_FIX: &str = "use a pp/ptp policy site";
 
 // ============================================================================
 // 6. TraceVerifierProvider (F2-Phase & Gadget-DAG Verifiers)

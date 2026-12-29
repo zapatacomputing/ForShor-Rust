@@ -72,4 +72,8 @@ forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-pha
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
 forshor-cost = { path = "../forshor-cost" }
+forshor-provider-merged-window = { path = "../../providers/forshor-provider-merged-window" }
+forshor-provider-lookup-anf = { path = "../../providers/forshor-provider-lookup-anf" }
+forshor-provider-pinned-site = { path = "../../providers/forshor-provider-pinned-site" }
+forshor-provider-windowed-modexp = { path = "../../providers/forshor-provider-windowed-modexp" }
 forshor-receipt = { path = "../forshor-receipt" }

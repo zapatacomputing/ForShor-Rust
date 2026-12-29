@@ -20,6 +20,7 @@ mod rules_table;
 mod size;
 mod subroutine_cli;
 mod transforms;
+mod windowed_board;
 
 use crate::json::{object, tag, Result};
 use serde_json::{json, Value};
@@ -2077,6 +2078,21 @@ impl Session {
         };
         let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
         let historical = msg.contains_key("head");
+        // The full board's windowed modular exponentiation is an option on this board,
+        // not a board of its own: the design carries its own schedule, lookup, sites and
+        // readout, so it is decoded into the typed design tree and priced by the one
+        // design pricer, and never reaches the composition below.
+        if kind == 2 {
+            if let Some(modexp) = msg
+                .get("submitted")
+                .and_then(|s| windowed_board::submitted_modexp(s))
+            {
+                if historical {
+                    return Ok(windowed_board::historical_refusal());
+                }
+                return Ok(windowed_board::evaluate(modexp, &delta, msg));
+            }
+        }
         if kind != 2 && msg.contains_key("power_order") {
             return Err("full_only_fields");
         }
