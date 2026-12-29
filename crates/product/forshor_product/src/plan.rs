@@ -98,7 +98,7 @@ fn add_site(site: Site, ids: &mut BTreeMap<Site, usize>, queue: &mut Vec<Site>) 
     })
 }
 
-fn summarize(req: &Request, graph: Vec<Node>) -> Outcome<Plan> {
+fn summarize(req: &Request, graph: Vec<Node>, census: bool) -> Outcome<Plan> {
     // Each edge shrinks, so this is a topological order even across shared calls.
     let mut order: Vec<_> = (0..graph.len()).collect();
     order.sort_unstable_by_key(|&i| std::cmp::Reverse(graph[i].width));
@@ -125,8 +125,12 @@ fn summarize(req: &Request, graph: Vec<Node>) -> Outcome<Plan> {
         bill["basis"] = json!("legacy_internal_borrow");
         bill["T_label"] = bill["T_kind"].clone();
         bill
-    } else {
+    } else if census {
         price(req, &graph, &order, &grouped)?
+    } else {
+        // A design the design pricer prices: only the labels of its bill are
+        // structural; its counts and widths are filled in by that pricer.
+        json!({"basis":"legacy_single_product", "delta":0.01, "Q_label":"live_circuit_peak", "adder": req.adder})
     };
     let nodes = grouped
         .into_iter()
@@ -375,6 +379,7 @@ pub fn build(
     tables: &[Rc<Table>],
     thresholds: &[u64],
     evidence: &[guard::InputBand],
+    census: bool,
 ) -> Outcome<Plan> {
     if req.shave() && req.single_tree().is_none() {
         if dispatch::select(thresholds, 2048).is_none() {
@@ -531,5 +536,5 @@ pub fn build(
     ) {
         return Err(Error::Disagreement);
     }
-    summarize(req, graph)
+    summarize(req, graph, census)
 }

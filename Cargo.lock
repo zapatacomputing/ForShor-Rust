@@ -259,7 +259,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "forshor-kernel-anf-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-ip-modmul"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-mb-linear-qft"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-merged-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "forshor-kernel-op-ir"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-synth-seven"
 version = "0.1.0"
 dependencies = [
  "vstd",
@@ -280,6 +315,58 @@ dependencies = [
  "forshor-components",
  "forshor-schema",
  "rns_arith_s5_core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-ip-modmul"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-ip-modmul",
+ "forshor-schema",
+ "num-bigint",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-lookup-anf"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-anf-window",
+ "forshor-schema",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-mb-linear-qft"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-mb-linear-qft",
+ "forshor-schema",
+ "num-bigint",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-merged-window"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-merged-window",
+ "forshor-schema",
  "serde",
  "serde_json",
  "sha2",

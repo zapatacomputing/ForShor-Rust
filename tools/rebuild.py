@@ -22,7 +22,7 @@ ORACLE = bytes(max(cap - used, 0) for cap in range(256) for used in range(256))
 
 
 def fixture_snapshot(root):
-    """Hash the 10 build-graph fixture inputs (deriving Cargo.toml/Cargo.lock when root is the 70-crate workspace)."""
+    """Hash the 10 build-graph fixture inputs (deriving Cargo.toml/Cargo.lock when root is the 79-crate workspace)."""
     if root.resolve() == ROOT.resolve():
         out = {}
         for name in sorted(INPUTS):

@@ -7,7 +7,6 @@ publish = false
 [features]
 default = []
 trap-forbidden-paths = []
-trap-legacy-fold = []
 
 [dependencies]
 forshor-schema = { path = "../forshor-schema" }

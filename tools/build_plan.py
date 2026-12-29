@@ -76,6 +76,11 @@ VERUS_CRATES = [
     ('adder_split', []),
     ('b2u_kick', []),
     ('hrs_signed_leaf', []),
+    ('forshor-kernel-merged-window', []),
+    ('forshor-kernel-anf-window', []),
+    ('forshor-kernel-mb-linear-qft', []),
+    ('forshor-kernel-ip-modmul', []),
+    ('forshor-kernel-synth-seven', []),
 ]
 
 MODERN_CRATES = [
@@ -125,6 +130,10 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-phase-baseline', 'providers/forshor-provider-phase-baseline', 'forshor_provider_phase_baseline'),
     ('forshor-provider-phase-ext', 'providers/forshor-provider-phase-ext', 'forshor_provider_phase_ext'),
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),
+    ('forshor-provider-ip-modmul', 'providers/forshor-provider-ip-modmul', 'forshor_provider_ip_modmul'),
+    ('forshor-provider-lookup-anf', 'providers/forshor-provider-lookup-anf', 'forshor_provider_lookup_anf'),
+    ('forshor-provider-mb-linear-qft', 'providers/forshor-provider-mb-linear-qft', 'forshor_provider_mb_linear_qft'),
+    ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

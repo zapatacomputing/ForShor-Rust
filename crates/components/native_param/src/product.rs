@@ -117,6 +117,9 @@ impl Summary {
         self.signed_workspace = self.signed_peak.saturating_sub(self.peak);
     }
 
+    /// The fold half of [`Engine::visit`]: it composes a child's census into its
+    /// parent's. The PhaseProduct board no longer takes this path: it decodes its
+    /// request into a design tree and folds it with the design kernel.
     fn include(&mut self, child: Self, count: u64) -> Result<()> {
         self.cost.add(child.cost, count)?;
         self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
@@ -126,6 +129,18 @@ impl Summary {
         self.rx = self.rx.max(child.rx);
         self.rz = self.rz.max(child.rz);
         Ok(())
+    }
+
+    /// The peak this census gives one band node, composed as [`Engine::visit`]
+    /// composes it: the node's own operations (`own`), then each checkpoint call
+    /// (`(peak, count)`), one at a time through [`Summary::include`], all under
+    /// the node's `frame` = dx + dz growth bits.
+    pub fn band_peak(own: u64, children: &[(u64, u64)], frame: u64) -> Result<u64> {
+        let mut out = Summary { peak: own, ..Summary::default() };
+        for &(peak, count) in children {
+            out.include(Summary { peak, ..Summary::default() }, count)?;
+        }
+        out.peak.checked_add(frame).ok_or_else(|| "band peak overflow".to_owned())
     }
 
     pub fn workspace(self) -> Result<u64> {

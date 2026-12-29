@@ -9,7 +9,21 @@ use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod decode_full;
+pub mod decode_pp;
+#[cfg(test)]
+mod law_parity;
+pub mod price_full;
+pub mod price_pp;
+pub mod providers_full;
+pub mod providers_pp;
+
+pub use decode_full::decode_full;
+pub use decode_pp::{decode_pp, Board};
+
 pub const TOKENS_SCHEMA: &str = "forshor.design_tree_tokens/v1";
+/// Schema of `forshor design-tree --route`: how the board prices the request.
+pub const ROUTE_SCHEMA: &str = "forshor.design_route/v1";
 /// Refusal code for a board whose decoder has not landed yet.
 pub const BOARD_PENDING: &str = "design_tree_board_pending";
 
@@ -18,12 +32,21 @@ pub fn decode(req: &Value) -> Result<DesignTree, Refusal> {
     let board = req.get("board").and_then(Value::as_str).unwrap_or("");
     match board {
         // Boards are added here, one arm each, as their decoders land.
+        "pp" => decode_pp(req, Board::Pp),
+        "ptp" => decode_pp(req, Board::Ptp),
+        "full" => decode_full_message(req),
         _ => Err(Refusal::new(
             BOARD_PENDING,
             RefusalClass::Stop,
             format!("no design-tree decoder for board `{board}` yet"),
         )),
     }
+}
+
+/// The full board's message, decoded at its own width's geometry.
+fn decode_full_message(req: &Value) -> Result<DesignTree, Refusal> {
+    let geometry = decode_full::geometry_for(req)?;
+    decode_full(req, &geometry)
 }
 
 /// SHA-256 (lowercase hex) over the token stream, each token as a little-endian `u32` (4 bytes).
@@ -51,6 +74,9 @@ fn refusal_doc(schema: &str, r: &Refusal) -> Value {
 pub enum Output {
     Json,
     Tokens,
+    /// Whether the board prices the request through the design pricer, or keeps
+    /// its census price (and for which refusal code).
+    Route,
 }
 
 /// Parses the mode's flags: none or `--json` (the default), or `--tokens`.
@@ -59,16 +85,14 @@ pub fn parse_flags(flags: &[String]) -> Option<Output> {
         [] => Some(Output::Json),
         [f] if f == "--json" => Some(Output::Json),
         [f] if f == "--tokens" => Some(Output::Tokens),
+        [f] if f == "--route" => Some(Output::Route),
         _ => None,
     }
 }
 
 /// Reads a request, decodes it and renders the reply. The bool is `ok`.
 pub fn run(out: Output, stdin: &[u8]) -> (Value, bool) {
-    let schema = match out {
-        Output::Json => DESIGN_TREE_SCHEMA,
-        Output::Tokens => TOKENS_SCHEMA,
-    };
+    let schema = schema_of(out);
     let req: Value = match serde_json::from_slice(stdin) {
         Ok(v) => v,
         Err(e) => {
@@ -76,6 +100,9 @@ pub fn run(out: Output, stdin: &[u8]) -> (Value, bool) {
             return (refusal_doc(schema, &r), false);
         }
     };
+    if out == Output::Route {
+        return route_doc(&req);
+    }
     let tree = match decode(&req) {
         Ok(t) => t,
         Err(r) => return (refusal_doc(schema, &r), false),
@@ -86,12 +113,41 @@ pub fn run(out: Output, stdin: &[u8]) -> (Value, bool) {
     }
 }
 
+fn schema_of(out: Output) -> &'static str {
+    match out {
+        Output::Json => DESIGN_TREE_SCHEMA,
+        Output::Tokens => TOKENS_SCHEMA,
+        Output::Route => ROUTE_SCHEMA,
+    }
+}
+
+fn route_doc(req: &Value) -> (Value, bool) {
+    let board = req.get("board").and_then(Value::as_str).unwrap_or("");
+    let refusal = |code: &str, reason: String| {
+        (refusal_doc(ROUTE_SCHEMA, &Refusal::new(code, RefusalClass::Stop, reason)), false)
+    };
+    let routed = match board {
+        "pp" => price_pp::route(req),
+        "full" => price_full::route(req),
+        _ => return refusal(BOARD_PENDING, format!("board `{board}` is not priced by the design pricer yet")),
+    };
+    match routed {
+        Ok(price_pp::Route::Fold) => (json!({"schema": ROUTE_SCHEMA, "ok": true, "route": "fold"}), true),
+        Ok(price_pp::Route::Census(code)) => {
+            (json!({"schema": ROUTE_SCHEMA, "ok": true, "route": "census", "code": code}), true)
+        }
+        Err(code) => refusal(code, "the design pricer refused this request".to_owned()),
+    }
+}
+
 /// Renders a decoded tree as the selected output. Both outputs carry the same `tokens_sha256`.
 pub fn render(out: Output, tree: &DesignTree) -> Result<Value, Refusal> {
     let (tokens, nodes) = tree.to_tokens()?;
     let sha = tokens_sha256(&tokens);
     Ok(match out {
-        Output::Json => json!({"schema": DESIGN_TREE_SCHEMA, "ok": true, "tree": tree, "tokens_sha256": sha}),
+        Output::Json | Output::Route => {
+            json!({"schema": DESIGN_TREE_SCHEMA, "ok": true, "tree": tree, "tokens_sha256": sha})
+        }
         Output::Tokens => json!({
             "schema": TOKENS_SCHEMA, "ok": true, "tokens": tokens, "nodes": nodes, "tokens_sha256": sha,
         }),
@@ -100,10 +156,7 @@ pub fn render(out: Output, tree: &DesignTree) -> Result<Value, Refusal> {
 
 /// The reply to a request larger than MAX_FRAME_BYTES.
 pub fn oversize_doc(out: Output) -> Value {
-    let schema = match out {
-        Output::Json => DESIGN_TREE_SCHEMA,
-        Output::Tokens => TOKENS_SCHEMA,
-    };
+    let schema = schema_of(out);
     let r = Refusal::new("E:parse-oversized", RefusalClass::Limit, "request exceeds MAX_FRAME_BYTES");
     let mut doc = refusal_doc(schema, &r);
     doc["state"] = json!("resource_limit");
@@ -116,8 +169,24 @@ mod tests {
     use forshor_schema::design_tree::{Connector, Node, Tree};
 
     #[test]
-    fn every_board_is_pending_for_now() {
-        for b in ["pp", "ptp", "full", "compose", "comp_plan", "nope"] {
+    fn a_product_board_without_a_request_has_no_design() {
+        for b in ["pp", "ptp"] {
+            let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
+            assert!(!ok);
+            assert_eq!(doc["reason"], decode_pp::PRODUCT_REFUSED);
+        }
+    }
+
+    #[test]
+    fn a_full_board_without_a_request_has_no_design() {
+        let (doc, ok) = run(Output::Json, json!({"board": "full"}).to_string().as_bytes());
+        assert!(!ok);
+        assert_eq!(doc["reason"], decode_full::RUN_REFUSED);
+    }
+
+    #[test]
+    fn every_other_board_is_pending_for_now() {
+        for b in ["compose", "comp_plan", "nope"] {
             let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
             assert!(!ok);
             assert_eq!(doc["reason"], BOARD_PENDING);
