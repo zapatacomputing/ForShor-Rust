@@ -9,6 +9,7 @@ use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod decode_compose;
 pub mod decode_full;
 pub mod decode_pp;
 #[cfg(test)]
@@ -35,6 +36,8 @@ pub fn decode(req: &Value) -> Result<DesignTree, Refusal> {
         "pp" => decode_pp(req, Board::Pp),
         "ptp" => decode_pp(req, Board::Ptp),
         "full" => decode_full_message(req),
+        "compose" | "substitute" => decode_compose::decode_compose_message(req),
+        "comp_plan" => decode_comp_plan_message(req),
         _ => Err(Refusal::new(
             BOARD_PENDING,
             RefusalClass::Stop,
@@ -47,6 +50,27 @@ pub fn decode(req: &Value) -> Result<DesignTree, Refusal> {
 fn decode_full_message(req: &Value) -> Result<DesignTree, Refusal> {
     let geometry = decode_full::geometry_for(req)?;
     decode_full(req, &geometry)
+}
+
+fn decode_comp_plan_message(req: &Value) -> Result<DesignTree, Refusal> {
+    let Some(obj) = req.as_object() else {
+        return Err(Refusal::new(
+            "E:parse-type-error",
+            RefusalClass::Rejection,
+            "comp_plan request must be a JSON object",
+        ));
+    };
+    let mut stripped = obj.clone();
+    stripped.remove("board");
+    let stripped_s = serde_json::to_string(&Value::Object(stripped)).unwrap_or_default();
+    let ir: forshor_schema::CompPlanIR = serde_json::from_str(&stripped_s).map_err(|e| {
+        Refusal::new(
+            "E:parse-unknown-field",
+            RefusalClass::Rejection,
+            format!("comp_plan schema error: {e}"),
+        )
+    })?;
+    forshor_cost::decode_comp_plan(&ir)
 }
 
 /// SHA-256 (lowercase hex) over the token stream, each token as a little-endian `u32` (4 bytes).
@@ -127,8 +151,10 @@ fn route_doc(req: &Value) -> (Value, bool) {
         (refusal_doc(ROUTE_SCHEMA, &Refusal::new(code, RefusalClass::Stop, reason)), false)
     };
     let routed = match board {
-        "pp" => price_pp::route(req),
+        "pp" | "ptp" => price_pp::route(req),
         "full" => price_full::route(req),
+        "compose" | "substitute" => decode_compose::route(req),
+        "comp_plan" => Ok(price_pp::Route::Fold),
         _ => return refusal(BOARD_PENDING, format!("board `{board}` is not priced by the design pricer yet")),
     };
     match routed {
@@ -197,7 +223,7 @@ mod tests {
 
     #[test]
     fn every_other_board_is_pending_for_now() {
-        for b in ["compose", "comp_plan", "nope"] {
+        for b in ["nope"] {
             let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
             assert!(!ok);
             assert_eq!(doc["reason"], BOARD_PENDING);
