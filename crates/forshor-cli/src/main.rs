@@ -9,6 +9,7 @@ mod component;
 mod compose;
 mod design;
 mod envelope_v2;
+mod hosted_rules;
 mod json;
 mod methods;
 mod modular_boards;
@@ -96,6 +97,8 @@ struct Session {
     fs_cache: Option<forshor_receipt::Fs5DagCache>,
     catalog_overlay: BTreeMap<String, Value>,
     edition: String,
+    /// `--hosted-rules`: also apply the rows hosted intake applies and the raw binary does not.
+    hosted_rules: bool,
 }
 
 fn compute_edition() -> String {
@@ -1951,6 +1954,7 @@ impl Session {
             fs_cache: active_fs,
             catalog_overlay,
             edition,
+            hosted_rules: false,
         }
     }
 
@@ -2473,6 +2477,8 @@ impl Session {
             Ok(mut v) => {
                 if let Err(refusal) = json::validate_and_strip_schema_version(&mut v) {
                     refusal
+                } else if let Some(code) = self.hosted_rules.then(|| hosted_rules::refusal(&v)).flatten() {
+                    json!({"ok":false,"stage":"methods","state":"refused","reason":code})
                 } else if v["board"] == "cache_stats" {
                     match object(&v, &["board"]) {
                         Ok(_) => self.receipt_cache.stats_json(),
@@ -2910,6 +2916,7 @@ fn main() -> io::Result<()> {
     let mut cache_enabled = true;
     let mut clean_forced = false;
     let mut envelope_v2_mode = false;
+    let mut hosted_rules_mode = false;
     let mut cache_dir_path: Option<std::path::PathBuf> = None;
     let mut catalog_path: Option<std::path::PathBuf> = None;
     let mut remaining_args: Vec<std::ffi::OsString> = Vec::new();
@@ -2925,6 +2932,9 @@ fn main() -> io::Result<()> {
             if !clean_forced {
                 cache_enabled = true;
             }
+            arg_i += 1;
+        } else if a_os == "--hosted-rules" {
+            hosted_rules_mode = true;
             arg_i += 1;
         } else if a_os == "--envelope-v2" {
             envelope_v2_mode = true;
@@ -3003,6 +3013,7 @@ fn main() -> io::Result<()> {
         catalog_overlay.clone(),
         overlay_sha.as_deref(),
     );
+    session.hosted_rules = hosted_rules_mode;
     if !remaining_args.is_empty() {
         let mut raw = Vec::new();
         input.take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
