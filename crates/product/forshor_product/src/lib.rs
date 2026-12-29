@@ -174,6 +174,92 @@ pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
     Ok(out)
 }
 
+/// Collapse any non-shrinking node (`common_width >= width`) in `request["tree"]`
+/// (or forest equivalents) into a leaf (`0`) at the request's canonical operand widths.
+/// Leaves invalid or non-product objects untouched so downstream validators emit their
+/// expected refusal codes.
+pub fn normalize_tree_in_value(request: &mut Value) {
+    let Some(obj) = request.as_object() else {
+        return;
+    };
+    if !obj.contains_key("tree") && !obj.contains_key("forest") && !obj.contains_key("trees") {
+        return;
+    }
+    let mut probe = request.clone();
+    if let Some(p) = probe.as_object_mut() {
+        for key in [
+            "leaf_method",
+            "max_error",
+            "max_leaf_bits",
+            "rest",
+            "form",
+            "schema",
+            "r_cap",
+            "measured_uncompute",
+            "catalyst_bits",
+            "mixed_rounding",
+            "fresh_rng",
+            "rng_stream_id",
+        ] {
+            p.remove(key);
+        }
+    }
+    let Ok(probe_bytes) = serde_json::to_vec(&probe) else {
+        return;
+    };
+    let Ok(mut req) = serde_json::from_slice::<Request>(&probe_bytes) else {
+        return;
+    };
+    if req.ptp_squarer_a2z {
+        return;
+    }
+    let radices: Vec<u8> = req.bands.iter().map(|b| b.k).collect();
+    if radices.iter().any(|&k| !(2..=64).contains(&k)) {
+        return;
+    }
+    let needs_shave_rows = req.shave() || req.has_mixed_overflow();
+    let mut tables = Vec::with_capacity(req.bands.len());
+    let mut total = Budget::default();
+    for band in &req.bands {
+        let mut budget = Budget::default();
+        let Ok(checked) = table::validate(
+            band,
+            req.triple(),
+            needs_shave_rows,
+            req.has_any_tree(),
+            String::new(),
+            &mut budget,
+        ) else {
+            return;
+        };
+        if total.include(&budget).is_err() {
+            return;
+        }
+        tables.push(Rc::new(checked));
+    }
+    if extended::normalize_request_trees(&mut req, &tables).is_err() {
+        return;
+    }
+    let Some(out) = request.as_object_mut() else {
+        return;
+    };
+    if let Some(tree) = &req.tree {
+        if let Ok(v) = serde_json::to_value(tree) {
+            out.insert("tree".into(), v);
+        }
+    }
+    if let Some(forest) = &req.forest {
+        if let Ok(v) = serde_json::to_value(forest) {
+            out.insert("forest".into(), v);
+        }
+    }
+    if let Some(trees) = &req.trees {
+        if let Ok(v) = serde_json::to_value(trees) {
+            out.insert("trees".into(), v);
+        }
+    }
+}
+
 impl Session {
     /// `check` at an explicit failure budget `delta = num/den`: kick forms
     /// size their catalyst and B3 site count against it. A fraction wider
@@ -210,7 +296,7 @@ impl Session {
         if input.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err(Error::Refused("json_object"));
         }
-        let req: Request = serde_json::from_slice(input).map_err(|_| Error::Refused("schema"))?;
+        let mut req: Request = serde_json::from_slice(input).map_err(|_| Error::Refused("schema"))?;
         if req.ptp_squarer_a2z {
             return Err(Error::Refused(A2Z_REFUSAL));
         }
@@ -313,6 +399,7 @@ impl Session {
             keys.push(key.clone());
             next_cache.insert(key, entry);
         }
+        extended::normalize_request_trees(&mut req, &tables)?;
         if !standard {
             let reply = extended::evaluate(&req, &tables, &thresholds, built, &total, self.delta)?;
             self.cache = next_cache;
@@ -1275,5 +1362,42 @@ mod tests {
             assert_eq!(r["ok"], true);
             assert!(r.get("inv_cert_proofs").is_none());
         }
+    }
+
+    #[test]
+    fn nonshrinking_tree_nodes_collapse_to_leaf_on_product_boards() {
+        let mut s = Session::default();
+        // Band 0 shrinks at 2048; Band 1 has a +1024 shift so its common width >= 2048 (non-shrinking).
+        let shrink_k2 = pp_k2_band();
+        let nonshrink_k2 = json!({
+            "threshold": 12,
+            "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [
+                [0, 0, 1024], [1, 0, 1024],
+                [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                [3, 0, 1, 1, 0]
+            ]
+        });
+        let collapsed_req = json!({
+            "mode": "PhaseProduct",
+            "bands": [shrink_k2, nonshrink_k2],
+            "tree": [2, 0, 3, 0, 0, 0]
+        });
+        let nonshrink_req = json!({
+            "mode": "PhaseProduct",
+            "bands": [shrink_k2, nonshrink_k2],
+            "tree": [2, 0, 3, 0, 0, 2, 1, 3, 0, 0, 0]
+        });
+        let c = s.check(&serde_json::to_vec(&collapsed_req).unwrap());
+        let ns = s.check(&serde_json::to_vec(&nonshrink_req).unwrap());
+        assert_eq!(c["ok"], true, "{c}");
+        assert_eq!(ns["ok"], true, "{ns}");
+        assert_eq!(ns["resources"], c["resources"]);
+        assert_eq!(ns["nodes"], c["nodes"]);
+        assert_eq!(ns["calls"], c["calls"]);
+        assert_eq!(ns["design_sha256"], c["design_sha256"]);
+        assert_eq!(ns["plan_sha256"], c["plan_sha256"]);
     }
 }
