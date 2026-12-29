@@ -443,7 +443,7 @@ pub fn beauregard_pair_costs_checked(
             out.2 == 3u64
                 && out.1 as nat == 2nat * (n as nat) + 3nat
                 && out.3 == 0u128
-                && out.4 as nat == 4nat * (m as nat) * ((n as nat) + 1nat) * ((n as nat) + 2nat)
+                && out.4 as nat == 12nat * (m as nat) * ((n as nat) + 1nat) * ((n as nat) + 2nat)
         ),
         !out.0 ==> (out.1 == 0u64 && out.2 == 0u64 && out.3 == 0u128 && out.4 == 0u128),
 {
@@ -505,15 +505,15 @@ pub fn beauregard_pair_costs_checked(
         let np1: u128 = n128 + 1u128;
         let np2: u128 = n128 + 2u128;
         proof {
-            assert((4nat * (m as nat)) * ((n as nat) + 1nat) <= (4nat * 16_384nat) * 16_385nat
-                && ((4nat * (m as nat)) * ((n as nat) + 1nat)) * ((n as nat) + 2nat)
-                    <= ((4nat * 16_384nat) * 16_385nat) * 16_386nat)
+            assert((12nat * (m as nat)) * ((n as nat) + 1nat) <= (12nat * 16_384nat) * 16_385nat
+                && ((12nat * (m as nat)) * ((n as nat) + 1nat)) * ((n as nat) + 2nat)
+                    <= ((12nat * 16_384nat) * 16_385nat) * 16_386nat)
                 by (nonlinear_arith)
                 requires
                     n <= 16_384u64,
                     m <= 16_384u64;
         }
-        let fm: u128 = 4u128 * m128;
+        let fm: u128 = 12u128 * m128;
         let fmn1: u128 = fm * np1;
         let rots: u128 = fmn1 * np2;
         (true, live_q, ancilla_q, 0u128, rots)
@@ -869,3 +869,45 @@ pub fn b2_bridge_cost_checked(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A controlled phase is emitted as 3 uncontrolled words + 2 CNOT, so the
+    /// Draper path bills `3 * 4 * m * (n + 1) * (n + 2)` rotation words.
+    fn draper_words(n: u128, m: u128) -> u128 {
+        3 * 4 * m * (n + 1) * (n + 2)
+    }
+
+    #[test]
+    fn draper_bills_three_words_per_controlled_phase() {
+        for &(n, m) in &[(128u64, 1u64), (128, 128), (2048, 2048), (2048, 7), (16_384, 16_384)] {
+            let out = beauregard_pair_costs_checked(n, m, ADDER_QFT_DRAPER, 0, false);
+            assert!(out.0);
+            assert_eq!(out.1, 2 * n + 3);
+            assert_eq!(out.2, 3);
+            assert_eq!(out.3, 0);
+            assert_eq!(out.4, draper_words(n as u128, m as u128), "n={n} m={m}");
+        }
+    }
+
+    #[test]
+    fn draper_refusals_stay_fail_closed() {
+        for out in [
+            beauregard_pair_costs_checked(2048, 2048, ADDER_QFT_DRAPER, 1, false),
+            beauregard_pair_costs_checked(2048, 0, ADDER_QFT_DRAPER, 0, false),
+            beauregard_pair_costs_checked(2048, 2049, ADDER_QFT_DRAPER, 0, false),
+        ] {
+            assert_eq!(out, (false, 0, 0, 0, 0));
+        }
+    }
+
+    #[test]
+    fn toffoli_adders_unchanged_and_rotation_free() {
+        let c = beauregard_pair_costs_checked(2048, 2048, ADDER_CUCCARO_CLEAN, 0, false);
+        assert_eq!((c.3, c.4), (45 * 2 * 2048u128 * 2048, 0));
+        let g = beauregard_pair_costs_checked(2048, 2048, ADDER_GIDNEY_MX, 0, false);
+        assert_eq!((g.3, g.4), (24 * 2 * 2048u128 * 2048, 0));
+    }
+}
