@@ -392,9 +392,10 @@ fn lower(
                     "B-Y" => {
                         let w = u64::from(WORK) + 1;
                         let sites = b_y_sites(WORK);
+                        let (kick_t, kick_q) = b2u_kick::b2u_kick(sites, w as u32, true);
                         (
-                            sites * (4 * (w - 3) + 1),
-                            w - 3,
+                            kick_t as u64,
+                            kick_q,
                             w as usize,
                             json!({
                                 "scaled": "B-Y",
