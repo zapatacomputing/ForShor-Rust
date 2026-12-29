@@ -54,6 +54,7 @@ struct Double {
     plain: NodePrice,
     controlled: Option<NodePrice>,
     rotations: u128,
+    controlled_rotations: Option<u128>,
     log: Arc<Mutex<Vec<(&'static str, Ctx)>>>,
 }
 
@@ -63,6 +64,13 @@ impl NodeCostProvider for Double {
     }
     fn shape(&self, _node: &Node) -> Result<NodeShape, Refusal> {
         Ok(NodeShape { rotations: self.rotations, group: Some("g".into()), ..NodeShape::default() })
+    }
+    fn shape_in(&self, node: &Node, controlled: bool) -> Result<NodeShape, Refusal> {
+        let mut s = self.shape(node)?;
+        if let (true, Some(r)) = (controlled, self.controlled_rotations) {
+            s.rotations = r;
+        }
+        Ok(s)
     }
     fn price(&self, _node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal> {
         self.log.lock().unwrap().push((self.id, ctx.clone()));
@@ -83,6 +91,7 @@ fn counting_registry(spec: &[(&'static str, NodePrice, Option<NodePrice>)]) -> (
             plain: plain.clone(),
             controlled: controlled.clone(),
             rotations: i as u128 + 1,
+            controlled_rotations: None,
             log: calls.0.clone(),
         }))
         .unwrap();
@@ -169,6 +178,31 @@ fn contexts_carry_controlled_multiplicity_and_rotation_groups() {
     assert_eq!(calls.contexts("overlay.b3")[0].multiplicity, 3);
     // rotations are 1..=5 by registration order; occurrences [3, 1, 1, 3, 1].
     assert_eq!(w.rotation_groups.get("g"), Some(&(3 + 2 + 3 + 3 * 4 + 5)));
+}
+
+#[test]
+fn a_controlled_occurrence_books_its_controlled_rotation_count() {
+    let log = Calls::default().0;
+    let mut reg = Registry::new();
+    for (id, rotations, controlled_rotations) in [("plain", 3u128, None), ("pp.signed_leaf", 2, Some(4u128))] {
+        reg.register(Box::new(Double {
+            id,
+            plain: price("1/1", 1, 1, 1, &[]),
+            controlled: None,
+            rotations,
+            controlled_rotations,
+            log: log.clone(),
+        }))
+        .unwrap();
+    }
+    let tree = design(conn(
+        Connector::Seq,
+        vec![node("plain"), conn(Connector::Ctrl { controls: 1 }, vec![node("pp.signed_leaf")])],
+    ));
+    price_tree(&tree, &reg, &delta()).unwrap();
+    let ctx = log.lock().unwrap().iter().find(|(p, _)| *p == "plain").unwrap().1.clone();
+    // 3 uncontrolled + 4 under the control, not 3 + 2.
+    assert_eq!(ctx.rotation_groups.get("g"), Some(&7));
 }
 
 #[test]

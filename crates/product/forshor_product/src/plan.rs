@@ -332,7 +332,7 @@ fn price(
         } else {
             let w = node.width;
             peak[i] = if req.triple() {
-                tariffs::triple_leaf_need(w, w, w)
+                tariffs::triple_leaf_need(w, w, w, false)
             } else {
                 tariffs::leaf_need(w, w, false)
             };

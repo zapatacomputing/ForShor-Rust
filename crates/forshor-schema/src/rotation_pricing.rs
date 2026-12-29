@@ -913,6 +913,45 @@ fn validate_mode_params(
     Ok(())
 }
 
+/// The kind of rotation gate placed under a control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlledKind {
+    /// Controlled `Rz(theta)`: `Rz(theta/2) CNOT Rz(-theta/2) CNOT`.
+    Rz,
+    /// Controlled phase: `Rz(theta/2)` on each wire, then `CNOT Rz(-theta/2) CNOT`.
+    Phase,
+}
+
+/// What `n` controlled rotations cost as the circuits actually built: synthesized
+/// words, CNOTs, and one synthesis-error item per word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlledRotationBill {
+    pub words: u128,
+    pub error_items: u128,
+    pub cnots: u128,
+}
+
+/// Price `n` controlled rotations of `kind` as emitted. A word's recorded global
+/// phase never lowers this bill: a controlled word is rebuilt, not reused.
+pub fn controlled_rotation(
+    kind: ControlledKind,
+    n: u128,
+) -> Result<ControlledRotationBill, Refusal> {
+    let overflow = || {
+        Refusal::new(
+            "E:rot-pricing-overflow",
+            RefusalClass::Rejection,
+            "controlled rotation count overflows u128",
+        )
+    };
+    let per = match kind {
+        ControlledKind::Rz => 2,
+        ControlledKind::Phase => 3,
+    };
+    let words = n.checked_mul(per).ok_or_else(overflow)?;
+    Ok(ControlledRotationBill { words, error_items: words, cnots: n * 2 })
+}
+
 /// Float-free output of pricing `rotations` non-Clifford `R_z` gates at per-rotation error `eps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -935,6 +974,21 @@ pub fn price_rotations(
     rotations: u128,
     eps_num: &BigUint,
     eps_den: &BigUint,
+) -> Result<RotationPriceResult, Refusal> {
+    price_rotations_sited(mode, rotations, eps_num, eps_den, None)
+}
+
+/// [`price_rotations`] with the T of one catalytic site kick. `MixedRoundingB1` turns
+/// every rotation into one site kick against its `catalyst_bits` catalyst; the site's
+/// price is the kernel site law (`tariffs::load_free_site`), which this layer cannot
+/// call, so the caller supplies it. Without it a mixed-rounding rotation has no price
+/// and is refused.
+pub fn price_rotations_sited(
+    mode: RotationPricingMode,
+    rotations: u128,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+    site_t: Option<u64>,
 ) -> Result<RotationPriceResult, Refusal> {
     // Always validate 0 < eps_num <= eps_den unconditionally (even when rotations == 0).
     if eps_num.is_zero() || eps_den.is_zero() || eps_num > eps_den {
@@ -1061,18 +1115,18 @@ pub fn price_rotations(
             })
         }
         RotationPricingMode::MixedRoundingB1 {
-            precision_bits,
+            precision_bits: _,
             catalyst_bits,
             fresh_rng: _,
         } => {
             let k_bits = ceil_log2_inv(eps_num, eps_den)?;
-            let per_int = (precision_bits as u128).checked_mul(4).ok_or_else(|| {
+            let per_int = u128::from(site_t.ok_or_else(|| {
                 Refusal::new(
-                    "E:rot-pricing-overflow",
+                    "E:rot-pricing-site-law",
                     RefusalClass::Limit,
-                    "mixed_rounding_b1 per-rotation T overflow",
+                    "mixed_rounding_b1 rotations are site kicks: price them with the site law",
                 )
-            })?;
+            })?);
             let prep_t = ((catalyst_bits - 3) as u128)
                 .checked_mul((k_bits as u128) * 4 + 10)
                 .and_then(|v| v.checked_add(1))
@@ -1145,6 +1199,26 @@ pub fn price_rotations(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controlled_rotation_bills_two_words_two_items() {
+        let b = controlled_rotation(ControlledKind::Rz, 7).unwrap();
+        assert_eq!((b.words, b.error_items, b.cnots), (14, 14, 14));
+        let b = controlled_rotation(ControlledKind::Phase, 7).unwrap();
+        assert_eq!((b.words, b.error_items, b.cnots), (21, 21, 14));
+        assert_eq!(controlled_rotation(ControlledKind::Rz, 0).unwrap().words, 0);
+        assert!(controlled_rotation(ControlledKind::Phase, u128::MAX).is_err());
+    }
+
+    #[test]
+    fn controlled_word_is_never_priced_as_one_word() {
+        for n in 1..5u128 {
+            for k in [ControlledKind::Rz, ControlledKind::Phase] {
+                let b = controlled_rotation(k, n).unwrap();
+                assert!(b.words >= 2 * n && b.error_items == b.words);
+            }
+        }
+    }
 
     #[test]
     fn rotation_pricing_mode_rejects_unknown_fields_on_all_variants() {
@@ -1297,18 +1371,20 @@ mod tests {
         );
 
         // 2. mixed_rounding_b1 -> quadratic bound S4/BOUND + too-small catalyst & stale RNG refused
-        let mr = price_rotations(
-            RotationPricingMode::MixedRoundingB1 {
-                precision_bits: 24,
-                catalyst_bits: 24,
-                fresh_rng: true,
-            },
-            1_000,
-            &one,
-            &eps_1e12,
-        )
-        .expect("mixed rounding b1");
+        let mr24 = RotationPricingMode::MixedRoundingB1 {
+            precision_bits: 24,
+            catalyst_bits: 24,
+            fresh_rng: true,
+        };
+        // The site's T is the caller's (the kernel site law); this layer only adds it up.
+        let mr = price_rotations_sited(mr24, 1_000, &one, &eps_1e12, Some(77)).expect("mixed rounding b1");
         assert_eq!(mr.basis, Some(CostBasis::Bound));
+        assert_eq!(mr.per_rot_t_num, "77");
+        // Without the site law a mixed-rounding rotation has no price.
+        assert_eq!(
+            price_rotations(mr24, 1_000, &one, &eps_1e12).unwrap_err().code,
+            "E:rot-pricing-site-law"
+        );
         // fresh_rng=false MUST fail closed with E:seed-not-fresh.
         assert_eq!(
             price_rotations(
@@ -1442,8 +1518,9 @@ mod tests {
             .code,
             "E:mixed-rounding-eps"
         );
-        // honest precision_bits=23, catalyst_bits=23, fresh_rng=true at eps=2^-42 passes with 4*23=92 T/rot, max S4.
-        let mr_ok = price_rotations(
+        // honest precision_bits=23, catalyst_bits=23, fresh_rng=true at eps=2^-42 passes with the
+        // caller's site T per rotation, max S4.
+        let mr_ok = price_rotations_sited(
             RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 23,
                 catalyst_bits: 23,
@@ -1452,9 +1529,10 @@ mod tests {
             3_028,
             &one,
             &eps_2_42,
+            Some(82),
         )
         .expect("honest mixed_rounding_b1");
-        assert_eq!(mr_ok.per_rot_t_num, "92");
+        assert_eq!(mr_ok.per_rot_t_num, "82");
         assert_eq!(
             RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 23,

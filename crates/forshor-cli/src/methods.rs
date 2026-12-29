@@ -111,11 +111,11 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
             object(v, &["schema", "form"])?;
             Ok(9)
         }
-        "signed_product" if !triple => {
+        "signed_product" => {
             object(v, &["schema", "form"])?;
             Ok(7)
         }
-        "cma" if !triple => {
+        "cma" => {
             object(v, &["schema", "form", "max_error", "max_leaf_bits", "rest"])?;
             if p.contains_key("max_leaf_bits") {
                 number(p, "max_leaf_bits", 1)?;
@@ -238,8 +238,11 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
     }
     let triple = product["mode"] == "PhaseTripleProduct";
     let tree = product["tree"] == true;
-    let scratch = product["scratch_negation"] == true;
-    let sliced = product["sliced_add"] == true;
+    let (scratch, sliced) = method_rules::canonical_shave_fields(
+        shave,
+        product["scratch_negation"] == true,
+        product["sliced_add"] == true,
+    );
     if !method_rules::board_ok(board, triple, tree, scratch, sliced, shave) {
         return Err("board_product_mismatch");
     }

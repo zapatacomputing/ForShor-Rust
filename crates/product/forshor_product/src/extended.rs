@@ -246,7 +246,7 @@ pub fn leaf_tariff_rect(widths: &[u32], triple: bool) -> (u64, u64, u64) {
 /// Ancillas the leaf's own circuit holds beyond its operands (`tariffs::leaf_need`).
 pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
     if triple {
-        tariffs::triple_leaf_need(widths[0], widths[1], widths[2])
+        tariffs::triple_leaf_need(widths[0], widths[1], widths[2], false)
     } else {
         tariffs::leaf_need(widths[0], widths[1], false)
     }
@@ -255,21 +255,31 @@ pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
 fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidney: bool) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
-    let mut extra = 0u64;
+    let mut carry_peak = 0u64;
+    let mut negated = false;
     for op in ops {
         match op[0] {
             2 => {
                 tof += tariffs::negation(w, scratch_neg);
-                extra = extra.max(if scratch_neg { u64::from(w) + 1 } else { 1 });
+                negated = true;
             }
             3 => {
                 let (units, anc) = tariffs::add_circuit(w, op[4], sliced, gidney);
                 ands += units;
-                extra = extra.max(anc);
+                carry_peak = carry_peak.max(anc);
             }
             _ => (),
         }
     }
+    // Side ops run one after another, so the add's carries are never live
+    // while the scratch negation holds its register.
+    let extra = if negated && scratch_neg {
+        tariffs::sliced_scratch_peak(w, carry_peak, false)
+    } else if negated {
+        carry_peak.max(1)
+    } else {
+        carry_peak
+    };
     (tof, ands, extra)
 }
 
@@ -1396,6 +1406,16 @@ fn delta_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
     (BigUint::from(n), BigUint::from(d))
 }
 
+/// The B2r rounding claim as `(num, den)`; defaults to `delta / 4`.
+fn claim_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
+    if let Some((n, d)) = cfg.claim {
+        (BigUint::from(n), BigUint::from(d))
+    } else {
+        let (dn, dd) = delta_of(cfg);
+        (dn, dd * 4u32)
+    }
+}
+
 /// The most adaptive-B3 sites whose certified losses fit delta/2:
 /// floor(B3_SITE_ALLOWANCE_DEN * delta / 2) (1_125_000_000 at delta = 1e-2).
 pub fn b3_max_sites(delta_num: &BigUint, delta_den: &BigUint) -> BigUint {
@@ -1425,25 +1445,9 @@ fn kick_prep_rate(slots: u64, cfg: AfNodeCfg) -> f64 {
     (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0)
 }
 
-/// Exact AF-B2r gadget functions (`site_T`, `ands_star`, `G_of`, `units_star`, `mstar_for`).
+/// Exact AF-B2r gadget functions (`site_T`, `tariffs::cma_rows`, `G_of`, `units_star`, `mstar_for`).
 fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
-}
-
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
 }
 
 fn g_of(m: u32, signed: bool, g: u64) -> u64 {
@@ -1453,7 +1457,7 @@ fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 fn mstar_for(w: u64, g: u64) -> u32 {
@@ -1848,10 +1852,11 @@ fn build_shave_extended(
         };
         let (b2r_choice, primary, slices) = match cfg.kick_form {
             KickForm::B2r(declared) => {
+                let (cn, cd) = claim_of(cfg);
                 let (ch, p, s, _) = choose_b2r(
                     declared,
-                    &delta_of(cfg).0,
-                    &(delta_of(cfg).1 * 4u32),
+                    &cn,
+                    &cd,
                     |ms| {
                         eval_pp_once(AfNodeCfg {
                             kick_form: KickForm::B2r(ms),
@@ -2152,10 +2157,11 @@ fn build_shave_extended(
 
     let (b2r_choice, primary, slices, extra) = match cfg.kick_form {
         KickForm::B2r(declared) => {
+            let (cn, cd) = claim_of(cfg);
             let (ch, p, s, ex) = choose_b2r(
                 declared,
-                &delta_of(cfg).0,
-                &(delta_of(cfg).1 * 4u32),
+                &cn,
+                &cd,
                 |ms| {
                     eval_ptp_once(AfNodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -2347,11 +2353,9 @@ fn eval_mixed_overflow(
             }
         };
 
-        // PP Shave AF.opPlan bound fallback: non-narrowing child is a leaf.
-        if !triple && mode == Overflow::Shave && bound.is_some_and(|b| max_w >= b) {
-            eval_leaf(&mut agg, Overflow::Shave, &widths, 0);
-            memo.insert(key, agg.clone());
-            return Ok(agg);
+        // Shave child must narrow (covers both PP and PTP).
+        if mode == Overflow::Shave && bound.is_some_and(|b| max_w >= b) {
+            return Err(Error::Limit("nonshrinking_shave_child"));
         }
 
         let child_route_for = |p_idx: usize, cur_route: MixedRoute, exp_pos: Option<usize>| -> MixedRoute {
@@ -2529,7 +2533,7 @@ fn eval_mixed_overflow(
                     } else {
                         cs
                     };
-                    let next_bound = if !triple { Some(max_w) } else { None };
+                    let next_bound = Some(max_w);
                     let sub = visit(
                         req, tables, shave_bands, thresholds, toks, tree_children, preorder_ids,
                         modes, by_node, cfg, slice_memo, memo, cw, next_signed, next_route,
@@ -2593,7 +2597,7 @@ fn eval_mixed_overflow(
                 } else {
                     vec![false, false, false]
                 };
-                let next_bound = if !triple { Some(max_w) } else { None };
+                let next_bound = Some(max_w);
                 let sub = visit(
                     req, tables, shave_bands, thresholds, toks, tree_children, preorder_ids,
                     modes, by_node, cfg, slice_memo, memo, mds, next_signed, next_route,
@@ -2813,7 +2817,7 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
     Ok((shave_bands, sp.tree.clone().unwrap_or_default(), name, dig))
 }
 
-fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
+pub(crate) fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
     let expected_len = if req.triple() { 3 } else { 2 };
     match &req.widths {
         None => Ok(vec![2048; expected_len]),
@@ -2998,9 +3002,6 @@ pub fn evaluate_parts(
     if req.ptp_squarer_a2z {
         return Err(Error::Refused(crate::A2Z_REFUSAL));
     }
-    if req.scratch_negation && req.sliced_add {
-        return Err(Error::Refused("sliced_options"));
-    }
     let any_shave = match &req.overflow {
         OverflowSpec::Uniform(Overflow::Shave) => true,
         OverflowSpec::PerNode(modes) => modes.contains(&Overflow::Shave),
@@ -3011,7 +3012,17 @@ pub fn evaluate_parts(
         OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Grow),
         OverflowSpec::Uniform(Overflow::Shave) => false,
     };
-    if any_shave && (req.scratch_negation || req.sliced_add || !req.exact_widths) {
+    let all_shave = match &req.overflow {
+        OverflowSpec::Uniform(Overflow::Shave) => true,
+        OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Shave),
+        OverflowSpec::Uniform(Overflow::Grow) => false,
+    };
+    // A scanned-width walk is a different circuit from the exact-width shave
+    // walk. Sliced adds and scratch negation belong to growing nodes; on a
+    // walk with no growing node they arrive already dropped (one spelling).
+    if any_shave && !req.exact_widths
+        || all_shave && (req.scratch_negation || req.sliced_add)
+    {
         return Err(Error::Refused("shave_options"));
     }
     let mut cfg = req.resolve_af_cfg().map_err(Error::Refused)?;
@@ -3215,4 +3226,42 @@ pub fn evaluate_parts(
         .has_any_inv_cert()
         .then(|| json!(tables.iter().map(|t| t.inv_cert_verified).collect::<Vec<_>>()));
     Ok(ExtendedParts { plan_doc, reply, normalized, inv_cert_proofs })
+}
+
+#[cfg(test)]
+mod joint_workspace_tests {
+    use super::*;
+
+    // Peaks measured by running a sliced Gidney add (shift 1) and a scratch
+    // negation in one circuit (oracle/tests/test_circuits_sliced_scratch.py).
+    const SEQUENTIAL: [(u32, u64); 5] = [(2, 3), (3, 4), (4, 5), (5, 6), (6, 7)];
+    const LIVE_TOGETHER: [(u32, u64); 4] = [(3, 5), (4, 7), (5, 9), (6, 11)];
+
+    #[test]
+    fn sliced_scratch_joint_peak_matches_oracle_table() {
+        let ops = vec![vec![3, 0, 1, 1, 1], vec![2, 1]];
+        for (w, want) in SEQUENTIAL {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, false), want, "kernel w={w}");
+            let (_, _, extra) = side_ops_cost(&ops, w, true, true, true);
+            assert_eq!(extra, want, "side_ops_cost w={w}");
+        }
+        for (w, want) in LIVE_TOGETHER {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, true), want, "kernel w={w}");
+        }
+    }
+
+    #[test]
+    fn sequential_law_reproduces_the_legacy_max() {
+        // Every existing row: scratch negation after (or before) an add never holds both.
+        for w in 2..200u32 {
+            for shift in [0u32, 1, 5] {
+                for (sliced, gidney) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let (_, c) = tariffs::add_circuit(w, shift, sliced, gidney);
+                    assert_eq!(tariffs::sliced_scratch_peak(w, c, false), c.max(u64::from(w) + 1));
+                }
+            }
+        }
+    }
 }

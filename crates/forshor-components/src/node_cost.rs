@@ -62,6 +62,12 @@ pub struct NodePrice {
 pub trait NodeCostProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn shape(&self, node: &Node) -> Result<NodeShape, Refusal>;
+    /// The shape of one occurrence under `controlled`. A provider whose
+    /// controlled construction has a different rotation count overrides this;
+    /// it must agree with the count `price` bills under the same context.
+    fn shape_in(&self, node: &Node, _controlled: bool) -> Result<NodeShape, Refusal> {
+        self.shape(node)
+    }
     fn price(&self, node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal>;
 }
 

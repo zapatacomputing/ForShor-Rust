@@ -136,6 +136,7 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
         kick_form,
         gidney,
         delta: None,
+        claim: None,
     })
 }
 
@@ -1317,6 +1318,346 @@ fn ledger_with_ext(
     Ok(out)
 }
 
+/// The leaf census of a walk, as `{"<wx>x<wz>": calls}` (controlled leaves
+/// marked `c`): evidence for the shells the one law was charged on.
+fn census_json(counts: &OptCounts) -> Value {
+    counts
+        .leaf_census
+        .iter()
+        .map(|(&(x, z, ctrl), &calls)| {
+            (
+                format!("{x}x{z}{}", if ctrl { "c" } else { "" }),
+                Value::from(calls),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// One ancilla-free (shave) PhaseProduct walk at an `x`-by-`z` signed product,
+/// charged in the walk's own currency.
+pub struct ShaveWalkCharge {
+    /// `4 * (Toffoli-class units)`, every leaf and adder included.
+    pub base: u64,
+    pub rotations: u64,
+    /// Clean qubits the widest adder holds while it runs (0 for Cuccaro).
+    pub adder_need: u32,
+    /// Clean qubits the widest signed-product shell holds (0 for tap leaves).
+    pub leaf_need: u32,
+    pub leaf_calls: u64,
+    /// `{"<wx>x<wz>": calls}`, controlled leaves marked `c`.
+    pub leaf_census: Value,
+}
+
+impl ShaveWalkCharge {
+    /// Clean qubits beyond the operands: a shell and an adder never run at the
+    /// same time, so the walk holds the larger of the two, never their sum.
+    pub fn workspace(&self) -> u64 {
+        u64::from(self.adder_need.max(self.leaf_need))
+    }
+}
+
+/// The ONE shave walk (`CfgWalk`, under the request's own node options from
+/// `resolve_cfg`) at `x`-by-`z`, with or without the `signed_product` shell
+/// (`tariffs::signed_shell`) at every grid leaf. The full board's ledger runs
+/// the same walk; the product board prices its signed-leaf choice through here.
+pub fn shave_walk_charge(
+    request: &Value,
+    x: u32,
+    z: u32,
+    controlled: bool,
+    signed_leaf: bool,
+) -> Result<ShaveWalkCharge> {
+    let (cfg, _) = resolve_cfg(request)?;
+    if cfg.kick_form != KickForm::None {
+        // A kick form already decides how the walk's rotations are made; the
+        // shell under a kick form is a different circuit and is not offered here.
+        return Err("phase leaf beside kick_form".into());
+    }
+    if request["mode"] != "PhaseProduct"
+        || request["overflow"] != "shave"
+        || request.get("tree").is_some()
+    {
+        return Err("signed shell requires exact shave PP bands".into());
+    }
+    let counts = CfgWalk::new(opt_bands(request)?, cfg)
+        .with_signed_leaf(signed_leaf)
+        .product(x, z, true, true, controlled)?;
+    let (base, rotations) = counts.charge()?;
+    Ok(ShaveWalkCharge {
+        base,
+        rotations,
+        adder_need: counts.adder_need,
+        leaf_need: counts.leaf_need,
+        leaf_calls: counts.leaves,
+        leaf_census: census_json(&counts),
+    })
+}
+
+/// Prefix of the error `signed_shave_product` returns when the product engine
+/// and the shave walk disagree on the plain product: a fault, never a price.
+pub const WALK_DISAGREEMENT: &str = "shave walk disagrees with the product engine";
+
+fn natural(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+}
+
+/// A standalone PhaseProduct board's `signed_product` leaf on an ancilla-free
+/// (shave) request: the product's `resources` recharged as the ONE shave walk
+/// with every grid leaf replaced by the shell.
+///
+/// T and rotations are the walk's own signed charge plus one named surcharge
+/// the board adds beside the walk, the control reduction (`2 * (c - 1)`
+/// Toffolis for `c` control wires, plus `2 * min(widths)` when masked). Q is the
+/// operand registers, the external borrow, the control register (`c + (c - 1)`,
+/// plus `min(widths)` when masked) and the walk's workspace
+/// `max(adder_need, leaf_need)`.
+///
+/// Before charging, the same walk without the shell must reproduce the product
+/// engine's plain base, rotations and Q under that same decomposition; any
+/// difference is returned as `WALK_DISAGREEMENT` instead of a price.
+pub fn signed_shave_product(request: &Value, product: &Value) -> Result<Value> {
+    let res = &product["resources"];
+    let fault = |what: &str| format!("{WALK_DISAGREEMENT}: {what}");
+    let widths: Vec<u32> = match res.get("widths").and_then(Value::as_array) {
+        Some(ws) => ws
+            .iter()
+            .map(|w| w.as_u64().and_then(|w| u32::try_from(w).ok()))
+            .collect::<Option<_>>()
+            .ok_or("product widths")?,
+        None => {
+            let w = product["width"]
+                .as_u64()
+                .and_then(|w| u32::try_from(w).ok())
+                .ok_or("product width")?;
+            vec![w, w]
+        }
+    };
+    let &[x, z] = widths.as_slice() else {
+        return Err("signed shell requires two PhaseProduct operands".into());
+    };
+    let control_wires = match res.get("control_wires") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_u64().ok_or("control wires")?,
+    };
+    if (control_wires > 0) != (res["controlled"] == true) {
+        return Err(fault("control wires"));
+    }
+    let masked = res["masked"] == true;
+    let (cfg, _) = resolve_cfg(request)?;
+    // A masked control gates the product, not the walk's grid leaves.
+    let ctrl = control_wires > 0 && !masked;
+    let min_w = u64::from(x.min(z));
+
+    // Named surcharges the board charges beside the walk.
+    let control_tof = if control_wires > 0 {
+        2 * (control_wires - 1 + if masked { min_w } else { 0 })
+    } else {
+        0
+    };
+    let surcharge_base = 4 * control_tof;
+    let control_q = if control_wires > 0 {
+        control_wires + (control_wires - 1) + if masked { min_w } else { 0 }
+    } else {
+        0
+    };
+    let registers = u64::from(x) + u64::from(z) + u64::from(cfg.external_borrow) + control_q;
+
+    // Guard: the walk without the shell IS the product engine's plain product.
+    let plain = shave_walk_charge(request, x, z, ctrl, false)?;
+    let got = |key: &str, v: &Value| natural(v).ok_or_else(|| format!("product {key}"));
+    let product_base = got("base", &res["base"])?;
+    let product_rotations = got("rotations", &res["counts"]["rotation"])?;
+    let product_q = got("Q", &res["Q"])?;
+    if plain.base.checked_add(surcharge_base) != Some(product_base) {
+        return Err(fault(&format!(
+            "base {} + control {surcharge_base} != {product_base}",
+            plain.base
+        )));
+    }
+    if plain.rotations != product_rotations {
+        return Err(fault(&format!(
+            "rotations {} != {product_rotations}",
+            plain.rotations
+        )));
+    }
+    if registers + plain.workspace() != product_q {
+        return Err(fault(&format!(
+            "Q {registers} + {} != {product_q}",
+            plain.workspace()
+        )));
+    }
+
+    let signed = shave_walk_charge(request, x, z, ctrl, true)?;
+    if signed.leaf_census != plain.leaf_census {
+        return Err(fault("leaf census"));
+    }
+    let mut out = res.clone();
+    let obj = out.as_object_mut().ok_or("product resources")?;
+    obj.insert("base".into(), json!(signed.base + surcharge_base));
+    obj.insert("Q".into(), json!(registers + signed.workspace()));
+    obj.get_mut("counts")
+        .and_then(Value::as_object_mut)
+        .ok_or("product counts")?
+        .insert("rotation".into(), json!(signed.rotations));
+    obj.insert(
+        "signed_shell".into(),
+        json!({
+            "walk": "one_shave_walk",
+            "walk_base_T": signed.base,
+            "walk_rotations": signed.rotations,
+            "surcharges": {"control_base_T": surcharge_base, "control_Q": control_q},
+            "registers": registers,
+            "workspace": signed.workspace(),
+            "extra_Q": signed.workspace().saturating_sub(plain.workspace()),
+            "leaf_need": signed.leaf_need,
+            "adder_need": signed.adder_need,
+            "leaf_calls": signed.leaf_calls,
+            "leaf_census": signed.leaf_census
+        }),
+    );
+    Ok(out)
+}
+
+pub fn shave_triple_walk_charge(
+    request: &Value,
+    x: u32,
+    y: u32,
+    z: u32,
+    controlled: bool,
+    signed_leaf: bool,
+) -> Result<ShaveWalkCharge> {
+    let (cfg, _) = resolve_cfg(request)?;
+    if cfg.kick_form != KickForm::None {
+        return Err("phase leaf beside kick_form".into());
+    }
+    if request["mode"] != "PhaseTripleProduct"
+        || request["overflow"] != "shave"
+        || request.get("tree").is_some()
+    {
+        return Err("signed shell requires exact shave PP bands".into());
+    }
+    let bands = request["bands"]
+        .as_array()
+        .filter(|b| (1..=4096).contains(&b.len()))
+        .ok_or("invalid band count")?
+        .iter()
+        .map(|b| OptBand::parse_mode(b, true))
+        .collect::<Result<Vec<_>>>()?;
+    let counts = CfgWalk::new(bands, cfg)
+        .with_signed_leaf(signed_leaf)
+        .triple_product(x, y, z, controlled)?;
+    let (base, rotations) = counts.charge()?;
+    Ok(ShaveWalkCharge {
+        base,
+        rotations,
+        adder_need: counts.adder_need,
+        leaf_need: counts.leaf_need,
+        leaf_calls: counts.leaves,
+        leaf_census: census_json(&counts),
+    })
+}
+
+pub fn signed_shave_triple_product(request: &Value, product: &Value) -> Result<Value> {
+    let res = &product["resources"];
+    let fault = |what: &str| format!("{WALK_DISAGREEMENT}: {what}");
+    let widths: Vec<u32> = match res.get("widths").and_then(Value::as_array) {
+        Some(ws) => ws
+            .iter()
+            .map(|w| w.as_u64().and_then(|w| u32::try_from(w).ok()))
+            .collect::<Option<_>>()
+            .ok_or("product widths")?,
+        None => {
+            let w = product["width"]
+                .as_u64()
+                .and_then(|w| u32::try_from(w).ok())
+                .ok_or("product width")?;
+            vec![w, w, w]
+        }
+    };
+    let &[x, y, z] = widths.as_slice() else {
+        return Err("signed shell requires two PhaseProduct operands".into());
+    };
+    let control_wires = match res.get("control_wires") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_u64().ok_or("control wires")?,
+    };
+    if (control_wires > 0) != (res["controlled"] == true) {
+        return Err(fault("control wires"));
+    }
+    let masked = res["masked"] == true;
+    let (cfg, _) = resolve_cfg(request)?;
+    let ctrl = control_wires > 0 && !masked;
+    let min_w = u64::from(x.min(y).min(z));
+    let control_tof = if control_wires > 0 {
+        2 * (control_wires - 1 + if masked { min_w } else { 0 })
+    } else {
+        0
+    };
+    let surcharge_base = 4 * control_tof;
+    let control_q = if control_wires > 0 {
+        control_wires + (control_wires - 1) + if masked { min_w } else { 1 }
+    } else {
+        0
+    };
+    let registers =
+        u64::from(x) + u64::from(y) + u64::from(z) + u64::from(cfg.external_borrow) + control_q;
+
+    let plain = shave_triple_walk_charge(request, x, y, z, ctrl, false)?;
+    let got = |key: &str, v: &Value| natural(v).ok_or_else(|| format!("product {key}"));
+    let product_base = got("base", &res["base"])?;
+    let product_rotations = got("rotations", &res["counts"]["rotation"])?;
+    let product_q = got("Q", &res["Q"])?;
+    if plain.base.checked_add(surcharge_base) != Some(product_base) {
+        return Err(fault(&format!(
+            "base {} + control {surcharge_base} != {product_base}",
+            plain.base
+        )));
+    }
+    if plain.rotations != product_rotations {
+        return Err(fault(&format!(
+            "rotations {} != {product_rotations}",
+            plain.rotations
+        )));
+    }
+    if registers + plain.workspace() != product_q {
+        return Err(fault(&format!(
+            "Q {registers} + {} != {product_q}",
+            plain.workspace()
+        )));
+    }
+
+    let signed = shave_triple_walk_charge(request, x, y, z, ctrl, true)?;
+    if signed.leaf_census != plain.leaf_census {
+        return Err(fault("leaf census"));
+    }
+    let mut out = res.clone();
+    let obj = out.as_object_mut().ok_or("product resources")?;
+    obj.insert("base".into(), json!(signed.base + surcharge_base));
+    obj.insert("Q".into(), json!(registers + signed.workspace()));
+    obj.get_mut("counts")
+        .and_then(Value::as_object_mut)
+        .ok_or("product counts")?
+        .insert("rotation".into(), json!(signed.rotations));
+    obj.insert(
+        "signed_shell".into(),
+        json!({
+            "walk": "one_shave_walk",
+            "walk_base_T": signed.base,
+            "walk_rotations": signed.rotations,
+            "surcharges": {"control_base_T": surcharge_base, "control_Q": control_q},
+            "registers": registers,
+            "workspace": signed.workspace(),
+            "extra_Q": signed.workspace().saturating_sub(plain.workspace()),
+            "leaf_need": signed.leaf_need,
+            "adder_need": signed.adder_need,
+            "leaf_calls": signed.leaf_calls,
+            "leaf_census": signed.leaf_census
+        }),
+    );
+    Ok(out)
+}
+
 /// Price a standalone PP or PTP ancilla-free request under explicit `NodeCfg`.
 pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
     let mut patched = request.clone();
@@ -1362,6 +1703,115 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn checked(req: &Value) -> Value {
+        let prod = forshor_product::Session::default().check(&serde_json::to_vec(req).unwrap());
+        assert_eq!(prod["ok"], true, "product engine refused {req}: {prod}");
+        prod
+    }
+
+    /// The full board's real ledger and the product board's real signed-leaf
+    /// entry charge the same shells: the full board's exponent Fourier
+    /// transform is a sum of signed products (`qft(w)` = the product at
+    /// `(w/2 + 1, w - w/2 + 1)` plus the two halves), and pricing each of those
+    /// products on the product board, through the product engine and
+    /// `signed_shave_product`, adds up to the full board's part exactly.
+    #[test]
+    fn both_boards_price_the_signed_shell_through_one_walk() {
+        let req = pp_k2_request();
+        let mut design = req.clone();
+        design["phase_leaf"] = json!({"form": "signed_product"});
+        let full = ledger(&design, &checked(&req)).expect("full board ledger");
+        let part = full["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["site"] == "qft" && p["xw"] == X && p["count"] == 1)
+            .expect("exponent transform part")
+            .clone();
+
+        let mut levels = BTreeMap::from([(X, 1u64)]);
+        let (mut base, mut rotations, mut need) = (0u64, 0u64, 0u64);
+        while let Some((w, copies)) = levels.pop_last() {
+            if w < 2 {
+                continue;
+            }
+            let (l, r) = (w / 2, w - w / 2);
+            for half in [l, r] {
+                *levels.entry(half).or_default() += copies;
+            }
+            let mut pp = req.clone();
+            pp["widths"] = json!([l + 1, r + 1]);
+            let board = signed_shave_product(&pp, &checked(&pp)).expect("product board entry");
+            assert_eq!(board["signed_shell"]["surcharges"]["control_base_T"], 0);
+            base += copies * board["base"].as_u64().unwrap();
+            rotations += copies * board["counts"]["rotation"].as_u64().unwrap();
+            need = need.max(board["signed_shell"]["leaf_need"].as_u64().unwrap());
+        }
+        assert_eq!(part["base"], json!(base), "full board vs product board base");
+        assert_eq!(part["rotations"], json!(rotations), "full board vs product board rotations");
+        // The full board holds the widest shell of the whole run while it runs.
+        let peak = full["phasePeaks"][6].as_u64().unwrap();
+        assert!(need > 0 && peak >= need, "peak {peak} holds the shell need {need}");
+    }
+
+    /// The product board charges the walk's own signed numbers, plus only the
+    /// named control surcharge, and refuses as a fault whenever the same walk
+    /// without the shell does not reproduce the product engine's plain charge.
+    #[test]
+    fn signed_shell_is_the_walk_charge_and_refuses_a_disagreeing_engine() {
+        let options = [
+            json!({}),
+            json!({"controlled": true}),
+            json!({"controlled": true, "masked": true}),
+            json!({"controlled": true, "control": 3}),
+            json!({"adder": "gidney"}),
+            json!({"external_borrow": true}),
+            json!({"tap_merge": true}),
+            json!({"controlled": true, "cnot_taps": true}),
+            json!({"widths": [300, 257]}),
+            json!({"widths": [257, 300], "adder": "gidney", "controlled": true}),
+        ];
+        for extra in options {
+            let mut req = pp_k2_request();
+            for (k, v) in extra.as_object().unwrap() {
+                req[k] = v.clone();
+            }
+            let prod = checked(&req);
+            let res = &prod["resources"];
+            let got = signed_shave_product(&req, &prod).unwrap_or_else(|e| panic!("{extra}: {e}"));
+            let shell = &got["signed_shell"];
+            let ws: Vec<u32> = res["widths"]
+                .as_array()
+                .map(|w| w.iter().map(|v| v.as_u64().unwrap() as u32).collect())
+                .unwrap_or(vec![2048, 2048]);
+            let cw = res["control_wires"].as_u64().unwrap_or(0);
+            let masked = res["masked"] == true;
+            let walk = shave_walk_charge(&req, ws[0], ws[1], cw > 0 && !masked, true).unwrap();
+            let min_w = u64::from(ws[0].min(ws[1]));
+            let control_base = if cw > 0 { 8 * (cw - 1 + if masked { min_w } else { 0 }) } else { 0 };
+            assert_eq!(got["base"], json!(walk.base + control_base), "{extra}");
+            assert_eq!(got["counts"]["rotation"], json!(walk.rotations), "{extra}");
+            assert_eq!(shell["surcharges"]["control_base_T"], json!(control_base), "{extra}");
+            let plain_q = res["Q"].as_u64().unwrap();
+            let plain = shave_walk_charge(&req, ws[0], ws[1], cw > 0 && !masked, false).unwrap();
+            assert_eq!(got["Q"], json!(plain_q - plain.workspace() + walk.workspace()), "{extra}");
+            assert!(walk.base > plain.base && walk.rotations < plain.rotations, "{extra}: a no-op");
+
+            for (path, bump) in [("base", 4i64), ("rotation", 1), ("Q", 1)] {
+                let mut bad = prod.clone();
+                let slot = if path == "rotation" {
+                    &mut bad["resources"]["counts"]["rotation"]
+                } else {
+                    &mut bad["resources"][path]
+                };
+                let v = natural(slot).unwrap() as i64 + bump;
+                *slot = json!(v);
+                let err = signed_shave_product(&req, &bad).unwrap_err();
+                assert!(err.starts_with(WALK_DISAGREEMENT), "{extra} {path}: {err}");
+            }
+        }
+    }
 
     fn pp_k2_request() -> Value {
         json!({

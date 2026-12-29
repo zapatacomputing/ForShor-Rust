@@ -21,6 +21,21 @@ struct Band {
     add_shifts: Vec<u64>,
 }
 
+/// The 3-operand `signed_product` shell at `(wx, wy, wz)`:
+/// `p1 = x*y` (signed shell, `4*wx*wy` Toffoli-class units) held while
+/// `p2 = p1*z` (signed shell, `4*(wx+wy)*wz` Toffoli-class units) runs,
+/// `max(wx+wy+wz-2, 1)` rotations, and `tariffs::triple_leaf_need(wx, wy, wz, true)`
+/// clean qubits while it runs.
+pub fn signed_shell(wx: u32, wy: u32, wz: u32) -> Option<(u64, u64, u64)> {
+    let wxy = wx.checked_add(wy)?;
+    let (tof1, _, _) = forshor_product::signed_shell(wx, wy)?;
+    let (tof2, _, _) = forshor_product::signed_shell(wxy, wz)?;
+    let tof = tof1.checked_add(tof2)?;
+    let rot = (u64::from(wxy) + u64::from(wz)).saturating_sub(2).max(1);
+    let need = forshor_product::triple_leaf_need(wx, wy, wz, true);
+    Some((tof, rot, need))
+}
+
 pub fn validate(request: &Value) -> Result<()> {
     if request.get("tree").is_some() {
         return Err("PTP tree unavailable".into());
@@ -124,9 +139,6 @@ pub fn derive(request: &Value, n: u64) -> Result<Value> {
     };
     let scratch = flag("scratch_negation")?;
     let sliced = flag("sliced_add")?;
-    if scratch && sliced {
-        return Err("PTP sliced add conflicts with scratch negation".into());
-    }
     let bands = compile(request)?;
     let mut levels = Vec::new();
     let mut w = n;
@@ -176,4 +188,40 @@ pub fn derive(request: &Value, n: u64) -> Result<Value> {
         "Q":3*n + growth + 2 + clean, "Q_label":"live_formula",
         "toffoli":count(&toffoli), "and":count(&ands), "leaves":count(&nodes),
         "leaf_width":w, "growth":growth, "scratch":clean, "levels":levels}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliced_add_and_scratch_negation_price_together() {
+        // A node's side operations run one after another: the scratch
+        // register (width + 1) and the add's carries are never live together,
+        // and the two options' Toffoli/AND counts add.
+        let band: Value = serde_json::from_str(r#"{"k": 4, "ops": [[3, 2, 0, 0, 0], [3, 1, 3, 0, 0], [3, 1, 2, 0, 0], [2, 2], [0, 2, 1], [3, 2, 1, 0, 0], [2, 2], [4, 0], [4, 1], [4, 2], [4, 3], [2, 2], [3, 2, 1, 0, 0], [3, 2, 3, 1, 2], [3, 2, 3, 0, 0], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0], [0, 1, 1], [3, 1, 2, 0, 0], [0, 2, 1], [3, 2, 3, 0, 1], [3, 2, 3, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [2, 2], [3, 2, 1, 0, 0], [1, 2, 2], [3, 1, 2, 0, 2], [3, 1, 2, 0, 1], [0, 2, 2], [3, 2, 0, 1, 4], [3, 2, 0, 0, 0], [3, 1, 3, 0, 4], [3, 1, 3, 1, 0], [1, 1, 1], [3, 1, 0, 1, 4], [3, 1, 0, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [0, 2, 1], [3, 2, 1, 0, 2], [3, 2, 1, 0, 1], [1, 2, 3], [0, 1, 1], [3, 1, 2, 1, 2], [3, 1, 2, 0, 0], [0, 1, 2], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0], [3, 2, 3, 0, 3], [3, 2, 3, 0, 2], [0, 2, 2], [3, 2, 0, 1, 2], [3, 2, 0, 0, 0], [3, 1, 3, 0, 5], [3, 1, 3, 0, 4], [2, 1], [4, 1], [4, 2], [2, 1], [3, 1, 2, 0, 0], [1, 1, 3], [3, 2, 1, 1, 2], [3, 2, 0, 1, 0], [1, 2, 4], [3, 1, 3, 1, 4]], "points": [[false, 0], [false, 1], [false, -1], [true, 0], [true, 2], [true, -2], [false, 2], [false, -2], [false, -4], [false, 4]], "threshold": 520}"#).unwrap();
+        let req = |scratch: bool, sliced: bool| {
+            json!({"mode": "PhaseTripleProduct", "bands": [band.clone()],
+                   "scratch_negation": scratch, "sliced_add": sliced})
+        };
+        let r = |scratch, sliced| derive(&req(scratch, sliced), 2048).unwrap();
+        let (plain, sl, sc, both) = (r(false, false), r(false, true), r(true, false), r(true, true));
+        for field in ["toffoli", "and", "base_T"] {
+            let f = |v: &Value| v[field].as_u64().unwrap();
+            assert_eq!(f(&both) + f(&plain), f(&sl) + f(&sc), "{field}");
+        }
+        assert_eq!(both["Q"], sc["Q"]);
+        assert_eq!(both["rotations"], sc["rotations"]);
+    }
+
+    #[test]
+    fn signed_triple_shell_law() {
+        for (w, need) in [(1u32, 8u64), (2, 15), (3, 22), (4, 29)] {
+            let (tof, rot, n) = signed_shell(w, w, w).unwrap();
+            assert_eq!(tof, 12 * u64::from(w) * u64::from(w));
+            assert_eq!(rot, (3 * u64::from(w) - 2).max(1));
+            assert_eq!(n, need);
+        }
+        assert_eq!(signed_shell(0, 2, 2), None);
+    }
 }

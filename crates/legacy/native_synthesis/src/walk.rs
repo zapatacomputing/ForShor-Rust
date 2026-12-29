@@ -170,11 +170,11 @@ pub(super) struct Profile {
     pub leaves: BTreeMap<(u64, u64), LeafEntry>,
 }
 fn product_need(x: u64, z: u64) -> u64 {
-    x + z + 2 * x.max(z)
+    tariffs::leaf_need(x as u32, z as u32, false)
 }
 
 fn signed_need(x: u64, z: u64) -> u64 {
-    (x + 3 * z).min(z + 3 * x) + 1
+    tariffs::leaf_need(x as u32, z as u32, true)
 }
 
 impl Profile {

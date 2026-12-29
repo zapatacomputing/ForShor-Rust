@@ -2039,12 +2039,6 @@ fn b2_width(sites: &Nat, max_ppb: u64) -> Result<(u64, u64)> {
     Err("error_limit")
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -2064,16 +2058,63 @@ fn cma_pareto(mut plans: Vec<CmaPlan>) -> Vec<CmaPlan> {
     front
 }
 
+/// One census row of the catalytic leaf: the operand widths of a leaf shape
+/// (two on a PhaseProduct leaf, three on a PhaseTripleProduct leaf) and how
+/// many of them the design calls. The full board carries pair leaves only, so
+/// its call site builds `pair` shapes; the three-operand bound is scaffolding
+/// pinned by the unit test `cma_shape_triple_bound`.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CmaShape {
+    pub widths: [u32; 3],
+    pub operands: u8,
+    pub count: u64,
+}
+
+impl CmaShape {
+    pub fn pair(lx: u64, lz: u64, count: u64) -> Result<Self> {
+        Ok(Self {
+            widths: [small32(lx)?, small32(lz)?, 0],
+            operands: 2,
+            count,
+        })
+    }
+
+    /// The product's bit width: every operand's bits.
+    fn bits(&self) -> u64 {
+        self.widths[..self.operands as usize]
+            .iter()
+            .map(|&w| u64::from(w))
+            .sum()
+    }
+
+    /// The exact shift bound on the product: each operand spends one bit on
+    /// its sign, so |P| <= 2^(bits - operands); `drop = operands - 2`.
+    fn drop(&self) -> u64 {
+        u64::from(self.operands) - 2
+    }
+}
+
+fn small32(v: u64) -> Result<u32> {
+    u32::try_from(v).map_err(|_| "leaf_selector")
+}
+
 fn optimize_cma_shapes(
-    shapes: &BTreeMap<(u64, u64), u64>,
+    shapes: &[CmaShape],
     per_shape: bool,
     claim_str: &str,
 ) -> Result<(CmaPlan, u64, Vec<u64>)> {
     let mut by_n: BTreeMap<u64, u64> = BTreeMap::new();
-    for (&(lx, lz), &count) in shapes {
-        *by_n.entry(lx + lz).or_insert(0) += count;
+    let mut drop_by_n: BTreeMap<u64, u64> = BTreeMap::new();
+    for shape in shapes {
+        *by_n.entry(shape.bits()).or_insert(0) += shape.count;
+        let drop = drop_by_n.entry(shape.bits()).or_insert(shape.drop());
+        if *drop != shape.drop() {
+            // One n, two operand counts: the bound would not be exact.
+            return Err("leaf_selector");
+        }
     }
     let max_n = *by_n.keys().next_back().ok_or("no_catalytic_shape")?;
+    let drop_of = |n: u64| -> u64 { drop_by_n.get(&n).copied().unwrap_or(0) };
     let shift = max_n + 66;
     let pi_n = pi_up_num();
     let pi_d = pi_up_den();
@@ -2084,7 +2125,7 @@ fn optimize_cma_shapes(
     let mut group_ns: Vec<u64> = Vec::new();
     if per_shape {
         for (&n, &count) in &by_n {
-            let w_shift = shift + n - 2;
+            let w_shift = shift + n - 2 - drop_of(n);
             groups.push((n, count, Nat::from(count) << (w_shift as usize)));
             group_ns.push(n);
         }
@@ -2092,7 +2133,7 @@ fn optimize_cma_shapes(
         let mut weighted = Nat::zero();
         let mut total_cnt = 0u64;
         for (&n, &count) in &by_n {
-            weighted += Nat::from(count) << ((shift + n - 2) as usize);
+            weighted += Nat::from(count) << ((shift + n - 2 - drop_of(n)) as usize);
             total_cnt = total_cnt
                 .checked_add(count)
                 .ok_or("catalyst_census_or_limit")?;
@@ -2109,7 +2150,7 @@ fn optimize_cma_shapes(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_group_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_group_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -2123,10 +2164,11 @@ fn optimize_cma_shapes(
         }];
         for &(n, count, ref weighted) in &groups {
             let mut next = Vec::new();
-            let lo_g = n.saturating_sub(2 + width);
+            let drop = drop_of(n);
+            let lo_g = n.saturating_sub(2 + drop + width);
             let mut min_u: Option<Nat> = None;
             let mut dominated_streak = 0u32;
-            for g in lo_g..=n + 63 {
+            for g in lo_g..=n + 63 - drop {
                 let units = (weighted >> (g as usize))
                     + (Nat::from(g.div_ceil(2).saturating_mul(count)) << (shift as usize));
                 if let Some(ref best_u) = min_u {
@@ -2143,7 +2185,7 @@ fn optimize_cma_shapes(
                 if units > cap {
                     continue;
                 }
-                let Some(ands) = cma_rows(width, g).checked_mul(count) else {
+                let Some(ands) = tariffs::cma_rows(width, g).checked_mul(count) else {
                     continue;
                 };
                 effort += front.len();
@@ -2695,8 +2737,12 @@ pub fn apply_primitive_and_leaf(
             if cat_shapes.is_empty() {
                 return Err("no_catalytic_shape");
             }
+            let census = cat_shapes
+                .iter()
+                .map(|(&(lx, lz), &count)| CmaShape::pair(lx, lz, count))
+                .collect::<Result<Vec<_>>>()?;
             let (plan, shift, group_ns) =
-                optimize_cma_shapes(&cat_shapes, cma_cutoff.is_some(), &cma_err)?;
+                optimize_cma_shapes(&census, cma_cutoff.is_some(), &cma_err)?;
             let w_bits = plan.width;
             max_cma_w = max_cma_w.max(w_bits);
             let guard_by_n: BTreeMap<u64, u64> = if cma_cutoff.is_some() {
@@ -2723,7 +2769,7 @@ pub fn apply_primitive_and_leaf(
                     for (&(lx, lz), &c) in &p_cat {
                         let g = guard_by_n[&(lx + lz)];
                         ands_call = ands_call
-                            .checked_add(cma_rows(w_bits, g) * c)
+                            .checked_add(tariffs::cma_rows(w_bits, g) * c)
                             .ok_or("catalyst_census_or_limit")?;
                         rem_rot_call += (lx + lz) * c;
                         if !already_signed {
@@ -2995,6 +3041,9 @@ fn apply_design_wide_leaf(
         let mut total_hwp_rot = Nat::zero();
         let mut total_replaced_rot = Nat::zero();
         let mut max_hwp_scratch = 0u64;
+        // Every AND of the site (its cells and its weight tree) costs one 4-T Toffoli to compute.
+        // A measured site undoes it by measurement (0 T); a coherent site undoes it with a
+        // second Toffoli, so it pays compute plus uncompute (oracle/sim/hwp.py).
         let hw_t_per_tof = if *measured_uncompute { 4u64 } else { 8u64 };
 
         if let Some(parts) = ledger["parts"].as_array_mut() {
@@ -3045,7 +3094,7 @@ fn apply_design_wide_leaf(
                 let old_unit_r = nat(&part["per_call"]["rotations"])?;
 
                 let hwp_base_call =
-                    &cell_ands_call * 4u32 + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
+                    &cell_ands_call * hw_t_per_tof + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
                 let base_without_leaves_unit =
                     &old_unit_b - take_nat(orig_leaf_base_call.clone(), &old_unit_b)?;
                 let new_unit_b = base_without_leaves_unit + &hwp_base_call;
@@ -3093,6 +3142,7 @@ fn apply_design_wide_leaf(
                 "r_cap": r_cap,
                 "measured_uncompute": measured_uncompute,
                 "t_per_hw_toffoli": hw_t_per_tof,
+                "t_per_cell_and": hw_t_per_tof,
                 "cell_ands": total_cell_ands.to_string(),
                 "hw_toffolis": total_hw_tof.to_string(),
                 "replaced_rotations": total_replaced_rot.to_string(),
@@ -3116,16 +3166,13 @@ fn apply_design_wide_leaf(
             return Err("seed_not_fresh");
         }
         let b = *catalyst_bits;
-        // Align conservative B1 ConstKickback T-cost for `mixed_rounding` to `4 * b`
-        // (matching `rotation_pricing.rs::MixedRoundingB1` and `native_synthesis::price_mixed_rounding_b1_exact`;
-        // deterministic rounding keeps `4 * (b - 2)` where bottom 2 bits are exact Clifford Z/S, and catalyst
-        // preparation `(b - 3)` rotations are charged separately in `load_free_prep`).
-        let kick_ands_per_site = if *mixed_rounding {
-            b
-        } else {
-            b.saturating_sub(2).max(1)
-        };
-        let t_per_site = 4 * kick_ands_per_site;
+        // Every leaf rotation becomes one site kick, priced by the one site law
+        // (`tariffs::load_free_site`); deterministic rounding keeps its bottom two
+        // bits Clifford. The catalyst's `b - 3` preparation rotations are charged
+        // separately in `load_free_prep`.
+        let (kick_ands_per_site, t_per_site, site_resident, site_transient) =
+            tariffs::load_free_site(u32::try_from(b).map_err(|_| "leaf_selector")?, *mixed_rounding)
+                .ok_or("leaf_selector")?;
         // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
         // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
         // or an explicit non-empty `rng_stream_id`).
@@ -3193,7 +3240,7 @@ fn apply_design_wide_leaf(
                     "base_T": (unit_b + add_u).to_string(),
                     "rotations": "0"
                 });
-                let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);
+                let p_extra = integer(&part["phase_extra"])? + site_transient;
                 part["phase_extra"] = json!(p_extra);
                 *transient = (*transient).max(p_extra);
                 part["reference"]["leaf_method"] = json!("load_free_leaf_p");
@@ -3213,12 +3260,12 @@ fn apply_design_wide_leaf(
             }
         }
         if !total_sites.is_zero() {
-            *resident = resident.checked_add(b).ok_or("transform_workspace")?;
+            *resident = resident.checked_add(site_resident).ok_or("transform_workspace")?;
             commit_workspace(
                 ledger,
                 *transient,
                 *resident,
-                Some(("load_free_catalyst", b)),
+                Some(("load_free_catalyst", site_resident)),
                 "load_free_workspace",
             )?;
         }
@@ -3524,5 +3571,20 @@ mod tests {
             take_nat(Nat::from(4u8), &Nat::from(3u8)),
             Err("overlay_census_exceeds_charge")
         );
+    }
+
+    // The three-operand census row: the same product width with one more
+    // operand has a product half as large (|P| <= 2^(bits - operands)), so
+    // its rounding never needs more rows; one width cannot carry two bounds.
+    #[test]
+    fn cma_shape_triple_bound() {
+        let pair = CmaShape::pair(69, 69, 100).unwrap();
+        let triple = CmaShape { widths: [46, 46, 46], operands: 3, count: 100 };
+        assert_eq!((pair.bits(), pair.drop()), (138, 0));
+        assert_eq!((triple.bits(), triple.drop()), (138, 1));
+        let (p, ..) = optimize_cma_shapes(&[pair], false, "1e-3").unwrap();
+        let (t, ..) = optimize_cma_shapes(&[triple], false, "1e-3").unwrap();
+        assert!(t.ands <= p.ands);
+        assert_eq!(optimize_cma_shapes(&[pair, triple], true, "1e-3").err(), Some("leaf_selector"));
     }
 }

@@ -1420,6 +1420,47 @@ fn overlay_leaf_bill(
     apply_delta_rescaling(bill, binding, delta)
 }
 
+/// A `signed_product` leaf on a standalone ancilla-free (shave) module.
+///
+/// There is one shave walk and one Q law for this choice: `native_borrow`'s
+/// `signed_shave_product` charges the walk with every grid leaf replaced by the
+/// shell (`tariffs::signed_shell`, the same walk and law the full board's
+/// ledger charges), plus only the control surcharge the board adds beside the
+/// walk, after checking that the same walk without the shell reproduces the
+/// product engine's plain charge. Clean qubits beyond the registers are
+/// `max(adder_need, leaf_need)`: a shell and an adder never run together.
+///
+/// A walk that cannot be built is `shave_signed_walk` (an unpriced leaf); a
+/// walk that disagrees with the product engine is `unpriced_result` (a fault).
+fn shave_signed_product_resources(binding: &Value, product: &Value) -> Result<Option<Value>> {
+    let request = &binding["request"];
+    if request["overflow"] != "shave"
+        || binding["submitted"]["submitted_phase_leaf"]["form"] != "signed_product"
+    {
+        return Ok(None);
+    }
+    let resources = if request["mode"] == "PhaseTripleProduct" {
+        native_borrow::signed_shave_triple_product(request, product)
+    } else if request["mode"] == "PhaseProduct" {
+        native_borrow::signed_shave_product(request, product)
+    } else {
+        return Ok(None);
+    }
+    .map_err(|e| {
+        if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
+            eprintln!("forshor: signed shave walk refused: {e}");
+        }
+        if e.starts_with(native_borrow::WALK_DISAGREEMENT) {
+            "unpriced_result"
+        } else {
+            "shave_signed_walk"
+        }
+    })?;
+    let mut swapped = product.clone();
+    swapped["resources"] = resources;
+    Ok(Some(swapped))
+}
+
 /// A choice whose own construction divides the run's pool (a primitive, the
 /// uniform leaf, the catalytic `cma` leaf with its gradient preparation): it
 /// is derived at the run's delta, never priced at 1e-2 and rescaled, because a
@@ -1477,6 +1518,8 @@ fn priced_at(
         {
             return Ok(("native_synthesis", overlay_leaf_bill(binding, product, lv, delta)?));
         }
+        let signed_walk = shave_signed_product_resources(binding, product)?;
+        let product = signed_walk.as_ref().unwrap_or(product);
         let is_primitive = is_uniform_or_primitive(choices);
         let mut bill = if is_primitive && non_default_delta {
             native_synthesis::derive_with_delta(
@@ -2244,6 +2287,52 @@ mod tests {
             apply_delta_rescaling(bill_nonzero_rot, &json!({"board":"pp","submitted":{}}), &d_1e2),
             Err("error_pool_exhausted")
         );
+    }
+
+    /// The composed-design walk (`native_j5param::walk::Walk`) and the board
+    /// walk (`native_borrow::shave_walk_charge`) are separate code; with the
+    /// signed-product shell at every grid leaf they must build the same
+    /// circuit: the same Toffoli-class units, rotations, shell need and
+    /// workspace, for every band set, adder and width, square or rectangular.
+    #[test]
+    fn compose_walk_and_board_walk_build_the_same_signed_shells() {
+        let k2 = json!({"threshold": 14, "k": 2, "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0],
+                    [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]]});
+        let k3 = json!({"threshold": 81, "k": 3,
+            "points": [[false, 0], [false, 1], [true, 0], [false, -1], [false, -2]],
+            "ops": [[3, 1, 2, 0, 0], [3, 1, 0, 0, 0], [4, 0], [4, 1], [4, 2], [2, 1],
+                    [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [3, 0, 1, 0, 0], [3, 1, 0, 0, 0],
+                    [3, 1, 2, 0, 1], [4, 0], [4, 1], [2, 1], [3, 1, 2, 0, 1], [0, 0, 1],
+                    [3, 0, 1, 0, 0], [3, 1, 0, 0, 0], [3, 1, 2, 0, 1], [1, 1, 1]]});
+        let band_sets = [vec![k2.clone()], vec![k3.clone()], vec![k3, k2]];
+        let shapes = [(64, 64), (100, 73), (73, 100), (300, 257), (1100, 1101), (2048, 2048)];
+        for bands in &band_sets {
+            for gidney in [false, true] {
+                for &(x, z) in &shapes {
+                    let mut req = json!({"mode": "PhaseProduct", "bands": bands,
+                        "exact_widths": true, "overflow": "shave", "scratch_negation": false});
+                    if gidney {
+                        req["adder"] = json!("gidney");
+                    }
+                    let board = native_borrow::shave_walk_charge(&req, x, z, false, true)
+                        .expect("board walk");
+                    let compose = native_j5param::walk::Walk::new(bands)
+                        .expect("compose bands")
+                        .with_signed_leaf()
+                        .with_gidney(gidney)
+                        .signed(x, z)
+                        .expect("compose walk");
+                    let (base, rotations) = compose.charge().expect("compose charge");
+                    let at = format!("bands {} gidney {gidney} {x}x{z}", bands.len());
+                    assert_eq!(board.base / 4, base / 4, "Toffoli-class units, {at}");
+                    assert_eq!(board.rotations, rotations, "rotations, {at}");
+                    assert_eq!(u64::from(board.leaf_need), compose.leaf_need(), "shell need, {at}");
+                    assert_eq!(board.workspace(), compose.workspace(), "workspace, {at}");
+                    assert!(board.leaf_need > 0, "a shell was built, {at}");
+                }
+            }
+        }
     }
 
     #[cfg(feature = "trap-legacy-fold")]

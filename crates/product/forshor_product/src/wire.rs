@@ -262,6 +262,9 @@ pub struct AfNodeCfg {
     /// is the default 1e-2. Kick forms size their catalyst and B3 site count
     /// against it (rounding delta/4, preparation delta/4, B3 sites delta/2).
     pub delta: Option<(u128, u128)>,
+    /// Optional explicit B2r rounding claim `num/den`; when `None`, B2r uses
+    /// `delta / 4`.
+    pub claim: Option<(u128, u128)>,
 }
 
 impl AfNodeCfg {
@@ -510,6 +513,7 @@ impl Request {
             kick_form,
             gidney: self.adder.gidney(),
             delta: None,
+            claim: None,
         })
     }
 

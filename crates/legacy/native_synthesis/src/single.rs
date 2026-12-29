@@ -56,28 +56,27 @@ impl Layout {
             }
             let extra = parent + sides * (k * child - width);
             let ops = band["ops"].as_array().ok_or("table operations")?;
-            // Each add is one adder circuit (`tariffs::add_circuit`): Cuccaro
-            // holds 1 clean ancilla, Gidney e-1 at effective width e.
+            // Each add is one adder circuit (`tariffs::add_circuit`), and side
+            // operations run sequentially (`tariffs::sliced_scratch_peak`).
             let gidney = req["adder"] == "gidney";
-            let add_anc = |e: u64| if e < 2 { 0 } else if gidney { e - 1 } else { 1 };
             let add_scratch = ops
                 .iter()
                 .filter(|op| op[0] == 3)
                 .map(|op| {
-                    let sh = if sliced { op[4].as_u64().unwrap_or(0) } else { 0 };
-                    add_anc(child.saturating_sub(sh))
+                    let sh = op[4].as_u64().unwrap_or(0) as u32;
+                    tariffs::add_circuit(child as u32, sh, sliced, gidney).1
                 })
                 .max()
                 .unwrap_or(0);
             let negate = ops.iter().any(|op| op[0] == 2);
-            let neg_scratch = if !negate {
-                0
-            } else if scratch_neg {
-                child + 1
+            let node_scratch = if negate && scratch_neg {
+                tariffs::sliced_scratch_peak(child as u32, add_scratch, false)
+            } else if negate {
+                add_scratch.max(1)
             } else {
-                1
+                add_scratch
             };
-            table_peak = table_peak.max(extra + add_scratch.max(neg_scratch));
+            table_peak = table_peak.max(extra + node_scratch);
             for edge in node["children"].as_array().ok_or("child list")? {
                 let target = live.get_mut(nat(edge)? as usize).ok_or("edge")?;
                 *target = Some(extra.max(target.unwrap_or(0)));
@@ -95,16 +94,21 @@ impl Layout {
 }
 
 fn product_need(x: u64, z: u64) -> u64 {
-    x + z + 2 * x.max(z)
+    tariffs::leaf_need(x as u32, z as u32, false)
 }
 
-fn signed_need(x: u64, z: u64) -> u64 {
-    (x + 3 * z).min(z + 3 * x) + 1
+pub(super) fn leaf_need(w: u64, triple: bool, signed: bool) -> u64 {
+    let w = w as u32;
+    if triple {
+        tariffs::triple_leaf_need(w, w, w, signed)
+    } else {
+        tariffs::leaf_need(w, w, signed)
+    }
 }
 
 // PTP leaf on equal widths w: p1 = x*y (2w) held while p2 = p1*z is formed.
-fn triple_need(w: u64) -> u64 {
-    2 * w + product_need(2 * w, w)
+pub(super) fn triple_need(w: u64) -> u64 {
+    leaf_need(w, true, false)
 }
 
 fn nat_or_str(v: &V) -> Result<u64> {
@@ -134,25 +138,6 @@ fn census(p: &V, triple: bool, r: u64) -> Result<Shapes> {
     }
     if total != r as u128 {
         return Err("leaf count mismatch".into());
-    }
-    Ok(shapes)
-}
-
-fn shave_census(p: &V) -> Result<Shapes> {
-    let mut shapes = Shapes::new();
-    for node in p["nodes"].as_array().ok_or("nodes")? {
-        if node[1] != -1 {
-            continue;
-        }
-        let width = nat(&node[0])?;
-        let count = nat_or_str(&node[3])?;
-        if !(1..=2048).contains(&width) || count == 0 {
-            return Err("leaf shape".into());
-        }
-        *shapes.entry(width).or_insert(0) += count;
-    }
-    if shapes.is_empty() {
-        return Err("empty shave leaf census".into());
     }
     Ok(shapes)
 }
@@ -285,46 +270,77 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
             );
         }
         if m == SIGNED {
-            let shapes = shave_census(p)?;
-            let extra = shapes.keys().map(|&w| 2 * w + 1).max().unwrap_or(0);
+            // No price lives here: the one shave walk has already built the
+            // signed shell at every grid leaf and charged it, and `resources`
+            // carries that circuit's base T, rotations and qubits. This reports
+            // them; a `resources` without the walk's evidence is refused rather
+            // than charged as if the selection changed nothing.
+            let walk = &resources["signed_shell"];
+            let extra = walk["extra_Q"].as_u64().ok_or("missing signed shell walk")?;
             return answer_in(
                 cfg,
-                q + extra,
+                q,
                 t,
                 false,
                 json!({
-                    "method": m, "overflow": "shave", "shapes": shapes, "shell_saving_T": 0,
-                    "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit
+                    "method": m, "overflow": "shave", "shell_saving_T": 0,
+                    "base_T": base, "extra_Q": extra, "rotations": r, "rate": rates.fit,
+                    "leaf_need": walk["leaf_need"], "adder_need": walk["adder_need"],
+                    "leaf_calls": walk["leaf_calls"], "leaf_census": walk["leaf_census"],
+                    "walk": walk["walk"], "surcharges": walk["surcharges"]
                 }),
                 &cfg.pool,
                 r,
             );
         }
-        return cma::price_shave(req, p, leaf, cfg);
+        return cma::price_shave(req, p, leaf, triple, cfg);
     }
 
     let shapes = census(p, triple, r)?;
     let layout = Layout::read(req, p, triple, &shapes)?;
     if m == "cma" {
-        return cma::price(base, shapes, layout, leaf, cfg);
+        return cma::price(base, shapes, layout, leaf, triple, cfg);
     }
     let saved = saving(&shapes, triple);
     let arithmetic = base.checked_sub(saved).ok_or("shell savings exceed base")?;
     if m == SIGNED {
         // Q already holds the product leaf (`tariffs::leaf_need`); the shell
-        // holds its own need instead, so charge only where it is larger.
-        let extra = layout
-            .peak(|w| if triple { triple_need(w) } else { signed_need(w, w) })
-            .saturating_sub(layout.peak(|w| if triple { triple_need(w) } else { product_need(w, w) }));
+        // holds its own need instead, so charge only where it is larger, and
+        // on a triple leaf where it is smaller (`signed_triple_need` vs
+        // `triple_need`), credit the difference.
+        let new_peak = layout.peak(|w| leaf_need(w, triple, true));
+        let old_peak = layout.peak(|w| leaf_need(w, triple, false));
+        let extra = new_peak.saturating_sub(old_peak);
+        let saved_q = old_peak.saturating_sub(new_peak);
+        let leaf_items: Vec<V> = shapes
+            .iter()
+            .map(|(&w, &count)| {
+                let shape = if triple { vec![w, w, w] } else { vec![w, w] };
+                let shell_t = if triple { 48 * w * w } else { 16 * w * w };
+                let saving_t = if triple { 56 * w - 32 } else { 24 * w - 16 };
+                let pk = leaf_need(w, triple, true);
+                let plain_pk = leaf_need(w, triple, false);
+                json!({
+                    "shape": shape,
+                    "form": "signed_product",
+                    "count": count,
+                    "t_exact": format!("{shell_t}/1"),
+                    "board_t": shell_t + saving_t,
+                    "peak": pk,
+                    "charge": pk.saturating_sub(plain_pk),
+                })
+            })
+            .collect();
         return answer_in(
             cfg,
-            q + extra,
+            (q + extra).saturating_sub(saved_q),
             t - saved as f64,
             false,
             json!({
                 "method": m, "shapes": shapes, "shell_saving_T": saved, "base_T": base,
                 "extra_Q": extra, "rotations": r, "rate": rates.fit,
-                "sliced_add": sliced, "scratch_negation": scratch_neg
+                "sliced_add": sliced, "scratch_negation": scratch_neg,
+                "leaf_items": leaf_items
             }),
             &cfg.pool,
             r,

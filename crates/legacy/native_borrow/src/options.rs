@@ -25,6 +25,10 @@ pub struct OptBand {
 
 impl OptBand {
     pub fn parse(band: &Value) -> Result<Self> {
+        Self::parse_mode(band, false)
+    }
+
+    pub fn parse_mode(band: &Value, triple: bool) -> Result<Self> {
         let threshold = &band["threshold"];
         if !threshold.is_number() || !threshold.to_string().bytes().all(|b| b.is_ascii_digit()) {
             return Err("natural threshold required".into());
@@ -35,7 +39,8 @@ impl OptBand {
             .filter(|k| (2..=64).contains(k))
             .ok_or("bad k")? as u32;
         let raw = band["points"].as_array().ok_or("points required")?;
-        if raw.len() != (2 * k - 1) as usize {
+        let expected_pts = if triple { 3 * k - 2 } else { 2 * k - 1 } as usize;
+        if raw.len() != expected_pts {
             return Err("wrong point arity".into());
         }
         let mut points = Vec::with_capacity(raw.len());
@@ -67,6 +72,25 @@ impl OptBand {
             points,
         })
     }
+
+    pub fn af_pp_2048() -> Vec<Self> {
+        let mk = |threshold: u64, k: u32, pts: &[(bool, u32)]| Self {
+            threshold,
+            k,
+            points: pts
+                .iter()
+                .map(|&(reciprocal, m)| OptPoint {
+                    reciprocal,
+                    magnitude: BigUint::from(m),
+                })
+                .collect(),
+        };
+        vec![
+            mk(1025, 4, &[(false, 0), (true, 0), (false, 1), (false, 1), (false, 2), (true, 2), (true, 2)]),
+            mk(74, 3, &[(false, 0), (true, 0), (false, 1), (false, 1), (true, 2)]),
+            mk(44, 2, &[(false, 0), (true, 0), (false, 1)]),
+        ]
+    }
 }
 
 #[derive(Clone, Default)]
@@ -90,6 +114,9 @@ pub struct OptCounts {
     pub crz: u64,
     /// Clean qubits the widest signed-product leaf shell holds (a maximum).
     pub leaf_need: u32,
+    /// Grid leaves this walk runs, by `(wx, wz, controlled)`: the census the
+    /// signed-product shells are charged on (evidence, never a second price).
+    pub leaf_census: BTreeMap<(u32, u32, bool), u64>,
 }
 
 impl OptCounts {
@@ -118,6 +145,10 @@ impl OptCounts {
         }
         for (&k, &v) in &other.kick_regs {
             let entry = self.kick_regs.entry(k).or_insert(0);
+            *entry = add(*entry, v)?;
+        }
+        for (&k, &v) in &other.leaf_census {
+            let entry = self.leaf_census.entry(k).or_insert(0);
             *entry = add(*entry, v)?;
         }
         Ok(())
@@ -178,22 +209,6 @@ pub fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
 }
 
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-pub fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
-}
-
 pub fn g_of(m: u32, signed: bool, g: u64) -> u64 {
     u64::from(m)
         .saturating_sub(if signed { 2 } else { 1 })
@@ -201,7 +216,7 @@ pub fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 pub fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 pub fn mstar_for(w: u64, g: u64) -> u32 {
@@ -536,10 +551,10 @@ impl CfgWalk {
     }
 
     /// Replace every grid leaf's phase taps by the `signed_product` shell, as
-    /// `native_j5param::walk::Walk::with_signed_leaf` does for composed designs:
-    /// 4·x·z Toffolis, x+z rotations (their controlled form when the leaf is
-    /// controlled: the product is computed uncontrolled and only the final Rz
-    /// layer is controlled) and min(x+3z, z+3x)+1 clean ancillas. Under a kick
+    /// `native_j5param::walk::Walk::with_signed_leaf` does for composed designs,
+    /// by the one shell law (`tariffs::signed_shell`): its rotations take their
+    /// controlled form when the leaf is controlled (the product is computed
+    /// uncontrolled and only the final Rz layer is controlled). Under a kick
     /// form each shell rotation is one kick site.
     pub fn with_signed_leaf(mut self, signed: bool) -> Self {
         self.signed_leaf = signed;
@@ -551,14 +566,12 @@ impl CfgWalk {
         if wx == 0 || wz == 0 {
             return Ok(c);
         }
+        c.leaf_census.insert((wx, wz, ctrl), 1);
         if self.signed_leaf {
-            let (x, z) = (u64::from(wx), u64::from(wz));
-            let rotations = x + z;
-            c.tof = 4u64
-                .checked_mul(x)
-                .and_then(|v| v.checked_mul(z))
-                .ok_or("signed leaf overflow")?;
-            c.leaf_need = u32::try_from((x + 3 * z).min(z + 3 * x) + 1).map_err(|_| "signed leaf need")?;
+            let (tof, rotations, need) =
+                tariffs::signed_shell(wx, wz).ok_or("signed leaf overflow")?;
+            c.tof = tof;
+            c.leaf_need = u32::try_from(need).map_err(|_| "signed leaf need")?;
             if self.cfg.kick_form != KickForm::None {
                 c.kick_sites = rotations;
                 if ctrl {
@@ -800,6 +813,255 @@ impl CfgWalk {
         Ok(c)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn eval_pp_rows(
+        &mut self,
+        r: &[BigUint],
+        xl: &[u32],
+        fx: &[bool],
+        zl: &[u32],
+        fz: &[bool],
+        ctrl: bool,
+        merge: bool,
+        bound: Option<u32>,
+    ) -> Result<OptCounts> {
+        let supp: Vec<usize> = r
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| !v.is_zero())
+            .map(|(j, _)| j)
+            .collect();
+        if supp.len() == 1 {
+            let j = supp[0];
+            return self.call_child(xl[j], zl[j], fx[j], fz[j], ctrl, bound);
+        }
+        let mut c = OptCounts::default();
+        let (dx, tx) = plan_row(r, fx);
+        let sx_ev = eval_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+        let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
+        c.tof = c.tof.checked_add(sx_ev.tof).ok_or("shave TOF overflow")?;
+        c.ands = c.ands.checked_add(sx_ev.ands).ok_or("shave AND overflow")?;
+        c.adder_need = c.adder_need.max(sx_ev.peak);
+        c.cnot = c.cnot.checked_add(sx_ev.cnot).ok_or("shave CNOT overflow")?;
+        if self.cfg.kick_form != KickForm::None {
+            let mstar = mstar_of(self.cfg.kick_form);
+            let zregs: Vec<(u32, bool)> = supp.iter().map(|&j| (zl[j], fz[j])).collect();
+            kick_inst(&mut c, &[(u64::from(sx_ev.nblocks), zregs.clone())], &zregs, ctrl, mstar)?;
+        } else if !merge {
+            add_taps(&mut c, sx_ev.nblocks, z_width, ctrl, self.cfg.cnot_taps)?;
+        } else {
+            let nadd = u64::from(sx_ev.adders);
+            let p = u64::from(z_width);
+            if !ctrl {
+                c.cp = c.cp.checked_add(nadd * p).ok_or("shave CP overflow")?;
+            } else if !self.cfg.cnot_taps {
+                c.ccp = c.ccp.checked_add(nadd * p).ok_or("shave CCP overflow")?;
+            } else {
+                c.cp = c.cp.checked_add(2 * nadd * p).ok_or("shave CP overflow")?;
+                if p > 0 {
+                    c.cnot = c.cnot.checked_add(2 * nadd).ok_or("shave CNOT overflow")?;
+                }
+            }
+            if nadd > 0 && p > 0 {
+                c.lin = c.lin.checked_add(nadd).ok_or("shave LIN overflow")?;
+            }
+        }
+        let (dz, tz) = plan_row(r, fz);
+        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
+        c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
+        c.adder_need = c.adder_need.max(sz_ev.peak);
+        c.cnot = c.cnot.checked_add(sz_ev.cnot).ok_or("shave CNOT overflow")?;
+        if self.cfg.kick_form != KickForm::None {
+            let mstar = mstar_of(self.cfg.kick_form);
+            kick_inst(
+                &mut c,
+                &[(u64::from(sz_ev.nblocks), vec![(sx_ev.md, false)])],
+                &[(sx_ev.md, false)],
+                ctrl,
+                mstar,
+            )?;
+        } else {
+            add_taps(&mut c, sz_ev.nblocks, sx_ev.md, ctrl, self.cfg.cnot_taps)?;
+        }
+        let sub = self.call_child(sx_ev.md, sz_ev.md, false, false, ctrl, bound)?;
+        c.include(&sub, 1)?;
+        Ok(c)
+    }
+
+    pub fn eval_slice_reg_row(
+        &mut self,
+        mdx: u32,
+        r: &[BigUint],
+        zl: &[u32],
+        fz: &[bool],
+        ctrl: bool,
+    ) -> Result<OptCounts> {
+        let supp: Vec<usize> = r
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| !v.is_zero())
+            .map(|(j, _)| j)
+            .collect();
+        if supp.len() == 1 {
+            let j = supp[0];
+            return self.call_child(mdx, zl[j], false, fz[j], ctrl, None);
+        }
+        let mut c = OptCounts::default();
+        let (dz, tz) = plan_row(r, fz);
+        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
+        c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
+        c.adder_need = c.adder_need.max(sz_ev.peak);
+        c.cnot = c.cnot.checked_add(sz_ev.cnot).ok_or("shave CNOT overflow")?;
+        if self.cfg.kick_form != KickForm::None {
+            let mstar = mstar_of(self.cfg.kick_form);
+            kick_inst(
+                &mut c,
+                &[(u64::from(sz_ev.nblocks), vec![(mdx, false)])],
+                &[(mdx, false)],
+                ctrl,
+                mstar,
+            )?;
+        } else {
+            add_taps(&mut c, sz_ev.nblocks, mdx, ctrl, self.cfg.cnot_taps)?;
+        }
+        let sub = self.call_child(mdx, sz_ev.md, false, false, ctrl, None)?;
+        c.include(&sub, 1)?;
+        Ok(c)
+    }
+
+    pub fn triple_product(
+        &mut self,
+        wx: u32,
+        wy: u32,
+        wz: u32,
+        ctrl_ptp: bool,
+    ) -> Result<OptCounts> {
+        let mut slice_walk = CfgWalk::new(OptBand::af_pp_2048(), self.cfg).with_signed_leaf(self.signed_leaf);
+        type PtpKey = (u32, u32, u32, bool, bool, bool);
+        let mut pending: BTreeMap<(u32, PtpKey), u32> = BTreeMap::new();
+        pending.insert((wx.max(wy).max(wz), (wx, wy, wz, true, true, true)), 1);
+        let mut out = OptCounts::default();
+        while let Some((max_w, (x, y, z, fx, fy, fz))) = pending.keys().next_back().cloned() {
+            let calls = pending.remove(&(max_w, (x, y, z, fx, fy, fz))).unwrap();
+            if x == 0 || y == 0 || z == 0 || calls == 0 {
+                continue;
+            }
+            let min_w = x.min(y).min(z);
+            let sel = self
+                .bands
+                .iter()
+                .position(|b| b.threshold <= u64::from(max_w))
+                .filter(|&i| min_w >= self.bands[i].k);
+            let Some(bi) = sel else {
+                let mut leaf_c = OptCounts::default();
+                if self.signed_leaf {
+                    let xy = x.checked_add(y).ok_or("signed leaf overflow")?;
+                    let (t1, _, _) = tariffs::signed_shell(x, y).ok_or("signed leaf overflow")?;
+                    let (t2, _, _) = tariffs::signed_shell(xy, z).ok_or("signed leaf overflow")?;
+                    leaf_c.tof = t1.checked_add(t2).ok_or("signed leaf overflow")?;
+                    let rot = (u64::from(xy) + u64::from(z)).saturating_sub(2).max(1);
+                    let need = tariffs::triple_leaf_need(x, y, z, true);
+                    leaf_c.leaf_need = u32::try_from(need).map_err(|_| "signed leaf need")?;
+                    if ctrl_ptp {
+                        leaf_c.crz = rot;
+                    } else {
+                        leaf_c.rz = rot;
+                    }
+                } else {
+                    let (x64, y64, z64) = (u64::from(x), u64::from(y), u64::from(z));
+                    let grid_phases = x64 * y64 * z64 + x64 * z64 + y64 * z64;
+                    let grid_cnot = 2 * x64 * y64;
+                    if ctrl_ptp && !self.cfg.cnot_taps {
+                        leaf_c.ccp = grid_phases;
+                        leaf_c.cnot = grid_cnot;
+                        leaf_c.lin = 1;
+                    } else if ctrl_ptp && self.cfg.cnot_taps {
+                        leaf_c.cp = 2 * grid_phases + z64;
+                        leaf_c.cnot = grid_cnot + 2 * x64 * y64;
+                    } else {
+                        leaf_c.cp = grid_phases;
+                        leaf_c.cnot = grid_cnot;
+                    }
+                }
+                leaf_c.leaves = 1;
+                leaf_c.leaf_census.insert((x, z, ctrl_ptp), 1);
+                out.include(&leaf_c, calls)?;
+                continue;
+            };
+            let k = self.bands[bi].k;
+            let ku = k as usize;
+            let w_low = min_w / k;
+            let mut xl = vec![w_low; ku];
+            xl[ku - 1] = x - (k - 1) * w_low;
+            let mut gx = vec![false; ku];
+            gx[ku - 1] = fx;
+            let mut yl = vec![w_low; ku];
+            yl[ku - 1] = y - (k - 1) * w_low;
+            let mut gy = vec![false; ku];
+            gy[ku - 1] = fy;
+            let mut zl = vec![w_low; ku];
+            zl[ku - 1] = z - (k - 1) * w_low;
+            let mut gz = vec![false; ku];
+            gz[ku - 1] = fz;
+            let pts = self.bands[bi].points.clone();
+            for pt in &pts {
+                let r = row_mags(pt, ku);
+                let supp: Vec<usize> = r
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| !v.is_zero())
+                    .map(|(j, _)| j)
+                    .collect();
+                if supp.len() == 1 {
+                    let j = supp[0];
+                    let (cx, cy, cz) = (xl[j], yl[j], zl[j]);
+                    if cx > 0 && cy > 0 && cz > 0 {
+                        let cm = cx.max(cy).max(cz);
+                        let e = pending.entry((cm, (cx, cy, cz, gx[j], gy[j], gz[j]))).or_insert(0);
+                        *e = e.checked_add(calls).ok_or("shave census overflow")?;
+                    }
+                    continue;
+                }
+                let (dx, tx) = plan_row(&r, &gx);
+                let sx = eval_side(&xl, &gx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+                let (dy, ty) = plan_row(&r, &gy);
+                let sy = eval_side(&yl, &gy, dy, &ty, self.cfg.external_borrow, self.cfg.gidney);
+                let (dz, tz) = plan_row(&r, &gz);
+                let sz = eval_side(&zl, &gz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+                let mut side_c = OptCounts::default();
+                side_c.tof = sx.tof + sy.tof + sz.tof;
+                side_c.ands = sx.ands + sy.ands + sz.ands;
+                side_c.adder_need = sx.peak.max(sy.peak).max(sz.peak);
+                side_c.cnot = sx.cnot + sy.cnot + sz.cnot;
+                out.include(&side_c, calls)?;
+
+                let part_x = slice_walk.eval_pp_rows(&r, &yl, &gy, &zl, &gz, true, false, None)?;
+                let part_y = slice_walk.eval_slice_reg_row(sx.md, &r, &zl, &gz, true)?;
+                let part_z = slice_walk.call_child(sx.md, sy.md, false, false, true, None)?;
+                let nx_scale = calls.checked_mul(sx.nblocks).ok_or("shave census overflow")?;
+                let ny_scale = calls.checked_mul(sy.nblocks).ok_or("shave census overflow")?;
+                let nz_scale = calls.checked_mul(sz.nblocks).ok_or("shave census overflow")?;
+                out.include(&part_x, nx_scale)?;
+                out.include(&part_y, ny_scale)?;
+                out.include(&part_z, nz_scale)?;
+                if ctrl_ptp {
+                    let ov = u64::from(nx_scale) + u64::from(ny_scale) + u64::from(nz_scale);
+                    out.tof = out.tof.checked_add(2 * ov).ok_or("shave TOF overflow")?;
+                }
+                if sx.md > 0 && sy.md > 0 && sz.md > 0 {
+                    let cm = sx.md.max(sy.md).max(sz.md);
+                    let e = pending
+                        .entry((cm, (sx.md, sy.md, sz.md, false, false, false)))
+                        .or_insert(0);
+                    *e = e.checked_add(calls).ok_or("shave census overflow")?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn strip(&mut self, x: u32, z: u32, ctrl: bool) -> Result<OptCounts> {
         let (mut long, mut short) = (x.max(z), x.min(z));
         let mut out = OptCounts::default();
@@ -844,4 +1106,20 @@ pub fn node_cfg_json(cfg: NodeCfg) -> Value {
         "kick_form": kick,
         "adder": if cfg.gidney { "gidney" } else { "cuccaro" }
     })
+}
+
+#[cfg(test)]
+mod controlled_rotation_tests {
+    use super::*;
+
+    #[test]
+    fn a_controlled_rotation_books_two_words_into_the_error_pool() {
+        let plain = OptCounts { rz: 5, ..OptCounts::default() };
+        let controlled = OptCounts { crz: 5, ..OptCounts::default() };
+        assert_eq!(plain.charge().unwrap().1, 5);
+        assert_eq!(controlled.charge().unwrap().1, 10);
+        let mut total = OptCounts::default();
+        total.include(&controlled, 3).unwrap();
+        assert_eq!(total.charge().unwrap().1, 30);
+    }
 }

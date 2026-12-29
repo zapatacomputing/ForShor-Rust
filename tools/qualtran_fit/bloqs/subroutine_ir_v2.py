@@ -2522,17 +2522,15 @@ def _extract_bill_expected(
         if exp_rot is None:
             exp_rot = 0
         exp_t_float = float(bill["T"]) if isinstance(bill.get("T"), (int, float)) else None
+        # The rate is the bill's measured T per rotation at its own epsilon. A flat
+        # per-rotation rate is never read: a rotation's cost follows from its tolerance.
         exp_rate_float = (
             float(bill["rate"])
             if isinstance(bill.get("rate"), (int, float))
             else (
-                float(bill["ts_per_rotation"])
-                if isinstance(bill.get("ts_per_rotation"), (int, float))
-                else (
-                    float(attr["rate"])
-                    if attr is not None and isinstance(attr.get("rate"), (int, float))
-                    else None
-                )
+                float(attr["rate"])
+                if attr is not None and isinstance(attr.get("rate"), (int, float))
+                else None
             )
         )
         exp_prep_t = (

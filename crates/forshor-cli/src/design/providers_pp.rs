@@ -18,6 +18,7 @@
 use forshor_components::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 use forshor_schema::design_tree::Node;
 use forshor_schema::rational::Rational;
+use forshor_schema::rotation_pricing::{controlled_rotation, ControlledKind};
 use forshor_schema::{Refusal, RefusalClass};
 use num_bigint::BigUint;
 use num_traits::Zero;
@@ -126,6 +127,16 @@ pub(super) fn exact_t_base(base_t: u128, rotations: u128, ctx: &Ctx) -> Result<R
     Ok(t_base.add(&per_rotation.checked_mul_int(rotations)))
 }
 
+/// Synthesized words of a leaf's final rotation layer. Under a control that layer
+/// is built as controlled rotations: two words each, not one.
+fn leaf_words(rotations: u64, controlled: bool) -> Result<u128, Refusal> {
+    let n = u128::from(rotations);
+    if !controlled {
+        return Ok(n);
+    }
+    controlled_rotation(ControlledKind::Rz, n).map(|b| b.words)
+}
+
 /// The signed product leaf: one product circuit over its operands, priced as
 /// that circuit (its own ancillas are its peak).
 struct SignedLeaf;
@@ -147,26 +158,37 @@ impl NodeCostProvider for SignedLeaf {
     }
 
     fn shape(&self, node: &Node) -> Result<NodeShape, Refusal> {
+        self.shape_in(node, false)
+    }
+
+    fn shape_in(&self, node: &Node, controlled: bool) -> Result<NodeShape, Refusal> {
         let (_, (toffoli, ands, rotations)) = Self::tariff(node)?;
         Ok(NodeShape {
-            rotations: u128::from(rotations),
+            rotations: leaf_words(rotations, controlled)?,
             group: Some(ROTATION_GROUP.to_owned()),
             counts: counts(&[("toffoli", toffoli), ("and", ands), ("leaves", 1)]),
         })
     }
 
     fn price(&self, node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal> {
-        uncontrolled(PP_SIGNED_LEAF, ctx)?;
         let (w, (toffoli, ands, rotations)) = Self::tariff(node)?;
         let units = u128::from(toffoli) + u128::from(ands);
+        let rotations = leaf_words(rotations, ctx.controlled)?;
         let peak = forshor_product::leaf_need_rect(&w, false);
+        let t = exact_t(units, rotations, ctx)?;
         Ok(NodePrice {
-            t: exact_t(units, u128::from(rotations), ctx)?,
+            t: t.clone(),
             toffoli: units,
             peak,
             live: peak,
             errors: Vec::new(),
-            leaf: None,
+            leaf: Some(forshor_schema::cost::LeafItem {
+                shape: w,
+                form: "ordinary".to_owned(),
+                count: 1,
+                t_exact: t,
+                peak,
+            }),
         })
     }
 }
@@ -318,6 +340,23 @@ mod tests {
         assert_eq!(shape.rotations, 16);
         assert_eq!(shape.group.as_deref(), Some(ROTATION_GROUP));
         assert_eq!(shape.counts, counts(&[("toffoli", tof), ("and", ands), ("leaves", 1)]));
+    }
+
+    #[test]
+    fn a_controlled_leaf_bills_two_words_per_rotation() {
+        let reg = registry();
+        let leaf = node(PP_SIGNED_LEAF, vec![("widths", json!([8, 8]))]);
+        let p = reg.get(PP_SIGNED_LEAF).unwrap();
+        assert_eq!(p.shape_in(&leaf, false).unwrap().rotations, 16);
+        assert_eq!(p.shape_in(&leaf, true).unwrap().rotations, 32);
+        let mut c = ctx(32);
+        c.controlled = true;
+        let got = p.price(&leaf, &c).unwrap();
+        let (tof, ands, _) = forshor_product::leaf_tariff_rect(&[8, 8], false);
+        let (n, d) = forshor_product::rs_t_per_rotation(&BigUint::from(6400u32));
+        let expect = Rational::from_int(4 * (u128::from(tof) + u128::from(ands)))
+            .add(&Rational::new(n, d).unwrap().checked_mul_int(32));
+        assert_eq!(got.t, expect);
     }
 
     #[test]

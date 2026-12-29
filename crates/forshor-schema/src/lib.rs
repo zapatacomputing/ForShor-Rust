@@ -17,6 +17,7 @@ pub mod ingress;
 pub mod ip_modmul;
 pub mod mb_linear_qft;
 pub mod merged_window;
+pub mod pebble;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
@@ -33,8 +34,8 @@ pub use circuit_ir::{
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
-    SymExpr, WireBinding, COMP_PLAN_SCHEMA,
+    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, RotationGate,
+    SymCostSpec, SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,
@@ -61,7 +62,7 @@ pub use rns_types::{
 };
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
-    lookup_approved_pp_class_bundle, price_rotations, ross_selinger_t_per_rot,
+    lookup_approved_pp_class_bundle, price_rotations, price_rotations_sited, ross_selinger_t_per_rot,
     ApprovedPpClassBundle, BigRat, RotationPriceResult, RotationPricingMode,
     APPROVED_PP_CLASS_BUNDLES,
 };

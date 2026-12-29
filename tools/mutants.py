@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 23 ForShor-Rust Verus kernels."""
+"""Adversarial Verus proof-mutation battery across ALL 24 ForShor-Rust Verus kernels (300 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +33,18 @@ LEGACY_RULES_MUTANTS = [
     ("accept-whole", "d>1 && d<n && n%d==0", "d>1 && d<=n && n%d==0"),
     ("skip-minimality", "(!strict || minimal) && proper_divisor(n,d)", "proper_divisor(n,d)"),
     ("drop-probability", "Some(sum+next)", "Some(sum)"),
+    # The product options price on both product boards: re-inserting any
+    # lifted refusal, or dropping the arity or the shave spelling rule, fails.
+    ("board-refuses-triple-tree", "if board>2 || triple != (board==1) {return false;}",
+     "if board>2 || triple != (board==1) || triple && tree {return false;}"),
+    ("board-refuses-shave-tree", "    !(board==2 && scratch_negation)\n}",
+     "    !(board==2 && scratch_negation) && !(shave && tree)\n}"),
+    ("board-refuses-scratch-sliced", "    !(board==2 && scratch_negation)\n}",
+     "    !(board==2 && scratch_negation) && !(scratch_negation && sliced)\n}"),
+    ("board-drops-arity", "if board>2 || triple != (board==1) {return false;}",
+     "if board>2 {return false;}"),
+    ("shave-fields-kept", "if all_shave {(false, false)} else {(scratch, sliced)}", "(scratch, sliced)"),
+    ("shave-tree-dropped-on-grow", "    !(all_shave && spells_band_walk)\n}", "    !spells_band_walk\n}"),
 ]
 
 U1_RULES_MUTANTS = [
@@ -47,6 +59,14 @@ U1_RULES_MUTANTS = [
     ("v01-controlled-extra-zero",
      "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 0;\n    }",
      "if width == 0 || right == 0 || right > width || gradient == 0 || gradient > 32 {\n        return 1;\n    }"),
+    ("multi-board-refuses-triple-tree", "if board>5 || triple != (board==1) {return false;}",
+     "if board>5 || triple != (board==1) || triple && tree {return false;}"),
+    ("multi-board-refuses-shave-tree", "    !(board>=2 && scratch_negation)\n}",
+     "    !(board>=2 && scratch_negation) && !(shave && tree)\n}"),
+    ("multi-board-refuses-scratch-sliced", "    !(board>=2 && scratch_negation)\n}",
+     "    !(board>=2 && scratch_negation) && !(scratch_negation && sliced)\n}"),
+    ("multi-board-drops-arity", "if board>5 || triple != (board==1) {return false;}",
+     "if board>5 {return false;}"),
 ]
 
 DISPATCH_MUTANTS = [
@@ -72,6 +92,49 @@ TARIFFS_MUTANTS = [
     ("tariffs-signed-orientation", "(if a < b { a } else { b }) + 1", "(if a < b { b } else { a }) + 1"),
     ("tariffs-product-need-row", "x + z + 2*(if x > z { x } else { z })", "x + z + (if x > z { x } else { z })"),
     ("tariffs-triple-holds-p1", "xy + xy + z + 2*(if xy > z { xy } else { z })", "xy + z + 2*(if xy > z { xy } else { z })"),
+    ("tariffs-triple-signed-branch-swap", "xy + (if a < b { a + 1 } else { b + 1 })",
+     "xy + xy + z + 2*(if xy > z { xy } else { z })"),
+    ("tariffs-triple-xy-max", "let xy = x + y;", "let xy = if x > y { x } else { y };"),
+]
+
+# The row law: each mutant is an off-by-one in one of its four places.
+CMA_ROWS_MUTANTS = [
+    ("cma-rows-whole-off-by-one", "(guards / 2 + 1) * clipped(width - 2)",
+     "(guards / 2 + 2) * clipped(width - 2)"),
+    ("cma-rows-slice-off-by-one", "clipped(width - 2)\n", "clipped(width - 1)\n"),
+    ("cma-rows-tail-off-by-one", "clipped(width - 4 + guards % 2)", "clipped(width - 3 + guards % 2)"),
+    ("cma-rows-len-off-by-one", "let len = (tail + 1) / 2;", "let len = (tail + 2) / 2;"),
+    ("cma-rows-span-off-by-one", "let span = width.saturating_sub(2);", "let span = width.saturating_sub(1);"),
+    ("cma-rows-whole-exec-off-by-one", "let whole = guards / 2 + 1;", "let whole = guards / 2 + 2;"),
+    ("cma-need-window-off-by-one", "let window = 2*z + 1;", "let window = 2*z;"),
+    ("cma-need-triple-drops-p1", "let products = if triple { (x + y) + (x + y + z) } else { x + z };",
+     "let products = if triple { x + y + z } else { x + z };"),
+    ("cma-need-carries-off-by-one", "let carries = gradient.saturating_sub(2);", "let carries = gradient.saturating_sub(3);"),
+]
+
+# The load-free site law: one mutant per count it returns, the range, and the spec.
+LOAD_FREE_SITE_MUTANTS = [
+    ("load-free-site-det-keeps-clifford-bits", "let ands = if mixed_rounding { b } else { b - 2 };",
+     "let ands = if mixed_rounding { b } else { b };"),
+    ("load-free-site-mixed-drops-two", "let ands = if mixed_rounding { b } else { b - 2 };",
+     "let ands = if mixed_rounding { b - 2 } else { b - 2 };"),
+    ("load-free-site-t-one-short", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands - 1, b, b - 2))"),
+    ("load-free-site-resident-low-wires", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands, b - 3, b - 2))"),
+    ("load-free-site-transient-low-wires", "Some((ands, 4*ands, b, b - 2))",
+     "Some((ands, 4*ands, b, b - 3))"),
+    ("load-free-site-range-admits-three", "if catalyst_bits < 4 || catalyst_bits > 64 { return None; }",
+     "if catalyst_bits < 3 || catalyst_bits > 64 { return None; }"),
+    ("load-free-site-spec-measured-t", "pub open spec fn site_t(b: int, mixed_rounding: bool) -> int { 4*site_ands(b, mixed_rounding) }",
+     "pub open spec fn site_t(b: int, mixed_rounding: bool) -> int { 4*site_ands(b, mixed_rounding) + 2 }"),
+]
+
+SLICED_SCRATCH_MUTANTS = [
+    ("sliced-scratch-sum-dropped", "{ sliced_carry_peak + width + 1 }", "{ sliced_carry_peak + width }"),
+    ("sliced-scratch-max-as-min", "max2(sliced_carry_peak, width + 1)", "min2(sliced_carry_peak, width + 1)"),
+    ("sliced-scratch-exec-sum-dropped", "sliced_carry_peak + width as u64 + 1\n", "sliced_carry_peak + width as u64\n"),
+    ("sliced-scratch-exec-max-as-min", "} else if sliced_carry_peak > negation {", "} else if sliced_carry_peak < negation {"),
 ]
 
 WIDE_CHECK_MUTANTS = [
@@ -501,6 +564,9 @@ IP_MODMUL_MUTANTS = [
     ('ipmul-dialog-approx-drop-gidney-carry',
      'let carry_ws: u64 = if adder_kind == ADDER_GIDNEY_MX { n } else { 0u64 };',
      'let carry_ws: u64 = 0u64;'),
+    ('ipmul-beauregard-draper-one-word-per-cphase',
+     '        let fm: u128 = 12u128 * m128;',
+     '        let fm: u128 = 4u128 * m128;'),
     ('ipmul-beauregard-gidney-promote-s4',
      '        } else if adder_kind == ADDER_GIDNEY_MX {\n            (true, ASSURANCE_S2, BASIS_MODEL)\n        } else {\n            (false, 0u8, 0u8)\n        }\n    } else {\n        (false, 0u8, 0u8)\n    }',
      '        } else if adder_kind == ADDER_GIDNEY_MX {\n            (true, ASSURANCE_S4, BASIS_BOUND)\n        } else {\n            (false, 0u8, 0u8)\n        }\n    } else {\n        (false, 0u8, 0u8)\n    }'),
@@ -590,12 +656,25 @@ SYNTH_SEVEN_MUTANTS = [
 ]
 
 
+PEBBLE_MUTANTS = [
+    ("pebble-children-unchecked", "if parent[c] as usize == v && !s[c] { return false; }",
+     "if false && parent[c] as usize == v && !s[c] { return false; }"),
+    ("pebble-peak-strict", "if count > declared_peak {", "if count >= declared_peak {"),
+    ("pebble-uncompute-before-compute", "if op == s[v] {", "if op && s[v] {"),
+    ("pebble-final-root-dropped", "if s[i] != (i == k - 1) {", "if s[i] && i != k - 1 {"),
+    ("pebble-shape-order", "if !(i < p && p < k) { return false; }", "if !(p < k) { return false; }"),
+    ("pebble-peak-unweighted", "cur = cur + wv; }", "cur = cur + 1; }"),
+    ("pebble-multiplicity-skips-first", "if nodes[t] == node { m = m + 1; }",
+     "if nodes[t] == node && t > 0 { m = m + 1; }"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 23 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 24 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -606,7 +685,8 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
     suites = [
         ("dispatch", "kernel/dispatch/src/lib.rs", cmd("dispatch"), DISPATCH_MUTANTS),
         ("product_kernel", "kernel/product_kernel/src/lib.rs", cmd("product_kernel"), PRODUCT_KERNEL_MUTANTS),
-        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS),
+        ("tariffs", "kernel/tariffs/src/lib.rs", cmd("tariffs"), TARIFFS_MUTANTS + SLICED_SCRATCH_MUTANTS + CMA_ROWS_MUTANTS
+         + LOAD_FREE_SITE_MUTANTS),
         ("wide_check", "kernel/wide_check/src/lib.rs", cmd("wide_check"), WIDE_CHECK_MUTANTS),
         ("column_check", "kernel/column_check/src/lib.rs", cmd("column_check", ["product_kernel"]), COLUMN_CHECK_MUTANTS),
         ("guard", "kernel/guard/src/lib.rs",
@@ -616,6 +696,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("exact_budget", "kernel/exact_budget/src/lib.rs", cmd("exact_budget"), BUDGET_MUTANTS),
         ("native_guards", "kernel/native_guards/src/lib.rs", cmd("native_guards"), NATIVE_GUARDS_MUTANTS),
         ("order_finding_s5", "kernel/order_finding_s5/src/lib.rs", cmd("order_finding_s5"), ORDER_FINDING_S5_MUTANTS),
+        ("pebble", "kernel/pebble/src/lib.rs", cmd("pebble"), PEBBLE_MUTANTS),
         ("gadget_dag_core", "kernel/gadget_dag_core/src/lib.rs", cmd("gadget_dag_core"), GADGET_DAG_MUTANTS),
         ("rns_arith_s5_core", "kernel/rns_arith_s5_core/src/lib.rs", cmd("rns_arith_s5_core"), RNS_ARITH_S5_MUTANTS),
         ("f2_phase_verus", "kernel/f2_phase_verus/src/lib.rs", cmd("f2_phase_verus"), F2_PHASE_MUTANTS),

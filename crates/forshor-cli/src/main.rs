@@ -1,5 +1,5 @@
 //! ForShor-Rust offline verified CLI (`https://github.com/zapatacomputing/ForShor-Rust`).
-//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
+//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 17 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
 mod accounting;
@@ -13,6 +13,7 @@ mod hosted_rules;
 mod json;
 mod methods;
 mod modular_boards;
+mod pebbling;
 mod program_digest;
 mod reference;
 mod refine;
@@ -120,7 +121,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 22,
+        "verus_crates": 23,
     })
 }
 
@@ -226,18 +227,64 @@ fn normalized_request(mut input: Value) -> Result<Value> {
     o.entry("exact_widths").or_insert(json!(true));
     o.entry("scratch_negation").or_insert(json!(false));
     o.entry("overflow").or_insert(json!("grow"));
+    canonical_shave_fields(o);
     if o.get("sliced_add") == Some(&Value::Bool(false)) {
         o.remove("sliced_add");
     }
     Ok(input)
 }
 
-fn set_identity(row: &Value) -> Result<Value> {
+/// One spelling per circuit: a walk that shaves every node drops
+/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`)
+/// and a tree that spells the band walk (`method_rules::canonical_shave_tree`).
+/// Returns the fields it dropped, in a fixed order.
+fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'static str> {
+    let all_shave = match o.get("overflow") {
+        Some(Value::String(mode)) => mode == "shave",
+        Some(Value::Array(modes)) => !modes.is_empty() && modes.iter().all(|m| m == "shave"),
+        _ => false,
+    };
+    let scratch = o.get("scratch_negation") == Some(&Value::Bool(true));
+    let sliced = o.get("sliced_add") == Some(&Value::Bool(true));
+    let (keep_scratch, keep_sliced) = method_rules::canonical_shave_fields(all_shave, scratch, sliced);
+    let mut dropped = Vec::new();
+    if sliced && !keep_sliced {
+        o.remove("sliced_add");
+        dropped.push("sliced_add");
+    }
+    if scratch && !keep_scratch {
+        o.insert("scratch_negation".into(), json!(false));
+        dropped.push("scratch_negation");
+    }
+    if all_shave && o.contains_key("tree") {
+        let spells = serde_json::to_vec(&Value::Object(o.clone()))
+            .is_ok_and(|raw| forshor_product::tree_spells_band_walk(&raw));
+        if !method_rules::canonical_shave_tree(all_shave, spells) {
+            o.remove("tree");
+            dropped.push("tree");
+        }
+    }
+    dropped
+}
+
+/// The fields `normalized_request` drops from a submitted request.
+fn canonicalised_fields(raw: Option<&Value>) -> Vec<&'static str> {
+    match raw.and_then(Value::as_object) {
+        Some(o) => canonical_shave_fields(&mut o.clone()),
+        None => Vec::new(),
+    }
+}
+
+fn row_request(row: &Value) -> Value {
     let mut product = row["request"].clone();
     if row["methods"]["adder"] == "sliced" {
         product["sliced_add"] = json!(true);
     }
-    normalized_request(product)
+    product
+}
+
+fn set_identity(row: &Value) -> Result<Value> {
+    normalized_request(row_request(row))
 }
 
 fn lookup_by_id(overlay: &BTreeMap<String, Value>, id: &str) -> Result<Value> {
@@ -2062,12 +2109,14 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
-        let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_identity(r)?,
-            (_, Some(v), _) => normalized_request(v.clone())?,
-            (_, _, Some(p)) => set_identity(p)?,
+        let submitted_request = match (record, msg.get("request"), parent) {
+            (Some(r), _, _) => row_request(r),
+            (_, Some(v), _) => v.clone(),
+            (_, _, Some(p)) => row_request(p),
             _ => return Err("missing_product"),
         };
+        let canonicalised = canonicalised_fields(Some(&submitted_request));
+        let request = normalized_request(submitted_request)?;
         let mut choices = match record {
             Some(r) if kind == 2 => r["submitted"].clone(),
             Some(r) => product_options(&r["submitted"]),
@@ -2270,6 +2319,9 @@ impl Session {
                     .push(json!("G1:coherent_descending_experiment"));
             }
         }
+        if !canonicalised.is_empty() {
+            plan["canonicalised"] = json!(canonicalised);
+        }
         if structural_only {
             plan["admission_limits"]
                 .as_array_mut()
@@ -2325,6 +2377,8 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                // Two engines disagreeing on one circuit is a fault, not an unpriced choice.
+                Err(UNPRICED_RESULT) => return Err(UNPRICED_RESULT),
                 Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
                 Err(reason @ ("census_budget_exceeded" | "component_worker_error")) => {
@@ -3135,7 +3189,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 22);
+        assert_eq!(prov["verus_crates"], 23);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -3708,6 +3762,7 @@ mod review_regressions {
                     fixed_torus_unit: false,
                     controlled_t_delta: None,
                     pre_controlled: false,
+                    rotation_gate: Default::default(),
                 },
             };
             let mut v = serde_json::to_value(&ir).unwrap();
@@ -3732,7 +3787,8 @@ mod review_regressions {
         assert_eq!(h2_cp_s2["assurance_grade"], "S2");
         assert_eq!(h2_cp_s2["max_assurance"], "S2");
 
-        // mixed_rounding_b1 catalyst charges catalyst_bits ancilla into live_q, disjoint_q, and catalytic_resident.
+        // mixed_rounding_b1 turns every rotation into one site kick: the site law's resident
+        // catalyst wires and its transient carries go into live_q, disjoint_q and the ancilla census.
         let h3_mr = sess.check(&bytes(&make_cp(
             forshor_schema::RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 24,
@@ -3743,9 +3799,30 @@ mod review_regressions {
             "1000000000000",
         )));
         assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
-        assert_eq!(h3_mr["report"]["compiled_ty"]["ancilla"]["catalytic_resident"], 24);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["live_q"], 40);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["disjoint_q"], 40);
+        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24, true).unwrap();
+        let cp = &h3_mr["report"]["compiled_ty"];
+        assert_eq!(cp["ancilla"]["catalytic_resident"], resident);
+        assert_eq!(cp["ancilla"]["clean_peak"], transient);
+        assert_eq!(cp["cost"]["live_q"], 16 + resident + transient);
+        assert_eq!(cp["cost"]["disjoint_q"], 16 + resident + transient);
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_num"], site_t.to_string());
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_den"], "1");
+
+        // The same site on the compose path (`load_free_leaf_p`, same 24-bit catalyst): the same
+        // T and ANDs per site, and the same resident + transient qubits on top of the product.
+        let lf_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let lf = sess.check(&bytes(&json!({
+            "board": "pp",
+            "request": set_identity(&lf_row).unwrap(),
+            "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p",
+                          "catalyst_bits": 24, "mixed_rounding": true, "fresh_rng": true}}
+        })));
+        assert_eq!(lf["ok"], true, "load_free compose: {lf}");
+        let lf_ev = &lf["bill"]["attribution"]["leaf"];
+        assert_eq!(lf_ev["t_per_site"], site_t);
+        assert_eq!(lf_ev["kick_ands_per_site"], site_ands);
+        let lf_extra = lf["bill"]["Q"].as_u64().unwrap() - lf["bill"]["attribution"]["product"]["Q"].as_u64().unwrap();
+        assert_eq!(lf_extra, cp["cost"]["live_q"].as_u64().unwrap() - 16);
 
         // --catalog rejects builtin head shadowing, duplicate keys, and $serde_json::private::*.
         let builtin_id = "67ce04c6c1f78e299902904a8f2642865d9b3c22";
@@ -4569,12 +4646,14 @@ mod scoring_rules {
             assert_eq!(n(&ev["replaced_rotations"]), rot0);
             assert_eq!(b["error_budget"]["reserved_before_rotations"], "0");
             assert!(b["T_num"].is_string() && b["T_den"].is_string());
-            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per HW Toffoli.
+            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per AND
+            // (cells and weight tree); the coherent site pays the uncompute Toffoli too.
             let measured = run(&req("pp", &pp,
                 leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), delta));
             assert_complete(&measured);
             let saved = n(&b["base_T"]) - n(&measured["bill"]["base_T"]);
-            assert_eq!(saved, 4 * n(&ev["hw_toffolis"]));
+            assert_eq!(saved, 4 * (n(&ev["hw_toffolis"]) + n(&ev["cell_ands"])));
+            assert_eq!(ev["t_per_cell_and"], 8);
             assert_eq!(measured["bill"]["Q"], b["Q"]);
         }
 
@@ -4588,7 +4667,9 @@ mod scoring_rules {
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
-        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
+        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32, false).unwrap();
+        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
+        assert_eq!(ev["t_per_site"], site_t);
         assert_eq!(n(&ev["sites"]), rot0);
         assert_eq!(bill["error_budget"]["reserved_before_rotations"],
                    json!(format!("{}/1000000000", ev["rounding_ppb_ceil"].as_u64().unwrap())));
@@ -4617,13 +4698,14 @@ mod scoring_rules {
             assert_eq!(reply["state"], "native_synthesis");
         }
         // The standalone PhaseTripleProduct is uncontrolled too: measured uncompute saves 4 T per
-        // HW Toffoli, and mixed rounding prices an expected T under a MODEL basis.
+        // AND, and mixed rounding prices an expected T under a MODEL basis.
         let coherent = run(&req("ptp", &ptp, leaf(json!({"form": "hwp", "r_cap": 8})), "1e-2"));
         let measured = run(&req("ptp", &ptp,
             leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), "1e-2"));
         assert_complete(&measured);
         assert_eq!(n(&coherent["bill"]["base_T"]) - n(&measured["bill"]["base_T"]),
-                   4 * n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"]));
+                   4 * (n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"])
+                        + n(&coherent["bill"]["attribution"]["leaf"]["cell_ands"])));
         let ptp_mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true,
                                     "fresh_rng": true}));
         let reply = run(&req("ptp", &ptp, ptp_mixed.clone(), "1e-2"));

@@ -37,6 +37,7 @@ exact_budget = { path = "../kernel/exact_budget" }
 census_budget = { path = "../kernel/census_budget" }
 native_guards = { path = "../kernel/native_guards" }
 order_finding_s5 = { path = "../kernel/order_finding_s5" }
+pebble = { path = "../kernel/pebble" }
 gadget_dag_core = { path = "../kernel/gadget_dag_core" }
 rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
 f2_phase_verus = { path = "../kernel/f2_phase_verus" }

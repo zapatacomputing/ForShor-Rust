@@ -11,7 +11,8 @@
 //!   {"board":"component","component":"leaf","form":"product"|"signed"|"triple"|"hwp"|
 //!    "load_free_leaf_p","wx":..,"wz":..,"wy":..,"controlled":b,"adder":..,"r_cap":..,"b":..}
 //! Reply: {"ok":true,"component","toffoli","and","rotations","ancilla_peak","T","circuit"}
-//! with T = 4*(toffoli+and) (rotations are priced separately by synthesis).
+//! with T = 4*(toffoli+and) (rotations are priced separately by synthesis); a
+//! `load_free_leaf_p` leaf also reports any bare T gates as "t_gates", included in T.
 
 use crate::json::{self, Result};
 use serde_json::{json, Map, Value};
@@ -132,9 +133,10 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     Ok(reply("leaf", tof, ands + ctrl_ands(rot), rot, ctrl_q(need, wx + wz), circuit))
                 }
                 "signed" => {
-                    let rot = wx + wz;
-                    let need = tariffs::leaf_need(wx as u32, wz as u32, true);
-                    Ok(reply("leaf", 4 * wx * wz, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
+                    // The one shell law, as both shave walks charge it.
+                    let (tof, rot, need) =
+                        tariffs::signed_shell(wx as u32, wz as u32).ok_or("component_width")?;
+                    Ok(reply("leaf", tof, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
                 }
                 "triple" => {
                     let wy = width(obj, "wy")?;
@@ -145,30 +147,78 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     Ok(reply("leaf", t, a + ctrl_ands(rot), rot, ctrl_q(need, reg), "ptp-leaf/gidney"))
                 }
                 "hwp" => {
-                    if controlled && flag(obj, "measured_uncompute")? {
+                    let measured = flag(obj, "measured_uncompute")?;
+                    if controlled && measured {
                         return Err("measure_under_control");
                     }
                     let r_cap = json::opt_u64(obj, "r_cap")?;
                     let (cells, hw_tof, rot, scratch) =
                         crate::compose::overlays::hwp_leaf_cost(wx, wz, r_cap);
-                    Ok(reply("leaf", hw_tof, cells + ctrl_ands(rot), rot, scratch, "hwp/gidney2018-kivlichan2020"))
+                    // A coherent site undoes every AND (cells and tree) with a coherent Toffoli;
+                    // a measured site undoes them by measurement, at no Toffoli.
+                    let uncompute = if measured { 0 } else { cells + hw_tof };
+                    Ok(reply("leaf", hw_tof + uncompute, cells + ctrl_ands(rot), rot, scratch,
+                             "hwp/gidney2018-kivlichan2020"))
                 }
                 "load_free_leaf_p" => {
                     let b = json::opt_u64(obj, "b")?.ok_or("catalyst_bits")?;
-                    if !(3..=64).contains(&b) {
-                        return Err("catalyst_bits");
-                    }
-                    // The product leaf, then one b-bit gradient kick per product bit
-                    // instead of a rotation; the gradient register stays live.
+                    let b = u32::try_from(b).map_err(|_| "catalyst_bits")?;
+                    // The product leaf, then one site kick per product bit instead of a
+                    // rotation (`tariffs::load_free_site`, deterministic rounding). The kicks
+                    // run while the product register is held, one site's carries at a time;
+                    // the catalyst wires stay live throughout.
+                    let (ands, site_t, resident, transient) =
+                        tariffs::load_free_site(b, false).ok_or("catalyst_bits")?;
                     let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                     let sites = wx + wz;
-                    let kick = b - 2;
-                    let need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false) + b;
-                    Ok(reply("leaf", t, a + sites * kick + ctrl_ands(sites), 0, need, "load-free-leaf/b1-constkickback"))
+                    let leaf_need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false);
+                    let need = leaf_need.max(sites + transient) + resident;
+                    let mut r = reply("leaf", t, a + sites * ands + ctrl_ands(sites), 0, need,
+                                      "load-free-leaf/site-kick");
+                    // Any T the site law charges beyond its ANDs is reported as bare T gates.
+                    let t_gates = sites * (site_t - 4 * ands);
+                    r["t_gates"] = json!(t_gates);
+                    r["T"] = json!(4 * (t + a + sites * ands + ctrl_ands(sites)) + t_gates);
+                    Ok(r)
                 }
                 _ => Err("leaf_form"),
             }
         }
         _ => Err("component"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate;
+    use serde_json::json;
+
+    fn hwp(wx: u64, wz: u64, measured: bool) -> serde_json::Value {
+        evaluate(&json!({"board": "component", "component": "leaf", "form": "hwp", "wx": wx, "wz": wz,
+                         "r_cap": 3, "measured_uncompute": measured}))
+        .unwrap()
+    }
+
+    #[test]
+    fn hwp_coherent_site_pays_uncompute() {
+        // 4 T per Toffoli: a coherent site pays one Toffoli to compute and one to uncompute
+        // every AND, 8 T per AND (oracle/sim/hwp.py measures 2 * ANDs Toffoli-cost gates).
+        for (wx, wz) in [(1, 1), (3, 4), (4, 4), (16, 9)] {
+            let (cells, tree, _, _) = crate::compose::overlays::hwp_leaf_cost(wx, wz, Some(3));
+            let got = hwp(wx, wz, false);
+            assert_eq!(got["T"], json!(8 * (cells + tree)), "{got}");
+            assert_eq!(got["toffoli"].as_u64().unwrap() + got["and"].as_u64().unwrap(), 2 * (cells + tree));
+        }
+    }
+
+    #[test]
+    fn hwp_measured_site_stays_compute_only() {
+        for (wx, wz) in [(1, 1), (3, 4), (4, 4), (16, 9)] {
+            let (cells, tree, _, _) = crate::compose::overlays::hwp_leaf_cost(wx, wz, Some(3));
+            assert_eq!(hwp(wx, wz, true)["T"], json!(4 * (cells + tree)));
+        }
+        let row = crate::rules_table::find_rule("leaf.hwp.measured_uncompute").expect("measured hwp row");
+        assert_eq!(row.class, forshor_schema::VerdictClass::Wait);
+        assert!(!row.rankable);
     }
 }
