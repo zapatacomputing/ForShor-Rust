@@ -752,6 +752,7 @@ name = "native_synthesis"
 version = "0.1.0"
 dependencies = [
  "exact_budget",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "num-bigint",
