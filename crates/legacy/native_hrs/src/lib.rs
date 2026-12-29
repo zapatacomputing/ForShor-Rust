@@ -761,7 +761,7 @@ mod tests {
         });
         let bill = derive(&binding, &geo2048(), &ledger, &plan).expect("coherent catalytic step");
         assert_hrs_budget_and_q(&bill);
-        assert_eq!(bill["registers"], 8493);
+        assert_eq!(bill["registers"], 8494);
         assert!(bill["changes"].get("step2").is_some());
     }
 
@@ -795,7 +795,7 @@ mod tests {
             assert_hrs_budget_and_q(&bill);
             assert!(bill["changes"].get("step2").is_some());
             if n == 2048 {
-                assert_eq!(bill["registers"], 8493);
+                assert_eq!(bill["registers"], 8494);
             }
             registers.push(bill["registers"].as_u64().unwrap());
         }

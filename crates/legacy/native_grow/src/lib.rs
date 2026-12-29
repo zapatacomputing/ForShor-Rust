@@ -375,7 +375,7 @@ mod tests {
         let s = Shape::new(&OrderFindingGeometry::for_n(2048).unwrap());
         assert_eq!(
             (s.work, s.side, s.carry, s.scratch, s.step2_z, s.step4_z, s.rounds),
-            (2347, 2348, 2049, 4398, 2050, 4399, 4095)
+            (2347, 2348, 2049, 4398, 2050, 4399, 4096)
         );
     }
 }

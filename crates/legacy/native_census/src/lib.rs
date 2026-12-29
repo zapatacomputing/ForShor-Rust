@@ -378,8 +378,8 @@ mod tests {
     #[test]
     fn legacy_census_2048_identical() {
         let row = derive(&request(), &OrderFindingGeometry::for_n(2048).unwrap()).unwrap();
-        assert_eq!(row["widths"], json!({"xW": 4095, "yW": 2048, "workW": 2347, "scratchW": 4398}));
-        assert_eq!(row["base_registers"], 12890);
+        assert_eq!(row["widths"], json!({"xW": 4096, "yW": 2048, "workW": 2347, "scratchW": 4398}));
+        assert_eq!(row["base_registers"], 12891);
     }
 
     #[test]

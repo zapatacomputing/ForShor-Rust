@@ -2,7 +2,7 @@
 use forshor_schema::geometry::OrderFindingGeometry;
 use num_bigint::BigUint;
 
-/// The template's register widths (`n = 2048` gives 4095, 2048, 2347, 4398, 2348, 2049).
+/// The template's register widths (`n = 2048` gives 4096, 2048, 2347, 4398, 2348, 2049).
 #[derive(Clone, Copy, Debug)]
 pub struct Dims {
     /// Exponent register `xW` (also the round count).
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn legacy_dims_at_2048_are_the_board_widths() {
         let d = Dims::new(&OrderFindingGeometry::for_n(2048).unwrap());
-        assert_eq!((d.x, d.data, d.work, d.scratch, d.side, d.carry), (4095, 2048, 2347, 4398, 2348, 2049));
+        assert_eq!((d.x, d.data, d.work, d.scratch, d.side, d.carry), (4096, 2048, 2347, 4398, 2348, 2049));
     }
 
     #[test]

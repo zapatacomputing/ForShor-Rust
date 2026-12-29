@@ -678,7 +678,7 @@ mod tests {
         let base_t: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
         let extra = if measured { measured_extra } else { measured_extra.max(iqft.peak) };
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { 8796 } else { 12891 };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + extra, "T": base_t as f64 + rots as f64 * rate,
@@ -729,7 +729,7 @@ mod tests {
         parts.push(json!({"site": "own", "xw": null, "zw": null, "count": 1, "base": own, "rotations": 0}));
         let base_t: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { 8796 } else { 12891 };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + 3, "T": base_t as f64 + rots as f64 * rate,

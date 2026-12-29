@@ -1362,7 +1362,7 @@ mod tests {
         let load_b = h_census["extra"]["load"][0].as_u64().unwrap();
         let sub_b = h_census["extra"]["subtract"][0].as_u64().unwrap();
         let s3_b = h_census["extra"]["site3"][0].as_u64().unwrap();
-        let q_base = load_b * 4095 + sub_b * 4095 + sub_b * 4 * 4095 + s3_b * 4095;
+        let q_base = load_b * 4096 + sub_b * 4096 + sub_b * 4 * 4096 + s3_b * 4096;
         let hybrid_bill = json!({
             "Q": 5500,
             "T": q_base as f64 + 1e11,
@@ -1374,11 +1374,11 @@ mod tests {
             "measured_ancilla": 0,
             "component_source": "computed",
             "attribution": [
-                {"slot": "load", "calls": 4095, "per_call_base": load_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "subtract", "calls": 4095, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "site4Low", "calls": 16380, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "site3", "calls": 4095, "per_call_base": s3_b, "source": "PP(2,2050)"},
-                {"slot": "toffoli", "calls": 8190, "per_call_base": 4, "source": "skeleton"}
+                {"slot": "load", "calls": 4096, "per_call_base": load_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "subtract", "calls": 4096, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "site4Low", "calls": 16384, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "site3", "calls": 4096, "per_call_base": s3_b, "source": "PP(2,2050)"},
+                {"slot": "toffoli", "calls": 8192, "per_call_base": 4, "source": "skeleton"}
             ]
         });
         let b_hyb = json!({

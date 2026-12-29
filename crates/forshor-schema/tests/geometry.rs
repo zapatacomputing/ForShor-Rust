@@ -5,15 +5,15 @@ fn canonical_2048_matches_live_board() {
     let g = OrderFindingGeometry::for_n(2048).unwrap();
     assert_eq!(
         (g.x_w, g.feedback_rotations, g.data_carry_w, g.work_w, g.scratch_w),
-        (4095, 4094, 2049, 2347, 4398)
+        (4096, 4095, 2049, 2347, 4398)
     );
     assert_eq!(
         (g.base_registers_coherent, g.base_registers_measured),
-        (12890, 8796)
+        (12891, 8796)
     );
     assert_eq!(
         g.widths_json(),
-        serde_json::json!({"xW":4095,"yW":2048,"workW":2347,"scratchW":4398})
+        serde_json::json!({"xW":4096,"yW":2048,"workW":2347,"scratchW":4398})
     );
     assert_eq!(
         (g.step1_dims, g.step2_dims, g.step4_dims, g.step5_dims),

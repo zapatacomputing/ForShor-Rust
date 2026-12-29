@@ -2,9 +2,9 @@
 //! across modulus widths `n` in `[MIN_N, MAX_N]`.
 //!
 //! At the primary width `n = 2048` this reproduces the live board geometry:
-//! - `exponent_bits = 4096` (`2 * n`), `xW = 4095`, feedback rotations `4094`
+//! - `exponent_bits = 4096` (`2 * n`), `xW = 4096`, feedback rotations `4095`
 //! - `work_extra = 299` (`workW = 2347`, `scratchW = 4398`)
-//! - `base_registers_coherent = 12890`, `base_registers_measured = 8796`
+//! - `base_registers_coherent = 12891`, `base_registers_measured = 8796`
 //!
 //! All arithmetic uses `checked_*` integer operations; no floating-point types.
 
@@ -78,7 +78,7 @@ pub struct OrderFindingGeometry {
     pub work_extra: u64,
     /// Full exponent width `m` (standard `2 * n`).
     pub exponent_bits: u64,
-    /// Exponent register width `xW` (`2n - 1` when `m == 2n`, else `m`).
+    /// Exponent register width `xW` (`exponent_bits`, standard `2 * n`).
     pub x_w: u64,
     /// Semiclassical feedback rotation count `xW - 1`.
     pub feedback_rotations: u64,
@@ -128,11 +128,7 @@ impl OrderFindingGeometry {
         let n64 = u64::from(n);
 
         let two_n = n64.checked_mul(2).ok_or(ov)?;
-        let x_w = if exponent_bits == two_n {
-            exponent_bits.checked_sub(1).ok_or(ov)?
-        } else {
-            exponent_bits
-        };
+        let x_w = exponent_bits;
         let feedback_rotations = x_w.checked_sub(1).ok_or(ov)?;
 
         let data_carry_w = n64.checked_add(1).ok_or(ov)?;

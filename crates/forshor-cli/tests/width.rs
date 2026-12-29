@@ -133,10 +133,10 @@ fn template(board: &str, n: u32) -> Value {
     let n64 = u64::from(n);
     match board {
         "compose" => {
-            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]);
+            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64}]);
         }
         "full" => {
-            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]);
+            req["sizes"] = json!([{"n": n, "work": n64 + 299, "rounds": 2 * n64}]);
             req["request"].as_object_mut().unwrap().remove("widths");
         }
         _ => {
@@ -192,7 +192,7 @@ fn geometry_2048_is_board_instance() {
     let r = run_json(json!({"board": "geometry", "n": 2048}));
     assert_eq!(
         (r["data"].as_u64(), r["work"].as_u64(), r["scratch"].as_u64(), r["rounds"].as_u64()),
-        (Some(2048), Some(2347), Some(4398), Some(4095))
+        (Some(2048), Some(2347), Some(4398), Some(4096))
     );
     assert_eq!(r["exponent_bits"], 4096);
     assert_eq!(r["geometry_instance"], true);
@@ -257,7 +257,7 @@ fn substitute_at(n: u32) -> Value {
     json!({"board": "substitute", "contract_version": 1,
            "before": {"board": "compose", "contract_version": 1, "modules": {"m": "leaf"},
                       "use": {"default": "m"}, "readout": "semiclassical",
-                      "sizes": [{"n": n, "work": n64 + 299, "rounds": 2 * n64 - 1}]},
+                      "sizes": [{"n": n, "work": n64 + 299, "rounds": 2 * n64}]},
            "site": "step1", "name": "alt",
            "replacement": {"terminal": true, "leaf_method": "signed"}})
 }
@@ -476,7 +476,7 @@ fn legacy_request(name: &str) -> String {
 
 /// `request` with the board's `sizes` declared for modulus width `n` (the standard geometry).
 fn with_sizes(request: &str, n: u64) -> String {
-    let (work, rounds) = (n + 299, 2 * n - 1);
+    let (work, rounds) = (n + 299, 2 * n);
     let body = request.strip_suffix('}').expect("request object");
     format!(r#"{body},"sizes":[{{"n":{n},"work":{work},"rounds":{rounds}}}]}}"#)
 }
@@ -675,7 +675,7 @@ fn legacy_sizes_is_a_full_board_field() {
         .to_string();
     for board in ["pp", "ptp"] {
         let request = format!(
-            r#"{{"board":"{board}","request":{module},"sizes":[{{"n":2048,"work":2347,"rounds":4095}}]}}"#
+            r#"{{"board":"{board}","request":{module},"sizes":[{{"n":2048,"work":2347,"rounds":4096}}]}}"#
         );
         let reply = run(&request);
         assert!(reply.contains(r#""reason":"unknown_field""#), "{board}: {reply}");
@@ -686,21 +686,21 @@ fn legacy_sizes_is_a_full_board_field() {
 #[test]
 fn legacy_sizes_must_name_the_geometry() {
     for (what, sizes) in [
-        ("work", r#"[{"n":4096,"work":4396,"rounds":8191}]"#),
-        ("rounds", r#"[{"n":4096,"work":4395,"rounds":8190}]"#),
-        ("extra key", r#"[{"n":4096,"work":4395,"rounds":8191,"x":1}]"#),
+        ("work", r#"[{"n":4096,"work":4396,"rounds":8192}]"#),
+        ("rounds", r#"[{"n":4096,"work":4395,"rounds":8191}]"#),
+        ("extra key", r#"[{"n":4096,"work":4395,"rounds":8192,"x":1}]"#),
         ("missing key", r#"[{"n":4096,"work":4395}]"#),
-        ("two entries", r#"[{"n":4096,"work":4395,"rounds":8191},{"n":4096,"work":4395,"rounds":8191}]"#),
-        ("not an array", r#"{"n":4096,"work":4395,"rounds":8191}"#),
+        ("two entries", r#"[{"n":4096,"work":4395,"rounds":8192},{"n":4096,"work":4395,"rounds":8192}]"#),
+        ("not an array", r#"{"n":4096,"work":4395,"rounds":8192}"#),
     ] {
         let reply = run(&with_raw_sizes("hrs", sizes));
         assert!(reply.contains(r#""ok":false"#), "{what}: {reply}");
         assert!(reply.contains(r#""reason":"sizes""#), "{what}: {reply}");
     }
     // A size that is not an integer is refused before pricing.
-    let reply = run(&with_raw_sizes("hrs", r#"[{"n":"4096","work":4395,"rounds":8191}]"#));
+    let reply = run(&with_raw_sizes("hrs", r#"[{"n":"4096","work":4395,"rounds":8192}]"#));
     assert!(reply.contains(r#""ok":false"#), "{reply}");
     // The matching entry is priced.
-    let reply = run(&with_raw_sizes("hrs", r#"[{"n":4096,"work":4395,"rounds":8191}]"#));
+    let reply = run(&with_raw_sizes("hrs", r#"[{"n":4096,"work":4395,"rounds":8192}]"#));
     assert!(reply.contains(r#""ok":true"#), "{reply}");
 }

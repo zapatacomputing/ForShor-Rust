@@ -997,8 +997,8 @@ mod width_tests {
     #[test]
     fn row_geometry_at_2048_is_the_board_template() {
         let g = RowGeometry::from_row(&row(2048)).unwrap();
-        assert_eq!((g.y_w, g.x_w, g.work_w, g.scratch_w), (2048, 4095, 2347, 4398));
-        assert_eq!((g.base_registers, g.measured_registers), (12890, 8796));
+        assert_eq!((g.y_w, g.x_w, g.work_w, g.scratch_w), (2048, 4096, 2347, 4398));
+        assert_eq!((g.base_registers, g.measured_registers), (12891, 8796));
     }
 
     #[test]
