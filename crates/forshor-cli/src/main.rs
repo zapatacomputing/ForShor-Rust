@@ -4482,12 +4482,14 @@ mod scoring_rules {
             assert_eq!(n(&ev["replaced_rotations"]), rot0);
             assert_eq!(b["error_budget"]["reserved_before_rotations"], "0");
             assert!(b["T_num"].is_string() && b["T_den"].is_string());
-            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per HW Toffoli.
+            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per AND
+            // (cells and weight tree); the coherent site pays the uncompute Toffoli too.
             let measured = run(&req("pp", &pp,
                 leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), delta));
             assert_complete(&measured);
             let saved = n(&b["base_T"]) - n(&measured["bill"]["base_T"]);
-            assert_eq!(saved, 4 * n(&ev["hw_toffolis"]));
+            assert_eq!(saved, 4 * (n(&ev["hw_toffolis"]) + n(&ev["cell_ands"])));
+            assert_eq!(ev["t_per_cell_and"], 8);
             assert_eq!(measured["bill"]["Q"], b["Q"]);
         }
 
@@ -4530,13 +4532,14 @@ mod scoring_rules {
             assert_eq!(reply["state"], "native_synthesis");
         }
         // The standalone PhaseTripleProduct is uncontrolled too: measured uncompute saves 4 T per
-        // HW Toffoli, and mixed rounding prices an expected T under a MODEL basis.
+        // AND, and mixed rounding prices an expected T under a MODEL basis.
         let coherent = run(&req("ptp", &ptp, leaf(json!({"form": "hwp", "r_cap": 8})), "1e-2"));
         let measured = run(&req("ptp", &ptp,
             leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), "1e-2"));
         assert_complete(&measured);
         assert_eq!(n(&coherent["bill"]["base_T"]) - n(&measured["bill"]["base_T"]),
-                   4 * n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"]));
+                   4 * (n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"])
+                        + n(&coherent["bill"]["attribution"]["leaf"]["cell_ands"])));
         let ptp_mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true,
                                     "fresh_rng": true}));
         let reply = run(&req("ptp", &ptp, ptp_mixed.clone(), "1e-2"));
