@@ -13,7 +13,7 @@ import tempfile
 import time
 
 CRATE_NAME = "forshor_kernel_ip_modmul"
-DEFAULT_TOOLCHAIN = "1.100.1-x86_64-unknown-linux-gnu"
+DEFAULT_TOOLCHAIN = "1.100.1-aarch64-apple-darwin"
 
 MUTANTS: list[tuple[str, str, str]] = [
     (
@@ -34,11 +34,16 @@ MUTANTS: list[tuple[str, str, str]] = [
     (
         "dialog-approx-promote-s5",
         "    } else if variant == VARIANT_DIALOG_APPROX {\n"
-        "        if adder_kind == ADDER_CUCCARO_CLEAN || adder_kind == ADDER_GIDNEY_MX {\n"
+        "        if adder_kind == ADDER_CUCCARO_CLEAN {\n"
         "            (true, ASSURANCE_S4, BASIS_BOUND)",
         "    } else if variant == VARIANT_DIALOG_APPROX {\n"
-        "        if adder_kind == ADDER_CUCCARO_CLEAN || adder_kind == ADDER_GIDNEY_MX {\n"
+        "        if adder_kind == ADDER_CUCCARO_CLEAN {\n"
         "            (true, ASSURANCE_S5, BASIS_BOUND)",
+    ),
+    (
+        "beauregard-draper-one-word-per-cphase",
+        "        let fm: u128 = 12u128 * m128;",
+        "        let fm: u128 = 4u128 * m128;",
     ),
     (
         "beauregard-gidney-promote-s4",
@@ -126,8 +131,10 @@ MUTANTS: list[tuple[str, str, str]] = [
 
 
 def _resolve_tool_env() -> tuple[str, dict[str, str]]:
+    verus_dir = os.environ.get("FORSHOR_VERUS_DIR")
     verus_bin = (
         os.environ.get("VERUS_BIN")
+        or (str(Path(verus_dir) / "verus") if verus_dir else None)
         or shutil.which("verus")
         or str(Path.home() / ".local" / "verus-x86-linux" / "verus")
     )
