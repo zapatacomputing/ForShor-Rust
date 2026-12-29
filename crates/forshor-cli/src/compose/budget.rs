@@ -260,15 +260,20 @@ impl Budget {
             None
         }
     }
-    let mut total = Charge::default();
-    let mut pooled = Nat::zero();
     let mut rotations = BTreeMap::new();
     let mut part_methods: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut unpooled_refs: Vec<&Value> = Vec::new();
+    let mut pooled_refs: Vec<&Value> = Vec::new();
     for part in parts {
         let role = part["role"].as_str().ok_or("ledger_role")?;
+        let _ = nat(&part["base_T"])?;
         let r = nat(&part["rotations"])?;
-        total.base += nat(&part["base_T"])?;
-        total.rotations += &r;
+        let has_share = resolve_share(&self.shares, role, is_exp_role(role)).is_some();
+        if has_share {
+            unpooled_refs.push(part);
+        } else {
+            pooled_refs.push(part);
+        }
         if r.is_zero() {
             if self.shares.contains_key(role) {
                 return Err("unused_share");
@@ -282,13 +287,34 @@ impl Budget {
         {
             part_methods.insert(role, m);
         }
-        if resolve_share(&self.shares, role, is_exp_role(role)).is_none() {
-            pooled += &r;
-        }
         if rotations.insert(role, r).is_some() {
             return Err("duplicate_ledger_role");
         }
     }
+    let all_refs: Vec<&Value> = parts.iter().collect();
+    let (total_base, total_rot) = match crate::design::price_full::part_totals(&all_refs) {
+        Ok(totals) => totals,
+        Err(e) if crate::design::price_full::ledger_may_answer(&e) => {
+            legacy_compose_part_sums(parts)?
+        }
+        Err(e) => return Err(crate::design::price_full::price_refusal(&e)),
+    };
+    let (_, pooled) = match crate::design::price_full::part_totals(&pooled_refs) {
+        Ok(totals) => totals,
+        Err(e) if crate::design::price_full::ledger_may_answer(&e) => {
+            let mut s = Nat::zero();
+            for p in &pooled_refs {
+                s += nat(&p["rotations"])?;
+            }
+            (Nat::zero(), s)
+        }
+        Err(e) => return Err(crate::design::price_full::price_refusal(&e)),
+    };
+    let _ = unpooled_refs;
+    let total = Charge {
+        base: total_base,
+        rotations: total_rot,
+    };
     if self.shares.keys().any(|role| {
         !rotations.contains_key(role.as_str())
             && !(role == "exponent" && rotations.keys().any(|k| is_exp_role(k)))
@@ -408,5 +434,32 @@ impl Budget {
             "assumption":"residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings."}),
             rotation_price: finest_direct.map(|(_, rj)| rj),
         })
+    }
+}
+
+pub(crate) fn legacy_compose_part_sums(_parts: &[Value]) -> Result<(Nat, Nat)> {
+    #[cfg(feature = "trap-legacy-fold")]
+    panic!("LEGACY_FOLD_REACHED(forshor_cli): compose::budget::legacy_compose_part_sums");
+    #[cfg(not(feature = "trap-legacy-fold"))]
+    {
+        let mut base = Nat::zero();
+        let mut rotations = Nat::zero();
+        for part in _parts {
+            base += nat(&part["base_T"])?;
+            rotations += nat(&part["rotations"])?;
+        }
+        Ok((base, rotations))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "trap-legacy-fold")]
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn compose_part_sums_are_trapped() {
+        let _ = legacy_compose_part_sums(&[json!({"base_T": 4, "rotations": 1, "role": "own"})]);
     }
 }

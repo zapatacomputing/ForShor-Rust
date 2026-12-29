@@ -2290,8 +2290,8 @@ impl Session {
         }
         let request_data = bytes(&request);
         // Kick forms size their catalyst and B3 sites against the run's delta.
-        let mut product = if kind == 0 {
-            // The PhaseProduct board prices through the one design pricer.
+        let mut product = if kind == 0 || kind == 1 {
+            // The PhaseProduct and PhaseTripleProduct boards price through the one design pricer.
             let budget = forshor_schema::rational::Rational::new(delta.num.clone(), delta.den.clone())
                 .map_err(|_| "rational_zero_denominator")?;
             let (reply, _) = design::price_pp::product_reply(
@@ -2983,10 +2983,37 @@ fn main() -> io::Result<()> {
         return output.flush();
     }
     if raw_args.first().map(String::as_str) == Some("design-tree") {
-        let Some(out) = design::parse_flags(&raw_args[1..]) else {
-            eprintln!("usage: forshor design-tree [--json | --tokens | --route] < request");
+        let mut dt_flags = Vec::new();
+        let mut dt_cat: Option<std::path::PathBuf> = None;
+        let mut i = 1usize;
+        while i < raw_args.len() {
+            if raw_args[i] == "--catalog" {
+                if dt_cat.is_some() || i + 1 >= raw_args.len() {
+                    eprintln!("usage: forshor design-tree [--json | --tokens | --route] [--catalog <path>] < request");
+                    std::process::exit(2);
+                }
+                dt_cat = Some(std::path::PathBuf::from(&raw_args[i + 1]));
+                i += 2;
+            } else {
+                dt_flags.push(raw_args[i].clone());
+                i += 1;
+            }
+        }
+        let Some(out) = design::parse_flags(&dt_flags) else {
+            eprintln!("usage: forshor design-tree [--json | --tokens | --route] [--catalog <path>] < request");
             std::process::exit(2);
         };
+        if let Some(ref cp) = dt_cat {
+            match load_catalog_overlay(cp) {
+                Ok((map, _)) => {
+                    let _ = DYNAMIC_CATALOG.set(map);
+                }
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                }
+            }
+        }
         let mut raw = Vec::new();
         io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
         let (doc, ok) = if raw.len() > LIMIT {

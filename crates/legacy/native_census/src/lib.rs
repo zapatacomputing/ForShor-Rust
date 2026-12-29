@@ -64,7 +64,7 @@ fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
     }
     let tables = table::compile(req.bands)?;
     let root = match &req.tree {
-        None if request.get("tree").is_none() => Route::Bands,
+        None => Route::Bands,
         Some(tree) if tree.len() <= 1_000_000 => {
             let mut input = tree.as_slice();
             let root = Route::parse(&mut input, &tables, 0)?;

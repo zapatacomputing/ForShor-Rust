@@ -6,9 +6,10 @@
 pub mod circuit_ir;
 pub mod comp_plan;
 pub mod cost;
-pub mod toffoli;
+pub mod decode_comp_plan;
 pub mod design;
 pub mod legacy_fit;
+pub mod toffoli;
 
 pub use circuit_ir::{
     ceil_div_u128_to_u64, emit_board_circuit_ir, emit_circuit_ir_from_bill,
@@ -16,4 +17,5 @@ pub use circuit_ir::{
 };
 pub use comp_plan::compile_comp_plan;
 pub use cost::{Cost, ErrorItem, LeafItem};
+pub use decode_comp_plan::decode_comp_plan;
 pub use forshor_schema::rotation_pricing;

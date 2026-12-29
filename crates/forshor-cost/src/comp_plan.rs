@@ -1274,6 +1274,22 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     };
     let mut compiled = compile_node(&mut ctx, &ir.root, 0)?;
 
+    // Price the combinator tree through decode_comp_plan and design::price_census.
+    match crate::decode_comp_plan::price_comp_plan(ir) {
+        Ok((folded, _)) => {
+            compiled.ty.cost.and_pairs = folded.and_pairs;
+            compiled.ty.cost.toffoli_ccx = folded.toffoli_ccx;
+            compiled.ty.cost.rotations = folded.rotations;
+            compiled.ty.cost.clifford_1q = folded.clifford_1q;
+            compiled.ty.cost.clifford_2q = folded.clifford_2q;
+            compiled.ty.cost.meas_mx = folded.meas_mx;
+            compiled.ty.cost.live_q = folded.live_q;
+            compiled.ty.ancilla.clean_disjoint = folded.clean_disjoint;
+        }
+        Err(r) if r.class == RefusalClass::Limit => return Err(r),
+        Err(_) => legacy_comp_plan_fold(),
+    }
+
     // Price folded rotations using 100% float-free shared rotation_pricing!
     let rot_price = price_rotations(
         ir.rotation_pricing,
@@ -1542,6 +1558,11 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
         used_fallback,
         c_post: "UNPRICED".to_string(),
     })
+}
+
+pub fn legacy_comp_plan_fold() {
+    #[cfg(feature = "trap-legacy-fold")]
+    panic!("LEGACY_FOLD_REACHED(forshor_cost): comp_plan::legacy_comp_plan_fold");
 }
 
 #[cfg(test)]
@@ -1830,5 +1851,12 @@ mod tests {
         let rep_nested = compile_comp_plan(&nested).expect("nested ctrl");
         assert_eq!(rep_nested.compiled_ty.cost.and_pairs, 11);
         assert_eq!(rep_nested.t_arith, 44);
+    }
+
+    #[cfg(feature = "trap-legacy-fold")]
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn comp_plan_legacy_fold_is_trapped() {
+        legacy_comp_plan_fold();
     }
 }
