@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+trap-legacy-fold = []
+
 [dependencies]
 design_fold = { path = "../kernel/design_fold" }
 forshor-components = { path = "../forshor-components" }
