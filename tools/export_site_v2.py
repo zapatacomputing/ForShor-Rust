@@ -4733,10 +4733,10 @@ def _build_af_hybrid_block(
         pool = Fraction(1, 200)
         synth_budget = pool - tot_err
         cut_ledger = {
-            "allowance": "2*PI_UP * ctBound per cut slot over 4095 rounds",
-            "formula": "total = 4095 * sum_slot perRound * bound(w, t)",
+            "allowance": "2*PI_UP * ctBound per cut slot over 4096 rounds",
+            "formula": "total = 4096 * sum_slot perRound * bound(w, t)",
             "perRound": format_fraction(per_round_err),
-            "rounds": 4095,
+            "rounds": 4096,
             "total": format_fraction(tot_err),
             "totalBound": float(tot_err),
             "pool": "1/200",
@@ -4751,7 +4751,7 @@ def _build_af_hybrid_block(
     if not math.isclose(total_t, float(hyb_bill["T"]), rel_tol=1e-5):
         raise RuntimeError(f"afHybrid T mismatch: derived={total_t} vs forshor={hyb_bill['T']}")
 
-    tl_base = 4399 if measured else 8493
+    tl_base = 4399 if measured else 8494
     tl_peak = 0 if measured else 2
     qubits = tl_base + tl_peak
     if qubits != int(hyb_bill["Q"]):
@@ -4814,7 +4814,7 @@ def _build_af_hybrid_block(
         "qubitsMixedFallback": qubits + 1,
         "qubitsStrictMixedFallback": qubits + 2,
         "windows": [["hybrid core", qubits, True]],
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
         "qubitsRule": "Ancilla-free internal-borrow HRS-PP-hybrid live-qubit peak",
         "widths": {"yW": d, "workW": w, "xW": x_w},
         "censusTrust": "ForShor-Rust native_j5_hybrid ancilla-free census",
@@ -5375,7 +5375,7 @@ def _build_shave_block(
             "certificate": cert,
             "certificateStatus": "ForShor-Rust internal-borrow HRS-PP-hybrid verification",
             "proofs": {"full": j5_proof_kernel, "hybrid": hyb_proof},
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
             "circuit": "hybrid",
             "readout": readout_str,
             "comparator": "HRS-PP-hybrid",
@@ -5465,7 +5465,7 @@ def _build_shave_block(
                 },
             },
             "aqftDriver": shave_driver_summary,
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
             "circuit": "j5",
         }
         if measured:
@@ -5546,7 +5546,7 @@ def _build_shave_block(
         "certificate": cert,
         "certificateStatus": "ForShor-Rust internal-borrow J5 full order-finding verification",
         "proofs": {"full": j5_proof},
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
         "circuit": "j5",
     }
     if measured:

@@ -2252,7 +2252,7 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4095, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(4096, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
@@ -3257,8 +3257,8 @@ mod review_regressions {
         // Archived full-board entries with literal phaseProductEntry succeed with exact Q, T.
         let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
         for (id, exp_q, exp_t) in [
-            ("a8d83fa7c5d6443ce18b4aad1aceb89bea8da111", 9346u64, 640177861905.3152f64),
-            ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635708942295.0261f64),
+            ("a8d83fa7c5d6443ce18b4aad1aceb89bea8da111", 9346u64, 640336263763.5514f64),
+            ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635866247402.1423f64),
         ] {
             let row = by_id(id).unwrap();
             let mut req = set_identity(&row).unwrap();
@@ -3364,20 +3364,20 @@ mod review_regressions {
                 "9331f8d3f47485fb3bcc0115f69e8a979e8d5586",
                 "full",
                 &[
-                    ("1e-2", 13384, 4130954319741.2246),
-                    ("3e-4", 13394, 4398590685115.559),
-                    ("1e-4", 13396, 4452117958292.23),
-                    ("1e-6", 13410, 4826808870065.332),
+                    ("1e-2", 13384, 4131963069966.2246),
+                    ("3e-4", 13394, 4399664790320.559),
+                    ("1e-4", 13396, 4453205134493.23),
+                    ("1e-6", 13410, 4827987543238.332),
                 ],
             ),
             (
                 "e90b15ac514107f15e7463a464c61355f1b0f334",
                 "full",
                 &[
-                    ("1e-2", 9292, 4184355812831.851),
-                    ("3e-4", 9302, 4451983947328.91),
-                    ("1e-4", 9304, 4505509581547.724),
-                    ("1e-6", 9318, 4880188964569.703),
+                    ("1e-2", 9292, 4185377633547.093),
+                    ("3e-4", 9302, 4453071122899.709),
+                    ("1e-4", 9304, 4506609828091.3955),
+                    ("1e-6", 9318, 4881380707909.805),
                 ],
             ),
         ];
@@ -4550,5 +4550,39 @@ mod scoring_rules {
                                "submitted": leaf(json!({"form": "hwp"}))}));
         assert_eq!(full["ok"], false, "{full}");
         assert_eq!(full["reason"], "leaf_not_offered", "{full}");
+    }
+
+    #[test]
+    fn order_finding_readout_rounds_are_2n_matching_top_range_modulus() {
+        let pp = json!({"mode": "PhaseProduct", "bands": [pp_band(false)], "exact_widths": true,
+                        "overflow": "grow", "scratch_negation": false});
+        let top_n = (num_bigint::BigUint::from(1u32) << 2048usize) - 1u32;
+        assert_eq!(top_n.bits(), 2048);
+        assert_eq!((2u32 * &top_n * &top_n).bits() - 1, 4096);
+        let semi = run(&json!({
+            "board": "full", "experiment": true, "request": pp,
+            "submitted": {"submitted_readout": "semiclassical"}
+        }));
+        assert_complete(&semi);
+        assert_eq!(semi["resolved"]["order_finding"]["schedule"]["rounds"], 4096);
+        assert_eq!(semi["resolved"]["order_finding"]["schedule"]["feedback_rotations"], 4095);
+        assert_eq!(semi["bill"]["registers"], 8796);
+        let coh = run(&json!({
+            "board": "full", "experiment": true, "request": pp,
+            "submitted": {"submitted_readout": "coherent"}
+        }));
+        assert_complete(&coh);
+        assert_eq!(coh["resolved"]["order_finding"]["schedule"]["rounds"], 4096);
+        assert_eq!(coh["bill"]["registers"], 12891);
+        let comp = run(&json!({
+            "board": "compose", "contract_version": 1,
+            "modules": {"m": "leaf"}, "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 2048, "work": 2347, "rounds": 4096}],
+            "transforms": {"modulus": top_n.to_string(), "base": "2",
+                           "selective_kick": {"step1": {"max_gradient_bits": 24}}}
+        }));
+        assert_eq!(comp["ok"], true, "{comp}");
+        assert_eq!(comp["evaluations"][0]["order_finding_board"], true);
     }
 }

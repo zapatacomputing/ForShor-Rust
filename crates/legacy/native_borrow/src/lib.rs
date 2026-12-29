@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, String>;
 
 // #397 PolicyShorCore at HERO_N. All sites are repeated per exponent bit
 // except the final inverse transform. Only the comparator needs +3 qubits.
-const X: u32 = 4095;
+const X: u32 = 4096;
 const DATA: u32 = 2048;
 const WORK: u32 = 2347;
 const SCRATCH: u32 = 4398;

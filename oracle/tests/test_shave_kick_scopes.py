@@ -184,7 +184,7 @@ def test_catalytic_step_beside_a_uniform_leaf_kicks_every_part():
     """The leaf's B2u reaches every other scope, on the step's B2r gradient."""
     bill = _bill(_full(_module(), dict(_design(STEP1), **UNIFORM)))
     assert bill["kick"]["unkicked_parts_keep_rotations"] is False
-    feedback = 4094
+    feedback = 4095
     assert bill["rotations"] == feedback
 
 

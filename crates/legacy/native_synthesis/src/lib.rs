@@ -1089,8 +1089,8 @@ mod tests {
         }
         let work_ct_rot = ct_rot(2347, 40);
         let row = json!({
-            "widths": {"yW": 2048, "xW": 4095, "workW": 2347, "scratchW": 4398},
-            "base_registers": 12890,
+            "widths": {"yW": 2048, "xW": 4096, "workW": 2347, "scratchW": 4398},
+            "base_registers": 12891,
             "iqft": 6,
             "measured_extra": 301,
             "coherent_extra": 301,
@@ -1100,14 +1100,14 @@ mod tests {
                 "work": {"t": 40, "width": 2347, "base": 5000000, "rotations": work_ct_rot, "workspace": 2}
             },
             "parts": [
-                {"site": "balanced_cphase_product", "xw": 2049, "zw": 2348, "count": 4095, "base": 4095u64 * 200_000_000, "rotations": 4095u64 * 4696, "expansion": [{"site": "cphase_product", "xw": 2348, "zw": 2348, "count": 1}]},
-                {"site": "balanced_cphase_product", "xw": 2050, "zw": 2348, "count": 4095, "base": 4095u64 * 200_000_000, "rotations": 4095u64 * 4696, "expansion": [{"site": "cphase_product", "xw": 2348, "zw": 2348, "count": 1}]},
-                {"site": "balanced_phase_product", "xw": 2348, "zw": 2050, "count": 4095, "base": 4095u64 * 200_000_000, "rotations": 4095u64 * 4696, "expansion": [{"site": "phase_product", "xw": 2348, "zw": 2348, "count": 1}]},
-                {"site": "balanced_phase_product", "xw": 2348, "zw": 4399, "count": 8190, "base": 8190u64 * 400_000_000, "rotations": 8190u64 * 9392, "expansion": [{"site": "phase_product", "xw": 2348, "zw": 2348, "count": 2}]},
-                {"site": "qft", "xw": 2049, "zw": 0, "count": 8190, "base": 8190u64 * 50_000_000, "rotations": 8190u64 * qft_rot(2049)},
-                {"site": "qft", "xw": 2347, "zw": 0, "count": 8190, "base": 8190u64 * 50_000_000, "rotations": 8190u64 * qft_rot(2347)},
-                {"site": "qft", "xw": 4095, "zw": 0, "count": 1, "base": 100_000_000, "rotations": qft_rot(4095)},
-                {"site": "qft", "xw": 4398, "zw": 0, "count": 16380, "base": 16380u64 * 100_000_000, "rotations": 16380u64 * qft_rot(4398)},
+                {"site": "balanced_cphase_product", "xw": 2049, "zw": 2348, "count": 4096, "base": 4096u64 * 200_000_000, "rotations": 4096u64 * 4696, "expansion": [{"site": "cphase_product", "xw": 2348, "zw": 2348, "count": 1}]},
+                {"site": "balanced_cphase_product", "xw": 2050, "zw": 2348, "count": 4096, "base": 4096u64 * 200_000_000, "rotations": 4096u64 * 4696, "expansion": [{"site": "cphase_product", "xw": 2348, "zw": 2348, "count": 1}]},
+                {"site": "balanced_phase_product", "xw": 2348, "zw": 2050, "count": 4096, "base": 4096u64 * 200_000_000, "rotations": 4096u64 * 4696, "expansion": [{"site": "phase_product", "xw": 2348, "zw": 2348, "count": 1}]},
+                {"site": "balanced_phase_product", "xw": 2348, "zw": 4399, "count": 8192, "base": 8192u64 * 400_000_000, "rotations": 8192u64 * 9392, "expansion": [{"site": "phase_product", "xw": 2348, "zw": 2348, "count": 2}]},
+                {"site": "qft", "xw": 2049, "zw": 0, "count": 8192, "base": 8192u64 * 50_000_000, "rotations": 8192u64 * qft_rot(2049)},
+                {"site": "qft", "xw": 2347, "zw": 0, "count": 8192, "base": 8192u64 * 50_000_000, "rotations": 8192u64 * qft_rot(2347)},
+                {"site": "qft", "xw": 4096, "zw": 0, "count": 1, "base": 100_000_000, "rotations": qft_rot(4096)},
+                {"site": "qft", "xw": 4398, "zw": 0, "count": 16384, "base": 16384u64 * 100_000_000, "rotations": 16384u64 * qft_rot(4398)},
                 {"site": "own", "xw": null, "zw": null, "count": 1, "base": 10_000_000, "rotations": 0}
             ]
         });

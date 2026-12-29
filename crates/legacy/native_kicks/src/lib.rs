@@ -79,7 +79,7 @@ fn controlled(
     let calls = count(&part["count"])?;
     let leaves = count(&record["leaves"])?;
     if part["site"] != "balanced_cphase_product"
-        || calls != 4095
+        || calls != 4096
         || sites != count(&part["rotations"])?
         || sites % calls != 0
         || leaves % calls != 0
@@ -270,7 +270,7 @@ pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value>
             has_internal_controlled = true;
             let x = if step == 1 { 2048 } else { 2049 };
             if parts[index]["site"] != "balanced_cphase_product"
-                || calls != 4095
+                || calls != 4096
                 || step_sites % (5 * calls) != 0
                 || 8 * (step_sites / 5) > count(&parts[index]["base"])?
             {
@@ -600,7 +600,7 @@ mod tests {
         let bands: Vec<table::Band> = serde_json::from_value(req["bands"].clone()).unwrap();
         let tables = table::compile(bands).unwrap();
         let mut engine = Engine::default();
-        let (x, data_w, work_w, scratch_w) = (4095u64, 2048u64, 2347u64, 4398u64);
+        let (x, data_w, work_w, scratch_w) = (4096u64, 2048u64, 2347u64, 4398u64);
         let side = work_w + 1;
         let data = engine.qft(&tables, &Route::Bands, data_w + 1).unwrap();
         let work = engine.qft(&tables, &Route::Bands, work_w).unwrap();
@@ -656,7 +656,7 @@ mod tests {
         let base_t: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
         let extra = if measured { measured_extra } else { measured_extra.max(iqft.peak) };
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { 8796 } else { 12891 };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + extra, "T": base_t as f64 + rots as f64 * rate,
@@ -672,7 +672,7 @@ mod tests {
         use legacy_shared::unsigned::{Band, Counts as UCounts, Walk};
         let bands: Vec<Band> = req["bands"].as_array().unwrap().iter().map(|b| Band::parse(b).unwrap()).collect();
         let mut walk = Walk::new(bands);
-        let (x, data_w, work_w, scratch_w) = (4095u32, 2048u32, 2347u32, 4398u32);
+        let (x, data_w, work_w, scratch_w) = (4096u32, 2048u32, 2347u32, 4398u32);
         let mut parts = Vec::new();
         for (xw, zw, cnt, ctrl) in [
             (data_w + 1, work_w + 1, x, true),
@@ -703,7 +703,7 @@ mod tests {
         parts.push(json!({"site": "own", "xw": null, "zw": null, "count": 1, "base": own, "rotations": 0}));
         let base_t: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { 8796 } else { 12891 };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + 3, "T": base_t as f64 + rots as f64 * rate,

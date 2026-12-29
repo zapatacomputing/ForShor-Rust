@@ -137,7 +137,7 @@ pub fn declared_claim(binding: &Value) -> Result<(BigUint, BigUint)> {
     let design = &selection["submitted_full_run"]["design"];
     let scale = Scale::new(4398);
     let mut total = BigUint::zero();
-    for (name, role, width, count) in families(4095, 2049, 2347, 4398) {
+    for (name, role, width, count) in families(4096, 2049, 2347, 4398) {
         let q = &design["qft"][name];
         let d = &selection["submitted_aqft_driver"][role];
         if d.is_object() {
@@ -303,9 +303,9 @@ pub fn check_driver(selection: &Value, plan: &Value) -> Result<()> {
         .ok_or("driver_pool")?;
     let mut remainder = digits.parse::<BigUint>().map_err(|_| "driver_pool")? * &scale.decimal;
     for (role, width, calls) in [
-        ("work", 2347, 8190),
-        ("dataCarry", 2049, 8190),
-        ("scratch", 4398, 16380),
+        ("work", 2347, 8192),
+        ("dataCarry", 2049, 8192),
+        ("scratch", 4398, 16384),
     ] {
         let Some(setting) = roles.get(role) else {
             continue;

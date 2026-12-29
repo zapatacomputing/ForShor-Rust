@@ -303,7 +303,7 @@ pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) 
         .ok_or("controlled sites")?;
     let (paths, factors) = native_rounds::factors(request, part, step)?;
     let modulus = native_grow::modulus();
-    if factors.len() != 4095 || paths.is_empty() {
+    if factors.len() != 4096 || paths.is_empty() {
         return Err("controlled factors".into());
     }
     let mut rounds = Vec::with_capacity(factors.len());
@@ -320,7 +320,7 @@ pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) 
             digits,
         });
     }
-    // factors() checks sum(n * copies) * 4095 == sites; even 124 T
+    // factors() checks sum(n * copies) * 4096 == sites; even 124 T
     // per site fits u64 under Test::new's original rotation bound.
     let mut leaves = 0;
     let mut work = 128_000_000u64;
@@ -333,8 +333,8 @@ pub fn bins(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) 
         {
             return Err(LIMIT.into());
         }
-        leaves += m * 4095;
-        work = work.checked_sub((x + z).div_ceil(64) * 4095).ok_or(LIMIT)?;
+        leaves += m * 4096;
+        work = work.checked_sub((x + z).div_ceil(64) * 4096).ok_or(LIMIT)?;
     }
     let workers = if paths.len() >= 48 { 3 } else { 1 };
     let result = std::thread::scope(|scope| -> Result<Histogram> {

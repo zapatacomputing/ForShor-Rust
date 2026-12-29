@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 type Result<T, E = &'static str> = std::result::Result<T, E>;
-const ROUNDS: u64 = 4095;
+const ROUNDS: u64 = 4096;
 const WORK: usize = 2347;
 const DATA: usize = 2048;
 
@@ -54,7 +54,7 @@ fn check_components(request: &Value, ledger: &Value) -> Result<()> {
     for (i, width, count) in [
         (4, DATA + 1, 2 * ROUNDS),
         (5, WORK, 2 * ROUNDS),
-        (6, 4095, 1),
+        (6, ROUNDS as usize, 1),
         (7, 4398, 4 * ROUNDS),
     ] {
         if p[i]["site"] != "qft" || p[i]["xw"] != width || p[i]["count"] != count {
@@ -738,7 +738,7 @@ mod tests {
         });
         let bill = derive(&binding, &ledger, &plan).expect("coherent catalytic step");
         assert_hrs_budget_and_q(&bill);
-        assert_eq!(bill["registers"], 8493);
+        assert_eq!(bill["registers"], 8494);
         assert!(bill["changes"].get("step2").is_some());
     }
 

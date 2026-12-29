@@ -52,7 +52,7 @@ impl Settlement {
 
 impl Scale {
     pub fn new() -> Self {
-        Self::with_bits(4095)
+        Self::with_bits(4096)
     }
 
     // Use native_catalytic's denominator for the entire joint ledger, including

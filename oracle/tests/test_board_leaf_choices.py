@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(os.path.dirname(HERE), "fixtures")
 SCHEMA = "forshor.phase-leaf/v1"
 WORK = 2347
-ROUNDS_CALLS = 8190          # cmpLowM: two calls per exponent bit
+ROUNDS_CALLS = 8192          # cmpLowM: two calls per exponent bit
 
 
 def _bin():

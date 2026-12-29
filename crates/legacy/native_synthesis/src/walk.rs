@@ -504,7 +504,7 @@ pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
         ("work", 2347),
         ("data", 2049),
         ("scratch", 4398),
-        ("exponent", 4095),
+        ("exponent", 4096),
     ] {
         sites.insert(name, walk.qft(width)?);
         if let Some(comp) = row["arithmetic_ct"].get(name) {
@@ -524,7 +524,7 @@ pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
         .max(1 + need["step4"][0])
         .max(1 + need["step5"][1]);
     let scratch = qres("scratch").max(1 + need["step4"][1]);
-    let static_q = 12889 + data + work + scratch + qres("exponent");
+    let static_q = 12890 + data + work + scratch + qres("exponent");
     Ok(Layout {
         sites,
         ct_sites,
