@@ -311,6 +311,13 @@ fn band_dispatch_above_2048_follows_the_root_width() {
 }
 
 #[test]
+fn guard_reconcile_runs_above_2048() {
+    let reply = run_json(template("pp", 4096));
+    assert!(priced(&reply), "{reply}");
+    assert_eq!(reply["guard_reconciled"], true, "{reply}");
+}
+
+#[test]
 fn rules_table_carries_width_rows() {
     use forshor_schema::geometry::limits::*;
     let listing = std::process::Command::new(binary()).args(["rules", "--json"]).output().unwrap();

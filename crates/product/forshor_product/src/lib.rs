@@ -401,7 +401,8 @@ impl Session {
                 })
             })
             .collect::<Outcome<Vec<_>>>()?;
-        let plan = plan::build(&req, &tables, &thresholds, &evidence)?;
+        let root = root_width(&req)? as u32;
+        let plan = plan::plan_for(&req, &tables, &thresholds, &evidence, root)?;
         let normalized = serde_json::to_vec(&req).map_err(|_| Error::Limit("request_encoding"))?;
         let mut hasher = Sha256::new();
         hasher.update(PROFILE.as_bytes());
@@ -416,7 +417,7 @@ impl Session {
             "ok":true, "state":"structural", "mode":req.mode, "overflow":req.overflow,
             "route_scope":if req.shave() && req.single_tree().is_some() { "internal_tree_shave_only" } else { "product_structure" },
             "tree":req.single_tree().is_some(), "scratch_negation":req.scratch_negation, "sliced_add":req.sliced_add,
-            "width":2048, "tables":table_ids, "general_points":general,
+            "width":root, "tables":table_ids, "general_points":general,
             "column_proofs":certificates,
             "table_evidence":if certificates.iter().all(|v| *v) { "verified_matrix_and_columns" } else { "verified_matrix" },
             "matrix_proofs":tables.len(),

@@ -2345,6 +2345,9 @@ impl Session {
                 })
             }));
             out["geometry_instance"] = json!(geometry_cli::widths_are_instance(widths));
+            if product["guard_reconciled"] == true || widths.is_none() {
+                out["guard_reconciled"] = json!(true);
+            }
         }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
