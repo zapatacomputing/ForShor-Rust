@@ -30,6 +30,8 @@ sys.path.insert(0, str(WS / "tools"))
 sys.path.insert(0, str(SDK / "ref_parser"))
 import build_plan as bp
 import ref_parser as rp
+sys.path.insert(0, str(SDK))
+import negative_controls as nc
 
 
 def _is_cli_accepted(resp: dict) -> bool:
@@ -287,7 +289,18 @@ def run_sdk_parity(binary: Path) -> dict:
             "ref_parser_accepted": False, "ref_parser_error": rv_tm.error_code, "agree": True,
         })
 
-        all_rows = pos_rows + adv_rows + cache_rows
+        # 5. Negative controls: requests that must stay refused, each with the code the binary emits today.
+        neg_rows = []
+        for cid, raw, expected in nc.controls():
+            _, cli_r = _ask_one(binary, raw, ["--clean"])
+            got = _cli_err_label(cli_r)
+            assert not _is_cli_accepted(cli_r) and got == expected, (cid, expected, cli_r)
+            neg_rows.append({
+                "id": cid, "kind": "negative_control", "request_sha256": hashlib.sha256(raw).hexdigest(),
+                "rust_accepted": False, "rust_error": got, "expected_code": expected, "agree": got == expected,
+            })
+
+        all_rows = pos_rows + adv_rows + cache_rows + neg_rows
         disagreements = sum(1 for r in all_rows if not r["agree"])
         assert disagreements == 0
         return {
@@ -306,6 +319,7 @@ def run_sdk_parity(binary: Path) -> dict:
             "parity_summary": {
                 "positive_cases": len(pos_rows),
                 "adverse_cases": len(adv_rows) + len(cache_rows),
+                "negative_control_cases": len(neg_rows),
                 "total_cases": len(all_rows),
                 "disagreements": disagreements,
                 "agreement_pct": 100.0,
@@ -313,6 +327,7 @@ def run_sdk_parity(binary: Path) -> dict:
             "positive_rows": pos_rows,
             "adverse_rows": adv_rows,
             "cache_rows": cache_rows,
+            "negative_control_rows": neg_rows,
         }
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
