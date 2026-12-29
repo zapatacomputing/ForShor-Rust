@@ -163,6 +163,12 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             QECGatesCost(),
         )
         self.assertEqual(int(gc_bp.toffoli), 90 * n_test * n_test)
+        bp_dr = arithmetic.InPlaceModMulBloq(
+            width_bits=n_test, multiplier=3, modulus=17, variant="beauregard_pair", use_qft_draper=True
+        )
+        gc_bp_dr = get_cost_value(bp_dr, QECGatesCost())
+        self.assertEqual(int(gc_bp_dr.rotation), 12 * n_test * (n_test + 1) * (n_test + 2))
+        self.assertEqual(int(gc_bp_dr.clifford), 8 * n_test * (n_test + 1) * (n_test + 2))
         gc_da = get_cost_value(
             arithmetic.InPlaceModMulBloq(width_bits=n_test, multiplier=3, modulus=17, variant="dialog_approx"),
             QECGatesCost(),
