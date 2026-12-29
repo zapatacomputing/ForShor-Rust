@@ -224,18 +224,64 @@ fn normalized_request(mut input: Value) -> Result<Value> {
     o.entry("exact_widths").or_insert(json!(true));
     o.entry("scratch_negation").or_insert(json!(false));
     o.entry("overflow").or_insert(json!("grow"));
+    canonical_shave_fields(o);
     if o.get("sliced_add") == Some(&Value::Bool(false)) {
         o.remove("sliced_add");
     }
     Ok(input)
 }
 
-fn set_identity(row: &Value) -> Result<Value> {
+/// One spelling per circuit: a walk that shaves every node drops
+/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`)
+/// and a tree that spells the band walk (`method_rules::canonical_shave_tree`).
+/// Returns the fields it dropped, in a fixed order.
+fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'static str> {
+    let all_shave = match o.get("overflow") {
+        Some(Value::String(mode)) => mode == "shave",
+        Some(Value::Array(modes)) => !modes.is_empty() && modes.iter().all(|m| m == "shave"),
+        _ => false,
+    };
+    let scratch = o.get("scratch_negation") == Some(&Value::Bool(true));
+    let sliced = o.get("sliced_add") == Some(&Value::Bool(true));
+    let (keep_scratch, keep_sliced) = method_rules::canonical_shave_fields(all_shave, scratch, sliced);
+    let mut dropped = Vec::new();
+    if sliced && !keep_sliced {
+        o.remove("sliced_add");
+        dropped.push("sliced_add");
+    }
+    if scratch && !keep_scratch {
+        o.insert("scratch_negation".into(), json!(false));
+        dropped.push("scratch_negation");
+    }
+    if all_shave && o.contains_key("tree") {
+        let spells = serde_json::to_vec(&Value::Object(o.clone()))
+            .is_ok_and(|raw| forshor_product::tree_spells_band_walk(&raw));
+        if !method_rules::canonical_shave_tree(all_shave, spells) {
+            o.remove("tree");
+            dropped.push("tree");
+        }
+    }
+    dropped
+}
+
+/// The fields `normalized_request` drops from a submitted request.
+fn canonicalised_fields(raw: Option<&Value>) -> Vec<&'static str> {
+    match raw.and_then(Value::as_object) {
+        Some(o) => canonical_shave_fields(&mut o.clone()),
+        None => Vec::new(),
+    }
+}
+
+fn row_request(row: &Value) -> Value {
     let mut product = row["request"].clone();
     if row["methods"]["adder"] == "sliced" {
         product["sliced_add"] = json!(true);
     }
-    normalized_request(product)
+    product
+}
+
+fn set_identity(row: &Value) -> Result<Value> {
+    normalized_request(row_request(row))
 }
 
 fn lookup_by_id(overlay: &BTreeMap<String, Value>, id: &str) -> Result<Value> {
@@ -2069,12 +2115,14 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
-        let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_identity(r)?,
-            (_, Some(v), _) => normalized_request(v.clone())?,
-            (_, _, Some(p)) => set_identity(p)?,
+        let submitted_request = match (record, msg.get("request"), parent) {
+            (Some(r), _, _) => row_request(r),
+            (_, Some(v), _) => v.clone(),
+            (_, _, Some(p)) => row_request(p),
             _ => return Err("missing_product"),
         };
+        let canonicalised = canonicalised_fields(Some(&submitted_request));
+        let request = normalized_request(submitted_request)?;
         let mut choices = match record {
             Some(r) if kind == 2 => r["submitted"].clone(),
             Some(r) => product_options(&r["submitted"]),
@@ -2273,6 +2321,9 @@ impl Session {
                     .ok_or("limits")?
                     .push(json!("G1:coherent_descending_experiment"));
             }
+        }
+        if !canonicalised.is_empty() {
+            plan["canonicalised"] = json!(canonicalised);
         }
         if structural_only {
             plan["admission_limits"]
@@ -4590,12 +4641,14 @@ mod scoring_rules {
             assert_eq!(n(&ev["replaced_rotations"]), rot0);
             assert_eq!(b["error_budget"]["reserved_before_rotations"], "0");
             assert!(b["T_num"].is_string() && b["T_den"].is_string());
-            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per HW Toffoli.
+            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per AND
+            // (cells and weight tree); the coherent site pays the uncompute Toffoli too.
             let measured = run(&req("pp", &pp,
                 leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), delta));
             assert_complete(&measured);
             let saved = n(&b["base_T"]) - n(&measured["bill"]["base_T"]);
-            assert_eq!(saved, 4 * n(&ev["hw_toffolis"]));
+            assert_eq!(saved, 4 * (n(&ev["hw_toffolis"]) + n(&ev["cell_ands"])));
+            assert_eq!(ev["t_per_cell_and"], 8);
             assert_eq!(measured["bill"]["Q"], b["Q"]);
         }
 
@@ -4640,13 +4693,14 @@ mod scoring_rules {
             assert_eq!(reply["state"], "native_synthesis");
         }
         // The standalone PhaseTripleProduct is uncontrolled too: measured uncompute saves 4 T per
-        // HW Toffoli, and mixed rounding prices an expected T under a MODEL basis.
+        // AND, and mixed rounding prices an expected T under a MODEL basis.
         let coherent = run(&req("ptp", &ptp, leaf(json!({"form": "hwp", "r_cap": 8})), "1e-2"));
         let measured = run(&req("ptp", &ptp,
             leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), "1e-2"));
         assert_complete(&measured);
         assert_eq!(n(&coherent["bill"]["base_T"]) - n(&measured["bill"]["base_T"]),
-                   4 * n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"]));
+                   4 * (n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"])
+                        + n(&coherent["bill"]["attribution"]["leaf"]["cell_ands"])));
         let ptp_mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true,
                                     "fresh_rng": true}));
         let reply = run(&req("ptp", &ptp, ptp_mixed.clone(), "1e-2"));

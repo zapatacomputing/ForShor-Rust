@@ -409,8 +409,15 @@ every v).  The catalyst preparation is charged on the standalone board as in com
 **Hamming-weight phasing** (Gidney 2018; Kivlichan et al. 2020): the full-adder tree is
 built and checked on every input for m = 2..8; it costs exactly `m − popcount(m)` ANDs
 and produces `⌈log2(m+1)⌉` weight bits, holding the carries live.  The `hwp` leaf's
-`cell_ands = w²` is consistent with this tree in T, and its `ancilla_peak` covers
-the weight register (checked on the component probe).
+whole site (`sim/hwp.py`) is built too: per antidiagonal chunk of `m` cells it computes
+the `m` cells (`m` ANDs), the tree, one rotation per weight bit, then undoes all of it,
+run on every operand value for small `(lx, lz)` with the phase and clean ancillas
+checked.  A measured site (`measured_uncompute: true`) undoes each AND by measurement:
+`ANDs` gates, 4 T per AND.  A coherent site cannot measure and undoes each AND with a
+Toffoli: `2·ANDs` gates, 8 T per AND at the board's 4 T per Toffoli.  The binary bills
+both exactly that (`test_circuits_hwp.py`, against the component probe), and the
+measured site's rule row `leaf.hwp.measured_uncompute` has class `wait`: priced, not
+ranked until the measured kick leaf is proved in Lean.
 
 ---
 

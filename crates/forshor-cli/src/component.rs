@@ -147,13 +147,18 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     Ok(reply("leaf", t, a + ctrl_ands(rot), rot, ctrl_q(need, reg), "ptp-leaf/gidney"))
                 }
                 "hwp" => {
-                    if controlled && flag(obj, "measured_uncompute")? {
+                    let measured = flag(obj, "measured_uncompute")?;
+                    if controlled && measured {
                         return Err("measure_under_control");
                     }
                     let r_cap = json::opt_u64(obj, "r_cap")?;
                     let (cells, hw_tof, rot, scratch) =
                         crate::compose::overlays::hwp_leaf_cost(wx, wz, r_cap);
-                    Ok(reply("leaf", hw_tof, cells + ctrl_ands(rot), rot, scratch, "hwp/gidney2018-kivlichan2020"))
+                    // A coherent site undoes every AND (cells and tree) with a coherent Toffoli;
+                    // a measured site undoes them by measurement, at no Toffoli.
+                    let uncompute = if measured { 0 } else { cells + hw_tof };
+                    Ok(reply("leaf", hw_tof + uncompute, cells + ctrl_ands(rot), rot, scratch,
+                             "hwp/gidney2018-kivlichan2020"))
                 }
                 "load_free_leaf_p" => {
                     let b = json::opt_u64(obj, "b")?.ok_or("catalyst_bits")?;
@@ -180,5 +185,40 @@ pub fn evaluate(data: &Value) -> Result<Value> {
             }
         }
         _ => Err("component"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evaluate;
+    use serde_json::json;
+
+    fn hwp(wx: u64, wz: u64, measured: bool) -> serde_json::Value {
+        evaluate(&json!({"board": "component", "component": "leaf", "form": "hwp", "wx": wx, "wz": wz,
+                         "r_cap": 3, "measured_uncompute": measured}))
+        .unwrap()
+    }
+
+    #[test]
+    fn hwp_coherent_site_pays_uncompute() {
+        // 4 T per Toffoli: a coherent site pays one Toffoli to compute and one to uncompute
+        // every AND, 8 T per AND (oracle/sim/hwp.py measures 2 * ANDs Toffoli-cost gates).
+        for (wx, wz) in [(1, 1), (3, 4), (4, 4), (16, 9)] {
+            let (cells, tree, _, _) = crate::compose::overlays::hwp_leaf_cost(wx, wz, Some(3));
+            let got = hwp(wx, wz, false);
+            assert_eq!(got["T"], json!(8 * (cells + tree)), "{got}");
+            assert_eq!(got["toffoli"].as_u64().unwrap() + got["and"].as_u64().unwrap(), 2 * (cells + tree));
+        }
+    }
+
+    #[test]
+    fn hwp_measured_site_stays_compute_only() {
+        for (wx, wz) in [(1, 1), (3, 4), (4, 4), (16, 9)] {
+            let (cells, tree, _, _) = crate::compose::overlays::hwp_leaf_cost(wx, wz, Some(3));
+            assert_eq!(hwp(wx, wz, true)["T"], json!(4 * (cells + tree)));
+        }
+        let row = crate::rules_table::find_rule("leaf.hwp.measured_uncompute").expect("measured hwp row");
+        assert_eq!(row.class, forshor_schema::VerdictClass::Wait);
+        assert!(!row.rankable);
     }
 }

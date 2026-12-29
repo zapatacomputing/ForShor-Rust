@@ -124,9 +124,6 @@ pub fn derive(request: &Value, n: u64) -> Result<Value> {
     };
     let scratch = flag("scratch_negation")?;
     let sliced = flag("sliced_add")?;
-    if scratch && sliced {
-        return Err("PTP sliced add conflicts with scratch negation".into());
-    }
     let bands = compile(request)?;
     let mut levels = Vec::new();
     let mut w = n;
@@ -176,4 +173,29 @@ pub fn derive(request: &Value, n: u64) -> Result<Value> {
         "Q":3*n + growth + 2 + clean, "Q_label":"live_formula",
         "toffoli":count(&toffoli), "and":count(&ands), "leaves":count(&nodes),
         "leaf_width":w, "growth":growth, "scratch":clean, "levels":levels}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliced_add_and_scratch_negation_price_together() {
+        // A node's side operations run one after another: the scratch
+        // register (width + 1) and the add's carries are never live together,
+        // and the two options' Toffoli/AND counts add.
+        let band: Value = serde_json::from_str(r#"{"k": 4, "ops": [[3, 2, 0, 0, 0], [3, 1, 3, 0, 0], [3, 1, 2, 0, 0], [2, 2], [0, 2, 1], [3, 2, 1, 0, 0], [2, 2], [4, 0], [4, 1], [4, 2], [4, 3], [2, 2], [3, 2, 1, 0, 0], [3, 2, 3, 1, 2], [3, 2, 3, 0, 0], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0], [0, 1, 1], [3, 1, 2, 0, 0], [0, 2, 1], [3, 2, 3, 0, 1], [3, 2, 3, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [2, 2], [3, 2, 1, 0, 0], [1, 2, 2], [3, 1, 2, 0, 2], [3, 1, 2, 0, 1], [0, 2, 2], [3, 2, 0, 1, 4], [3, 2, 0, 0, 0], [3, 1, 3, 0, 4], [3, 1, 3, 1, 0], [1, 1, 1], [3, 1, 0, 1, 4], [3, 1, 0, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [0, 2, 1], [3, 2, 1, 0, 2], [3, 2, 1, 0, 1], [1, 2, 3], [0, 1, 1], [3, 1, 2, 1, 2], [3, 1, 2, 0, 0], [0, 1, 2], [3, 1, 0, 0, 1], [3, 1, 0, 0, 0], [3, 2, 3, 0, 3], [3, 2, 3, 0, 2], [0, 2, 2], [3, 2, 0, 1, 2], [3, 2, 0, 0, 0], [3, 1, 3, 0, 5], [3, 1, 3, 0, 4], [2, 1], [4, 1], [4, 2], [2, 1], [3, 1, 2, 0, 0], [1, 1, 3], [3, 2, 1, 1, 2], [3, 2, 0, 1, 0], [1, 2, 4], [3, 1, 3, 1, 4]], "points": [[false, 0], [false, 1], [false, -1], [true, 0], [true, 2], [true, -2], [false, 2], [false, -2], [false, -4], [false, 4]], "threshold": 520}"#).unwrap();
+        let req = |scratch: bool, sliced: bool| {
+            json!({"mode": "PhaseTripleProduct", "bands": [band.clone()],
+                   "scratch_negation": scratch, "sliced_add": sliced})
+        };
+        let r = |scratch, sliced| derive(&req(scratch, sliced), 2048).unwrap();
+        let (plain, sl, sc, both) = (r(false, false), r(false, true), r(true, false), r(true, true));
+        for field in ["toffoli", "and", "base_T"] {
+            let f = |v: &Value| v[field].as_u64().unwrap();
+            assert_eq!(f(&both) + f(&plain), f(&sl) + f(&sc), "{field}");
+        }
+        assert_eq!(both["Q"], sc["Q"]);
+        assert_eq!(both["rotations"], sc["rotations"]);
+    }
 }
