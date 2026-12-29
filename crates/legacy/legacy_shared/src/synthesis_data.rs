@@ -349,6 +349,44 @@ pub struct RotationPrice {
     pub rankable: bool,
 }
 
+/// True when operator-norm tolerance `eps_num / eps_den` has diamond tolerance `2 * eps < 2^-56`
+/// (finer than the 56-bit base direct table, so a receipt must carry `rotation_price`).
+pub fn is_finer_than_56_bits(
+    eps_num: &num_bigint::BigUint,
+    eps_den: &num_bigint::BigUint,
+) -> bool {
+    use num_traits::Zero;
+    !eps_num.is_zero() && !eps_den.is_zero() && (eps_num << 57usize) < *eps_den
+}
+
+/// Build the JSON `rotation_price` receipt object for a priced rotation.
+pub fn rotation_price_receipt_json(
+    price: &RotationPrice,
+    eps_num: &num_bigint::BigUint,
+    eps_den: &num_bigint::BigUint,
+    sampled_table_sha256: &str,
+) -> serde_json::Value {
+    let eps = forshor_schema::Rational::new(eps_num.clone(), eps_den.clone())
+        .map(|r| r.to_string())
+        .unwrap_or_else(|_| format!("{eps_num}/{eps_den}"));
+    let mut obj = serde_json::json!({
+        "basis": price.basis,
+        "t_per_rotation": price.t_per_rotation.to_string(),
+        "k": price.k,
+        "eps": eps,
+    });
+    match price.basis {
+        "LIVE_TABLE" => {
+            obj["rotation_table_sha256"] = serde_json::json!(TABLE);
+        }
+        "SAMPLED_MEAN" => {
+            obj["rotation_table_sha256"] = serde_json::json!(sampled_table_sha256);
+        }
+        _ => {}
+    }
+    obj
+}
+
 /// Exact value of a finite non-negative `f64` (bit decomposition only, no float arithmetic).
 fn f64_exact(v: f64) -> Option<forshor_schema::Rational> {
     use num_bigint::BigUint;

@@ -29,8 +29,14 @@ def test_binary_prices_direct_at_2pow_minus_150(price):
 
 def test_receipt_table_sha_is_the_pin(price):
     pin = json.load(open(os.path.join(ROOT, "data", "synthesis", "pin.json")))
-    rp = _qft(price, "5e-43")["rotation_price"]
-    assert rp["rotation_table_sha256"] == pin["sampledMean"]["fileSha256"]
+    # In the (56, 72] live table band, rotation_table_sha256 is the direct table digest;
+    # on a BOUND price (> 72 bits), no table digest is emitted (basis says BOUND).
+    rp_live = _qft(price, "6e-17")["rotation_price"]
+    assert rp_live["basis"] == "LIVE_TABLE"
+    assert rp_live["rotation_table_sha256"] == pin["fileSha256"]
+    rp_bound = _qft(price, "5e-43")["rotation_price"]
+    assert rp_bound["basis"] == "BOUND"
+    assert "rotation_table_sha256" not in rp_bound
 
 
 def test_floor_is_exact_at_1e_60(price):
@@ -114,3 +120,36 @@ def test_past_the_floor_fallback_and_mixed_are_unranked_not_silent(price):
         assert r["rotation_price"]["basis"] == "BOUND"
         assert r["rotation_price"]["t_per_rotation"] is None
         assert r["rankable"] is False and r["ranking"]["class"] == "wait"
+
+
+def test_direct_56_to_72_live_table_emits_rotation_price_and_ranks(price):
+    r = _qft(price, "6e-17")
+    assert r["ok"] is True
+    rp = r["rotation_price"]
+    assert rp["basis"] == "LIVE_TABLE"
+    assert rp["k"] == 63
+    assert rp["t_per_rotation"] == "262/1"
+    assert rp["eps"] == "3/29900000000000000000"
+    assert "rankable" not in r and "ranking" not in r
+
+
+def test_comparator_and_pp_emit_rotation_price_beyond_56_bits(price):
+    rc = price(dict(COMPARATOR, delta="1e-30"))
+    assert rc["ok"] is True
+    assert rc["rotation_price"]["basis"] == "BOUND"
+    assert rc["rotation_price"]["k"] == 111
+    assert rc["rotation_price"]["t_per_rotation"] == "454/1"
+    assert rc["rankable"] is False
+
+    cat = json.load(open(os.path.join(ROOT, "data", "catalog.json")))
+    pp_req = cat[2]["request"]
+    r_pp = price({
+        "board": "pp",
+        "request": pp_req,
+        "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "direct"}},
+        "delta": "1e-20",
+    })
+    assert r_pp["ok"] is True
+    assert r_pp["rotation_price"]["basis"] == "BOUND"
+    assert r_pp["rotation_price"]["k"] > 72
+    assert r_pp["rankable"] is False
