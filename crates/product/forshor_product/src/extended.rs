@@ -2777,7 +2777,7 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
     Ok((shave_bands, sp.tree.clone().unwrap_or_default(), name, dig))
 }
 
-fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
+pub(crate) fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
     let expected_len = if req.triple() { 3 } else { 2 };
     match &req.widths {
         None => Ok(vec![2048; expected_len]),
@@ -2929,9 +2929,6 @@ pub fn evaluate(
     if req.ptp_squarer_a2z {
         return Err(Error::Refused(crate::A2Z_REFUSAL));
     }
-    if req.scratch_negation && req.sliced_add {
-        return Err(Error::Refused("sliced_options"));
-    }
     let any_shave = match &req.overflow {
         OverflowSpec::Uniform(Overflow::Shave) => true,
         OverflowSpec::PerNode(modes) => modes.contains(&Overflow::Shave),
@@ -2942,7 +2939,17 @@ pub fn evaluate(
         OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Grow),
         OverflowSpec::Uniform(Overflow::Shave) => false,
     };
-    if any_shave && (req.scratch_negation || req.sliced_add || !req.exact_widths) {
+    let all_shave = match &req.overflow {
+        OverflowSpec::Uniform(Overflow::Shave) => true,
+        OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Shave),
+        OverflowSpec::Uniform(Overflow::Grow) => false,
+    };
+    // A scanned-width walk is a different circuit from the exact-width shave
+    // walk. Sliced adds and scratch negation belong to growing nodes; on a
+    // walk with no growing node they arrive already dropped (one spelling).
+    if any_shave && !req.exact_widths
+        || all_shave && (req.scratch_negation || req.sliced_add)
+    {
         return Err(Error::Refused("shave_options"));
     }
     let mut cfg = req.resolve_af_cfg().map_err(Error::Refused)?;

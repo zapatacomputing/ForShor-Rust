@@ -35,8 +35,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 
 ### Tier 1 — Verus Layer-1 Kernels (`18` Crates)
 - Verus proves `18` Layer-1 Rust kernel crates with `--no-cheating`.
-- The proof suite passes `742` verification checks with `0` errors.
-- The proof-mutation suite kills `206/206` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
+- The proof suite passes `744` verification checks with `0` errors.
+- The proof-mutation suite kills `216/216` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
 - All workspace crates enforce `#![forbid(unsafe_code)]`.
 - Layer-0 ingress and admissibility paths use integer and rational arithmetic only.
 
@@ -64,8 +64,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 |---|---:|
 | Workspace crates (acyclic DAG) | **`67`** (`57` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`185`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
-| Verus `--no-cheating` crates | **`18/18`** (`742` verified checks, `0` errors) |
-| Verus proof-mutation suite | **`206/206` killed (`100.0%`, `0` survivors)** |
+| Verus `--no-cheating` crates | **`18/18`** (`744` verified checks, `0` errors) |
+| Verus proof-mutation suite | **`216/216` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
 | Compiler warnings | **`0`** (`release == cold` bit-for-bit identical binary) |
@@ -114,7 +114,7 @@ echo '{"board":"qft","width":32,"driver":"classic","m":16,"readout":"coherent"}'
 Configure toolchain paths if using non-default locations (`FORSHOR_VERUS_DIR`, `FORSHOR_RUSTUP_HOME`, `FORSHOR_CARGO_HOME`):
 
 ```bash
-# 1. Verified offline build (18/18 Verus --no-cheating + 206/206 mutant kills)
+# 1. Verified offline build (18/18 Verus --no-cheating + 216/216 mutant kills)
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/build_verified.py --adverse ./out_build
 
 # 2. Dual-run DAG cache & S5 kernel pin battery (15/15 boards)
