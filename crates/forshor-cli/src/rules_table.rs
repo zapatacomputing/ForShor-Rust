@@ -63,8 +63,17 @@ const fn rule(
     Rule { id, class, applies_to, message, fix, value: None, rankable: false, lean: None, s4_build_sha256: None }
 }
 
-/// The row of `id`, if it is registered.
+/// Codes other layers emit for a rule that has a row under another id: `(code, rule id)`. An alias is not a row, so
+/// the printed table lists each rule once. A refusal object for an aliased code carries `code` = the alias as
+/// emitted and `rule_id` = the canonical rule's id.
+const ALIASES: &[(&str, &str)] = &[
+    ("E:effect-meas-under-ctrl", "measure_under_control"),
+    ("E:measure-under-control", "measure_under_control"),
+];
+
+/// The row of `id`, if it is registered, directly or as an alias of a registered rule.
 pub fn find_rule(id: &str) -> Option<&'static Rule> {
+    let id = ALIASES.iter().find(|(code, _)| *code == id).map_or(id, |(_, rule)| *rule);
     RULES.binary_search_by(|r| r.id.cmp(id)).ok().map(|i| &RULES[i])
 }
 
@@ -312,7 +321,6 @@ pub static RULES: &[Rule] = &[
     rule("E:ip-modmul-width-range", VerdictClass::Rule, &[Layer::Binary], "The in-place modular multiplier's operand width is outside the range its circuit is defined for.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("E:ir-zero-t-per-rot", VerdictClass::Rule, &[Layer::Binary], "A subroutine record prices its rotations at zero T each.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("E:mb-qft-param-range", VerdictClass::Rule, &[Layer::Binary], "A parameter of the measurement-based QFT is outside the range its construction is defined for.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
-    rule("E:measure-under-control", VerdictClass::Rule, &[Layer::Binary], "A measurement sits under a control, which a coherent circuit cannot do.", "Move the measurement outside the controlled part, or remove the control."),
     rule("E:merged-window-dirty-reuse", VerdictClass::Rule, &[Layer::Binary], "A windowed step writes into a target register a prior step left dirty.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("E:merged-window-limit", VerdictClass::Limit, &[Layer::Binary], "The windowed schedule's exponent bits, operand bits or base count is zero or past its limit.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("E:merged-window-reg-id-range", VerdictClass::Rule, &[Layer::Binary], "The windowed schedule names a register number outside its declared register range.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
@@ -1366,7 +1374,7 @@ pub static RULES: &[Rule] = &[
     rule("max_error scale exceeds 60", VerdictClass::Rule, &[Layer::Binary], "A size in the method selection (max error scale 60) grew past the largest value the pricer can hold.", "Use an exponent from 1 to 60 after `e-` in `max_error`."),
     rule("max_error units", VerdictClass::Rule, &[Layer::Binary], "The error allowance of the QFT driver cannot be met: max error units.", "Write `max_error` in the `fourier` entry as a string `<digits>e-<scale>` with scale at most 60, a value below 1, and no trailing zero in the digits (for example `5e-7`)."),
     rule("max_leaf_bits must be positive", VerdictClass::Rule, &[Layer::Binary], "Max leaf bits must be positive.", "Set `max_leaf_bits` to a whole number of at least 1 on each `transforms.catalytic` site, or remove it."),
-    rule("measure_under_control", VerdictClass::Rule, &[Layer::Binary], "The setting \"measure under control\" of the compose board is not accepted as written.", "For an `hwp` leaf, set `measured_uncompute` to `false` whenever the leaf is `controlled` (or a controlled part); use `measured_uncompute` `true` only on uncontrolled leaves."),
+    rule("measure_under_control", VerdictClass::Rule, &[Layer::Binary], "A measurement sits under a control, which a coherent circuit cannot do.", "Move the measurement outside the controlled part, or remove the control. For the compose leaf, set `measured_uncompute` to `false` or use the semiclassical readout."),
     rule("measured_has_no_iqft", VerdictClass::Rule, &[Layer::Binary], "The compose board is missing something it needs: measured has no iqft.", "With `readout` set to `semiclassical`, remove `iqft`; or set `readout` to `coherent` to keep `iqft`."),
     rule("measurement_count", VerdictClass::Rule, &[Layer::Binary], "The setting \"measurement count\" of the certify board is not accepted as written.", "Lower `repetitions` (1 to 1000000000) or the Fourier `rounds`: measured fallback occurrences times `repetitions` must fit in 64 bits."),
     rule("method_object", VerdictClass::Rule, &[Layer::Binary], "The field `synthesis` of the compose board is not accepted as written: method object.", "Write `synthesis` as an object mapping a role (or `default`) to a method."),

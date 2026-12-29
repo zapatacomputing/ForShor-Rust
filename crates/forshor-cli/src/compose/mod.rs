@@ -1164,6 +1164,66 @@ mod slot3_tests {
         );
     }
 
+    fn hwp_request(comparator: Option<&str>, measured: bool, readout: &str) -> Value {
+        let mut req = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": measured},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": readout,
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        if let Some(kind) = comparator {
+            req["comparator"] = json!({"kind": kind});
+        }
+        req
+    }
+
+    #[test]
+    fn hwp_measured_controlled_subsite_in_uncontrolled_part_refused() {
+        // The HRS comparator folds scratch sub-sites whose evidence carries `controlled = true` into an
+        // uncontrolled part; a measured uncompute on them is measurement under coherent control.
+        let mut session = forshor_product::Session::default();
+        let out = evaluate(&hwp_request(Some("hrs"), true, "semiclassical"), &mut session).expect("refusal envelope");
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["reason"], "measure_under_control");
+    }
+
+    /// The same hwp leaf and sites as the refused measured request, with `measured_uncompute = false` (the
+    /// coherent uncompute), under the semiclassical readout: it prices, and the whole reply equals v1.1.0's apart
+    /// from `edition` and the additive `detail` / `refusal_object`. v1.1.0 never prices a measured hwp leaf, so
+    /// there is no measured price to compare. Set `FORSHOR_V110_BIN` to the v1.1.0 binary; without it the test
+    /// is skipped.
+    #[test]
+    fn hwp_unmeasured_same_site_semiclassical_priced_as_v110() {
+        let Some(bin) = std::env::var_os("FORSHOR_V110_BIN") else {
+            eprintln!("skipped: set FORSHOR_V110_BIN to the v1.1.0 forshor binary");
+            return;
+        };
+        let mut session = forshor_product::Session::default();
+        let req = hwp_request(Some("hrs"), false, "semiclassical");
+        let mut now = evaluate(&req, &mut session).expect("priced");
+        assert_eq!(now["ok"], true);
+        let mut child = std::process::Command::new(&bin)
+            .arg("--clean")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn v1.1.0");
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), req.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let mut old: Value = serde_json::from_slice(&out.stdout).expect("v1.1.0 reply");
+        assert_eq!(old["ok"], true);
+        for v in [&mut now, &mut old] {
+            let o = v.as_object_mut().unwrap();
+            for k in ["edition", "detail", "refusal_object"] {
+                o.remove(k);
+            }
+        }
+        assert_eq!(serde_json::to_string(&now).unwrap(), serde_json::to_string(&old).unwrap());
+    }
+
     #[test]
     fn hwp_and_load_free_leaf_p_positive_and_negative_controls() {
         let mut session = forshor_product::Session::default();

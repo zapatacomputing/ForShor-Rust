@@ -586,3 +586,24 @@ fn template_check_catches_a_code_inserting_template() {
     assert_eq!(distinct.len(), 1);
     assert!(rows.iter().all(|r| backticked(r.fix).iter().all(|n| is_own_id(n, r.id))));
 }
+
+#[test]
+fn refusal_aliases_resolve_to_one_rule() {
+    let canonical = find_rule("measure_under_control").expect("measure_under_control is registered");
+    for alias in ["E:effect-meas-under-ctrl", "E:measure-under-control"] {
+        let r = find_rule(alias).unwrap_or_else(|| panic!("{alias} does not resolve"));
+        assert!(std::ptr::eq(r, canonical), "{alias} resolves to {}", r.id);
+        assert_eq!(rule_detail(r), rule_detail(canonical));
+    }
+    // An alias is not a row of its own, so the printed table lists the rule once.
+    assert!(RULES.iter().all(|r| !r.id.starts_with("E:effect-meas") && r.id != "E:measure-under-control"));
+}
+
+#[test]
+fn non_hwp_emitter_code_gets_the_generic_message() {
+    // `E:measure-under-control` is emitted by the circuit, window, subroutine, modmul and lookup validators.
+    let r = find_rule("E:measure-under-control").unwrap();
+    assert_eq!(r.message, "A measurement sits under a control, which a coherent circuit cannot do.");
+    assert!(r.fix.starts_with("Move the measurement outside the controlled part"), "{}", r.fix);
+    assert!(std::ptr::eq(r, find_rule("E:effect-meas-under-ctrl").unwrap()));
+}
