@@ -399,11 +399,11 @@
         "core_lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
         "bridge_lean_sha256": {
           "DispatchBridge": "5d1253cd879489c3da737b300c9abed550c4b186b4a6858383502a7d4830363a",
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+          "Layer1WaveBNonVacuity": "818c1fec563972b25e47b7170f53878bbc7c5f15a0f0d922466f5b8ee5755514"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 9,
         "pub_fns_extracted_and_proved": "3/3",
         "charon_version": "0.1.343",
@@ -421,12 +421,12 @@
         "lean_bridge": "TariffsCore.lean + TariffsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
         "bridge_lean_sha256": {
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "Layer1WaveBNonVacuity": "818c1fec563972b25e47b7170f53878bbc7c5f15a0f0d922466f5b8ee5755514",
           "TariffsBridge": "09574be64eb115a84f8fb7e06274f67a9be9974386e682ad33b0ccd353f6be61"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 9,
         "pub_fns_extracted_and_proved": "3/3",
         "charon_version": "0.1.343",
@@ -444,26 +444,24 @@
         "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
         "source_sha256": "fe6f886db093e6ed67a42320cbf58bcde62071ae28e5b49292921933a9ee0121",
         "lean_bridge": "BorrowPrimCore.lean + BorrowPrimBridge.lean + Layer1WaveBNonVacuity.lean",
-        "core_lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+        "core_lean_sha256": "9cc232d19d565f23e0233d689fec2b85d87e8266031b3e7e239e783624131e96",
         "bridge_lean_sha256": {
-          "BorrowPrimBridge": "e883ebf45fc74b422459c8f158093748efd06f99e4c9a91f7cef23b447773c8c",
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+          "BorrowPrimBridge": "94e8373127c8d459b80f9e00d4c50a2f2803d20d93c121cf1101d5564e0c218f",
+          "Layer1WaveBNonVacuity": "818c1fec563972b25e47b7170f53878bbc7c5f15a0f0d922466f5b8ee5755514"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
-        "public_theorems": 11,
-        "pub_fns_extracted_and_proved": "6/6",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
+        "public_theorems": 12,
+        "pub_fns_extracted_and_proved": "7/7",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
-        "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+        "llbc_sha256": "9a9fe94d6b619e0b8f3f9332c6296a611e0b5fb5f32faa10e5d580d34fdbcd0d",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": false,
-        "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/borrow_primitive/src/**",
-        "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
-        "lean_proved_source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
-        "note": "v1.1.0 adds term_adders (the adder law: Cuccaro or Gidney units per add) and its spec adder_units. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new function."
+        "llbc_embedded_src_matches_shipped": true,
+        "extracted_from": "crates/kernel/borrow_primitive/src/lib.rs",
+        "reextraction_note": "Re-extracted and re-proved on 2026-12-29 directly from the shipped borrow_primitive source (including term_adders Cuccaro clean helper = 1); Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
+        "status": "SEALED_BYTE_PINNED"
       },
       "native_guards": {
         "source_path": "crates/kernel/native_guards/src/lib.rs",
@@ -471,12 +469,12 @@
         "lean_bridge": "NativeGuardsCore.lean + NativeGuardsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
         "bridge_lean_sha256": {
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "Layer1WaveBNonVacuity": "818c1fec563972b25e47b7170f53878bbc7c5f15a0f0d922466f5b8ee5755514",
           "NativeGuardsBridge": "c46608699b704b5773b030c3e5e755dedeb6cfd20585e7a99a2307557a208272"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 20,
         "pub_fns_extracted_and_proved": "15/15",
         "charon_version": "0.1.343",
@@ -490,7 +488,7 @@
       }
     },
     "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
-    "byte_pinned_to_shipped_source": 11,
+    "byte_pinned_to_shipped_source": 12,
     "lean_evidence": "provenance/lean/",
     "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json"
   },
@@ -500,30 +498,30 @@
       "aarch64-apple-darwin": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "10814fb4922271ba8f6b816b53b1900d2ec46ffa6cf3e8c70a83c627dac513a1",
-        "d1_sources_sha256": "e190f90cc4be99018e1cf2f16ec84e91443df71f088fb80cc116e1431a8f1ae6",
-        "release_binary_sha256": "ee26d04002ec883bb9c3e655248d684c6559bbe6eda0395d1ae9aa4eb2d55acc",
-        "cold_binary_sha256": "ee26d04002ec883bb9c3e655248d684c6559bbe6eda0395d1ae9aa4eb2d55acc",
-        "release_tarball_sha256": "ef26ea65389a1e617fec1464090d3de5a6bccdb7a016f5080f2d755219573791",
+        "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
+        "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
+        "release_binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e",
+        "cold_binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e",
+        "release_tarball_sha256": "7ec96f9c9511b37bf6df2ea52cf09feffcfb6a1ba9c8eb19c3887bf802523b4c",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 13372000,
-        "release_tarball_bytes": 4683041
+        "release_binary_bytes": 13371664,
+        "release_tarball_bytes": 4683618
       },
       "x86_64-unknown-linux-gnu": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "10814fb4922271ba8f6b816b53b1900d2ec46ffa6cf3e8c70a83c627dac513a1",
-        "d1_sources_sha256": "e190f90cc4be99018e1cf2f16ec84e91443df71f088fb80cc116e1431a8f1ae6",
-        "release_binary_sha256": "3aa102e6eda2602548615748580476a2cced010db3092dc6731386ebd65f1b51",
-        "cold_binary_sha256": "3aa102e6eda2602548615748580476a2cced010db3092dc6731386ebd65f1b51",
-        "release_tarball_sha256": "b9b0ea3043209a27507bc67cfe599a247b6f3752cbec7e9bc072b6cfb3849110",
+        "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
+        "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
+        "release_binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197",
+        "cold_binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197",
+        "release_tarball_sha256": "391a5f578707d7a6f4dd0fdbe57512164debbe190dab15b393059f845ee11838",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 15838744,
-        "release_tarball_bytes": 5282373
+        "release_binary_bytes": 15839192,
+        "release_tarball_bytes": 5282898
       }
     }
   },
@@ -535,7 +533,7 @@
     "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under the Darwin sandbox-exec zero-Lean profile; active probes all denied)",
     "sdk_4way_parity": "PASS (100.0%, 79/79 cases, C == Rust == Python == ref_parser.py)",
     "qualtran_ir_record_check": "PASS (pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0, record against bill)",
-    "circuit_oracle": "PASS (oracle/tests: each priced component against its own gate-level circuit)",
+    "circuit_oracle": "PASS (oracle/tests: 748/748 passed, 0 failed; each priced component against its own gate-level circuit)",
     "rust_hygiene": "PASS (audit_rust_hygiene: 0 violations; no Verus escapes, stubs or unsafe; float-free verified kernels)"
   },
   "previous_release": {

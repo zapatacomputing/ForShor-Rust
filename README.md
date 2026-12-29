@@ -35,8 +35,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 
 ### Tier 1 — Verus Layer-1 Kernels (`16` Crates)
 - Verus proves `16` Layer-1 Rust kernel crates with `--no-cheating`.
-- The proof suite passes `637` verification checks with `0` errors.
-- The proof-mutation suite kills `153/153` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
+- The proof suite passes `639` verification checks with `0` errors.
+- The proof-mutation suite kills `158/158` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
 - All workspace crates enforce `#![forbid(unsafe_code)]`.
 - Layer-0 ingress and admissibility paths use integer and rational arithmetic only.
 
@@ -64,8 +64,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 |---|---:|
 | Workspace crates (acyclic DAG) | **`65`** (`55` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`175`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
-| Verus `--no-cheating` crates | **`16/16`** (`637` verified checks, `0` errors) |
-| Verus proof-mutation suite | **`153/153` killed (`100.0%`, `0` survivors)** |
+| Verus `--no-cheating` crates | **`16/16`** (`639` verified checks, `0` errors) |
+| Verus proof-mutation suite | **`158/158` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
 | Compiler warnings | **`0`** (`release == cold` bit-for-bit identical binary) |
