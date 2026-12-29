@@ -112,14 +112,12 @@ fn trap_legacy_fold(site: &str) -> ! {
 #[inline]
 fn trap_legacy_fold(_site: &str) {}
 
-/// Why a request is not priced by the design pricer in this release: an option
+///Why a request is not priced by the design pricer in this release: an option
 /// whose design-tree decoder has not landed. `None` for a design it prices: an
-/// uncontrolled, unmasked PhaseProduct grow design without a forest, a slice
+/// uncontrolled, unmasked grow design without a forest, a slice
 /// policy or a modular-multiplier score.
 fn fold_gap(req: &Request) -> Option<&'static str> {
-    Some(if req.triple() {
-        "a product of three registers keeps its census price in this release"
-    } else if req.has_forest() {
+    Some(if req.has_forest() {
         "a product forest has no design tree yet"
     } else if req.slice_policy.is_some() {
         "a slice policy has no design tree yet"

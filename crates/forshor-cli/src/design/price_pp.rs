@@ -91,7 +91,12 @@ pub fn product_reply(
         forshor_product::Structured::OptionGap(_) => return Ok(census(session, OPTION_UNAVAILABLE)),
         forshor_product::Structured::Design(design) => design,
     };
-    let tree = match tree_from_product(request, &design.view(), Board::Pp) {
+    let kind = if request["mode"] == "PhaseTripleProduct" {
+        Board::Ptp
+    } else {
+        Board::Pp
+    };
+    let tree = match tree_from_product(request, &design.view(), kind) {
         Ok(tree) => tree,
         Err(r) if census_may_answer(&r) => return Ok(census(session, &r.code)),
         Err(_) => return Err(super::decode_pp::PRODUCT_REFUSED),
@@ -121,9 +126,9 @@ fn price_refusal(r: &Refusal) -> &'static str {
 /// How the PhaseProduct board prices `req` (a board message), for coverage.
 pub fn route(req: &Value) -> Result<Route, &'static str> {
     let request = super::decode_pp::product_request(req).map_err(|_| super::decode_pp::PRODUCT_REFUSED)?;
-    let data = crate::bytes(request);
+    let data = crate::bytes(request.as_ref());
     let delta = Rational::new(BigUint::from(1u8), BigUint::from(100u8)).map_err(|_| PRICE_DISAGREEMENT)?;
-    product_reply(&mut forshor_product::Session::default(), request, &data, &delta, true).map(|(_, r)| r)
+    product_reply(&mut forshor_product::Session::default(), request.as_ref(), &data, &delta, true).map(|(_, r)| r)
 }
 
 #[cfg(test)]

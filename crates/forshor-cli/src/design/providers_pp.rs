@@ -26,6 +26,8 @@ use std::collections::BTreeMap;
 
 /// The signed product leaf of a PhaseProduct design.
 pub const PP_SIGNED_LEAF: &str = "pp.signed_leaf";
+/// The signed product leaf of a PhaseTripleProduct design.
+pub const PTP_SIGNED_LEAF: &str = "ptp.signed_triple";
 /// One in-place addition of a band node's working width.
 pub const ADDER: &str = "adder.template";
 /// One negation of a band node's working width.
@@ -47,8 +49,13 @@ pub(super) fn unsupported(reason: impl Into<String>) -> Refusal {
 /// The registry of this board's node-cost providers.
 pub fn registry() -> Registry {
     let mut reg = Registry::new();
-    let providers: Vec<Box<dyn NodeCostProvider>> =
-        vec![Box::new(SignedLeaf), Box::new(Adder), Box::new(Negate), Box::new(Operands)];
+    let providers: Vec<Box<dyn NodeCostProvider>> = vec![
+        Box::new(SignedLeaf),
+        Box::new(SignedTripleLeaf),
+        Box::new(Adder),
+        Box::new(Negate),
+        Box::new(Operands),
+    ];
     for p in providers {
         reg.register(p).expect("each product provider is registered once");
     }
@@ -160,6 +167,50 @@ impl NodeCostProvider for SignedLeaf {
         let (w, (toffoli, ands, rotations)) = Self::tariff(node)?;
         let units = u128::from(toffoli) + u128::from(ands);
         let peak = forshor_product::leaf_need_rect(&w, false);
+        Ok(NodePrice {
+            t: exact_t(units, u128::from(rotations), ctx)?,
+            toffoli: units,
+            peak,
+            live: peak,
+            errors: Vec::new(),
+            leaf: None,
+        })
+    }
+}
+
+/// The signed triple-product leaf: one product circuit over its three operands.
+struct SignedTripleLeaf;
+
+impl SignedTripleLeaf {
+    fn tariff(node: &Node) -> Result<(Vec<u32>, (u64, u64, u64)), Refusal> {
+        let w = widths(node)?;
+        if w.len() != 3 {
+            return Err(unsupported("a PhaseTripleProduct leaf multiplies three operands"));
+        }
+        let t = forshor_product::leaf_tariff_rect(&w, true);
+        Ok((w, t))
+    }
+}
+
+impl NodeCostProvider for SignedTripleLeaf {
+    fn id(&self) -> &'static str {
+        PTP_SIGNED_LEAF
+    }
+
+    fn shape(&self, node: &Node) -> Result<NodeShape, Refusal> {
+        let (_, (toffoli, ands, rotations)) = Self::tariff(node)?;
+        Ok(NodeShape {
+            rotations: u128::from(rotations),
+            group: Some(ROTATION_GROUP.to_owned()),
+            counts: counts(&[("toffoli", toffoli), ("and", ands), ("leaves", 1)]),
+        })
+    }
+
+    fn price(&self, node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal> {
+        uncontrolled(PTP_SIGNED_LEAF, ctx)?;
+        let (w, (toffoli, ands, rotations)) = Self::tariff(node)?;
+        let units = u128::from(toffoli) + u128::from(ands);
+        let peak = forshor_product::leaf_need_rect(&w, true);
         Ok(NodePrice {
             t: exact_t(units, u128::from(rotations), ctx)?,
             toffoli: units,
