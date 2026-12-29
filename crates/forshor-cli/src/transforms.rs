@@ -135,9 +135,10 @@ fn families(rounds: u64, data: u64, work: u64, scratch: u64) -> [(&'static str, 
 pub fn declared_claim(binding: &Value) -> Result<(BigUint, BigUint)> {
     let selection = &binding["submitted"];
     let design = &selection["submitted_full_run"]["design"];
-    let scale = Scale::new(4398);
+    let geo = crate::accounting::binding_geometry(binding)?;
+    let scale = Scale::new(geo.scratch_w as usize);
     let mut total = BigUint::zero();
-    for (name, role, width, count) in families(4095, 2049, 2347, 4398) {
+    for (name, role, width, count) in families(geo.x_w, geo.data_carry_w, geo.work_w, geo.scratch_w) {
         let q = &design["qft"][name];
         let d = &selection["submitted_aqft_driver"][role];
         if d.is_object() {
@@ -232,16 +233,17 @@ fn driver(
     count: u64,
     d: &Value,
     request: &Value,
+    geo: &forshor_schema::geometry::OrderFindingGeometry,
     delta: Option<(u128, u128)>,
     shared: native_borrow::KickWidth,
 ) -> Result<Replacement> {
     let (base, rotations, bound, kind, p) = driver_shape(s, w, count, d)?;
     let (base, rotations, workspace) = if kind == "arithmeticCT" && request["overflow"] == "shave" {
-        native_borrow::arithmetic_ct_shared(request, w as u64, p as u64, delta, shared)
+        native_borrow::arithmetic_ct_shared(request, geo, w as u64, p as u64, delta, shared)
             .map_err(|_| "arithmetic_ct_range")?
     } else if kind == "arithmeticCT" {
         let (base, rotations, workspace, _, _) =
-            native_census::arithmetic_ct(request, w as u64, p as u64)
+            native_census::arithmetic_ct(request, geo, w as u64, p as u64)
                 .map_err(|_| "arithmetic_ct_range")?;
         (base, rotations, workspace)
     } else {
@@ -261,22 +263,26 @@ fn driver(
 
 // A change to the synthesis method cannot make an unaffordable transform
 // affordable. Test exact driver tails before selecting any pricing backend.
-pub fn check_driver(selection: &Value, plan: &Value) -> Result<()> {
+pub fn check_driver(
+    selection: &Value,
+    plan: &Value,
+    geo: &forshor_schema::geometry::OrderFindingGeometry,
+) -> Result<()> {
     // Enforce explicit m <= w on hybrid classic cuts (`HRS-PP-hybrid`,
     // both `grow` / `native_hrs` and `shave` / `native_j5hybrid`) using exact
-    // 2048-bit odd-board slot widths so `m > w` never silently clamps to `w`.
+    // the odd-board slot widths so `m > w` never silently clamps to `w`.
     if let Some(cuts) = selection
         .get("submitted_hybrid_approx_ct")
         .and_then(Value::as_object)
     {
         for (slot, width) in [
-            ("t1", 2347u64),
-            ("t2", 2049u64),
-            ("t5", 2347u64),
-            ("wide", 2050u64),
-            ("carry", 2049u64),
-            ("accum", 2049u64),
-            ("low", 2347u64),
+            ("t1", geo.work_w),
+            ("t2", geo.data_carry_w),
+            ("t5", geo.work_w),
+            ("wide", geo.data_carry_w + 1),
+            ("carry", geo.data_carry_w),
+            ("accum", geo.data_carry_w),
+            ("low", geo.work_w),
         ] {
             let Some(entry) = cuts.get(slot) else {
                 continue;
@@ -296,16 +302,16 @@ pub fn check_driver(selection: &Value, plan: &Value) -> Result<()> {
     let Some(roles) = selection.get("submitted_aqft_driver") else {
         return Ok(());
     };
-    let scale = Scale::new(4398);
+    let scale = Scale::new(geo.scratch_w as usize);
     let digits = plan["remaining_after_declarations"]
         .as_str()
         .and_then(|s| s.strip_prefix("0."))
         .ok_or("driver_pool")?;
     let mut remainder = digits.parse::<BigUint>().map_err(|_| "driver_pool")? * &scale.decimal;
     for (role, width, calls) in [
-        ("work", 2347, 8190),
-        ("dataCarry", 2049, 8190),
-        ("scratch", 4398, 16380),
+        ("work", geo.work_w as usize, 2 * geo.x_w),
+        ("dataCarry", geo.data_carry_w as usize, 2 * geo.x_w),
+        ("scratch", geo.scratch_w as usize, 4 * geo.x_w),
     ] {
         let Some(setting) = roles.get(role) else {
             continue;
@@ -337,6 +343,7 @@ pub fn price_at(
     shared: native_borrow::KickWidth,
     kick_claim: Option<(BigUint, BigUint)>,
 ) -> Result<Value> {
+    let geo = crate::accounting::binding_geometry(binding)?;
     let selection = &binding["submitted"];
     let run = &plan["order_finding"];
     let design = &selection["submitted_full_run"]["design"];
@@ -391,7 +398,7 @@ pub fn price_at(
             return Err("ambiguous_transform");
         }
         let change = if d.is_object() {
-            driver(&scale, width as usize, count, d, &binding["request"], delta, shared)?
+            driver(&scale, width as usize, count, d, &binding["request"], &geo, delta, shared)?
         } else {
             band(&scale, width as usize, count, q)?
         };
@@ -466,12 +473,18 @@ pub fn price_at(
 
 /// Steps 2/4 share the same constants. Steps 1/5 apply one multiplier per
 /// exponent power. Reuse a single error and cost settlement for both.
-fn dynamic_step(request: &Value, part: &Value, step: u8, selected: &Value) -> Result<Value> {
+fn dynamic_step(
+    request: &Value,
+    geo: &forshor_schema::geometry::OrderFindingGeometry,
+    part: &Value,
+    step: u8,
+    selected: &Value,
+) -> Result<Value> {
     let amount = selected["max_error"].as_str().ok_or("phase_budget")?;
     let calls = part["count"].as_u64().ok_or("phase_calls")?;
     let cutoff = selected["max_leaf_bits"].as_u64();
     let mut change = if matches!(step, 1 | 5) {
-        let (leaves, rounds) = native_rounds::factors(request, part, step).map_err(|e| {
+        let (leaves, rounds) = native_rounds::factors(request, geo, part, step).map_err(|e| {
             if e.contains("time limit") {
                 "component_timeout"
             } else {
@@ -481,22 +494,23 @@ fn dynamic_step(request: &Value, part: &Value, step: u8, selected: &Value) -> Re
         if rounds.len() as u64 != calls {
             return Err("wrong_round_count");
         }
-        native_catalytic::controlled(&leaves, &rounds, amount, cutoff)
+        native_catalytic::controlled_at(&leaves, &rounds, amount, cutoff, geo.scratch_w)
     } else {
-        let leaves = native_grow::leaves(request, part, step).map_err(|e| {
+        let leaves = native_grow::leaves(request, geo, part, step).map_err(|e| {
             if e.contains("time limit") {
                 "component_timeout"
             } else {
                 "grow_leaf_scope"
             }
         })?;
-        native_catalytic::choose(&leaves, calls, amount, cutoff)
+        native_catalytic::choose_at(&leaves, calls, amount, cutoff, geo.scratch_w)
     }
     .map_err(|s| match s.as_str() {
         "phase_grid_unavailable" => "phase_grid_unavailable",
         "phase_grid_boundary" => "phase_grid_boundary",
         "no_catalytic_shape" => "no_catalytic_shape",
         "phase_round_worker" => "component_worker_error",
+        e if e.contains("time limit") => "component_timeout",
         _ => "phase_grid_limit",
     })?;
     let initial = part["base"].as_u64().ok_or("missing_phase_charge")?;
@@ -545,6 +559,7 @@ pub fn step_changes(binding: &Value, reference: &Value) -> Result<Value> {
         };
         changes[key] = dynamic_step(
             &binding["request"],
+            &crate::accounting::binding_geometry(binding)?,
             &reference["parts"][index],
             step,
             selected,
@@ -634,7 +649,7 @@ mod tests {
                         slot: {"cut": "classic", key: width}
                     }
                 });
-                assert!(check_driver(&ok_sel, &plan).is_ok(), "{slot}/{key} m==w must pass");
+                assert!(check_driver(&ok_sel, &plan, &forshor_schema::geometry::OrderFindingGeometry::for_n(2048).unwrap()).is_ok(), "{slot}/{key} m==w must pass");
                 let bad_sel = json!({
                     "submitted_hybrid_approx_ct": {
                         "schema": "forshor.hybrid-approx-ct/v2",
@@ -642,7 +657,7 @@ mod tests {
                     }
                 });
                 assert_eq!(
-                    check_driver(&bad_sel, &plan),
+                    check_driver(&bad_sel, &plan, &forshor_schema::geometry::OrderFindingGeometry::for_n(2048).unwrap()),
                     Err("classic_depth_exceeds_width"),
                     "{slot}/{key} m==w+1 must refuse"
                 );

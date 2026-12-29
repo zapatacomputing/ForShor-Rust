@@ -3,7 +3,7 @@ use super::*;
 // One six-bit leaf occurring seven times, with a unit round factor.
 fn leaf(num: i128, den: BigUint, rate: f64) -> Value {
     let one = BigUint::from(1u32);
-    let mut digits = [0; LIMBS];
+    let mut digits = vec![0; DEFAULT_LIMBS];
     digits[0] = 1;
     let rounds = [Round { r: &one, digits }];
     let test = Test::new(1_000_000_000, rate).unwrap();
@@ -37,6 +37,10 @@ fn dyadic_boundary_and_reflection() {
     assert_eq!(edge["32"]["charge"], 7 * 124);
 }
 
+fn geo2048() -> forshor_schema::geometry::OrderFindingGeometry {
+    forshor_schema::geometry::OrderFindingGeometry::for_n(2048).unwrap()
+}
+
 #[test]
 fn assignment_and_single_shell_credit() {
     // Width 4 costs exactly rate, so only widths 3, 2 and 1 fire.
@@ -59,18 +63,19 @@ fn assignment_and_single_shell_credit() {
     assert_eq!(tiny["4"]["gradient"], 1);
 }
 
-#[test]
-fn every_offset_in_middle_product_interval() {
-    let d = native_grow::modulus() * 35u32;
-    let r = (BigUint::from(1u32) << 2048usize) - 1u32;
+fn every_offset(bits: usize) {
+    let limbs = limbs_for(bits as u64);
+    let d = native_grow::modulus(&OrderFindingGeometry::for_n(bits as u32).unwrap()) * 35u32;
+    let r = (BigUint::from(1u32) << bits) - 1u32;
     let round = Round {
         r: &r,
-        digits: [u64::MAX; LIMBS],
+        digits: vec![u64::MAX; limbs],
     };
+    let uncertainty = uncertainty(limbs);
     let mask = BigUint::from(u128::MAX);
-    let n = 4696usize;
+    let n = bits + 2648;
     for w in [&d - 1u32, &r / 13u32, BigUint::from(1u32)] {
-        let words = LIMBS + 2 + n.div_ceil(64);
+        let words = limbs + 2 + n.div_ceil(64);
         let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
         prefix.resize(words, 0);
         prefix.reverse();
@@ -80,12 +85,30 @@ fn every_offset_in_middle_product_interval() {
             let j = (bit % 64) as u64;
             let p = window(a, &round);
             let fixed = ((&exact >> (n - bit)) & &mask).to_u128().unwrap();
-            assert!(fixed.wrapping_sub(p << j) <= UNCERTAINTY << j);
+            assert!(fixed.wrapping_sub(p << j) <= uncertainty << j);
             if j != 0 {
-                assert!(fixed.wrapping_sub(refine(a, &round, j)) <= UNCERTAINTY);
+                assert!(fixed.wrapping_sub(refine(a, &round, j)) <= uncertainty);
             }
         }
     }
+}
+
+#[test]
+fn every_offset_in_middle_product_interval() {
+    every_offset(2048);
+}
+
+#[test]
+fn every_offset_in_middle_product_interval_at_4096() {
+    every_offset(4096);
+}
+
+#[test]
+fn legacy_controlled_limbs_and_uncertainty_at_2048_unchanged() {
+    assert_eq!(limbs_for(2048), 32);
+    assert_eq!(limbs_for(2049), 33);
+    assert_eq!(limbs_for(u64::from(MAX_N)), MAX_LIMBS);
+    assert_eq!(uncertainty(32), 65);
 }
 
 #[test]
@@ -99,6 +122,6 @@ fn bad_inputs() {
         assert!(Test::new(r, rate).is_err());
     }
     let part = json!({"rotations":1_000_000_000});
-    assert!(bins(&Value::Null, &part, 2, 1_000_000_000, 120.0).is_err());
-    assert!(bins(&Value::Null, &part, 1, 999_999_999, 120.0).is_err());
+    assert!(bins(&Value::Null, &geo2048(), &part, 2, 1_000_000_000, 120.0).is_err());
+    assert!(bins(&Value::Null, &geo2048(), &part, 1, 999_999_999, 120.0).is_err());
 }

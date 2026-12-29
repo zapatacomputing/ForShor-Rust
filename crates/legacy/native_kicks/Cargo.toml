@@ -21,3 +21,4 @@ native_taps = { path = "../native_taps" }
 native_controlled = { path = "../native_controlled" }
 native_synthesis = { path = "../native_synthesis" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }

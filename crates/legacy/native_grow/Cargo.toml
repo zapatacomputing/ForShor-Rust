@@ -16,3 +16,5 @@ sha2 = "0.10"
 forshor_product = { path = "../../product/forshor_product" }
 native_census = { path = "../native_census" }
 native_synthesis = { path = "../native_synthesis" }
+forshor-schema = { path = "../../forshor-schema" }
+legacy_shared = { path = "../legacy_shared" }

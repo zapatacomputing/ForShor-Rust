@@ -1,9 +1,10 @@
 //! #397 steps_compose.project_hybrid. Only R1, R2 and R5 can share a
 //! reference step. P4ab has its own angle even when it costs the same as R2.
 use super::{
-    int, per_call, selection::PhaseStep, split, Cost, Result as HrsResult, Run, Selection, DATA,
-    ROUNDS, WORK,
+    int, per_call, selection::PhaseStep, split, Cost, Result as HrsResult, Run, Selection,
 };
+use forshor_schema::geometry::OrderFindingGeometry;
+use legacy_shared::dims::Dims;
 use num_bigint::BigUint;
 use serde_json::{json, Map, Value};
 
@@ -13,9 +14,8 @@ use serde_json::{json, Map, Value};
 use legacy_shared::census_product as product;
 use legacy_shared::census_table as table;
 type Result<T> = std::result::Result<T, String>;
-const SIDE: u64 = WORK as u64 + 1;
 
-fn square_reserve(request: &Value) -> Result<(u64, u64)> {
+fn square_reserve(request: &Value, d: &Dims) -> Result<(u64, u64)> {
     let bands = serde_json::from_value(request["bands"].clone()).map_err(|_| "phase bands")?;
     let tables = table::compile(bands)?;
     let root = if let Some(tree) = request.get("tree") {
@@ -29,7 +29,7 @@ fn square_reserve(request: &Value) -> Result<(u64, u64)> {
     } else {
         product::Route::Bands
     };
-    let square = product::Engine::for_request(request).map_err(String::from)?.product(&tables, &root, SIDE, SIDE)?;
+    let square = product::Engine::for_request(request).map_err(String::from)?.product(&tables, &root, d.side, d.side)?;
     Ok((square.rx, square.rz))
 }
 
@@ -39,22 +39,23 @@ fn check_placement(
     native: Cost,
     caps: &Value,
     reserve: (u64, u64),
+    d: &Dims,
 ) -> HrsResult<()> {
     let (x, z) = match step {
-        1 => (DATA as u64 + 1, SIDE),
-        2 => (SIDE, DATA as u64 + 2),
-        5 => (DATA as u64 + 2, SIDE),
+        1 => (d.data + 1, d.side),
+        2 => (d.side, d.data + 2),
+        5 => (d.data + 2, d.side),
         _ => return Err("hybrid catalytic step conflict"),
     };
     let fits = |cap: u64, need: u64, width: u64| {
-        cap.checked_sub(SIDE - width)
+        cap.checked_sub(d.side - width)
             .is_some_and(|room| need <= room)
     };
     let square = fits(int(&caps[0])?, reserve.0, x) && fits(int(&caps[1])?, reserve.1, z);
-    let (a, b) = if square { (SIDE, SIDE) } else { (x, z) };
+    let (a, b) = if square { (d.side, d.side) } else { (x, z) };
     let sub = &part["expansion"][0];
     let reference = per_call(part)?;
-    if part["count"] != ROUNDS
+    if part["count"] != d.x
         || sub["xw"] != a
         || sub["zw"] != b
         || (native.base, native.rot) != (reference.base, reference.rot)
@@ -67,11 +68,13 @@ fn check_placement(
 
 fn grid(
     request: &Value,
+    geo: &OrderFindingGeometry,
     part: &Value,
     step: u8,
     choice: &PhaseStep,
     signed_wide: bool,
 ) -> HrsResult<(Value, u64, u64)> {
+    let d = &Dims::new(geo);
     let census_error = |e: String| {
         if e.contains("time limit") {
             "component_timeout"
@@ -82,15 +85,15 @@ fn grid(
         }
     };
     let (leaves, change) = if step == 2 {
-        let leaves = native_grow::leaves(request, part, step).map_err(census_error)?;
-        let out = native_catalytic::choose(&leaves, ROUNDS, choice.text, choice.cutoff);
+        let leaves = native_grow::leaves(request, geo, part, step).map_err(census_error)?;
+        let out = native_catalytic::choose_at(&leaves, d.x, choice.text, choice.cutoff, geo.scratch_w);
         (leaves, out)
     } else {
-        let (paths, rounds) = native_rounds::factors(request, part, step).map_err(census_error)?;
-        if rounds.len() as u64 != ROUNDS {
+        let (paths, rounds) = native_rounds::factors(request, geo, part, step).map_err(census_error)?;
+        if rounds.len() as u64 != d.x {
             return Err("wrong_round_count");
         }
-        let out = native_catalytic::controlled(&paths, &rounds, choice.text, choice.cutoff);
+        let out = native_catalytic::controlled_at(&paths, &rounds, choice.text, choice.cutoff, geo.scratch_w);
         (paths, out)
     };
     let change = change.map_err(|e| match e.as_str() {
@@ -98,6 +101,7 @@ fn grid(
         "phase_grid_boundary" => "phase_grid_boundary",
         "no_catalytic_shape" => "no_catalytic_shape",
         "phase_round_worker" => "component_worker_error",
+        e if e.contains("time limit") => "component_timeout",
         _ => "phase_grid_limit",
     })?;
     let mut wide_saving = 0u64;
@@ -111,7 +115,7 @@ fn grid(
                     wide_saving = wide_saving
                         .checked_add(
                             s.checked_mul(mult)
-                                .and_then(|v| v.checked_mul(ROUNDS))
+                                .and_then(|v| v.checked_mul(d.x))
                                 .ok_or("step_overflow")?,
                         )
                         .ok_or("step_overflow")?;
@@ -126,18 +130,20 @@ fn grid(
 
 pub(super) fn products(
     run: &mut Run,
+    geo: &OrderFindingGeometry,
     options: &Selection,
     request: &Value,
     parts: &Value,
     sites: &Value,
 ) -> HrsResult<(Map<String, Value>, u64)> {
+    let d = &Dims::new(geo);
     let mut changes = Map::new();
     let mut wide_signed_total = 0u64;
     let caps = &sites["pool_caps"];
     let reserve = if options.phases.is_empty() {
         None
     } else {
-        Some(square_reserve(request).map_err(|_| "hybrid_phase_placement")?)
+        Some(square_reserve(request, d).map_err(|_| "hybrid_phase_placement")?)
     };
     for (slot, role, step, index, repeats) in [
         ("load", "step1", 1, 0, 1),
@@ -149,7 +155,7 @@ pub(super) fn products(
         let peak = int(&sites["peak"][slot])?;
         let mut source = json!({"hybrid_pool_caps":caps});
         let Some(choice) = options.phases.get(role) else {
-            run.charge(slot, ROUNDS * repeats, native, peak, source);
+            run.charge(slot, d.x * repeats, native, peak, source);
             continue;
         };
         let part = &parts[index];
@@ -159,9 +165,10 @@ pub(super) fn products(
             native,
             caps,
             reserve.ok_or("hybrid_phase_placement")?,
+            d,
         )?;
         let (mut change, wide_saving, wide_extra) =
-            grid(request, part, step, choice, options.signed)?;
+            grid(request, geo, part, step, choice, options.signed)?;
 
         let bound: BigUint = change["bound_units"]
             .as_str()
@@ -183,9 +190,9 @@ pub(super) fn products(
         let rot = int(&part["rotations"])?
             .checked_sub(int(&change["rotations_removed"])?)
             .ok_or("step_overflow")?;
-        if rot % ROUNDS != 0
+        if rot % d.x != 0
             || choice.cutoff.is_none() && rot != 0
-            || step == 2 && base % ROUNDS != 0
+            || step == 2 && base % d.x != 0
         {
             return Err("hybrid phase residual");
         }
@@ -209,8 +216,8 @@ pub(super) fn products(
         changes.insert(role.to_string(), change);
         source["catalytic_step"] = json!(role);
         run.attribution
-            .push(json!({"slot":slot,"calls":ROUNDS,"total_base":base,
-            "per_call_base":(step == 2).then_some(base / ROUNDS),"per_call_rotations":rot / ROUNDS,
+            .push(json!({"slot":slot,"calls":d.x,"total_base":base,
+            "per_call_base":(step == 2).then_some(base / d.x),"per_call_rotations":rot / d.x,
             "workspace":workspace,"source":source}));
     }
     Ok((changes, wide_signed_total))
@@ -218,16 +225,17 @@ pub(super) fn products(
 
 #[test]
 fn reserve_boundary_is_not_a_rotation_count_test() {
+    let d = &Dims::new(&OrderFindingGeometry::for_n(2048).unwrap());
     // Hold both prices fixed while crossing the guard by one wire.
     let cost = Cost { base: 32, rot: 2 };
-    for (step, x, z) in [(1, 2049, SIDE), (2, SIDE, 2050), (5, 2050, SIDE)] {
+    for (step, x, z) in [(1, 2049, d.side), (2, d.side, 2050), (5, 2050, d.side)] {
         let reserve = (10, 11);
-        let caps = [reserve.0 + SIDE - x, reserve.1 + SIDE - z];
+        let caps = [reserve.0 + d.side - x, reserve.1 + d.side - z];
         let mut short = caps;
         short[usize::from(step == 2)] -= 1;
-        let mut part = json!({"base":cost.base*ROUNDS,"rotations":cost.rot*ROUNDS,
-            "count":ROUNDS,"expansion":[{"xw":SIDE,"zw":SIDE}]});
-        let check = |row: &Value, space| check_placement(step, row, cost, &json!(space), reserve);
+        let mut part = json!({"base":cost.base*d.x,"rotations":cost.rot*d.x,
+            "count":d.x,"expansion":[{"xw":d.side,"zw":d.side}]});
+        let check = |row: &Value, space| check_placement(step, row, cost, &json!(space), reserve, d);
         assert!(check(&part, caps).is_ok());
         assert_eq!(check(&part, short), Err("hybrid_phase_placement"));
         part["expansion"][0] = json!({"xw":x,"zw":z});

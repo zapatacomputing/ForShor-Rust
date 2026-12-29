@@ -142,7 +142,11 @@ fn wait_class_serializes_and_binary_never_emits_it() {
     assert_eq!(serde_json::to_string(&VerdictClass::Rule).unwrap(), "\"rule\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Limit).unwrap(), "\"limit\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Fault).unwrap(), "\"fault\"");
-    assert!(RULES.iter().all(|r| r.class != VerdictClass::Wait || !r.applies_to.contains(&Layer::Binary)));
+    // The binary emits `wait` only for the pending-width rows (a design priced at the default width only,
+    // until its width-aware price is computed); no other row of class `wait` is a binary rule.
+    assert!(RULES.iter().all(|r| r.class != VerdictClass::Wait
+        || !r.applies_to.contains(&Layer::Binary)
+        || PENDING_WIDTH_ROWS.contains(&r.id)));
     for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
         let req = std::fs::read_to_string(format!("{}/tests/data/probes/{p}.json", manifest_dir())).unwrap();
         for mode in [&["--clean"][..], &["--clean", "--envelope-v2"][..]] {

@@ -7,6 +7,8 @@ use legacy_shared::classify::{self, Counts, MAX_BITS};
 use legacy_shared::precision::{self, Scale};
 use legacy_shared::selection::{Cut, Family, PhaseStep, Selection};
 use legacy_shared::synthesis_data as synth_data;
+use forshor_schema::geometry::OrderFindingGeometry;
+use legacy_shared::dims::Dims;
 use legacy_shared::HybridCost as Cost;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -14,14 +16,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-const ROUNDS: u64 = 4095;
-const DATA: usize = 2048;
-const WORK: usize = 2347;
-const SIDE: u64 = WORK as u64 + 1;
-
-fn scale_4398() -> Scale {
-    // Same 4398-bit denominator as native_catalytic and Scale::for_design with catalytic steps.
-    Scale::for_design(&json!({"phase_product": {"step2": {"backend": "catalytic"}}}))
+fn scale_4398(geo: &OrderFindingGeometry) -> Scale {
+    // Same scratchW-bit denominator as native_catalytic and Scale::for_design with catalytic steps.
+    Scale::for_design(&json!({"phase_product": {"step2": {"backend": "catalytic"}}}), geo)
 }
 
 fn direct_rate(share: &BigUint, denominator: &BigUint) -> Option<f64> {
@@ -137,7 +134,13 @@ pub fn has_companion_construction(sub: &Value) -> bool {
 
 /// Selective kick on scratch comparator beside catalytic step,
 /// QFT design, or AQFT driver (supports both `grow` and `shave`).
-pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Result<Value> {
+pub fn derive_companion(
+    binding: &Value,
+    geo: &OrderFindingGeometry,
+    reference: &Value,
+    plan: &Value,
+) -> Result<Value> {
+    let dm = &Dims::new(geo);
     let request = &binding["request"];
     let sub = &binding["submitted"];
     if sub
@@ -178,7 +181,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
         return Err("readout census");
     }
 
-    let scale = scale_4398();
+    let scale = scale_4398(geo);
     let pool = &scale.unit / 200u32;
     let design = &sub["submitted_full_run"]["design"];
     let qft_design = &design["qft"];
@@ -196,10 +199,10 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
 
     // 1. Apply QFT designs and AQFT drivers on data(4), work(5), exponent(6), scratch(7).
     let qft_specs: [(usize, &str, &str, usize, u64); 4] = [
-        (4, "data", "dataCarry", 2049, 2 * ROUNDS),
-        (5, "work", "work", 2347, 2 * ROUNDS),
-        (6, "exponent", "exponent", 4095, 1),
-        (7, "scratch", "scratch", 4398, 4 * ROUNDS),
+        (4, "data", "dataCarry", dm.carry as usize, 2 * dm.x),
+        (5, "work", "work", dm.work as usize, 2 * dm.x),
+        (6, "exponent", "exponent", dm.x as usize, 1),
+        (7, "scratch", "scratch", dm.scratch as usize, 4 * dm.x),
     ];
     for (idx, fam_name, drv_role, width, calls) in qft_specs {
         if idx == 6 && measured {
@@ -250,10 +253,10 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
                     }
                     let (_, tail) = scale.direct(width, t);
                     let (b, r, w) = if internal {
-                        catalytic::arithmetic_ct_shave(request, width as u64, t as u64)?
+                        catalytic::arithmetic_ct_shave(request, geo, width as u64, t as u64)?
                     } else {
                         let (b, r, w, _, _) =
-                            catalytic::arithmetic_ct_grow(request, width as u64, t as u64)?;
+                            catalytic::arithmetic_ct_grow(request, geo, width as u64, t as u64)?;
                         (b, r, w)
                     };
                     ("arithmeticCT", t as u64, b, r, tail * calls, w)
@@ -335,7 +338,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
         let cutoff = phases[key].get("max_leaf_bits").and_then(Value::as_u64);
         let calls = count(&parts[idx]["count"])?;
         let mut change = if matches!(step, 1 | 5) {
-            let (leaves, rounds) = native_rounds::factors(request, &parts[idx], step).map_err(
+            let (leaves, rounds) = native_rounds::factors(request, geo, &parts[idx], step).map_err(
                 |e| {
                     if e.contains("time limit") {
                         "component_timeout"
@@ -347,16 +350,16 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             if rounds.len() as u64 != calls {
                 return Err("controlled binding");
             }
-            catalytic::controlled(&leaves, &rounds, amount, cutoff)?
+            catalytic::controlled(geo, &leaves, &rounds, amount, cutoff)?
         } else {
-            let leaves = native_grow::leaves(request, &parts[idx], step).map_err(|e| {
+            let leaves = native_grow::leaves(request, geo, &parts[idx], step).map_err(|e| {
                 if e.contains("time limit") {
                     "component_timeout"
                 } else {
                     "grow leaf expansion"
                 }
             })?;
-            catalytic::choose(&leaves, calls, amount, cutoff)?
+            catalytic::choose(geo, &leaves, calls, amount, cutoff)?
         };
         let initial = base_by_part[idx];
         let shell = change["shell_delta"]
@@ -429,11 +432,12 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
         let step_sites = rot_by_part[idx];
         let (terms, leaves_per_call, min_res, taps_per_call) = if internal {
             if idx < 2 {
-                let x = if step == 1 { 2048 } else { 2049 };
+                let x = if step == 1 { dm.data } else { dm.carry } as u32;
                 let (t, ccp, _) = internal_ctrl::screen_internal_controlled(
                     request,
+                    geo,
                     x,
-                    2347,
+                    dm.work as u32,
                     step,
                     true,
                     cap,
@@ -446,7 +450,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
                     .ok_or("too many replacements")?;
                 (t, None, None, Some(ccp))
             } else {
-                let taps = native_taps::stream(request, &parts[idx], step)
+                let taps = native_taps::stream(request, geo, &parts[idx], step)
                     .map_err(|_| "internal tap expansion")?;
                 let bins = classify::internal(taps, step_sites / calls, eff_rot_internal, rate_elig)?;
                 let t = classify_step(&bins, cap, calls)?;
@@ -459,9 +463,9 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             // Grow controlled step 1 or 5: screen against eff_rot_grow so eps <= eps_elig.
             let eff_rot_grow = ((POOL / eps_elig).ceil() as u64).max(r_pre);
             let bins =
-                native_controlled::bins(request, &parts[idx], step, eff_rot_grow, rate_elig)
+                native_controlled::bins(request, geo, &parts[idx], step, eff_rot_grow, rate_elig)
                     .map_err(|reason| {
-                        if reason.contains("time limit") {
+                        if reason.contains("time limit") || reason.contains("work limit") {
                             "component_timeout"
                         } else {
                             "controlled_census_scope"
@@ -489,7 +493,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             };
             (t, Some(leaves / calls), None, None)
         } else {
-            let leaves = native_grow::leaves(request, &parts[idx], step).map_err(|e| {
+            let leaves = native_grow::leaves(request, geo, &parts[idx], step).map_err(|e| {
                 if e.contains("time limit") {
                     "component_timeout"
                 } else {
@@ -687,7 +691,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
                 .saturating_sub(1)
                 .max(u64::from(owners[roles[idx]]["channel_here"] == true))
         } else if idx < 2 {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g_kick) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g_kick) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g_kick as u32)
@@ -1043,33 +1047,39 @@ fn is_hybrid_product(slot: &str, source: &Value) -> bool {
 }
 
 /// Selective kick on default (`grow`) arithmetic beside the HRS-PP-hybrid comparator.
-pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Result<Value> {
+pub fn derive_hybrid(
+    binding: &Value,
+    geo: &OrderFindingGeometry,
+    _reference: &Value,
+    _plan: &Value,
+) -> Result<Value> {
+    let dm = &Dims::new(geo);
     let request = &binding["request"];
     let sub = &binding["submitted"];
     if request["overflow"] != "grow" {
         return Err("controlled_internal_scope");
     }
-    let scale = scale_4398();
+    let scale = scale_4398(geo);
     let pool = &scale.unit / 200u32;
     let (options, kick_caps) = parse_hybrid_with_kicks(sub, &scale)?;
     if kick_caps.is_empty() {
         return Err("no selected steps");
     }
 
-    let mut sites = catalytic::hybrid_grow_census(request)?;
+    let mut sites = catalytic::hybrid_grow_census(request, geo)?;
     if options.signed && !options.measured && !options.families.contains_key("exponent") {
-        let full = catalytic::arithmetic_ct_grow(request, ROUNDS, ROUNDS)?;
+        let full = catalytic::arithmetic_ct_grow(request, geo, dm.x, dm.x)?;
         sites["signed"]["exponent"] = json!([full.3, full.4]);
     }
     sites["cuts"] = json!({});
     for (slot, cut) in &options.cuts {
         if let Cut::Arithmetic(t) = cut {
             let width = match *slot {
-                "wide" => DATA + 2,
-                "t2" | "carry" | "accum" => DATA + 1,
-                _ => WORK,
+                "wide" => dm.data + 2,
+                "t2" | "carry" | "accum" => dm.data + 1,
+                _ => dm.work,
             };
-            let charge = catalytic::arithmetic_ct_grow(request, width as u64, *t as u64)?;
+            let charge = catalytic::arithmetic_ct_grow(request, geo, width as u64, *t as u64)?;
             sites["cuts"][t.to_string()][width.to_string()] = json!(charge);
             let member = match *slot {
                 "t1" => "qft1",
@@ -1114,7 +1124,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
     ] {
         let native = split_pair(&sites["extra"][slot])?;
         let slot_peak = count(&sites["peak"][slot])?;
-        let calls = ROUNDS * repeats;
+        let calls = dm.x * repeats;
         let mut source = json!({"hybrid_pool_caps": sites["pool_caps"]});
         if let Some(choice) = options.phases.get(role) {
             let pl = &sites["placements"][slot];
@@ -1127,9 +1137,9 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                 "site": format!("balanced_{site_name}"),
                 "xw": pl["xw"],
                 "zw": pl["zw"],
-                "count": ROUNDS,
-                "base": native.base * ROUNDS,
-                "rotations": native.rot * ROUNDS,
+                "count": dm.x,
+                "base": native.base * dm.x,
+                "rotations": native.rot * dm.x,
                 "expansion": [{
                     "site": site_name,
                     "xw": pl["ex_x"],
@@ -1139,23 +1149,23 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             });
             let mut change = if matches!(step, 1 | 5) {
                 let (leaves, rounds) =
-                    native_rounds::factors(request, &syn_part, step).map_err(|e| {
+                    native_rounds::factors(request, geo, &syn_part, step).map_err(|e| {
                         if e.contains("time limit") {
                             "component_timeout"
                         } else {
                             "controlled_census_scope"
                         }
                     })?;
-                catalytic::controlled(&leaves, &rounds, choice.text, choice.cutoff)?
+                catalytic::controlled(geo, &leaves, &rounds, choice.text, choice.cutoff)?
             } else {
-                let leaves = native_grow::leaves(request, &syn_part, step).map_err(|e| {
+                let leaves = native_grow::leaves(request, geo, &syn_part, step).map_err(|e| {
                     if e.contains("time limit") {
                         "component_timeout"
                     } else {
                         "grow leaf expansion"
                     }
                 })?;
-                catalytic::choose(&leaves, ROUNDS, choice.text, choice.cutoff)?
+                catalytic::choose(geo, &leaves, dm.x, choice.text, choice.cutoff)?
             };
             let shell = change["shell_delta"]
                 .as_i64()
@@ -1163,11 +1173,11 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             let rows_t = count(&change["ands"])?
                 .checked_mul(4)
                 .ok_or("kick base range")?;
-            let total_base = (native.base * ROUNDS)
+            let total_base = (native.base * dm.x)
                 .checked_add_signed(shell)
                 .and_then(|n| n.checked_add(rows_t))
                 .ok_or("kick base range")?;
-            let total_rot = (native.rot * ROUNDS)
+            let total_rot = (native.rot * dm.x)
                 .checked_sub(count(&change["rotations_removed"])?)
                 .ok_or("too many replacements")?;
             let ws = slot_peak
@@ -1182,11 +1192,11 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             entries.push(SlotEntry {
                 slot,
                 role,
-                calls: ROUNDS,
+                calls: dm.x,
                 total_base,
                 total_rot,
-                per_call_base: (step == 2).then_some(total_base / ROUNDS),
-                per_call_rot: total_rot / ROUNDS,
+                per_call_base: (step == 2).then_some(total_base / dm.x),
+                per_call_rot: total_rot / dm.x,
                 workspace: ws,
                 source,
                 signed_done: true,
@@ -1215,9 +1225,9 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
     entries.push(SlotEntry {
         slot: "site3",
         role: "site3",
-        calls: ROUNDS,
-        total_base: site3.base * ROUNDS,
-        total_rot: site3.rot * ROUNDS,
+        calls: dm.x,
+        total_base: site3.base * dm.x,
+        total_rot: site3.rot * dm.x,
         per_call_base: Some(site3.base),
         per_call_rot: site3.rot,
         workspace: site3_peak,
@@ -1228,8 +1238,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
     entries.push(SlotEntry {
         slot: "toffoli",
         role: "rest",
-        calls: 2 * ROUNDS,
-        total_base: 8 * ROUNDS,
+        calls: 2 * dm.x,
+        total_base: 8 * dm.x,
         total_rot: 0,
         per_call_base: Some(4),
         per_call_rot: 0,
@@ -1240,11 +1250,11 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
     entries.push(SlotEntry {
         slot: "gradient",
         role: "rest",
-        calls: gradients * ROUNDS,
-        total_base: gradients * ROUNDS,
-        total_rot: gradients * ROUNDS * (DATA as u64 - 1),
+        calls: gradients * dm.x,
+        total_base: gradients * dm.x,
+        total_rot: gradients * dm.x * (dm.data - 1),
         per_call_base: Some(1),
-        per_call_rot: DATA as u64 - 1,
+        per_call_rot: dm.data - 1,
         workspace: 0,
         source: json!("odd modulus"),
         signed_done: true,
@@ -1266,9 +1276,9 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
         entries.push(SlotEntry {
             slot: "cmpLowM",
             role: "comparator",
-            calls: 2 * ROUNDS,
-            total_base: work_qft.base * 2 * ROUNDS,
-            total_rot: work_qft.rot * 2 * ROUNDS,
+            calls: 2 * dm.x,
+            total_base: work_qft.base * 2 * dm.x,
+            total_rot: work_qft.rot * 2 * dm.x,
             per_call_base: Some(work_qft.base),
             per_call_rot: work_qft.rot,
             workspace: cmp_low_m_peak,
@@ -1277,15 +1287,15 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
         });
     } else {
         let gidney = legacy_shared::scaled_member::declared_gidney(request).map_err(|_| "kick companion construction")?;
-        let (ands, ws) = legacy_shared::scaled_member::cost(options.route, WORK as u64, gidney)
+        let (ands, ws) = legacy_shared::scaled_member::cost(options.route, dm.work, gidney)
             .ok_or("kick companion construction")?;
-        hybrid_catalyst = hybrid_catalyst.max(WORK as u64);
+        hybrid_catalyst = hybrid_catalyst.max(dm.work);
         peak = peak.max(cmp_low_m_peak).max(ws);
         entries.push(SlotEntry {
             slot: "cmpLowM",
             role: "comparator",
-            calls: 2 * ROUNDS,
-            total_base: 4 * ands * 2 * ROUNDS,
+            calls: 2 * dm.x,
+            total_base: 4 * ands * 2 * dm.x,
             total_rot: 0,
             per_call_base: Some(4 * ands),
             per_call_rot: 0,
@@ -1297,28 +1307,28 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
 
     // 3. Hybrid QFT transform slots.
     let mut tf_specs: Vec<(&'static str, &'static str, &'static str, usize, u64, Cost)> = vec![
-        ("qft1", "work", "t1", WORK, ROUNDS, work_qft),
-        ("qft2", "data", "t2", DATA + 1, 2 * ROUNDS, data_qft),
+        ("qft1", "work", "t1", dm.work as usize, dm.x, work_qft),
+        ("qft2", "data", "t2", dm.data as usize + 1, 2 * dm.x, data_qft),
         (
             "cmpWide",
             "comparator",
             "wide",
-            DATA + 2,
-            gradients * 2 * ROUNDS,
+            dm.data as usize + 2,
+            gradients * 2 * dm.x,
             wide_qft,
         ),
-        ("cmpCarry", "comparator", "carry", DATA + 1, 2 * ROUNDS, data_qft),
-        ("cmpAccum", "comparator", "accum", DATA + 1, 4 * ROUNDS, data_qft),
-        ("cmpLow", "comparator", "low", WORK, 2 * ROUNDS, work_qft),
-        ("qft5", "work", "t5", WORK, ROUNDS, work_qft),
+        ("cmpCarry", "comparator", "carry", dm.data as usize + 1, 2 * dm.x, data_qft),
+        ("cmpAccum", "comparator", "accum", dm.data as usize + 1, 4 * dm.x, data_qft),
+        ("cmpLow", "comparator", "low", dm.work as usize, 2 * dm.x, work_qft),
+        ("qft5", "work", "t5", dm.work as usize, dm.x, work_qft),
     ];
     if options.measured {
         entries.push(SlotEntry {
             slot: "feedback",
             role: "rest",
-            calls: ROUNDS - 1,
+            calls: dm.x - 1,
             total_base: 0,
-            total_rot: ROUNDS - 1,
+            total_rot: dm.x - 1,
             per_call_base: Some(0),
             per_call_rot: 1,
             workspace: 0,
@@ -1326,7 +1336,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             signed_done: true,
         });
     } else {
-        tf_specs.push(("exponent", "exponent", "", ROUNDS as usize, 1, exp_qft));
+        tf_specs.push(("exponent", "exponent", "", (dm.x as usize), 1, exp_qft));
     }
 
     for &(slot, fam, cut_slot, width, calls, native) in &tf_specs {
@@ -1497,7 +1507,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     "site": "balanced_cphase_product",
                     "xw": pl["xw"],
                     "zw": pl["zw"],
-                    "count": ROUNDS,
+                    "count": dm.x,
                     "base": entry.total_base,
                     "rotations": entry.total_rot,
                     "expansion": [{
@@ -1509,13 +1519,14 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                 });
                 let bins = native_controlled::bins(
                     request,
+                    geo,
                     &syn_part,
                     step_num,
                     eff_rot_ctrl,
                     rate_elig,
                 )
                 .map_err(|reason| {
-                    if reason.contains("time limit") {
+                    if reason.contains("time limit") || reason.contains("work limit") {
                         "component_timeout"
                     } else {
                         "controlled_census_scope"
@@ -1544,9 +1555,9 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             "step2" => {
                 let syn_part = json!({
                     "site": "balanced_phase_product",
-                    "xw": SIDE,
-                    "zw": DATA as u64 + 2,
-                    "count": ROUNDS,
+                    "xw": dm.side,
+                    "zw": dm.data + 2,
+                    "count": dm.x,
                     "base": entry.total_base,
                     "rotations": entry.total_rot,
                     "expansion": [{
@@ -1556,7 +1567,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                         "count": 1
                     }]
                 });
-                let leaves = native_grow::leaves(request, &syn_part, 2).map_err(|e| {
+                let leaves = native_grow::leaves(request, geo, &syn_part, 2).map_err(|e| {
                     if e.contains("time limit") {
                         "component_timeout"
                     } else {
@@ -1564,19 +1575,19 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     }
                 })?;
                 let bins = classify::grow(leaves, per_rot, eps_elig, rate_elig)?;
-                (classify_step(&bins, *cap, ROUNDS)?, false)
+                (classify_step(&bins, *cap, dm.x)?, false)
             }
             "step4" => {
                 // Hybrid site4Low consists of two pairs per round:
-                // P4a (2*ROUNDS, angle -N / 2^4396 -> same magnitude as step2)
-                // and P4b (2*ROUNDS, angle -1 / 2^4396).
+                // P4a (2*dm.x, angle -N / 2^4396 -> same magnitude as step2)
+                // and P4b (2*dm.x, angle -1 / 2^4396).
                 let syn_part = json!({
                     "site": "balanced_phase_product",
-                    "xw": SIDE,
-                    "zw": DATA as u64 + 2,
-                    "count": ROUNDS,
-                    "base": per_base * ROUNDS,
-                    "rotations": per_rot * ROUNDS,
+                    "xw": dm.side,
+                    "zw": dm.data + 2,
+                    "count": dm.x,
+                    "base": per_base * dm.x,
+                    "rotations": per_rot * dm.x,
                     "expansion": [{
                         "site": "phase_product",
                         "xw": ex_x,
@@ -1584,7 +1595,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                         "count": 1
                     }]
                 });
-                let leaves_a = native_grow::leaves(request, &syn_part, 2).map_err(|e| {
+                let leaves_a = native_grow::leaves(request, geo, &syn_part, 2).map_err(|e| {
                     if e.contains("time limit") {
                         "component_timeout"
                     } else {
@@ -1592,10 +1603,10 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     }
                 })?;
                 let bins_a = classify::grow(leaves_a, per_rot, eps_elig, rate_elig)?;
-                let terms_a = classify_step(&bins_a, *cap, 2 * ROUNDS)?;
+                let terms_a = classify_step(&bins_a, *cap, 2 * dm.x)?;
 
-                let x_arg = if fits { SIDE } else { DATA as u64 + 2 };
-                let paths = native_grow::signed_paths(request, x_arg, per_rot).map_err(|e| {
+                let x_arg = if fits { dm.side } else { dm.data + 2 };
+                let paths = native_grow::signed_paths(request, geo, x_arg, per_rot).map_err(|e| {
                     if e.contains("time limit") {
                         "component_timeout"
                     } else {
@@ -1607,12 +1618,12 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     if !fits && lx < lz {
                         std::mem::swap(&mut lx, &mut lz);
                     }
-                    let d = den << (WORK + DATA + 1);
+                    let d = den << (dm.work + dm.data + 1);
                     let a = num.magnitude() % &d;
                     leaves_b.push((BigInt::from(a), d, lx, lz, mult));
                 }
                 let bins_b = classify::grow(leaves_b, per_rot, eps_elig, rate_elig)?;
-                let terms_b = classify_step(&bins_b, *cap, 2 * ROUNDS)?;
+                let terms_b = classify_step(&bins_b, *cap, 2 * dm.x)?;
 
                 let mut combined = Counts::default();
                 combined.add(&terms_a, 1)?;
@@ -1673,7 +1684,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
         }
         let (n, z) = terms.widest;
         let extra = if controlled_step {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g_kick) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g_kick) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g_kick as u32)
@@ -1773,7 +1784,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
     let channel = mixed || counts.contains_key("fallback") || prep_channel;
     let direct = counts.contains_key("direct") || (g_total >= 4 && global == "direct");
     let measured_ancilla = u64::from(channel);
-    let registers = (DATA + WORK + 3) as u64 + if options.measured { 1 } else { ROUNDS };
+    let registers = (dm.data + dm.work + 3) as u64 + if options.measured { 1 } else { dm.x };
     let q = registers + peak + g_total + measured_ancilla;
     let total_t = total_base as f64 + rot_t + prep_t;
     if !total_t.is_finite() || total_t <= 0.0 {
@@ -1809,7 +1820,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
         "rate": single_rate,
         "eps": eps_down,
         "prep_T": prep_t,
-        "rounds": ROUNDS,
+        "rounds": dm.x,
         "registers": registers,
         "peak_extra": peak,
         "catalyst": g_total,
@@ -1848,7 +1859,7 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             "prep_precision": prep_precision
         },
         "assumptions": [
-            "#397 exact grow PP, odd 2048-bit modulus, delta 1e-2, HRS-PP-hybrid with selective kicks",
+            format!("#397 exact grow PP, odd {}-bit modulus, delta 1e-2, HRS-PP-hybrid with selective kicks", dm.data),
             "recomputed HRS hybrid census; shared persistent gradient prepared once; one 1/200 error pool",
             "Logical T fit for one order-finding run; synthesis certificates assumed"
         ]

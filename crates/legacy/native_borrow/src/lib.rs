@@ -6,6 +6,7 @@
 mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
+use forshor_schema::geometry::OrderFindingGeometry;
 use legacy_shared::unsigned::{Band, Counts, Walk};
 use num_traits::Zero;
 use options::{choose_b2r, kick_b2_width, kick_b2_width_share, node_cfg_json, CfgWalk, OptBand, OptCounts};
@@ -17,10 +18,25 @@ type Result<T> = std::result::Result<T, String>;
 
 // #397 PolicyShorCore at HERO_N. All sites are repeated per exponent bit
 // except the final inverse transform. Only the comparator needs +3 qubits.
-const X: u32 = 4095;
-const DATA: u32 = 2048;
-const WORK: u32 = 2347;
-const SCRATCH: u32 = 4398;
+/// The template's register widths at modulus width `n`.
+struct Dims32 {
+    x: u32,
+    data: u32,
+    work: u32,
+    scratch: u32,
+}
+
+impl Dims32 {
+    fn new(geo: &OrderFindingGeometry) -> Self {
+        let narrow = |v: u64| u32::try_from(v).expect("register width within the supported range");
+        Self {
+            x: narrow(geo.x_w),
+            data: geo.n,
+            work: narrow(geo.work_w),
+            scratch: narrow(geo.scratch_w),
+        }
+    }
+}
 
 fn parse_bool_or_name(v: &Value, true_name: &str, false_name: &str) -> Result<bool> {
     if let Some(b) = v.as_bool() {
@@ -487,16 +503,16 @@ pub fn resolve_cfg(request: &Value) -> Result<(NodeCfg, LeafCfg)> {
 /// The census of unextended, unsigned AF rectangles, each weighted by how
 /// many times the design calls it, for a design-wide kick budget.
 pub fn unsigned_census(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     calls: &[(u32, u32, bool, u32)],
     cfg: NodeCfg,
-    leaf: LeafCfg,
-) -> Result<OptCounts> {
+    leaf: LeafCfg) -> Result<OptCounts> {
+    let d = &Dims32::new(geo);
     let bands = opt_bands(request)?;
     let mut walk = CfgWalk::new(bands, cfg).with_signed_leaf(leaf.signed);
     let mut total = OptCounts::default();
     for &(x, z, controlled, copies) in calls {
-        if x.min(z) == 0 || x.max(z) > WORK {
+        if x.min(z) == 0 || x.max(z) > d.work {
             return Err("unsigned hybrid rectangle out of range".into());
         }
         let part = walk.call_child(x, z, false, false, controlled, None)?;
@@ -508,15 +524,15 @@ pub fn unsigned_census(
 /// Cost unextended, unsigned AF rectangles on the design's shared catalyst
 /// (`shared_width`), at the run's delta.
 pub fn unsigned_shared(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     calls: &[(u32, u32, bool)],
     delta: Option<(u128, u128)>,
-    shared: KickWidth,
-) -> Result<Vec<(u64, u64)>> {
+    shared: KickWidth) -> Result<Vec<(u64, u64)>> {
+    let d = &Dims32::new(geo);
     let (mut cfg, leaf) = resolve_cfg(request)?;
     cfg.delta = delta;
     if cfg.is_default() && leaf.is_default() {
-        return legacy_shared::unsigned::unsigned(request, calls);
+        return legacy_shared::unsigned::unsigned(request, geo, calls);
     }
     if request["mode"] != "PhaseProduct"
         || request["overflow"] != "shave"
@@ -536,7 +552,7 @@ pub fn unsigned_shared(
     calls
         .iter()
         .map(|&(x, z, controlled)| {
-            if x.min(z) == 0 || x.max(z) > WORK {
+            if x.min(z) == 0 || x.max(z) > d.work {
                 return Err("unsigned hybrid rectangle out of range".into());
             }
             let counts = walk.call_child(x, z, false, false, controlled, None)?;
@@ -547,31 +563,30 @@ pub fn unsigned_shared(
 
 /// For an already verified J5 request, cost unextended, unsigned AF rectangles
 /// without the J5 strip decomposition. Honors node options on `request`.
-pub fn unsigned(request: &Value, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64, u64)>> {
+pub fn unsigned(request: &Value, geo: &OrderFindingGeometry, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64, u64)>> {
     let (cfg, leaf) = resolve_cfg(request)?;
     if cfg.is_default() && leaf.is_default() {
-        return legacy_shared::unsigned::unsigned(request, calls);
+        return legacy_shared::unsigned::unsigned(request, geo, calls);
     }
-    unsigned_with_leaf(request, calls, cfg, leaf)
+    unsigned_with_leaf(request, geo, calls, cfg, leaf)
 }
 
 /// Cost unextended, unsigned AF rectangles under an explicit `NodeCfg`.
 pub fn unsigned_with_cfg(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     calls: &[(u32, u32, bool)],
-    cfg: NodeCfg,
-) -> Result<Vec<(u64, u64)>> {
-    unsigned_with_leaf(request, calls, cfg, LeafCfg::default())
+    cfg: NodeCfg) -> Result<Vec<(u64, u64)>> {
+    unsigned_with_leaf(request, geo, calls, cfg, LeafCfg::default())
 }
 
 fn unsigned_with_leaf(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     calls: &[(u32, u32, bool)],
     cfg: NodeCfg,
-    leaf: LeafCfg,
-) -> Result<Vec<(u64, u64)>> {
+    leaf: LeafCfg) -> Result<Vec<(u64, u64)>> {
+    let d = &Dims32::new(geo);
     if cfg.is_default() && leaf.is_default() {
-        return legacy_shared::unsigned::unsigned(request, calls);
+        return legacy_shared::unsigned::unsigned(request, geo, calls);
     }
     if request["mode"] != "PhaseProduct"
         || request["overflow"] != "shave"
@@ -593,7 +608,7 @@ fn unsigned_with_leaf(
         KickForm::B2r(declared) => calls
             .iter()
             .map(|&(x, z, controlled)| {
-                if x.min(z) == 0 || x.max(z) > WORK {
+                if x.min(z) == 0 || x.max(z) > d.work {
                     return Err("unsigned hybrid rectangle out of range".into());
                 }
                 let claim = b2r_claim(leaf, &KickShares::quarters(cfg.delta));
@@ -616,7 +631,7 @@ fn unsigned_with_leaf(
             calls
                 .iter()
                 .map(|&(x, z, controlled)| {
-                    if x.min(z) == 0 || x.max(z) > WORK {
+                    if x.min(z) == 0 || x.max(z) > d.work {
                         return Err("unsigned hybrid rectangle out of range".into());
                     }
                     let counts = walk.call_child(x, z, false, false, controlled, None)?;
@@ -637,7 +652,8 @@ fn unsigned_with_leaf(
 /// Clean qubits the widest adder of these unextended AF rectangles holds while
 /// it runs: 0 for Cuccaro (the carry chain lives in the borrowed source bit),
 /// the widest term's carries for Gidney (`borrow_primitive::term_adders`).
-pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64> {
+pub fn unsigned_need(request: &Value, geo: &OrderFindingGeometry, calls: &[(u32, u32, bool)]) -> Result<u64> {
+    let d = &Dims32::new(geo);
     let (cfg, leaf) = resolve_cfg(request)?;
     if !cfg.gidney && !leaf.signed {
         return Ok(0);
@@ -654,7 +670,7 @@ pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64>
         .with_signed_leaf(leaf.signed);
     let mut need = 0u32;
     for &(x, z, controlled) in calls {
-        if x.min(z) == 0 || x.max(z) > WORK {
+        if x.min(z) == 0 || x.max(z) > d.work {
             return Err("unsigned hybrid rectangle out of range".into());
         }
         let counts = walk.call_child(x, z, false, false, controlled, None)?;
@@ -665,16 +681,17 @@ pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64>
 
 /// Arithmetic CT at a data, work or scratch site. Retain only the high t
 /// bits, then grow the sign limb exactly as in the uncut J5 transform.
-pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u64)> {
+pub fn arithmetic_ct(request: &Value, geo: &OrderFindingGeometry, width: u64, t: u64) -> Result<(u64, u64, u64)> {
     let (cfg, leaf) = resolve_cfg(request)?;
     if cfg.is_default() && leaf.is_default() {
-        return arithmetic_ct_default(request, width, t);
+        return arithmetic_ct_default(request, geo, width, t);
     }
-    arithmetic_ct_with_leaf(request, width, t, cfg, leaf)
+    arithmetic_ct_with_leaf(request, geo, width, t, cfg, leaf)
 }
 
-fn arithmetic_ct_default(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u64)> {
-    if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
+fn arithmetic_ct_default(request: &Value, geo: &OrderFindingGeometry, width: u64, t: u64) -> Result<(u64, u64, u64)> {
+    let d = &Dims32::new(geo);
+    if request["overflow"] != "shave" || !(2..=u64::from(d.scratch)).contains(&width) || t == 0 {
         return Err("invalid J5 CT".into());
     }
     let bands = request["bands"]
@@ -706,12 +723,11 @@ fn arithmetic_ct_default(request: &Value, width: u64, t: u64) -> Result<(u64, u6
 
 /// Arithmetic CT under an explicit `NodeCfg`.
 pub fn arithmetic_ct_with_cfg(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     width: u64,
     t: u64,
-    cfg: NodeCfg,
-) -> Result<(u64, u64, u64)> {
-    arithmetic_ct_with_leaf(request, width, t, cfg, LeafCfg::default())
+    cfg: NodeCfg) -> Result<(u64, u64, u64)> {
+    arithmetic_ct_with_leaf(request, geo, width, t, cfg, LeafCfg::default())
 }
 
 /// The census of one arithmeticCT component: the Cooley-Tukey recursion's
@@ -765,12 +781,12 @@ fn opt_bands(request: &Value) -> Result<Vec<OptBand>> {
 /// `arithmetic_ct` charged on a design's shared catalyst (`shared_width`),
 /// at the run's delta. `KickWidth::None` means no kick form is active.
 pub fn arithmetic_ct_shared(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     width: u64,
     t: u64,
     delta: Option<(u128, u128)>,
-    shared: KickWidth,
-) -> Result<(u64, u64, u64)> {
+    shared: KickWidth) -> Result<(u64, u64, u64)> {
+    let d = &Dims32::new(geo);
     let (mut cfg, mut leaf) = resolve_cfg(request)?;
     cfg.delta = delta;
     // A driver is no catalytic step: beside steps it keeps the run's form
@@ -790,9 +806,9 @@ pub fn arithmetic_ct_shared(
         }
     }
     if cfg.is_default() && leaf.is_default() {
-        return arithmetic_ct_default(request, width, t);
+        return arithmetic_ct_default(request, geo, width, t);
     }
-    if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
+    if request["overflow"] != "shave" || !(2..=u64::from(d.scratch)).contains(&width) || t == 0 {
         return Err("invalid J5 CT".into());
     }
     if cfg.kick_form == KickForm::B3 && shared != KickWidth::B3 {
@@ -821,16 +837,16 @@ pub fn ct_term_census(request: &Value, term: CtTerm, cfg: NodeCfg, leaf: LeafCfg
 }
 
 fn arithmetic_ct_with_leaf(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     width: u64,
     t: u64,
     cfg: NodeCfg,
-    leaf: LeafCfg,
-) -> Result<(u64, u64, u64)> {
+    leaf: LeafCfg) -> Result<(u64, u64, u64)> {
+    let d = &Dims32::new(geo);
     if cfg.is_default() && leaf.is_default() {
-        return arithmetic_ct_default(request, width, t);
+        return arithmetic_ct_default(request, geo, width, t);
     }
-    if request["overflow"] != "shave" || !(2..=u64::from(SCRATCH)).contains(&width) || t == 0 {
+    if request["overflow"] != "shave" || !(2..=u64::from(d.scratch)).contains(&width) || t == 0 {
         return Err("invalid J5 CT".into());
     }
     if cfg.kick_form == KickForm::B3 {
@@ -874,26 +890,27 @@ fn arithmetic_ct_with_leaf(
 /// (n+1)-bit and four scratch-width adds plus six scratch-width one-qubit
 /// negations. Returns (base T over all rounds, the step's peak): Cuccaro's adds
 /// fit under `unit + max(2, negation)` = 3; Gidney's widest add holds e-1 carries.
-fn template(gidney: bool) -> (u64, u32) {
+fn template(geo: &OrderFindingGeometry,gidney: bool) -> (u64, u32) {
+    let d = &Dims32::new(geo);
     use legacy_shared::census_product::{add_circuit, negate};
-    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, gidney);
-    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), gidney);
-    let units = data + 4 * scratch + 6 * negate(u64::from(SCRATCH));
+    let (data, data_anc) = add_circuit(u64::from(d.data) + 1, gidney);
+    let (scratch, scratch_anc) = add_circuit(u64::from(d.scratch), gidney);
+    let units = data + 4 * scratch + 6 * negate(u64::from(d.scratch));
     let peak = if gidney { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
-    (4 * u64::from(X) * units, peak)
+    (4 * u64::from(d.x) * units, peak)
 }
 
 /// Generate components before choosing a readout or any rotation methods.
 /// `product` is the trusted B1.5 response bound to these exact request bytes.
 /// Automatically applies any ancilla-free node options declared on `request`.
-pub fn ledger(request: &Value, product: &Value) -> Result<Value> {
-    ledger_at(request, product, None)
+pub fn ledger(request: &Value, geo: &OrderFindingGeometry, product: &Value) -> Result<Value> {
+    ledger_at(request, geo, product, None)
 }
 
 /// `ledger` at an explicit failure budget `delta = num/den` (`None` = 1e-2):
 /// kick forms size their catalyst and B3 sites against it.
-pub fn ledger_at(request: &Value, product: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
-    ledger_shared(request, product, delta, &[])
+pub fn ledger_at(request: &Value, geo: &OrderFindingGeometry, product: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
+    ledger_shared(request, geo, product, delta, &[])
 }
 
 /// `ledger_at`, with the design's other kicking parts (`ext`, the
@@ -901,32 +918,31 @@ pub fn ledger_at(request: &Value, product: &Value, delta: Option<(u128, u128)>) 
 /// shared catalyst, so the walk and those parts round against one delta/4
 /// share instead of claiming it each.
 pub fn ledger_shared(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     product: &Value,
     delta: Option<(u128, u128)>,
-    ext: &[CtTerm],
-) -> Result<Value> {
-    ledger_shared_at(request, product, delta, ext, &KickShares::quarters(delta))
+    ext: &[CtTerm]) -> Result<Value> {
+    ledger_shared_at(request, geo, product, delta, ext, &KickShares::quarters(delta))
 }
 
 /// `ledger_shared` with explicit kick shares: a design that has already
 /// claimed part of its rotation pool passes what is left.
 pub fn ledger_shared_at(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     product: &Value,
     delta: Option<(u128, u128)>,
     ext: &[CtTerm],
-    shares: &KickShares,
-) -> Result<Value> {
+    shares: &KickShares) -> Result<Value> {
     let (mut cfg, leaf) = resolve_cfg(request)?;
     if cfg.is_default() && leaf.is_default() && ext.is_empty() {
-        return ledger_default(request, product);
+        return ledger_default(request, geo, product);
     }
     cfg.delta = delta;
-    ledger_with_ext(request, product, cfg, leaf, ext, shares)
+    ledger_with_ext(request, geo, product, cfg, leaf, ext, shares)
 }
 
-fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
+fn verify_product_evidence(request: &Value, geo: &OrderFindingGeometry, product: &Value) -> Result<()> {
+    let d = &Dims32::new(geo);
     if request["mode"] != "PhaseProduct"
         || request["overflow"] != "shave"
         || request.get("tree").is_some()
@@ -948,7 +964,7 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
             !bands.is_empty()
                 && bands
                     .iter()
-                    .all(|b| b["threshold"].as_u64().is_some_and(|t| t > u64::from(DATA)))
+                    .all(|b| b["threshold"].as_u64().is_some_and(|t| t > u64::from(d.data)))
         })
     {
         evidence["overflow"] = json!("grow");
@@ -956,7 +972,7 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
     let raw = serde_json::to_vec(&evidence).map_err(|e| e.to_string())?;
     if product["ok"] != true
         || product["state"] != "structural"
-        || product["width"] != DATA
+        || product["width"] != d.data
         || product["mode"] != "PhaseProduct"
         || product["overflow"] != evidence["overflow"]
         || product["tree"] != false
@@ -967,8 +983,9 @@ fn verify_product_evidence(request: &Value, product: &Value) -> Result<()> {
     Ok(())
 }
 
-fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
-    verify_product_evidence(request, product)?;
+fn ledger_default(request: &Value, geo: &OrderFindingGeometry, product: &Value) -> Result<Value> {
+    let d = &Dims32::new(geo);
+    verify_product_evidence(request, geo, product)?;
     let bands = request["bands"]
         .as_array()
         .filter(|b| (1..=4096).contains(&b.len()))
@@ -981,14 +998,14 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     let mut iqft = Counts::default();
     let mut parts = Vec::new();
     for (x, z, count, controlled) in [
-        (DATA + 1, WORK + 1, X, true),
-        (DATA + 2, WORK + 1, X, true),
-        (WORK + 1, DATA + 2, X, false),
-        (WORK + 1, SCRATCH + 1, 2 * X, false),
-        (DATA + 1, 0, 2 * X, false),
-        (WORK, 0, 2 * X, false),
-        (X, 0, 1, false),
-        (SCRATCH, 0, 4 * X, false),
+        (d.data + 1, d.work + 1, d.x, true),
+        (d.data + 2, d.work + 1, d.x, true),
+        (d.work + 1, d.data + 2, d.x, false),
+        (d.work + 1, d.scratch + 1, 2 * d.x, false),
+        (d.data + 1, 0, 2 * d.x, false),
+        (d.work, 0, 2 * d.x, false),
+        (d.x, 0, 1, false),
+        (d.scratch, 0, 4 * d.x, false),
     ] {
         let (site, cost) = if z == 0 {
             ("qft", walk.qft(x)?)
@@ -1002,7 +1019,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
         };
         let mut part = Counts::default();
         part.include(cost, count)?;
-        if x == X && z == 0 {
+        if x == d.x && z == 0 {
             iqft = part;
         } else {
             body.include(part, 1)?;
@@ -1014,7 +1031,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     }
     // Step 3/4 template arithmetic, as in 11D census: a data adder, four
     // scratch adders and six even-width one-qubit negations per exponent bit.
-    let (own, _) = template(false);
+    let (own, _) = template(geo, false);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
     let extra = *peaks.iter().max().unwrap();
@@ -1022,9 +1039,9 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     coherent.include(iqft, 1)?;
     let counters = |c: Counts| json!({"TOF":c.tof,"CNOT":c.cnot,"CP":c.cp,"CCP":c.ccp,"LIN":c.lin,"NL":c.leaves});
     Ok(json!({
-        "base_registers":X + DATA + 1 + WORK + SCRATCH + 1,"phasePeaks":peaks,"iqft":6,
+        "base_registers":d.x + d.data + 1 + d.work + d.scratch + 1,"phasePeaks":peaks,"iqft":6,
         "measured_extra":extra,"coherent_extra":extra.max(2),"iqft_extra":2,
-        "widths":{"xW":X,"yW":DATA,"workW":WORK,"scratchW":SCRATCH},
+        "widths":{"xW":d.x,"yW":d.data,"workW":d.work,"scratchW":d.scratch},
         "circuit":"j5","borrow":"internal","currency":"lean","parts":parts,
         "body_counts":counters(body),"coherent_counts":counters(coherent),"iqft_counts":counters(iqft)
     }))
@@ -1032,26 +1049,26 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
 
 /// Generate a J5 component ledger with explicit ancilla-free node configuration:
 /// supports `tap_merge` (U-4), `cnot_taps`, `external_borrow`, and `kick_form` (`b2u`/`b2r`/`b3`).
-pub fn ledger_with_cfg(request: &Value, product: &Value, cfg: NodeCfg) -> Result<Value> {
-    ledger_with_leaf(request, product, cfg, LeafCfg::default())
+pub fn ledger_with_cfg(request: &Value, geo: &OrderFindingGeometry, product: &Value, cfg: NodeCfg) -> Result<Value> {
+    ledger_with_leaf(request, geo, product, cfg, LeafCfg::default())
 }
 
-fn ledger_with_leaf(request: &Value, product: &Value, cfg: NodeCfg, leaf: LeafCfg) -> Result<Value> {
-    ledger_with_ext(request, product, cfg, leaf, &[], &KickShares::quarters(cfg.delta))
+fn ledger_with_leaf(request: &Value, geo: &OrderFindingGeometry, product: &Value, cfg: NodeCfg, leaf: LeafCfg) -> Result<Value> {
+    ledger_with_ext(request, geo, product, cfg, leaf, &[], &KickShares::quarters(cfg.delta))
 }
 
 fn ledger_with_ext(
-    request: &Value,
+    request: &Value, geo: &OrderFindingGeometry,
     product: &Value,
     cfg: NodeCfg,
     leaf: LeafCfg,
     ext: &[CtTerm],
-    shares: &KickShares,
-) -> Result<Value> {
+    shares: &KickShares) -> Result<Value> {
+    let d = &Dims32::new(geo);
     if cfg.is_default() && leaf.is_default() && ext.is_empty() {
-        return ledger_default(request, product);
+        return ledger_default(request, geo, product);
     }
-    verify_product_evidence(request, product)?;
+    verify_product_evidence(request, geo, product)?;
     let bands = request["bands"]
         .as_array()
         .filter(|b| (1..=4096).contains(&b.len()))
@@ -1088,14 +1105,14 @@ fn ledger_with_ext(
         let mut iqft = OptCounts::default();
         let mut raw_parts: FullParts = Vec::with_capacity(8);
         for (index, (x, z, count, controlled)) in [
-            (DATA + 1, WORK + 1, X, true),
-            (DATA + 2, WORK + 1, X, true),
-            (WORK + 1, DATA + 2, X, false),
-            (WORK + 1, SCRATCH + 1, 2 * X, false),
-            (DATA + 1, 0, 2 * X, false),
-            (WORK, 0, 2 * X, false),
-            (X, 0, 1, false),
-            (SCRATCH, 0, 4 * X, false),
+            (d.data + 1, d.work + 1, d.x, true),
+            (d.data + 2, d.work + 1, d.x, true),
+            (d.work + 1, d.data + 2, d.x, false),
+            (d.work + 1, d.scratch + 1, 2 * d.x, false),
+            (d.data + 1, 0, 2 * d.x, false),
+            (d.work, 0, 2 * d.x, false),
+            (d.x, 0, 1, false),
+            (d.scratch, 0, 4 * d.x, false),
         ]
         .into_iter()
         .enumerate()
@@ -1121,7 +1138,7 @@ fn ledger_with_ext(
             };
             let mut part = OptCounts::default();
             part.include(&cost, count)?;
-            if x == X && z == 0 {
+            if x == d.x && z == 0 {
                 iqft = part.clone();
             } else {
                 body.include(&part, 1)?;
@@ -1242,7 +1259,7 @@ fn ledger_with_ext(
         let (base, rotations) = if *kicked { charge_shared(part, width)? } else { part.charge()? };
         parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
-    let (own, own_peak) = template(cfg.gidney);
+    let (own, own_peak) = template(geo, cfg.gidney);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     // The shared catalyst is prepared once per run; charge its gradient
     // rotations' Ross-Selinger T, as the product boards do.
@@ -1291,13 +1308,13 @@ fn ledger_with_ext(
         })
     };
     let mut out = json!({
-        "base_registers": X + DATA + 1 + WORK + SCRATCH + 1,
+        "base_registers": d.x + d.data + 1 + d.work + d.scratch + 1,
         "phasePeaks": peaks,
         "iqft": 6,
         "measured_extra": extra + kick_catalyst,
         "coherent_extra": extra.max(iqft_extra) + kick_catalyst,
         "iqft_extra": iqft_extra,
-        "widths": {"xW": X, "yW": DATA, "workW": WORK, "scratchW": SCRATCH},
+        "widths": {"xW": d.x, "yW": d.data, "workW": d.work, "scratchW": d.scratch},
         "circuit": "j5",
         "borrow": if cfg.external_borrow { "external" } else { "internal" },
         "currency": "lean",
@@ -1363,6 +1380,10 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
 mod tests {
     use super::*;
 
+    fn geo2048() -> OrderFindingGeometry {
+        OrderFindingGeometry::for_n(2048).unwrap()
+    }
+
     fn pp_k2_request() -> Value {
         json!({
             "mode": "PhaseProduct",
@@ -1383,6 +1404,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_borrow_ledger_prices_at_other_widths() {
+        let req = pp_k2_request();
+        let raw = serde_json::to_vec(&req).unwrap();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            // The product evidence the full board attaches at width `n`.
+            let product = json!({
+                "ok": true, "state": "structural", "width": n, "mode": "PhaseProduct",
+                "overflow": "shave", "tree": false,
+                "raw_sha256": format!("{:x}", Sha256::digest(&raw))
+            });
+            let row = ledger(&req, &geo, &product).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert_eq!(row["widths"]["yW"], n);
+            assert_eq!(row["widths"]["xW"], geo.x_w);
+            assert_eq!(row["widths"]["workW"], geo.work_w);
+            assert_eq!(row["widths"]["scratchW"], geo.scratch_w);
+            let (base, rotations, _) = arithmetic_ct_with_cfg(&req, &geo, geo.work_w, 40, NodeCfg::default())
+                .unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert!(base > 0 && rotations > 0);
+        }
+    }
+
+    #[test]
     fn a_catalytic_step_kicks_only_its_own_part() {
         // Gidney adders keep the plain run off the default ledger, so both
         // ledgers come from the same configurable walk.
@@ -1390,10 +1434,10 @@ mod tests {
         plain_req["adder"] = json!("gidney");
         let prod = forshor_product::Session::default().check(&serde_json::to_vec(&plain_req).unwrap());
         assert_eq!(prod["ok"], true);
-        let plain = ledger(&plain_req, &prod).expect("plain ledger");
+        let plain = ledger(&plain_req, &geo2048(), &prod).expect("plain ledger");
         let mut req = plain_req.clone();
         req["phase_steps"] = json!({"step2": {"max_error": "1e-4"}});
-        let stepped = ledger(&req, &prod).expect("stepped ledger");
+        let stepped = ledger(&req, &geo2048(), &prod).expect("stepped ledger");
         let parts = |l: &Value| l["parts"].as_array().unwrap().clone();
         let (p, s) = (parts(&plain), parts(&stepped));
         // Step 2 is the third part; every other phase part is unchanged.
@@ -1410,12 +1454,12 @@ mod tests {
         b3["kick_form"] = json!("b3");
         let b3_prod = forshor_product::Session::default().check(&serde_json::to_vec(&b3).unwrap());
         b3["phase_steps"] = req["phase_steps"].clone();
-        let refusal = ledger(&b3, &b3_prod).unwrap_err();
+        let refusal = ledger(&b3, &geo2048(), &b3_prod).unwrap_err();
         assert!(refusal.starts_with("kick_b3_atlas: "), "{refusal}");
         // A step with an unknown field is refused, not ignored.
         let mut bad = plain_req.clone();
         bad["phase_steps"] = json!({"step2": {"max_error": "1e-4", "target": "exact"}});
-        assert!(ledger(&bad, &prod).is_err());
+        assert!(ledger(&bad, &geo2048(), &prod).is_err());
     }
 
     #[test]
@@ -1425,7 +1469,7 @@ mod tests {
         let base_prod = forshor_product::Session::default().check(&base_bytes);
         assert_eq!(base_prod["ok"], true);
 
-        let default_ledger = ledger(&base_req, &base_prod).expect("default ledger");
+        let default_ledger = ledger(&base_req, &geo2048(), &base_prod).expect("default ledger");
         assert_eq!(default_ledger["borrow"], "internal");
         let default_cp = default_ledger["coherent_counts"]["CP"].as_u64().unwrap();
         let default_ccp = default_ledger["coherent_counts"]["CCP"].as_u64().unwrap();
@@ -1437,7 +1481,7 @@ mod tests {
             tap_merge: true,
             ..NodeCfg::default()
         };
-        let merged = ledger_with_cfg(&base_req, &base_prod, cfg_merge).expect("tap_merge");
+        let merged = ledger_with_cfg(&base_req, &geo2048(), &base_prod, cfg_merge).expect("tap_merge");
         assert_eq!(merged["node_options"]["tap_merge"], true);
         let merged_cp = merged["coherent_counts"]["CP"].as_u64().unwrap();
         assert!(merged_cp < default_cp, "U-4 merge should reduce CP ({merged_cp} vs {default_cp})");
@@ -1447,7 +1491,7 @@ mod tests {
             cnot_taps: true,
             ..NodeCfg::default()
         };
-        let cnot = ledger_with_cfg(&base_req, &base_prod, cfg_cnot).expect("cnot_taps");
+        let cnot = ledger_with_cfg(&base_req, &geo2048(), &base_prod, cfg_cnot).expect("cnot_taps");
         assert_eq!(cnot["node_options"]["cnot_taps"], true);
         assert_eq!(cnot["coherent_counts"]["CCP"], 0, "cnot_taps must eliminate all CCP");
         assert!(cnot["coherent_counts"]["CP"].as_u64().unwrap() > default_cp);
@@ -1457,7 +1501,7 @@ mod tests {
             external_borrow: true,
             ..NodeCfg::default()
         };
-        let ext = ledger_with_cfg(&base_req, &base_prod, cfg_ext).expect("external_borrow");
+        let ext = ledger_with_cfg(&base_req, &geo2048(), &base_prod, cfg_ext).expect("external_borrow");
         assert_eq!(ext["borrow"], "external");
         assert_eq!(ext["node_options"]["external_borrow"], true);
 
@@ -1466,7 +1510,7 @@ mod tests {
             kick_form: KickForm::B2u,
             ..NodeCfg::default()
         };
-        let b2u = ledger_with_cfg(&base_req, &base_prod, cfg_b2u).expect("kick_form b2u");
+        let b2u = ledger_with_cfg(&base_req, &geo2048(), &base_prod, cfg_b2u).expect("kick_form b2u");
         assert_eq!(b2u["node_options"]["kick_form"], "b2u");
         assert_eq!(b2u["kick"]["form"], "b2u");
         assert!(b2u["kick"]["W"].as_u64().unwrap() >= 4);
@@ -1492,13 +1536,12 @@ mod tests {
         // and B3 is refused on full board (R:exclusive).
         assert!(default_lin > 0);
         let b2r = ledger_with_cfg(
-            &base_req,
+            &base_req, &geo2048(),
             &base_prod,
             NodeCfg {
                 kick_form: KickForm::B2r(14),
                 ..NodeCfg::default()
-            },
-        )
+            })
         .expect("b2r");
         assert!(b2r["kick"]["W"].as_u64().unwrap() >= 40);
         assert!(b2r["kick"]["g"].as_u64().unwrap() <= 4);
@@ -1515,32 +1558,29 @@ mod tests {
 
         // Full-board B3 MUST be refused (R:exclusive standalone-board primitive).
         assert!(ledger_with_cfg(
-            &base_req,
+            &base_req, &geo2048(),
             &base_prod,
             NodeCfg {
                 kick_form: KickForm::B3,
                 ..NodeCfg::default()
-            },
-        )
+            })
         .is_err());
         assert!(arithmetic_ct_with_cfg(
-            &base_req,
+            &base_req, &geo2048(),
             2347,
             40,
             NodeCfg {
                 kick_form: KickForm::B3,
                 ..NodeCfg::default()
-            },
-        )
+            })
         .is_err());
         assert!(unsigned_with_cfg(
-            &base_req,
+            &base_req, &geo2048(),
             &[(64, 64, false)],
             NodeCfg {
                 kick_form: KickForm::B3,
                 ..NodeCfg::default()
-            },
-        )
+            })
         .is_err());
 
         // Standalone B3 via price_product_with_cfg succeeds when SITE <= 1_125_000_000.
@@ -1555,9 +1595,9 @@ mod tests {
         assert_eq!(prod_b3["resources"]["Q"], 4097);
         assert_eq!(prod_b3["resources"]["T_kind"], "EXPECTED");
 
-        let ct_ext = arithmetic_ct_with_cfg(&base_req, 2347, 40, cfg_ext).expect("ct external");
+        let ct_ext = arithmetic_ct_with_cfg(&base_req, &geo2048(), 2347, 40, cfg_ext).expect("ct external");
         assert_eq!(ct_ext.2, 3);
-        let uns = unsigned_with_cfg(&base_req, &[(64, 64, true), (64, 32, false)], cfg_cnot)
+        let uns = unsigned_with_cfg(&base_req, &geo2048(), &[(64, 64, true), (64, 32, false)], cfg_cnot)
             .expect("unsigned cnot");
         assert_eq!(uns.len(), 2);
 
@@ -1582,7 +1622,7 @@ mod tests {
         let prod_opts = forshor_product::Session::default()
             .check(&serde_json::to_vec(&req_with_opts).unwrap());
         assert_eq!(prod_opts["ok"], true);
-        let auto_ledger = ledger(&req_with_opts, &prod_opts).expect("auto-parsed node opts");
+        let auto_ledger = ledger(&req_with_opts, &geo2048(), &prod_opts).expect("auto-parsed node opts");
         assert_eq!(auto_ledger["node_options"]["tap_merge"], true);
         assert_eq!(auto_ledger["node_options"]["cnot_taps"], true);
 

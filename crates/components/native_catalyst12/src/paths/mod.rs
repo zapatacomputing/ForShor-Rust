@@ -77,12 +77,14 @@ struct Walk {
     levels: BTreeMap<(usize, u64, u64), Rc<Level>>,
     shared_scale: Option<u64>,
     census: Census,
+    // 128 MiB up to a 8192-wide stride, in proportion beyond.
+    cap: u64,
 }
 
 impl Walk {
     fn charge(&mut self, bits: u64) -> Result<()> {
         self.census.bytes += 192 + bits.div_ceil(8);
-        if self.census.bytes > 128 * 1024 * 1024 {
+        if self.census.bytes > self.cap {
             return Err("grow census representation limit".into());
         }
         Ok(())
@@ -183,6 +185,7 @@ pub(super) fn leaves(
         tables,
         levels: BTreeMap::new(),
         census: Census::default(),
+        cap: (128u64 << 20) * stride.div_ceil(8192).max(1),
         shared_scale: scale.map(|(_, bits)| bits),
     };
     let mut root = Weight {

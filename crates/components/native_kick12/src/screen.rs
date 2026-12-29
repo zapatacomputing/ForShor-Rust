@@ -251,7 +251,7 @@ pub fn accumulate(
     for (num, den, x, z, copies) in paths {
         let n = x + z;
         work = work.checked_sub(n.div_ceil(64) * rounds.len() as u64).ok_or(LIMIT)?;
-        if n > u64::from(MAX_N) || num.bits().max(den.bits()) > 32768 || den.is_zero() {
+        if n > u64::from(MAX_N) || num.bits().max(den.bits()) > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS || den.is_zero() {
             return Err(LIMIT.into());
         }
         let d = den * modulus;

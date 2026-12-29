@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod table;
 
+use forshor_schema::geometry::OrderFindingGeometry;
+use legacy_shared::dims::Dims;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -270,7 +272,7 @@ fn policy(binding: &Value) -> Result<(Vec<Table>, Route, bool, bool)> {
 /// Requires B1.5 acceptance and the matching plain unsliced `accounting::reference`.
 /// The pinned annotation always describes the coherent run. Only the savings
 /// on retained parts apply to the semiclassical bill.
-pub fn derive(binding: &Value, reference: &Value) -> std::result::Result<Value, String> {
+pub fn derive(binding: &Value, geo: &OrderFindingGeometry, reference: &Value) -> std::result::Result<Value, String> {
     let choices = binding["submitted"].as_object().ok_or("sliced selectors")?;
     if choices
         .keys()
@@ -283,9 +285,9 @@ pub fn derive(binding: &Value, reference: &Value) -> std::result::Result<Value, 
         return Err("hybrid sliced selectors require compose".into());
     }
     let original = unsliced(binding)?;
-    let row = native_census::derive(&original["request"])?;
-    check_reference(reference, &row, measured)?;
-    sliced_reference(binding, reference, &tables, &root, measured)
+    let row = native_census::derive(&original["request"], geo)?;
+    check_reference(geo, reference, &row, measured)?;
+    sliced_reference(binding, geo, reference, &tables, &root, measured)
 }
 
 fn unsliced(binding: &Value) -> Result<Value> {
@@ -298,34 +300,34 @@ fn unsliced(binding: &Value) -> Result<Value> {
 }
 
 fn sliced_reference(
-    binding: &Value,
+    binding: &Value, geo: &OrderFindingGeometry,
     reference: &Value,
     tables: &[Table],
     root: &Route,
-    measured: bool,
-) -> Result<Value> {
+    measured: bool) -> Result<Value> {
+    let d = &Dims::new(geo);
     let mut bill = reference.clone();
     let parts = bill
         .get_mut("parts")
         .and_then(Value::as_array_mut)
         .ok_or("missing reference parts")?;
-    let rounds = if measured { 4095 } else { 1 };
+    let rounds = if measured { d.x } else { 1 };
     if parts.len() != 9
         || reference["readout_rounds"] != rounds
         || reference["T_kind"] != "FIT"
         || reference["delta"] != "1e-2"
         || reference.get("slicedAdd").is_some()
         || reference.get("sliced_reconciliation").is_some()
-        || reference["widths"] != json!({"xW":4095,"yW":2048,"workW":2347,"scratchW":4398})
+        || reference["widths"] != json!({"xW":d.x,"yW":d.data,"workW":d.work,"scratchW":d.scratch})
     {
-        return Err("requires plain 2048 reference with matching readout".into());
+        return Err(format!("requires plain {} reference with matching readout", d.data));
     }
     let mut counts = Counts::for_request(&binding["request"]);
     let mut base = 0;
     let mut rotations = 0;
     let mut per_part = Vec::new();
-    let readout_count = if measured { 4094 } else { 1 };
-    let expected = [4095, 4095, 4095, 8190, 8190, 8190, readout_count, 16380, 1];
+    let readout_count = if measured { d.x - 1 } else { 1 };
+    let expected = [d.x, d.x, d.x, (2 * d.x), (2 * d.x), (2 * d.x), readout_count, (4 * d.x), 1];
     for (index, part) in parts.iter_mut().enumerate() {
         let before = counts.saved[0];
         let count = number(&part["count"])?;
@@ -348,9 +350,9 @@ fn sliced_reference(
             let sub = &expansion[0];
             let x = number(&sub["xw"])?;
             let z = number(&sub["zw"])?;
-            let (a, b) = [(2049, 2348), (2050, 2348), (2348, 2050), (2348, 4399)][index];
+            let (a, b) = [(d.carry, d.side), ((d.carry + 1), d.side), (d.side, (d.carry + 1)), (d.side, (d.scratch + 1))][index];
             let mult = number(&sub["count"])?;
-            let square = (2348, 2348, if index == 3 { 2 } else { 1 });
+            let square = (d.side, d.side, if index == 3 { 2 } else { 1 });
             if part["xw"] != a
                 || part["zw"] != b
                 || ((x, z, mult) != square && (x, z, mult) != (a, b, 1))
@@ -367,15 +369,15 @@ fn sliced_reference(
             };
             if !coords
                 || part["site"] != "feedback"
-                || part["count"] != 4094
+                || part["count"] != (d.x - 1)
                 || part["base"] != 0
-                || part["rotations"] != 4094
+                || part["rotations"] != (d.x - 1)
             {
                 return Err("sliced feedback".into());
             }
-            counts.qft(tables, root, 4095, 1, 4095)?;
+            counts.qft(tables, root, d.x, 1, d.x)?;
         } else if index < 8 {
-            let width = [2049, 2347, 4095, 4398][index - 4];
+            let width = [d.carry, d.work, d.x, d.scratch][index - 4];
             if part["site"] != "qft" || part["xw"] != width {
                 return Err("sliced QFT".into());
             }
@@ -417,13 +419,13 @@ fn sliced_reference(
 
 // Bind the caller's readout-specific reference back to the coherent census.
 // In particular the feedback row is not an IQFT with cheaper adders.
-fn check_reference(reference: &Value, row: &Value, measured: bool) -> Result<()> {
+fn check_reference(geo: &OrderFindingGeometry, reference: &Value, row: &Value, measured: bool) -> Result<()> {
     let extra = if measured {
         "measured_extra"
     } else {
         "coherent_extra"
     };
-    let registers = if measured { 8796 } else { 12890 };
+    let registers = if measured { geo.base_registers_measured } else { geo.base_registers_coherent };
     if reference["registers"] != registers || reference["Q"] != registers + number(&row[extra])? {
         return Err("sliced reference peak mismatch".into());
     }
@@ -520,24 +522,24 @@ fn legacy_synthesis(mut value: Value) -> Result<Value> {
 
 // The unsliced census has no truncated products. Build their per-call costs
 // and the separate per-call savings for the roles that actually use them.
-fn arithmetic_ct(
+fn arithmetic_ct(geo: &OrderFindingGeometry,
     drivers: &Value,
     request: &Value,
     row: &mut Value,
     tables: &[Table],
-    root: &Route,
-) -> Result<BTreeMap<&'static str, u64>> {
+    root: &Route) -> Result<BTreeMap<&'static str, u64>> {
+    let d = &Dims::new(geo);
     let mut savings = BTreeMap::new();
     for (role, name, width) in [
-        ("dataCarry", "data", 2049),
-        ("work", "work", 2347),
-        ("scratch", "scratch", 4398),
+        ("dataCarry", "data", d.carry),
+        ("work", "work", d.work),
+        ("scratch", "scratch", d.scratch),
     ] {
         if drivers[role]["choice"] != "arithmeticCT" {
             continue;
         }
         let t = number(&drivers[role]["t"])?;
-        let (base, rotations, workspace, _, _) = native_census::arithmetic_ct(request, width, t)?;
+        let (base, rotations, workspace, _, _) = native_census::arithmetic_ct(request, geo, width, t)?;
         row["arithmetic_ct"][name] =
             json!({"t":t,"width":width,"base":base,"rotations":rotations,"workspace":workspace});
         let mut counts = Counts::for_request(&request);
@@ -572,9 +574,9 @@ fn units(value: &Value, denominator: &BigUint) -> Result<BigUint> {
     Ok(scaled / den)
 }
 
-fn check_budget(bill: &Value, before: &Value) -> Result<()> {
+fn check_budget(geo: &OrderFindingGeometry, bill: &Value, before: &Value) -> Result<()> {
     let attr = &before["attribution"];
-    let denominator = (BigUint::from(7u32) << 4398usize) * BigUint::from(10u32).pow(60);
+    let denominator = (BigUint::from(7u32) << (geo.scratch_w as usize)) * BigUint::from(10u32).pow(60);
     let expected = json!({
         "denominator":denominator.to_string(), "pool":(&denominator / 200u32).to_string(),
         "reserved":units(&attr["claimed"], &denominator)?.to_string(),
@@ -591,6 +593,7 @@ fn check_budget(bill: &Value, before: &Value) -> Result<()> {
 // Only accept the common, independently repriced QFT subset. `replaced` is
 // the *old* reference component, so it must also use the sliced currency.
 fn transform(
+    geo: &OrderFindingGeometry,
     bill: &Value,
     reference: &Value,
     sliced: &Value,
@@ -601,7 +604,7 @@ fn transform(
     let changes = bill["changes"]
         .as_object()
         .ok_or("missing transform changes")?;
-    check_budget(bill, before)?;
+    check_budget(geo, bill, before)?;
     if changes.is_empty()
         || bill.get("attribution").is_some()
         || bill["T_kind"] != "FIT"
@@ -771,25 +774,22 @@ impl Reserves {
 }
 
 fn compose_hybrid(
-    binding: &Value,
+    binding: &Value, geo: &OrderFindingGeometry,
     request: &Value,
     bill: &Value,
     tables: &[Table],
-    root: &Route,
-) -> Result<Value> {
-    const DATA: u64 = 2048;
-    const WORK: u64 = 2347;
-    const SIDE: u64 = WORK + 1;
-    let hybrid_census = native_census::hybrid(request)?;
+    root: &Route) -> Result<Value> {
+    let d = &Dims::new(geo);
+    let hybrid_census = native_census::hybrid(request, geo)?;
     let mut res = Reserves::default();
-    let data = res.qft(tables, root, DATA + 1)?;
-    let wide = res.qft(tables, root, DATA + 2)?;
-    let work = res.qft(tables, root, WORK)?;
-    let square = res.product(tables, root, SIDE, SIDE, 0)?;
-    let load = res.product(tables, root, DATA + 1, SIDE, 0)?;
-    let unload = res.product(tables, root, DATA + 2, SIDE, 0)?;
-    let sub = res.product(tables, root, SIDE, DATA + 2, 0)?;
-    let site3 = res.product(tables, root, 2, DATA + 2, 0)?;
+    let data = res.qft(tables, root, d.data + 1)?;
+    let wide = res.qft(tables, root, d.data + 2)?;
+    let work = res.qft(tables, root, d.work)?;
+    let square = res.product(tables, root, d.side, d.side, 0)?;
+    let load = res.product(tables, root, d.data + 1, d.side, 0)?;
+    let unload = res.product(tables, root, d.data + 2, d.side, 0)?;
+    let sub = res.product(tables, root, d.side, d.data + 2, 0)?;
+    let site3 = res.product(tables, root, 2, d.data + 2, 0)?;
     let mut x_cap = 0u64;
     let mut z_cap = 0u64;
     for (rx, rz) in [data, wide, work] {
@@ -804,12 +804,12 @@ fn compose_hybrid(
         return Err("sliced hybrid pool_caps mismatch".into());
     }
     let fits = |x: u64, z: u64| {
-        let (dx, dz) = (SIDE - x, SIDE - z);
+        let (dx, dz) = (d.side - x, d.side - z);
         dx <= x_cap && square.0 <= x_cap - dx && dz <= z_cap && square.1 <= z_cap - dz
     };
-    let fits_load = fits(DATA + 1, SIDE);
-    let fits_unload = fits(DATA + 2, SIDE);
-    let fits_sub = fits(SIDE, DATA + 2);
+    let fits_load = fits(d.data + 1, d.side);
+    let fits_unload = fits(d.data + 2, d.side);
+    let fits_sub = fits(d.side, d.data + 2);
 
     let mut out = bill.clone();
     let attr = out
@@ -829,32 +829,32 @@ fn compose_hybrid(
         let before = counts.saved[0];
         match slot.as_str() {
             "load" => {
-                let (x, z) = if fits_load { (SIDE, SIDE) } else { (DATA + 1, SIDE) };
+                let (x, z) = if fits_load { (d.side, d.side) } else { (d.data + 1, d.side) };
                 counts.visit(tables, root, x, z, 0, calls)?;
             }
             "unload" => {
-                let (x, z) = if fits_unload { (SIDE, SIDE) } else { (DATA + 2, SIDE) };
+                let (x, z) = if fits_unload { (d.side, d.side) } else { (d.data + 2, d.side) };
                 counts.visit(tables, root, x, z, 0, calls)?;
             }
             "subtract" | "site4Low" => {
-                let (x, z) = if fits_sub { (SIDE, SIDE) } else { (SIDE, DATA + 2) };
+                let (x, z) = if fits_sub { (d.side, d.side) } else { (d.side, d.data + 2) };
                 counts.visit(tables, root, x, z, 0, calls)?;
             }
             "site3" => {
-                counts.visit(tables, root, 2, DATA + 2, 0, calls)?;
+                counts.visit(tables, root, 2, d.data + 2, 0, calls)?;
             }
             "toffoli" | "gradient" | "feedback" => {}
             _ => {
                 if let Some(w) = source.get("qft").and_then(Value::as_u64) {
                     counts.qft(tables, root, w, calls, w)?;
                 } else if source == "scaled_qft" {
-                    counts.qft(tables, root, WORK, calls, WORK)?;
+                    counts.qft(tables, root, d.work, calls, d.work)?;
                 } else if let Some(t) = source.get("arithmeticCT").and_then(Value::as_u64) {
                     let w = match slot.as_str() {
-                        "cmpWide" => DATA + 2,
-                        "qft2" | "cmpCarry" | "cmpAccum" => DATA + 1,
-                        "exponent" => 4095,
-                        _ => WORK,
+                        "cmpWide" => d.data + 2,
+                        "qft2" | "cmpCarry" | "cmpAccum" => d.data + 1,
+                        "exponent" => d.x,
+                        _ => d.work,
                     };
                     counts.qft(tables, root, w, calls, t)?;
                 }
@@ -1075,11 +1075,10 @@ fn compose_catalytic_transform(
 /// reference with matching readout, and the actual unsliced native bill for the
 /// same selectors. Reprice the components, never subtract from a submitted T.
 pub fn compose(
-    binding: &Value,
+    binding: &Value, geo: &OrderFindingGeometry,
     reference: &Value,
-    bill: &Value,
-) -> std::result::Result<Value, String> {
-    compose_at(binding, reference, bill, None)
+    bill: &Value) -> std::result::Result<Value, String> {
+    compose_at(binding, geo, reference, bill, None)
 }
 
 /// `compose` at a run's delta `(num, den, label)`: the unsliced `bill` and the
@@ -1087,11 +1086,10 @@ pub fn compose(
 /// against the pool (a B2 width, the B3 atlas) is sized for the run, not for
 /// 1e-2. `reference` stays the structural 1e-2 snapshot of the census.
 pub fn compose_at(
-    binding: &Value,
+    binding: &Value, geo: &OrderFindingGeometry,
     reference: &Value,
     bill: &Value,
-    delta: Option<(&BigUint, &BigUint, &str)>,
-) -> std::result::Result<Value, String> {
+    delta: Option<(&BigUint, &BigUint, &str)>) -> std::result::Result<Value, String> {
     let sub = &binding["submitted"];
     let design = &sub["submitted_full_run"]["design"];
     if bill.get("slicedAdd").is_some() || bill.get("sliced_reconciliation").is_some() {
@@ -1108,7 +1106,7 @@ pub fn compose_at(
 
     // (1) Sliced adder beside HRS-PP-hybrid (including hybrid + kick / catalytic / leaf).
     if hybrid {
-        return compose_hybrid(binding, request, bill, &tables, &root);
+        return compose_hybrid(binding, geo, request, bill, &tables, &root);
     }
 
     if sub
@@ -1122,16 +1120,15 @@ pub fn compose_at(
     if product["ok"] != true {
         return Err("unsliced product rejected".into());
     }
-    let mut row = native_census::derive(request)?;
-    check_reference(reference, &row, measured)?;
-    let sliced = sliced_reference(binding, reference, &tables, &root, measured)?;
-    let ct = arithmetic_ct(
+    let mut row = native_census::derive(request, geo)?;
+    check_reference(geo, reference, &row, measured)?;
+    let sliced = sliced_reference(binding, geo, reference, &tables, &root, measured)?;
+    let ct = arithmetic_ct(geo,
         &sub["submitted_aqft_driver"],
         request,
         &mut row,
         &tables,
-        &root,
-    )?;
+        &root)?;
 
     // (2) Sliced adder beside selective kick on scratch comparator.
     if bill["attribution"].get("chargedPeak").is_some()
@@ -1208,7 +1205,7 @@ pub fn compose_at(
         {
             return Err("sliced transform cannot own synthesis selectors".into());
         }
-        transform(bill, reference, &sliced, &before, &after)?
+        transform(geo, bill, reference, &sliced, &before, &after)?
     } else {
         let legacy = bill["attribution"].get("Q_basis").is_none()
             && before["attribution"]["Q_basis"] == "live_peak";
@@ -1287,6 +1284,10 @@ pub fn compose_at(
 mod tests {
     use super::*;
 
+    fn geo2048() -> OrderFindingGeometry {
+        OrderFindingGeometry::for_n(2048).unwrap()
+    }
+
     // Shifted-adder Toom-5/Toom-3 policy (has nonzero shifted adders so sliced savings > 0).
     fn shifted_grow_request(sliced: bool) -> Value {
         let mut req: Value = serde_json::from_str(
@@ -1300,15 +1301,19 @@ mod tests {
     }
 
     fn plain_reference(req: &Value, measured: bool) -> Value {
-        let row = native_census::derive(req).unwrap();
+        plain_reference_at(req, measured, &geo2048())
+    }
+
+    fn plain_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
+        let row = native_census::derive(req, geo).unwrap();
         let mut parts = row["parts"].as_array().unwrap().clone();
         if measured {
-            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": 4094, "base": 0, "rotations": 4094});
+            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": geo.x_w - 1, "base": 0, "rotations": geo.x_w - 1});
         }
         let base: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
         let extra = row[if measured { "measured_extra" } else { "coherent_extra" }].as_u64().unwrap();
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { geo.base_registers_measured } else { geo.base_registers_coherent };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + extra,
@@ -1322,9 +1327,28 @@ mod tests {
             "registers": regs,
             "peak_extra": extra,
             "readout": if measured { "semiclassical" } else { "coherent" },
-            "readout_rounds": if measured { 4095 } else { 1 },
+            "readout_rounds": if measured { geo.x_w } else { 1 },
             "T_kind": "FIT"
         })
+    }
+
+    #[test]
+    fn legacy_sliced_derives_at_other_widths() {
+        let req_plain = shifted_grow_request(false);
+        let req_sliced = shifted_grow_request(true);
+        let mut saved = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let reference = plain_reference_at(&req_plain, true, &geo);
+            let binding = json!({
+                "board": "full",
+                "request": req_sliced,
+                "submitted": {"submitted_readout": "semiclassical"}
+            });
+            let out = derive(&binding, &geo, &reference).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            saved.push(out["sliced_reconciliation"]["applied_saved_T"].as_u64().unwrap());
+        }
+        assert!(saved[0] > 0 && saved.windows(2).all(|w| w[0] < w[1]), "{saved:?}");
     }
 
     #[test]
@@ -1334,7 +1358,7 @@ mod tests {
         let reference = plain_reference(&req_plain, true);
 
         // 1. Sliced + HRS-PP-hybrid (synthetic unsliced hybrid bill matching real schema)
-        let h_census = native_census::hybrid(&req_plain).unwrap();
+        let h_census = native_census::hybrid(&req_plain, &geo2048()).unwrap();
         let load_b = h_census["extra"]["load"][0].as_u64().unwrap();
         let sub_b = h_census["extra"]["subtract"][0].as_u64().unwrap();
         let s3_b = h_census["extra"]["site3"][0].as_u64().unwrap();
@@ -1362,7 +1386,7 @@ mod tests {
             "request": req_sliced,
             "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid"}
         });
-        let out_hyb = compose(&b_hyb, &reference, &hybrid_bill).expect("sliced hybrid");
+        let out_hyb = compose(&b_hyb, &geo2048(), &reference, &hybrid_bill).expect("sliced hybrid");
         assert!(out_hyb["sliced_reconciliation"]["applied_saved_T"].as_u64().unwrap() > 0);
         assert_eq!(out_hyb["Q"], hybrid_bill["Q"]);
         assert_eq!(
@@ -1399,7 +1423,7 @@ mod tests {
                 }
             }
         });
-        let out_kick = compose(&b_kick, &reference, &kick_bill).expect("sliced kick");
+        let out_kick = compose(&b_kick, &geo2048(), &reference, &kick_bill).expect("sliced kick");
         let saved_kick = out_kick["sliced_reconciliation"]["applied_saved_T"].as_u64().unwrap();
         assert!(saved_kick > 0);
         assert_eq!(out_kick["Q"], kick_bill["Q"]);
@@ -1440,7 +1464,7 @@ mod tests {
                 }
             }
         });
-        let out_cat = compose(&b_cat, &reference, &cat_bill).expect("sliced catalytic step");
+        let out_cat = compose(&b_cat, &geo2048(), &reference, &cat_bill).expect("sliced catalytic step");
         let saved_cat = out_cat["sliced_reconciliation"]["applied_saved_T"].as_u64().unwrap();
         assert!(saved_cat > 0);
         assert_eq!(out_cat["Q"], cat_bill["Q"]);

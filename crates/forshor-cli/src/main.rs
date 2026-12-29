@@ -1354,7 +1354,7 @@ fn build_bill_circuit_ir(
                 .and_then(|w| w.get("xW").or_else(|| w.get("n")))
                 .and_then(parse_u64_field)
         })
-        .unwrap_or(2048);
+        .unwrap_or(u64::from(forshor_schema::geometry::PRIMARY_N));
     let (rate_num, rate_den) = bill_rate_pair(bill, base_t, rotations)
         .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(bill, rotations));
     let ir_base = ir_base_t(bill, base_t, rotations);
@@ -1906,19 +1906,22 @@ impl Session {
         if !matches!(data["board"].as_str(), Some("pp" | "ptp" | "full")) {
             return Err("board");
         }
-        let msg = object(
-            data,
-            &[
-                "board",
-                "head",
-                "request",
-                "submitted",
-                "phaseProductEntry",
-                "experiment",
-                "power_order",
-                "delta",
-            ],
-        )?;
+        // The run's size is priced on the full board only; the product boards score the 2048-bit
+        // operands of their own requests, so a `sizes` there is an unknown field.
+        let mut accepted = vec![
+            "board",
+            "head",
+            "request",
+            "submitted",
+            "phaseProductEntry",
+            "experiment",
+            "power_order",
+            "delta",
+        ];
+        if data["board"] == "full" {
+            accepted.push("sizes");
+        }
+        let msg = object(data, &accepted)?;
         let board = tag(msg, "board", "")?;
         let kind = match board {
             "pp" => 0,
@@ -2160,7 +2163,7 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4095, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(accounting::sizes_geometry(msg.get("sizes"))?.x_w as u32, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
@@ -2175,7 +2178,7 @@ impl Session {
                 .push(json!("B1.5:uncovered_shave_at_2048"));
         }
         if kind == 2 && !historical {
-            transforms::check_driver(&choices, &plan)?;
+            transforms::check_driver(&choices, &plan, &accounting::sizes_geometry(msg.get("sizes"))?)?;
         }
         let full_selected = kind == 2
             && (choices["submitted_readout"] == "semiclassical"
@@ -2187,7 +2190,32 @@ impl Session {
             return Err("missing_phase_product_entry");
         }
 
+        // The ancilla-free (shave) routes price from product evidence that carries the run's width;
+        // the product layer still emits the 2048-bit instance, so they are priced at that width only
+        // until the evidence carries the run's.
+        if accounting::sizes_geometry(msg.get("sizes"))?.n != forshor_schema::geometry::PRIMARY_N
+            && request["overflow"] == "shave"
+        {
+            return Err("width_pending");
+        }
+        // The controlled steps (1 and 5) cost about n^3 (a kick screen) or more (the catalytic round grid) to
+        // price, so past a fixed width they are not priced until their census is computed in closed form. The
+        // gate reads only the width and the selected backends, never a clock.
+        {
+            let n = accounting::sizes_geometry(msg.get("sizes"))?.n;
+            if n != forshor_schema::geometry::PRIMARY_N {
+                let steps = &choices["submitted_full_run"]["design"]["phase_product"];
+                let backend = |step: &str| steps[step]["backend"].as_str();
+                let controlled = |name: &str| ["step1", "step5"].iter().any(|s| backend(s) == Some(name));
+                if (controlled("selective_kick") && n > 4096) || (controlled("catalytic") && n > 2048) {
+                    return Err("width_compute_pending");
+                }
+            }
+        }
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
+        if let Some(sizes) = msg.get("sizes") {
+            binding["sizes"] = sizes.clone();
+        }
         let product_evidence = json!({"design":product["design_sha256"],"plan":product["plan_sha256"],
             "validation":if structural_only {"tables_only_grow_projection"}else{"bound_request"},
             "validated_sha256":product["raw_sha256"],"requested_sha256":digest(&request_data),
@@ -2228,6 +2256,7 @@ impl Session {
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }
+                Err(reason @ ("width_pending" | "width_compute_pending")) => return Err(reason),
                 Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
                     eprintln!("forshor: pricing refused: {cause}");
                     false

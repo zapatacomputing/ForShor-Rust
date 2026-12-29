@@ -17,3 +17,4 @@ forshor_product = { path = "../../product/forshor_product" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
 native_synthesis = { path = "../native_synthesis" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }

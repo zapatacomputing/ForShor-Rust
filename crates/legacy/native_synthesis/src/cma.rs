@@ -432,7 +432,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
     let width = product["width"]
         .as_u64()
         .and_then(|w| u32::try_from(w).ok())
-        .filter(|w| (1..=2048).contains(w))
+        .filter(|w| (1..=forshor_schema::geometry::MAX_N).contains(w))
         .ok_or("shave CMA width")?;
     // The window search compares in 1e-2 units; the budget is the run's.
     let run_claim = cfg.ceiling(&leaf["max_error"])?;
@@ -561,7 +561,7 @@ pub(super) fn price_shave(req: &V, product: &V, leaf: &V, cfg: &PoolCfg) -> Resu
         4 * ands_star(w, g_of(m, signed, g))
     }
     fn mstar_for(w: u64, g: u64) -> u32 {
-        for m in 1..4096u32 {
+        for m in 1..forshor_schema::geometry::limits::MAX_SHIFT as u32 {
             let st = u64::from(m) * site_t(w);
             if reg_t(m, false, w, g) < st && reg_t(m, true, w, g) < st {
                 return m;

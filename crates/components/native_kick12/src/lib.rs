@@ -57,7 +57,7 @@ impl Geometry {
         let work = integer(&p["reference"]["zw"])?
             .checked_sub(1).ok_or("work width")?;
         let rounds = integer(&p["count"])?;
-        if !(2..=2048).contains(&n) || work <= n || work > 16384 || !(1..=1 << 20).contains(&rounds) {
+        if !(2..=u64::from(forshor_schema::geometry::MAX_N)).contains(&n) || work <= n || work > forshor_schema::geometry::limits::MAX_SCRATCH_WIDTH || !(1..=1 << 20).contains(&rounds) {
             return Err("unsupported kick geometry".into());
         }
         Ok(Self { n, work, rounds })
@@ -110,7 +110,7 @@ impl Geometry {
             }
             _ => return Err("unsupported placement".into()),
         };
-        if sx + sz > 16384 || sub["xw"] != sx || sub["zw"] != sz || sub["count"] != copies {
+        if sx + sz > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || sub["xw"] != sx || sub["zw"] != sz || sub["count"] != copies {
             return Err("selected expansion dimensions".into());
         }
         for key in ["base_T", "rotations"] {
@@ -231,7 +231,7 @@ pub fn apply(
         let (m, b) = instance::bind(ledger, geometry.n, needs_base)?;
         (m, b, None)
     };
-    if needs_base && geometry.rounds > 16384 {
+    if needs_base && geometry.rounds > forshor_schema::geometry::limits::MAX_SHIFT {
         return Err("controlled round limit".into());
     }
     let mut steps = json!({});

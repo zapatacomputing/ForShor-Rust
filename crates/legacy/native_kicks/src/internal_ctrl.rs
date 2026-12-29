@@ -15,37 +15,27 @@ use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::{Arc, Mutex};
 
 use crate::Result;
+use forshor_schema::geometry::{OrderFindingGeometry, MAX_N};
 
-// Pinned 2048-bit #397 board instance (same constants as native_taps / native_rounds).
-const MODULUS: &str = concat!(
-    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb",
-    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea",
-    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7",
-    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff",
-    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c",
-    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a",
-    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69",
-    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b"
-);
-const BASE: &str = concat!(
-    "448cafb4216627dd0f8d0faefa43d318a85e1a2fd5cde418b2052b0e0f640387",
-    "0ca485430b71dfdf6d661b2c1e4ae7ae1c22139122ef21610462725b06858fe0",
-    "3450b6b7a8f84bb7a635a281be99bc18ce175155466575453d546bb4b854a038",
-    "a082e11930103f444de39aa635af8fb82eed13834c291a64502e603c6ad64ac9",
-    "6f35e7f2ef8cc738bcba4e131b17ccaa083de33288625bb3e08b21476dea2002",
-    "6dcdda79134194545a522203d4b13ee097c8d50f95af5769ac3067d8fecb8b43",
-    "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80",
-    "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
-);
-
-const ROUNDS: usize = 4095;
 const MAX_CP: u64 = 20_000_000;
-const LIMBS: usize = 32;
+// Round numerators are sized by the run's width: 32 limbs (2048 bits) up to that
+// width, otherwise ceil(bits / 64).
+const DEFAULT_LIMBS: usize = 32;
+
+fn limbs_for(bits: u64) -> usize {
+    if bits <= 2048 {
+        DEFAULT_LIMBS
+    } else {
+        (bits as usize).div_ceil(64)
+    }
+}
 const GRID_SHIFT: u64 = 1u64 << MAX_BITS;
 const GRID: u128 = 1u128 << 96;
 const MASK: u128 = GRID - 1;
 const SCALE: f64 = (1u128 << 127) as f64 * 2.0;
-const UNCERTAINTY: u128 = 2 * LIMBS as u128 + 1;
+fn uncertainty(limbs: usize) -> u128 {
+    2 * limbs as u128 + 1
+}
 
 fn split(width: u32, k: u32) -> (u32, u32) {
     if k < 2 || k > width {
@@ -91,7 +81,7 @@ impl Angle {
     }
 
     fn new(mut num: BigInt, mut den: BigUint, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("internal tap expansion");
         }
         if num.is_zero() {
@@ -400,10 +390,14 @@ impl Census {
 
 struct Round {
     r: BigUint,
-    digits: [u64; LIMBS],
+    digits: Vec<u64>,
 }
 
 fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<Round>> {
+    if n.bits() > u64::from(MAX_N) {
+        return Err("controlled_internal_scope");
+    }
+    let limbs = limbs_for(n.bits());
     let mut c = match step {
         1 => a % n,
         5 => a.modinv(n).ok_or("controlled_internal_scope")?,
@@ -425,7 +419,7 @@ fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<R
         } else {
             n + 1u32 - &c
         };
-        let mut digits = [0u64; LIMBS];
+        let mut digits = vec![0u64; limbs];
         for (dst, val) in digits.iter_mut().zip(r.iter_u64_digits()) {
             *dst = val;
         }
@@ -496,6 +490,7 @@ fn build_chunks(
     modulus: &BigUint,
 ) -> Vec<Chunk> {
     let mut chunks = Vec::new();
+    let limbs = limbs_for(modulus.bits());
     for ((num, den), raw_bins) in groups {
         let mut phase_bins = BTreeMap::<i32, u64>::new();
         for (shift, copies) in raw_bins {
@@ -544,7 +539,7 @@ fn build_chunks(
                 continue;
             }
             let nblocks = span.div_ceil(64);
-            let words = LIMBS + 2 + nblocks;
+            let words = limbs + 2 + nblocks;
             let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
             prefix.resize(words, 0);
             prefix.reverse();
@@ -583,6 +578,7 @@ fn screen_rounds(
     params: ScreenParams,
 ) -> Result<[Counts; 33]> {
     let mut hist = [Counts::default(); 33];
+    let uncertainty = uncertainty(rounds.first().map_or(DEFAULT_LIMBS, |r| r.digits.len()));
     for chunk in chunks {
         if chunk.w.is_zero() {
             let n = chunk.total_rots * (rounds.len() as u64);
@@ -603,7 +599,7 @@ fn screen_rounds(
                 let base_bit = (*block as u64) * 64;
                 for &(j, mult) in offsets {
                     let p = word << j;
-                    let slack = UNCERTAINTY << j;
+                    let slack = uncertainty << j;
                     let two_band = params.cutoff.saturating_mul(2).saturating_add(slack);
                     if two_band < GRID
                         && (p.wrapping_add(params.cutoff + slack) & MASK) > two_band
@@ -740,10 +736,11 @@ fn screen_with_instance(
 }
 
 /// Screen a controlled internal-borrow (`shave`) Step 1 or Step 5 product across
-/// all 4095 board rounds, returning `(Counts, ccp_per_call, per_bit_counts)` for
+/// all of the board's rounds, returning `(Counts, ccp_per_call, per_bit_counts)` for
 /// `0..=cap`. Used by both `native_kicks` and `native_j5hybrid`.
 pub fn screen_internal_controlled(
     request: &Value,
+    geo: &OrderFindingGeometry,
     x: u32,
     z: u32,
     step: u8,
@@ -758,6 +755,7 @@ pub fn screen_internal_controlled(
     }
     let key = serde_json::to_vec(&(
         request,
+        geo.n,
         x,
         z,
         step,
@@ -776,8 +774,8 @@ pub fn screen_internal_controlled(
     let bins = if let Some(hit) = cached {
         hit
     } else {
-        let modulus = BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap();
-        let base = BigUint::parse_bytes(BASE.as_bytes(), 16).unwrap();
+        let modulus = native_grow::modulus(geo);
+        let base = native_rounds::base(geo);
         let computed = Arc::new(screen_with_instance(
             request,
             x,
@@ -786,7 +784,7 @@ pub fn screen_internal_controlled(
             strip,
             &modulus,
             &base,
-            ROUNDS,
+            geo.x_w as usize,
             expected_rotations,
             budget_rotations,
             rate,

@@ -126,7 +126,7 @@ fn census(p: &V, triple: bool, r: u64) -> Result<Shapes> {
         }
         let width = nat(&node[0])?;
         let count = nat_or_str(&node[3])?;
-        if !(1..=2048).contains(&width) || count == 0 || shapes.insert(width, count).is_some() {
+        if !(1..=u64::from(forshor_schema::geometry::MAX_N)).contains(&width) || count == 0 || shapes.insert(width, count).is_some() {
             return Err("leaf shape".into());
         }
         let sites = if triple { 3 * width - 2 } else { 2 * width };
@@ -146,7 +146,7 @@ fn shave_census(p: &V) -> Result<Shapes> {
         }
         let width = nat(&node[0])?;
         let count = nat_or_str(&node[3])?;
-        if !(1..=2048).contains(&width) || count == 0 {
+        if !(1..=u64::from(forshor_schema::geometry::MAX_N)).contains(&width) || count == 0 {
             return Err("leaf shape".into());
         }
         *shapes.entry(width).or_insert(0) += count;

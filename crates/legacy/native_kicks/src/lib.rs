@@ -8,6 +8,7 @@ mod internal_ctrl;
 
 pub use internal_ctrl::screen_internal_controlled;
 
+use forshor_schema::geometry::OrderFindingGeometry;
 use legacy_shared::classify::{self, Bins, Counts, MAX_BITS};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,7 @@ static CONTROLLED: Mutex<Vec<(Vec<u8>, Arc<Value>)>> = Mutex::new(Vec::new());
 
 fn controlled(
     request: &Value,
+    geo: &OrderFindingGeometry,
     part: &Value,
     step: u8,
     cap: u32,
@@ -45,7 +47,7 @@ fn controlled(
     if request["overflow"] != "grow" {
         return Err("controlled_internal_scope");
     }
-    let key = serde_json::to_vec(&(request, part, step, rotations, rate.to_bits()))
+    let key = serde_json::to_vec(&(request, geo.n, part, step, rotations, rate.to_bits()))
         .map_err(|_| "cache input")?;
     let cached = CONTROLLED
         .lock()
@@ -57,8 +59,8 @@ fn controlled(
         hit
     } else {
         let table =
-            native_controlled::bins(request, part, step, rotations, rate).map_err(|reason| {
-                if reason.contains("time limit") {
+            native_controlled::bins(request, geo, part, step, rotations, rate).map_err(|reason| {
+                if reason.contains("time limit") || reason.contains("work limit") {
                     "component_timeout"
                 } else {
                     "controlled_census_scope"
@@ -79,7 +81,7 @@ fn controlled(
     let calls = count(&part["count"])?;
     let leaves = count(&record["leaves"])?;
     if part["site"] != "balanced_cphase_product"
-        || calls != 4095
+        || calls != geo.x_w
         || sites != count(&part["rotations"])?
         || sites % calls != 0
         || leaves % calls != 0
@@ -114,9 +116,16 @@ fn controlled(
     Ok((terms, leaves / calls))
 }
 
-fn census(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) -> Result<Arc<Bins>> {
+fn census(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    part: &Value,
+    step: u8,
+    rotations: u64,
+    rate: f64,
+) -> Result<Arc<Bins>> {
     let cache = &LAST[usize::from(step == 4)];
-    let key = serde_json::to_vec(&(request, part, rotations, rate.to_bits()))
+    let key = serde_json::to_vec(&(request, geo.n, part, rotations, rate.to_bits()))
         .map_err(|_| "cache input")?;
     if let Some(hit) = cache
         .lock()
@@ -137,10 +146,10 @@ fn census(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) ->
     }
     let bins = if request["overflow"] == "shave" {
         let taps =
-            native_taps::stream(request, part, step).map_err(|_| "internal tap expansion")?;
+            native_taps::stream(request, geo, part, step).map_err(|_| "internal tap expansion")?;
         classify::internal(taps, sites / calls, rotations, rate)?
     } else {
-        let leaves = native_grow::leaves(request, part, step).map_err(|e| {
+        let leaves = native_grow::leaves(request, geo, part, step).map_err(|e| {
             if e.contains("time limit") {
                 "component_timeout"
             } else {
@@ -214,14 +223,19 @@ fn check_selection(sub: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value> {
+pub fn derive(
+    binding: &Value,
+    geo: &OrderFindingGeometry,
+    reference: &Value,
+    plan: &Value,
+) -> Result<Value> {
     let request = &binding["request"];
     let sub = &binding["submitted"];
     if sub.get("submitted_comparator").is_some_and(|v| v == "HRS-PP-hybrid") {
-        return companion::derive_hybrid(binding, reference, plan);
+        return companion::derive_hybrid(binding, geo, reference, plan);
     }
     if companion::has_companion_construction(sub) {
-        return companion::derive_companion(binding, reference, plan);
+        return companion::derive_companion(binding, geo, reference, plan);
     }
     check_selection(sub)?;
     let internal = request["overflow"] == "shave";
@@ -268,23 +282,23 @@ pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value>
         let step_sites = residual[index];
         let (terms, leaves, bins, ctrl_internal) = if index < 2 && internal {
             has_internal_controlled = true;
-            let x = if step == 1 { 2048 } else { 2049 };
+            let x = if step == 1 { geo.n } else { geo.n + 1 };
             if parts[index]["site"] != "balanced_cphase_product"
-                || calls != 4095
+                || calls != geo.x_w
                 || step_sites % (5 * calls) != 0
                 || 8 * (step_sites / 5) > count(&parts[index]["base"])?
             {
                 return Err("controlled binding");
             }
             let (values, ccp_per_call, by_bits) = internal_ctrl::screen_internal_controlled(
-                request, x, 2347, step, true, cap, step_sites, rotations, rate,
+                request, geo, x, geo.work_w as u32, step, true, cap, step_sites, rotations, rate,
             )?;
             (values, 0, None, Some((ccp_per_call, by_bits)))
         } else if index < 2 {
-            let (values, n) = controlled(request, &parts[index], step, cap, rotations, rate)?;
+            let (values, n) = controlled(request, geo, &parts[index], step, cap, rotations, rate)?;
             (values, n, None, None)
         } else {
-            let bins = census(request, &parts[index], step, rotations, rate)?;
+            let bins = census(request, geo, &parts[index], step, rotations, rate)?;
             (
                 classify_step(&bins, cap, calls)?,
                 bins.leaves,
@@ -504,7 +518,7 @@ pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value>
             g.saturating_sub(1)
                 .max(u64::from(owners[roles[index]]["channel_here"] == true))
         } else if index < 2 {
-            if n > 16384 || z == 0 || z > n || !(1..=32).contains(&g) {
+            if n > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || z == 0 || z > n || !(1..=32).contains(&g) {
                 return Err("controlled workspace");
             }
             method_rules::controlled_extra(n as u32, z as u32, g as u32)
@@ -577,6 +591,10 @@ pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn geo2048() -> OrderFindingGeometry {
+        OrderFindingGeometry::for_n(2048).unwrap()
+    }
     use num_bigint::BigUint;
 
     fn k14_request(overflow: &str) -> Value {
@@ -595,12 +613,16 @@ mod tests {
     }
 
     fn build_grow_reference(req: &Value, measured: bool) -> Value {
+        build_grow_reference_at(req, measured, &geo2048())
+    }
+
+    fn build_grow_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
         use legacy_shared::census_product::{negate, Cost, Engine, Route};
         use legacy_shared::census_table as table;
         let bands: Vec<table::Band> = serde_json::from_value(req["bands"].clone()).unwrap();
         let tables = table::compile(bands).unwrap();
         let mut engine = Engine::default();
-        let (x, data_w, work_w, scratch_w) = (4095u64, 2048u64, 2347u64, 4398u64);
+        let (x, data_w, work_w, scratch_w) = (geo.x_w, u64::from(geo.n), geo.work_w, geo.scratch_w);
         let side = work_w + 1;
         let data = engine.qft(&tables, &Route::Bands, data_w + 1).unwrap();
         let work = engine.qft(&tables, &Route::Bands, work_w).unwrap();
@@ -669,10 +691,14 @@ mod tests {
     }
 
     fn build_shave_reference(req: &Value, measured: bool) -> Value {
+        build_shave_reference_at(req, measured, &geo2048())
+    }
+
+    fn build_shave_reference_at(req: &Value, measured: bool, geo: &OrderFindingGeometry) -> Value {
         use legacy_shared::unsigned::{Band, Counts as UCounts, Walk};
         let bands: Vec<Band> = req["bands"].as_array().unwrap().iter().map(|b| Band::parse(b).unwrap()).collect();
         let mut walk = Walk::new(bands);
-        let (x, data_w, work_w, scratch_w) = (4095u32, 2048u32, 2347u32, 4398u32);
+        let (x, data_w, work_w, scratch_w) = (geo.x_w as u32, geo.n, geo.work_w as u32, geo.scratch_w as u32);
         let mut parts = Vec::new();
         for (xw, zw, cnt, ctrl) in [
             (data_w + 1, work_w + 1, x, true),
@@ -817,7 +843,7 @@ mod tests {
                         }
                     }
                 });
-                let bill = derive(&binding, &reference, &plan).expect("controlled step1/step5 must price");
+                let bill = derive(&binding, &geo2048(), &reference, &plan).expect("controlled step1/step5 must price");
                 let den = bill["budget"]["denominator"].as_u64().unwrap();
                 let sum = bill["budget"]["rounding_units"].as_u64().unwrap()
                     + bill["budget"]["preparation_units"].as_u64().unwrap()
@@ -833,6 +859,35 @@ mod tests {
                 assert!(bill["T"].as_f64().unwrap() > 0.0);
             }
         }
+    }
+
+    #[test]
+    fn legacy_kicks_controlled_steps_price_at_other_widths() {
+        let req = k14_request("shave");
+        let mut q = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let reference = build_shave_reference_at(&req, true, &geo);
+            let binding = json!({
+                "board": "full",
+                "request": req,
+                "submitted": {
+                    "submitted_readout": "semiclassical",
+                    "submitted_full_run": {
+                        "schema": "forshor.full-run-selection/v1",
+                        "design": {
+                            "schema": "forshor.design-local/v1",
+                            "qft": {},
+                            "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}
+                        }
+                    }
+                }
+            });
+            let bill = derive(&binding, &geo, &reference, &base_plan())
+                .unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            q.push(bill["T"].as_f64().unwrap());
+        }
+        assert!(q[0] > 0.0 && q.windows(2).all(|w| w[0] < w[1]), "{q:?}");
     }
 
     #[test]
@@ -857,7 +912,7 @@ mod tests {
                 }
             }
         });
-        let bill_qft = derive(&b_qft, &reference, &plan).expect("kick + qft.data");
+        let bill_qft = derive(&b_qft, &geo2048(), &reference, &plan).expect("kick + qft.data");
         assert_hybrid_partition_exact(&bill_qft["budget"]);
         assert!(bill_qft["catalyst"].as_u64().unwrap() >= 2049);
 
@@ -882,7 +937,7 @@ mod tests {
                 }
             }
         });
-        let bill_drv = derive(&b_drv, &reference, &plan).expect("kick + driver");
+        let bill_drv = derive(&b_drv, &geo2048(), &reference, &plan).expect("kick + driver");
         assert_hybrid_partition_exact(&bill_drv["budget"]);
         assert!(bill_drv["T"].as_f64().unwrap() > 0.0);
 
@@ -905,7 +960,7 @@ mod tests {
                 }
             }
         });
-        let bill_cat = derive(&b_cat, &reference, &plan).expect("kick + catalytic step4");
+        let bill_cat = derive(&b_cat, &geo2048(), &reference, &plan).expect("kick + catalytic step4");
         assert_hybrid_partition_exact(&bill_cat["budget"]);
         assert!(bill_cat["catalyst"].as_u64().unwrap() >= 33);
     }
@@ -936,7 +991,7 @@ mod tests {
                     }
                 }
             });
-            let bill = derive(&binding, &reference, &plan).expect("hybrid kick");
+            let bill = derive(&binding, &geo2048(), &reference, &plan).expect("hybrid kick");
             assert_hybrid_partition_exact(&bill["budget"]);
             assert_eq!(
                 bill["Q"].as_u64().unwrap(),

@@ -81,7 +81,7 @@ impl Table {
             match tag {
                 0 | 1 => {
                     let n = nat(&op[2])?;
-                    if n > 4096 {
+                    if n > forshor_schema::geometry::limits::MAX_SHIFT {
                         return Err("table shift".into());
                     }
                     for x in &mut state[i] {
@@ -103,7 +103,7 @@ impl Table {
                     adds = true;
                     let j = nat(&op[2])? as usize;
                     let n = nat(&op[4])?;
-                    if n > 4096 || j >= k {
+                    if n > forshor_schema::geometry::limits::MAX_SHIFT || j >= k {
                         return Err("table add".into());
                     }
                     for col in 0..k {
@@ -121,7 +121,7 @@ impl Table {
                 }
                 _ => return Err("table op".into()),
             }
-            if state[i].iter().any(|x| x.bits() > 8192) {
+            if state[i].iter().any(|x| x.bits() > 2 * forshor_schema::geometry::limits::MAX_SHIFT) {
                 return Err("full coefficient range".into());
             }
             latest[i] = rows.len();
@@ -457,22 +457,27 @@ pub(super) struct Layout {
 pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
     let mut walk = Walk::new(req)?;
     let mut sites = BTreeMap::new();
-    // 2048-bit reference multiplier: the first three shapes pad to 2348.
-    // Step 4 splits 4399 into 2347+2052, padded to two 2348-bit products.
-    let square = walk.product(walk.root, 2348, 2348, 0)?;
+    // The reference multiplier: the first three shapes pad to a (work + 1)-square. Step 4 splits its
+    // (scratch + 1)-wide operand into a work-wide and an (n + 4)-wide part, each padded to that square.
+    let w = &row["widths"];
+    let (y_w, x_w) = (nat(&w["yW"])?, nat(&w["xW"])?);
+    let (work_w, scratch_w) = (nat(&w["workW"])?, nat(&w["scratchW"])?);
+    let side = work_w + 1;
+    let base_registers = x_w + (y_w + 1) + work_w + scratch_w + 1;
+    let square = walk.product(walk.root, side, side, 0)?;
     let mut need = BTreeMap::new();
     for (name, x, z) in [
-        ("step1", 2049, 2348),
-        ("step2", 2348, 2050),
-        ("step4", 2348, 4399),
-        ("step5", 2050, 2348),
+        ("step1", y_w + 1, side),
+        ("step2", side, y_w + 2),
+        ("step4", side, scratch_w + 1),
+        ("step5", y_w + 2, side),
     ] {
         let plain = walk.product(walk.root, x, z, 0)?;
         need.insert(name, plain.reserve);
         let mut p = square.clone();
         let pad = if name == "step4" {
             p.include(&square)?;
-            2348 - 2052
+            side.checked_sub(z - work_w).ok_or("unsupported balanced expansion")?
         } else {
             x.abs_diff(z)
         };
@@ -491,8 +496,8 @@ pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
             plain_shifted.shift_leaf_offsets(2);
             plain_shifted.peak = p.peak.max(plain_shifted.peak + 2);
             p = plain_shifted;
-        } else if expansion["xw"] != 2348
-            || expansion["zw"] != 2348
+        } else if expansion["xw"] != side
+            || expansion["zw"] != side
             || expansion["count"] != if name == "step4" { 2 } else { 1 }
         {
             return Err("unsupported balanced expansion".into());
@@ -501,10 +506,10 @@ pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
     }
     let mut ct_sites = BTreeMap::new();
     for (name, width) in [
-        ("work", 2347),
-        ("data", 2049),
-        ("scratch", 4398),
-        ("exponent", 4095),
+        ("work", work_w),
+        ("data", y_w + 1),
+        ("scratch", scratch_w),
+        ("exponent", x_w),
     ] {
         sites.insert(name, walk.qft(width)?);
         if let Some(comp) = row["arithmetic_ct"].get(name) {
@@ -524,7 +529,7 @@ pub(super) fn layout(req: &V, row: &V) -> Result<Layout> {
         .max(1 + need["step4"][0])
         .max(1 + need["step5"][1]);
     let scratch = qres("scratch").max(1 + need["step4"][1]);
-    let static_q = 12889 + data + work + scratch + qres("exponent");
+    let static_q = (base_registers - 1) + data + work + scratch + qres("exponent");
     Ok(Layout {
         sites,
         ct_sites,

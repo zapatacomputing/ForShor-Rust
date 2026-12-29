@@ -150,6 +150,9 @@ pub fn message_hygiene_violation(text: &str) -> Option<String> {
     None
 }
 
+/// The only `wait` rows the binary emits: a design whose price at the run's width is not yet computed.
+pub const PENDING_WIDTH_ROWS: &[&str] = &["width_compute_pending", "width_pending"];
+
 /// The table's invariants: ids strictly increasing, `rankable` exactly when `lean` and `s4_build_sha256` are
 /// both set, `value` only on limit rows, `wait` never a binary rule, and every message and fix passes the
 /// message hygiene gate.
@@ -166,7 +169,7 @@ pub fn rules_table_invariants_of(rows: &[Rule]) -> Result<(), String> {
         if r.value.is_some() && r.class != VerdictClass::Limit {
             return Err(format!("{}: only a limit row carries a value", r.id));
         }
-        if r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary) {
+        if r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary) && !PENDING_WIDTH_ROWS.contains(&r.id) {
             return Err(format!("{}: the binary never emits a wait", r.id));
         }
         for text in [r.message, r.fix] {
@@ -1759,6 +1762,7 @@ pub static RULES: &[Rule] = &[
     rule("size_batch", VerdictClass::Rule, &[Layer::Binary], "The field `sizes` of the size board is not accepted as written: size batch.", "Give `sizes` as an array with between 1 and 32 entries."),
     rule("size_integer", VerdictClass::Rule, &[Layer::Binary], "The setting \"size integer\" of the size board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("size_integer_or_decimal_string", VerdictClass::Rule, &[Layer::Binary], "The setting \"size integer or decimal string\" of the size board is not accepted as written.", "Write each size field (`n`, `work`, `rounds`, `exponents`) as a JSON integer or a decimal string."),
+    rule("sizes", VerdictClass::Rule, &[Layer::Binary], "The field `sizes` of the full board is not accepted as written.", "Give `sizes` as an array of one object `{\"n\", \"work\", \"rounds\"}` matching the geometry of `n` (`work = n + 299`, `rounds = 2n`)."),
     rule("slice_policy", VerdictClass::Rule, &[Layer::Binary], "The setting \"slice policy\" of the PhaseProduct is not accepted as written.", "Use `slice_policy` only with `mode` set to `PhaseTripleProduct` and `overflow` set to `shave`; otherwise remove `slice_policy`."),
     rule("slice_policy_mode", VerdictClass::Rule, &[Layer::Binary], "The setting \"slice policy mode\" of the PhaseProduct is not accepted as written.", "Set `slice_policy.mode` to `PhaseProduct`, or remove it."),
     rule("slice_policy_options", VerdictClass::Rule, &[Layer::Binary], "The setting \"slice policy options\" of the PhaseProduct is not accepted as written.", "Inside `slice_policy`, remove `scratch_negation` and `sliced_add` (or set them false) and do not set `exact_widths` to false."),
@@ -2003,7 +2007,9 @@ pub static RULES: &[Rule] = &[
     rule("use_gradient_lifetime", VerdictClass::Rule, &[Layer::Binary], "The field `repetitions` of the certify board is not accepted as written: use gradient lifetime.", "Remove `repetitions` from the gradient request and set `lifetime` (`shared` or `fresh`) instead."),
     rule("weight requires u64 0 < numerator <= denominator", VerdictClass::Rule, &[Layer::Binary], "The setting \"weight requires u64 0 < numerator <= denominator\" of the error channel is not accepted as written.", "Set each component `weight` to two integers `[numerator, denominator]` with 0 < numerator <= denominator, both below 2^64."),
     rule("weights must sum exactly to one", VerdictClass::Rule, &[Layer::Binary], "Weights must sum exactly to one.", "In a `mixed_fallback` spec make the `weight` pairs (`[numerator, denominator]`) of all `components` add up to exactly 1."),
+    rule("width_compute_pending", VerdictClass::Wait, &[Layer::Binary, Layer::Intake, Layer::Publisher], "The price of this step at the run's width is pending.", "This width is priced once the step's census is computed in closed form for large widths; until then run it at a smaller width."),
     rule("width_out_of_range", VerdictClass::Rule, &[Layer::Binary], "n must be between 128 and 16384 bits: 128 ≤ n ≤ 16384.", "Declare a bit size n with 128 ≤ n ≤ 16384."),
+    rule("width_pending", VerdictClass::Wait, &[Layer::Binary, Layer::Intake, Layer::Publisher], "The price of this design at the run's width is pending.", "It is priced once the product evidence carries the run's width; until then run it at the default 2048-bit width."),
     rule("width_range", VerdictClass::Rule, &[Layer::Binary], "A value in the size board is outside its accepted range: width range.", "Write each size `n`, `work`, `rounds`, `x` and `z` as a positive whole number of at most 192 bits."),
     rule("widths", VerdictClass::Rule, &[Layer::Binary], "The setting \"widths\" of the QFT transforms is not accepted as written.", "Set `widths` to a list of exactly 2 integers (3 for a PhaseTripleProduct request), each between 1 and 65536, for example `[2048, 2048]`, or omit it to get 2048 for every entry."),
     rule("wire_direction", VerdictClass::Rule, &[Layer::Binary], "The setting \"wire direction\" of the compose board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),

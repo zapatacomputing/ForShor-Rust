@@ -1,7 +1,8 @@
 //! Select individual CP/CCP parity rotations inside the unextended AF provider
 //! (Steps 1, 2, 4, 5, including carved pools with cuts, QFT designs,
 //! and scaled routes).
-use super::{Cost, Member, Result, Selection, DATA, ROUNDS, WORK};
+use super::{Cost, J5Dims, Member, Result, Selection};
+use forshor_schema::geometry::OrderFindingGeometry;
 use legacy_shared::classify::{self, MAX_BITS};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -49,12 +50,14 @@ pub(super) struct Replacement {
 
 pub(super) fn replace(
     request: &Value,
+    geo: &OrderFindingGeometry,
     rows: &mut [Member],
     caps: Caps,
     options: &Selection,
     eff_rotations: Option<u64>,
     rate_override: Option<f64>,
 ) -> Result<Replacement> {
+    let d = &J5Dims::new(geo);
     let mut original = Cost::default();
     for row in rows.iter() {
         original.add(row.cost, row.calls)?;
@@ -89,9 +92,9 @@ pub(super) fn replace(
         match row.slot {
             "load" | "unload" => {
                 let (step_num, site_name, x) = if row.slot == "load" {
-                    (1u8, "R1", DATA)
+                    (1u8, "R1", d.data)
                 } else {
-                    (5u8, "R5", DATA + 1)
+                    (5u8, "R5", d.data + 1)
                 };
                 let step_rot = row
                     .cost
@@ -104,7 +107,7 @@ pub(super) fn replace(
                     .checked_mul(row.calls)
                     .ok_or("hybrid kick range")?;
                 let (terms, ccp_per_call, by_bits) = native_kicks::screen_internal_controlled(
-                    request, x, WORK, step_num, false, cap, step_rot, budget_rot, rate,
+                    request, geo, x, d.work, step_num, false, cap, step_rot, budget_rot, rate,
                 )
                 .map_err(|_| "hybrid controlled CCP expansion")?;
                 let removed = terms.removed();
@@ -118,7 +121,7 @@ pub(super) fn replace(
                 result.sites[site_name] = json!({
                     "slot": row.slot,
                     "step": step,
-                    "calls": ROUNDS,
+                    "calls": d.rounds,
                     "controlled": true,
                     "maxGradientBits": cap,
                     "ccpTapsPerCall": ccp_per_call,
@@ -130,7 +133,7 @@ pub(super) fn replace(
                     "kickT": terms.charge,
                     "deviation": terms.deviation
                 });
-                row.source["rounds"] = json!(ROUNDS);
+                row.source["rounds"] = json!(d.rounds);
                 row.source["selective_kick"] = json!(cap);
                 row.calls = 1;
                 row.cost = Cost {
@@ -148,7 +151,7 @@ pub(super) fn replace(
                 // round of the complete slot, retaining per-product charges below.
                 let mut round = Cost::default();
                 for &(site, copies) in sites {
-                    let taps = native_taps::hybrid(request, site, row.cost.rot)
+                    let taps = native_taps::hybrid(request, geo, site, row.cost.rot)
                         .map_err(|_| "hybrid CP expansion")?;
                     let bins = classify::internal(taps, row.cost.rot, budget_rot, rate)?;
                     let mut by_bits = BTreeMap::new();
@@ -168,7 +171,7 @@ pub(super) fn replace(
                             deviation += bin.deviation;
                         }
                     }
-                    let calls = ROUNDS * copies;
+                    let calls = d.rounds * copies;
                     let kept = row
                         .cost
                         .rot
@@ -184,7 +187,7 @@ pub(super) fn replace(
                         "slot": row.slot,
                         "step": step,
                         "calls": calls,
-                        "adjoints": if copies == 2 { ROUNDS } else { 0 },
+                        "adjoints": if copies == 2 { d.rounds } else { 0 },
                         "maxGradientBits": cap,
                         "cpTapsPerCall": bins.sites / 3,
                         "tapsByBitsPerCall": by_bits,
@@ -196,9 +199,9 @@ pub(super) fn replace(
                         "deviation": deviation * calls as f64
                     });
                 }
-                row.source["products_per_call"] = json!(row.calls / ROUNDS);
+                row.source["products_per_call"] = json!(row.calls / d.rounds);
                 row.source["selective_kick"] = json!(cap);
-                row.calls = ROUNDS;
+                row.calls = d.rounds;
                 row.cost = round;
             }
             _ => return Err("unexpected AF kick slot"),
