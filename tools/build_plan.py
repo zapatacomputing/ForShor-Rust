@@ -77,6 +77,7 @@ VERUS_CRATES = [
     ('forshor-kernel-mb-linear-qft', []),
     ('forshor-kernel-ip-modmul', []),
     ('forshor-kernel-synth-seven', []),
+    ('census_budget', []),
 ]
 
 MODERN_CRATES = [

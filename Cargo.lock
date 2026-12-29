@@ -33,6 +33,13 @@ name = "borrow_primitive"
 version = "0.1.0"
 
 [[package]]
+name = "census_budget"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -137,6 +144,7 @@ name = "forshor-cli"
 version = "1.1.0"
 dependencies = [
  "borrow_primitive",
+ "census_budget",
  "exact_budget",
  "f2_phase_verus",
  "forshor-components",
@@ -573,6 +581,7 @@ dependencies = [
 name = "native_catalyst12"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
  "forshor-schema",
  "method_rules",
  "native_assembly",
@@ -682,6 +691,8 @@ dependencies = [
 name = "native_grow"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
+ "forshor-schema",
  "forshor_product",
  "native_census",
  "native_synthesis",
@@ -700,6 +711,7 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -750,6 +762,7 @@ dependencies = [
 name = "native_kick12"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
  "forshor-schema",
  "method_rules",
  "native_assembly",
@@ -765,6 +778,8 @@ dependencies = [
 name = "native_kicks"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -821,6 +836,8 @@ dependencies = [
 name = "native_rounds"
 version = "0.1.0"
 dependencies = [
+ "census_budget",
+ "forshor-schema",
  "method_rules",
  "native_grow",
  "native_synthesis",

@@ -22,6 +22,11 @@ fn count(v: &Value) -> Result<u64> {
     v.as_u64().ok_or("missing integer component")
 }
 
+pub(crate) fn geometry() -> Result<forshor_schema::OrderFindingGeometry> {
+    let n = u32::try_from(native_grow::modulus().bits()).map_err(|_| "board width")?;
+    forshor_schema::OrderFindingGeometry::for_n(n).map_err(|_| "board width")
+}
+
 // A small bounded set of pre-classified bins per step. Cache canonical
 // inputs as bytes, not cloned input trees. No total prices or decisions.
 struct Entry {
@@ -58,8 +63,8 @@ fn controlled(
     } else {
         let table =
             native_controlled::bins(request, part, step, rotations, rate).map_err(|reason| {
-                if reason.contains("time limit") {
-                    "component_timeout"
+                if reason.starts_with(census_budget::EXCEEDED) {
+                    "census_budget_exceeded"
                 } else {
                     "controlled_census_scope"
                 }
@@ -141,8 +146,8 @@ fn census(request: &Value, part: &Value, step: u8, rotations: u64, rate: f64) ->
         classify::internal(taps, sites / calls, rotations, rate)?
     } else {
         let leaves = native_grow::leaves(request, part, step).map_err(|e| {
-            if e.contains("time limit") {
-                "component_timeout"
+            if e.starts_with(census_budget::EXCEEDED) {
+                "census_budget_exceeded"
             } else {
                 "grow leaf expansion"
             }
@@ -268,16 +273,18 @@ pub fn derive(binding: &Value, reference: &Value, plan: &Value) -> Result<Value>
         let step_sites = residual[index];
         let (terms, leaves, bins, ctrl_internal) = if index < 2 && internal {
             has_internal_controlled = true;
-            let x = if step == 1 { 2048 } else { 2049 };
+            let geom = geometry()?;
+            let x = if step == 1 { geom.n } else { geom.n + 1 };
+            let z = u32::try_from(geom.work_w).map_err(|_| "board width")?;
             if parts[index]["site"] != "balanced_cphase_product"
-                || calls != 4095
+                || calls != geom.x_w
                 || step_sites % (5 * calls) != 0
                 || 8 * (step_sites / 5) > count(&parts[index]["base"])?
             {
                 return Err("controlled binding");
             }
             let (values, ccp_per_call, by_bits) = internal_ctrl::screen_internal_controlled(
-                request, x, 2347, step, true, cap, step_sites, rotations, rate,
+                request, x, z, step, true, cap, step_sites, rotations, rate,
             )?;
             (values, 0, None, Some((ccp_per_call, by_bits)))
         } else if index < 2 {

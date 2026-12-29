@@ -9,7 +9,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use census_budget::Budget;
+use forshor_schema::OrderFindingGeometry;
 use table::Table;
 use weight::{coefficients, Weight};
 
@@ -40,11 +41,27 @@ pub fn modulus() -> BigUint {
     BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap()
 }
 
-fn check_time(start: Instant) -> Result<()> {
-    if start.elapsed() >= Duration::from_secs(15) {
-        return Err("grow census time limit".into());
-    }
-    Ok(())
+/// Pay for census work before doing it; a spent budget is a typed refusal
+/// that states its bound, the same on every machine.
+fn charge(budget: &mut Budget, ops: u128) -> Result<()> {
+    budget.charge(ops).map_err(|()| census_budget::exceeded(budget))
+}
+
+/// The operation budget of one call's census: `sites` rotation sites per
+/// call, one call (no round multipliers), the widest register of `step` at
+/// this board's width.
+fn budget(step: u8, sites: u64) -> Result<Budget> {
+    let n = u32::try_from(modulus().bits()).map_err(|_| "grow census width")?;
+    let geometry = OrderFindingGeometry::for_n(n).map_err(|_| "grow census width")?;
+    let width = match step {
+        1 => geometry.step1_dims.0.max(geometry.step1_dims.1),
+        5 => geometry.step5_dims.0.max(geometry.step5_dims.1),
+        2 => geometry.step2_dims.0.max(geometry.step2_dims.1),
+        4 => geometry.step4_dims.0.max(geometry.step4_dims.1),
+        _ => return Err("grow census step".into()),
+    };
+    let cap = census_budget::census_cap(sites, 1, width).unwrap_or(u128::MAX);
+    Ok(Budget::new(cap))
 }
 
 // E1 already evaluated the reserve guard. Validate its expansion, then fold
@@ -132,7 +149,7 @@ impl Route {
     }
 }
 
-fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
+fn policy(request: &Value, budget: &mut Budget) -> Result<(Vec<Table>, Route)> {
     if request["mode"] != "PhaseProduct"
         || request.get("exact_widths").is_some_and(|v| v != true)
         || request.get("overflow").is_some_and(|v| v != "grow")
@@ -141,7 +158,7 @@ fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
     }
     let bands = Vec::<table::Band>::deserialize(&request["bands"])
         .map_err(|e| format!("grow bands: {e}"))?;
-    let tables = table::compile(bands, start)?;
+    let tables = table::compile(bands, budget)?;
     let Some(tree) = request.get("tree") else {
         return Ok((tables, Route::Bands));
     };
@@ -164,7 +181,7 @@ struct Level {
 }
 
 struct Walk {
-    start: Instant,
+    budget: Budget,
     call: Call,
     tables: Vec<Table>,
     levels: HashMap<(usize, u64, u64), Rc<Level>>,
@@ -189,7 +206,7 @@ impl Walk {
         let table = &self.tables[index];
         let (common, narrow) = table.widths(x, z);
         let weights = if common < x.max(z) {
-            coefficients(&table.nodes, x.min(z) / table.k, self.start)?
+            coefficients(&table.nodes, x.min(z) / table.k, &mut self.budget)?
         } else {
             Vec::new()
         };
@@ -206,7 +223,8 @@ impl Walk {
     }
 
     fn visit(&mut self, route: &Route, x: u64, z: u64, path: &Weight, depth: usize) -> Result<()> {
-        check_time(self.start)?;
+        // One tree node visited.
+        charge(&mut self.budget, 1)?;
         if depth > MAX_DEPTH {
             return Err("grow recursion depth limit".into());
         }
@@ -229,6 +247,8 @@ impl Walk {
                 return Ok(());
             }
         }
+        // One leaf per board angle.
+        charge(&mut self.budget, self.call.scales.len().max(1) as u128)?;
         if self.call.scales.is_empty() {
             let (n, d) = path.reduced();
             self.charge(n.bits() + d.bits())?;
@@ -243,7 +263,6 @@ impl Walk {
     }
 
     fn finish(mut self) -> Result<Vec<Leaf>> {
-        check_time(self.start)?;
         // #397 _leaves and _Rounds.terms both sort by rational value then
         // lx, lz. Signed paths all have prefix zero: compare them exactly.
         self.rows.sort_unstable_by(|(p, a), (q, b)| {
@@ -273,7 +292,6 @@ impl Walk {
             return Err(format!("grow census: {sites} sites per call, E1 has {}", self.call.sites));
         }
         let leaves = self.rows.into_iter().map(|(_, row)| row).collect();
-        check_time(self.start)?;
         Ok(leaves)
     }
 }
@@ -286,9 +304,9 @@ pub fn leaves(
     part: &Value,
     step: u8,
 ) -> std::result::Result<Vec<(BigInt, BigUint, u64, u64, u64)>, String> {
-    let start = Instant::now();
     let call = call(part, step)?;
-    enumerate(request, call, SIDE, start)
+    let budget = budget(step, call.sites)?;
+    enumerate(request, call, SIDE, budget)
 }
 
 /// Controlled step 1 or 5: return signed, phi-free #397 `_Rounds.terms` paths.
@@ -298,13 +316,15 @@ pub fn signed_paths(request: &Value, x: u64, sites: u64) -> Result<Vec<Leaf>> {
         return Err("invalid controlled grow width".into());
     }
     let call = Call { z: SIDE, scales: &[], sites };
-    enumerate(request, call, x, Instant::now())
+    let step = if x == CARRY { 1 } else { 5 };
+    let budget = budget(step, sites)?;
+    enumerate(request, call, x, budget)
 }
 
-fn enumerate(request: &Value, call: Call, x: u64, start: Instant) -> Result<Vec<Leaf>> {
-    let (tables, root) = policy(request, start)?;
+fn enumerate(request: &Value, call: Call, x: u64, mut budget: Budget) -> Result<Vec<Leaf>> {
+    let (tables, root) = policy(request, &mut budget)?;
     let mut walk = Walk {
-        start,
+        budget,
         call,
         tables,
         levels: HashMap::new(),

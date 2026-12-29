@@ -1,9 +1,9 @@
 //! Exact path weights. Reducing a prefix modulo one would discard information
 //! needed by a later fractional coefficient.
-use super::{check_time, Result};
+use super::{charge, Result};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, ToPrimitive, Zero};
-use std::time::Instant;
+use census_budget::Budget;
 
 const MAX_BITS: u64 = 65_536;
 
@@ -80,10 +80,11 @@ impl Weight {
 // Row i holds x_i^j y_i^(q-1-j), including the scaled reciprocal rows.
 // The homogeneous Lagrange basis for i is the product of linear forms
 // X*y_j - Y*x_j for j != i, normalized to 1 at (x_i,y_i). Evaluate at (B,1).
-pub fn coefficients(nodes: &[(BigInt, BigInt)], limb: u64, start: Instant) -> Result<Vec<Weight>> {
+pub fn coefficients(nodes: &[(BigInt, BigInt)], limb: u64, budget: &mut Budget) -> Result<Vec<Weight>> {
     let mut weights = Vec::with_capacity(nodes.len());
     for (i, (x, y)) in nodes.iter().enumerate() {
-        check_time(start)?;
+        // One interpolation term per pair of nodes.
+        charge(budget, nodes.len() as u128)?;
         let mut num = BigInt::one();
         let mut den = BigInt::one();
         for (j, (u, v)) in nodes.iter().enumerate() {

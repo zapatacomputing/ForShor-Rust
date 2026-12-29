@@ -969,8 +969,10 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                     reply["plan_sha256"] = json!(id);
                     return Ok(reply);
                 }
+                // A spent census budget is a limit, as in the versioned reply.
+                let state = if reason == "census_budget_exceeded" { "resource_limit" } else { "refused" };
                 return Ok(
-                    json!({"ok":false,"state":"refused","stage":"composition","reason":reason,"index":index,"plan_sha256":id}),
+                    json!({"ok":false,"state":state,"stage":"composition","reason":reason,"index":index,"plan_sha256":id}),
                 );
             }
         }

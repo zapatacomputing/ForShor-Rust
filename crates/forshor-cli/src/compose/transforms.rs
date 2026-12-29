@@ -19,6 +19,16 @@ use num_bigint::BigUint as Nat;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
 
+/// A component census that spent its operation budget is refused as such;
+/// any other component failure keeps its own code.
+fn census_or(error: &str, other: &'static str) -> &'static str {
+    if error.contains(census_budget::EXCEEDED) {
+        "census_budget_exceeded"
+    } else {
+        other
+    }
+}
+
 fn integer(v: &Value) -> Result<u64> {
     v.as_u64().ok_or("transform_integer")
 }
@@ -937,10 +947,10 @@ impl Selection {
                         bound["base"] = json!(a.to_string());
                     }
                     native_kick12::apply(roles, &bound, selection, original)
-                        .map_err(|_| "kick_census_or_limit")?
+                        .map_err(|e| census_or(&e, "kick_census_or_limit"))?
                 } else {
                     native_catalyst12::from_current_assembly(roles, &baseline, selection, original)
-                        .map_err(|_| "catalyst_census_or_limit")?
+                        .map_err(|e| census_or(&e, "catalyst_census_or_limit"))?
                 }
             } else if kick {
                 apply_kick_ext(

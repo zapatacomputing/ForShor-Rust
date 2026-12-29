@@ -472,8 +472,8 @@ fn dynamic_step(request: &Value, part: &Value, step: u8, selected: &Value) -> Re
     let cutoff = selected["max_leaf_bits"].as_u64();
     let mut change = if matches!(step, 1 | 5) {
         let (leaves, rounds) = native_rounds::factors(request, part, step).map_err(|e| {
-            if e.contains("time limit") {
-                "component_timeout"
+            if e.starts_with(census_budget::EXCEEDED) {
+                "census_budget_exceeded"
             } else {
                 "round_factor_scope"
             }
@@ -484,8 +484,8 @@ fn dynamic_step(request: &Value, part: &Value, step: u8, selected: &Value) -> Re
         native_catalytic::controlled(&leaves, &rounds, amount, cutoff)
     } else {
         let leaves = native_grow::leaves(request, part, step).map_err(|e| {
-            if e.contains("time limit") {
-                "component_timeout"
+            if e.starts_with(census_budget::EXCEEDED) {
+                "census_budget_exceeded"
             } else {
                 "grow_leaf_scope"
             }

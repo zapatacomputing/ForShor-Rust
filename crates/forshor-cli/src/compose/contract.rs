@@ -25,6 +25,7 @@ pub fn decision(reason: &str) -> Value {
         | "kick_census_or_limit"
         | "catalyst_census_or_limit"
         | "hrs_geometry_or_limit" => ("unsupported", "domain_or_resource_limit"),
+        "census_budget_exceeded" => ("resource_limit", "domain_or_resource_limit"),
         "unfunded_rotations"
         | "oversubscribed_pool"
         | "unused_share"

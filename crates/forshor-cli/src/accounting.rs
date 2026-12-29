@@ -1847,7 +1847,7 @@ fn compose(
                     "internal tap expansion"
                     | "controlled_census_scope"
                     | "controlled_internal_scope"
-                    | "component_timeout"
+                    | "census_budget_exceeded"
                     | "grow leaf expansion"
                     | "grow enumeration bound"
                     | "kick companion construction"
@@ -1867,7 +1867,7 @@ fn compose(
                     "phase_grid_boundary" => "phase_grid_boundary",
                     "no_catalytic_shape" => "no_catalytic_shape",
                     "phase_grid_limit" => "phase_grid_limit",
-                    "component_timeout" => "component_timeout",
+                    "census_budget_exceeded" => "census_budget_exceeded",
                     "component_worker_error" => "component_worker_error",
                     "hybrid_phase_placement" => "hybrid_phase_placement",
                     "kick_b3_atlas" => match native_hrs::last_b3_refusal() {
@@ -1893,7 +1893,7 @@ fn compose(
                 reason @ ("phase_grid_unavailable"
                 | "phase_grid_boundary"
                 | "no_catalytic_shape"
-                | "component_timeout"
+                | "census_budget_exceeded"
                 | "component_worker_error"
                 | "phase_grid_limit"
                 | "grow_leaf_scope"

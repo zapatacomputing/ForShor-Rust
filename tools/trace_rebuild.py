@@ -34,6 +34,7 @@ import build_plan as bp
 
 VERUS_WRAP_CRATES = {
     "borrow_primitive",
+    "census_budget",
     "column_check",
     "dispatch",
     "exact_budget",

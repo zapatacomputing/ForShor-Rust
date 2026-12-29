@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 22 ForShor-Rust Verus kernels (257 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 23 ForShor-Rust Verus kernels."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -261,6 +261,19 @@ TOOMCOOK_FAST_MUTANTS = [
     ("tcf-shiftr-drop-eq",
      "if prod != row_before[j] {\n                    return false;\n                }",
      "if false && prod != row_before[j] {\n                    return false;\n                }"),
+]
+
+
+CENSUS_BUDGET_MUTANTS = [
+    ("census-charge-after-work",
+     "        if next > self.cap {\n            return Err(());\n        }\n        self.spent = next;\n        Ok(())",
+     "        self.spent = next;\n        if next > self.cap {\n            return Err(());\n        }\n        Ok(())"),
+    ("census-charge-saturating",
+     "            Some(x) => x,\n            None => return Err(()),\n        };\n        if next > self.cap {",
+     "            Some(x) => x,\n            None => u128::MAX,\n        };\n        if next > self.cap {"),
+    ("census-cap-constant-in-width",
+     "    let w = width as u128;\n    assert(w * w <= u64::MAX",
+     "    let w = 2048u128;\n    assert(w * w <= u64::MAX"),
 ]
 
 
@@ -582,7 +595,7 @@ def _sha(path: Path) -> str:
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 22 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 23 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -621,6 +634,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_ip_modmul"), IP_MODMUL_MUTANTS),
         ("forshor-kernel-synth-seven", "kernel/forshor-kernel-synth-seven/src/lib.rs",
          cmd("forshor_kernel_synth_seven"), SYNTH_SEVEN_MUTANTS),
+        ("census_budget", "kernel/census_budget/src/lib.rs", cmd("census_budget"), CENSUS_BUDGET_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

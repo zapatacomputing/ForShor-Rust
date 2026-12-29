@@ -34,6 +34,7 @@ borrow_primitive = { path = "../kernel/borrow_primitive" }
 method_rules = { path = "../kernel/method_rules" }
 tariffs = { path = "../kernel/tariffs" }
 exact_budget = { path = "../kernel/exact_budget" }
+census_budget = { path = "../kernel/census_budget" }
 native_guards = { path = "../kernel/native_guards" }
 order_finding_s5 = { path = "../kernel/order_finding_s5" }
 gadget_dag_core = { path = "../kernel/gadget_dag_core" }

@@ -2323,7 +2323,7 @@ impl Session {
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
                 Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
-                Err(reason @ ("component_timeout" | "component_worker_error")) => {
+                Err(reason @ ("census_budget_exceeded" | "component_worker_error")) => {
                     return Err(reason)
                 }
                 Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
@@ -2506,8 +2506,8 @@ impl Session {
                         _ => {
                             let mut reply = match self.plan(&v) {
                                 Ok(reply) => reply,
-                                Err("component_timeout") => {
-                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":"component_timeout"})
+                                Err(reason @ ("census_budget_exceeded" | "component_timeout")) => {
+                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":reason})
                                 }
                                 Err("component_worker_error") => {
                                     json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})

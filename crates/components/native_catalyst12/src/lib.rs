@@ -286,8 +286,13 @@ fn evaluate(
             .iter_mut()
             .find(|p| p["role"] == role)
             .ok_or("missing product")?;
-        let grid = transform(choice, &roles[role], part, scratch)
-            .map_err(|err| format!("{role}: {err}"))?;
+        let grid = transform(choice, &roles[role], part, scratch).map_err(|err| {
+            if err.starts_with(census_budget::EXCEEDED) {
+                err
+            } else {
+                format!("{role}: {err}")
+            }
+        })?;
         width = width.max(number(&grid["W"])?);
         live = live.max(number(&grid["workspace"])?);
         reserved += units(&grid["reserved_units"])?;

@@ -1612,15 +1612,30 @@ pub fn apply_kick_ext(
             Nat::one()
         };
 
+        // The census of this step: the sites of one call, screened at every
+        // round multiplier (one for an uncontrolled product), at the step's
+        // widest register. Each distinct tap or leaf is one operation to
+        // enumerate and one more at every round, paid before screening.
+        let rounds = mults.len() as u64;
+        let mut budget = census_budget::Budget::new(
+            census_budget::census_cap(unit_sites, rounds, x.max(z)).unwrap_or(u128::MAX),
+        );
+        let mut pay = |units: usize| -> Result<()> {
+            budget
+                .charge_product(units as u64, rounds + 1)
+                .map_err(|()| "census_budget_exceeded")
+        };
         let is_shave = req["overflow"] == "shave";
         let rows = if is_shave {
             let rot_per_tap = if controlled { 5u64 } else { 3u64 };
             let expected_taps = unit_sites / rot_per_tap;
             let taps = enumerate_shave_taps(req, x, z, scale, modulus, hrs, expected_taps)?;
+            pay(taps.len())?;
             screen_shave_taps_kick(&taps, &mults, &mod_n, controlled, cap, eps, rate)
         } else {
             let (leaves, already_signed, _) =
                 build_step_leaves(req, sx, sz, &shifts, scale, modulus)?;
+            pay(leaves.len())?;
             screen_leaves_kick(&leaves, &mults, &mod_n, cap, eps, rate, already_signed)
         };
 
