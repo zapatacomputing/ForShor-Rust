@@ -35,6 +35,18 @@ WS = HERE.parent
 sys.path.insert(0, str(HERE))
 import export_site_v2 as exp  # noqa: E402
 
+OPERATIONAL_PIN = "418d77d2540f070c0623e456d160221189027275"
+MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
+
+
+def test_readout_verifier_pin_is_the_operational_pin_and_the_model_pin_is_frozen():
+    """The exporter's reference readout names the operational ForShor pin (the literal forshor-submissions reads from
+    `evaluation/policy-trees.json`; this tool has no such import, so this test pins it) and the frozen model pin is
+    unchanged."""
+    assert exp.REFERENCE_READOUT["verifierPin"] == OPERATIONAL_PIN
+    assert exp.DEFAULT_MODEL["forshor"]["pin"] == MODEL_PIN != OPERATIONAL_PIN
+
+
 def resolve_site_repo(override: Path | None = None) -> Path:
     if override is not None:
         p = override.expanduser().resolve()

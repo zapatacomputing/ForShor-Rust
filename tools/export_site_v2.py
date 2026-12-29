@@ -166,8 +166,8 @@ DEFAULT_MODEL: dict[str, Any] = {
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
-    "ruleSha256": "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e",
-    "verifierPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
+    "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
+    "verifierPin": "418d77d2540f070c0623e456d160221189027275",
 }
 
 # Native `forshor-rust-v1` (forshor-site v2.1 `forshorRustModelSchema`) constants.
