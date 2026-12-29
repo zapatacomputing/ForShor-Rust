@@ -607,26 +607,75 @@ def _build_native_k24_request(*, scratch_negation: bool = True) -> dict[str, Any
 
 def check_direct_receipt_reads() -> dict[str, Any]:
     from fractions import Fraction as _Frac
-    # Below the live table a direct rotation is priced from the binary's receipt, never from a table of our own.
-    # Receipts captured from `forshor --clean` (qft board, direct): delta 6e-22 -> k = 79; delta 5e-43 -> k = 149.
-    receipt79 = {"rotation_price": {"basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
-                                    "rotation_table_sha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"}}
-    receipt149 = {"rotation_price": {"basis": "BOUND", "k": 149, "t_per_rotation": "606/1",
-                                     "rotation_table_sha256": receipt79["rotation_price"]["rotation_table_sha256"]}}
-    ext80 = exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=receipt79)
-    assert ext80["rate"] == 326.0 and ext80["upper"] == 326.0, ext80
+    # Below the 56-bit table a direct rotation is priced from the binary's receipt, never from a table of our own.
+    receipt64 = {
+        "rotation_price": {
+            "basis": "LIVE_TABLE",
+            "k": 64,
+            "t_per_rotation": "266/1",
+            "eps": f"1/{1 << 65}",
+            "rotation_table_sha256": exp.SYNTHESIS_TABLE_FILE_SHA256,
+        }
+    }
+    receipt80 = {
+        "rotation_price": {
+            "basis": "BOUND",
+            "k": 80,
+            "t_per_rotation": "330/1",
+            "eps": f"1/{1 << 81}",
+        }
+    }
+    receipt150 = {
+        "rotation_price": {
+            "basis": "BOUND",
+            "k": 150,
+            "t_per_rotation": "610/1",
+            "eps": f"1/{1 << 151}",
+        }
+    }
+    ext64 = exp.lookup_direct_rate(_Frac(1, 1 << 65), receipt=receipt64)
+    assert ext64["rate"] == 266.0 and ext64["upper"] == 266.0, ext64
+    assert ext64["directExt"]["enabled"] is True, ext64
+    assert abs(ext64["directExt"]["log2InvEps"] - 64.0) < 1e-12, ext64
+    assert ext64["directExt"]["tableSha256"] == exp.SYNTHESIS_TABLE_FILE_SHA256, ext64
+
+    ext80 = exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=receipt80)
+    assert ext80["rate"] == 330.0 and ext80["upper"] == 330.0, ext80
     assert ext80["directExt"]["enabled"] is True, ext80
     assert abs(ext80["directExt"]["log2InvEps"] - 80.0) < 1e-12, ext80
-    assert ext80["directExt"]["tableSha256"] == receipt79["rotation_price"]["rotation_table_sha256"], ext80
-    ext150 = exp.lookup_direct_rate(_Frac(1, 1 << 151), receipt=receipt149)
-    assert ext150["rate"] == 606.0 and ext150["directExt"]["log2InvEps"] == 150.0, ext150
-    for bad in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+    assert "tableSha256" not in ext80["directExt"], ext80
+
+    ext150 = exp.lookup_direct_rate(_Frac(1, 1 << 151), receipt=receipt150)
+    assert ext150["rate"] == 610.0 and ext150["directExt"]["log2InvEps"] == 150.0, ext150
+
+    # Missing receipt or consumer-shaped receipt above the floor is refused as rotation_receipt_missing (fault).
+    for missing in (None, {}, {"rotation_price": {"mode": "ross_selinger_fit", "rotations": "10"}}):
         try:
-            exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=bad)
-            raise AssertionError("a rotation below the table with no priced receipt was not refused")
+            exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=missing)
+            raise AssertionError("a rotation below the table with no receipt was not refused")
+        except ValueError as err:
+            assert "rotation_receipt_missing" in str(err), err
+
+    # Mismatched receipt (e.g. k=79 for eps_op=2^-81 where k=80) is refused as rotation_receipt_missing.
+    bad_mismatch = {"rotation_price": {"basis": "BOUND", "k": 79, "t_per_rotation": "326/1"}}
+    try:
+        exp.lookup_direct_rate(_Frac(1, 1 << 81), receipt=bad_mismatch)
+        raise AssertionError("a mismatched receipt k was not refused")
+    except ValueError as err:
+        assert "rotation_receipt_missing" in str(err), err
+
+    # Below the 1e-60 floor (or explicit null price) is refused as direct_below_floor.
+    for below in (
+        (_Frac(1, 10**61), None),
+        (_Frac(1, 1 << 81), {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}),
+    ):
+        try:
+            exp.lookup_direct_rate(below[0], receipt=below[1])
+            raise AssertionError("a rotation below the floor was not refused as direct_below_floor")
         except ValueError as err:
             assert "direct_below_floor" in str(err), err
-    assert not hasattr(exp, "DIRECT_EXT_CERTIFIED")
+
+    assert not hasattr(exp, "DIRECT_EXT_72_CERTIFIED")
     assert str(1 << 72) not in Path(exp.__file__).read_text()
     # A rate inside the live table needs no receipt and carries no extension metadata.
     assert "directExt" not in exp.lookup_direct_rate(_Frac(1, 1 << 40))

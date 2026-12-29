@@ -1015,37 +1015,42 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         Value::Null
     };
 
-    // A rotation below the live table (direct) or the measured panel (fallback, mixed) is charged the one direct
-    // bound in its receipt, marked BOUND and unranked, class `wait` until the extended table lands. Rows inside
-    // the live table or the panel carry no such record (byte-identical replies); the billed rate above is unchanged.
-    let bound_price = if matches!(synth, "direct" | "fallback" | "mixed_fallback") && !total_rots.is_zero() {
-        let eps_den = &half_d * &total_rots;
-        let priced = match synth {
-            "direct" => native_synthesis::direct_rotation_price(
-                &half_n,
-                &eps_den,
-                native_synthesis::RotationBasis::V111Live,
-            ),
-            "fallback" => native_synthesis::sampled_rotation_price(
-                forshor_schema::rotation_pricing::RotationMode::Fallback,
-                &half_n,
-                &eps_den,
-            ),
-            _ => native_synthesis::sampled_rotation_price(
-                forshor_schema::rotation_pricing::RotationMode::Mixed,
-                &half_n,
-                &eps_den,
-            ),
+    // The receipt records `rotation_price` for every direct rotation finer than 2^-56 (both LIVE_TABLE and BOUND),
+    // and for every rotation below the live table or the measured panel (marked BOUND and unranked, class `wait`).
+    // Rows inside the <= 56-bit table or the panel carry no such record (byte-identical replies).
+    let (rot_price_info, eps_den_for_rot) =
+        if matches!(synth, "direct" | "fallback" | "mixed_fallback") && !total_rots.is_zero() {
+            let eps_den = &half_d * &total_rots;
+            let priced = match synth {
+                "direct" => native_synthesis::direct_rotation_price(
+                    &half_n,
+                    &eps_den,
+                    native_synthesis::RotationBasis::V111Live,
+                ),
+                "fallback" => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Fallback,
+                    &half_n,
+                    &eps_den,
+                ),
+                _ => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Mixed,
+                    &half_n,
+                    &eps_den,
+                ),
+            };
+            let info = match priced {
+                Ok(p) if !p.rankable => Some((Some(p), true)),
+                Ok(p) if synth == "direct" && native_synthesis::is_finer_than_56_bits(&half_n, &eps_den) => {
+                    Some((Some(p), false))
+                }
+                // Past the 1e-60 floor a fallback or mixed site is still below the panel: unranked, no direct bound to name.
+                Err(native_synthesis::DirectRefusal::BelowFloor) if synth != "direct" => Some((None, true)),
+                _ => None,
+            };
+            (info, eps_den)
+        } else {
+            (None, BigUint::one())
         };
-        match priced {
-            Ok(p) if !p.rankable => Some(Some(p)),
-            // Past the 1e-60 floor a fallback or mixed site is still below the panel: unranked, no direct bound to name.
-            Err(native_synthesis::DirectRefusal::BelowFloor) if synth != "direct" => Some(None),
-            _ => None,
-        }
-    } else {
-        None
-    };
     let mut reply = json!({
         "ok": true,
         "board": "qft",
@@ -1085,27 +1090,34 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         "qualified": false,
         "hosted_verdict": false,
     });
-    if let Some(price) = bound_price {
-        // These facts move into the refusal object (class `wait`) when that lands.
+    if let Some((price, unranked_wait)) = rot_price_info {
+        let sampled_sha = digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
         reply["rotation_price"] = match price {
-            Some(price) => json!({
-                "basis": price.basis,
-                "t_per_rotation": price.t_per_rotation.to_string(),
-                "k": price.k,
-                "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
-            }),
-            None => json!({
-                "basis": "BOUND",
-                "t_per_rotation": Value::Null,
-                "k": Value::Null,
-                "rotation_table_sha256": digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes()),
-            }),
+            Some(price) => native_synthesis::rotation_price_receipt_json(
+                &price,
+                &half_n,
+                &eps_den_for_rot,
+                &sampled_sha,
+            ),
+            None => {
+                let eps = forshor_schema::Rational::new(half_n.clone(), eps_den_for_rot.clone())
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|_| format!("{half_n}/{eps_den_for_rot}"));
+                json!({
+                    "basis": "BOUND",
+                    "t_per_rotation": Value::Null,
+                    "k": Value::Null,
+                    "eps": eps,
+                })
+            }
         };
-        reply["rankable"] = json!(false);
-        reply["ranking"] = json!({
-            "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
-            "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
-        });
+        if unranked_wait {
+            reply["rankable"] = json!(false);
+            reply["ranking"] = json!({
+                "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+            });
+        }
     }
     Ok(reply)
 }
@@ -1332,15 +1344,19 @@ fn evaluate_comparator_board(
     } else {
         let eps_den = &avail_d * &total_rots;
         let eps_down = transforms::lower(&avail_n, &eps_den)?;
-        let rate = native_synthesis::preparation_rate(avail_n, eps_den, eps_down, synth).map_err(
-            |e| {
-                if e == native_synthesis::DIRECT_BELOW_FLOOR {
-                    "direct_below_floor"
-                } else {
-                    "synthesis_method"
-                }
-            },
-        )?;
+        let rate = native_synthesis::preparation_rate(
+            avail_n.clone(),
+            eps_den.clone(),
+            eps_down,
+            synth,
+        )
+        .map_err(|e| {
+            if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                "direct_below_floor"
+            } else {
+                "synthesis_method"
+            }
+        })?;
         let cf = comp_base.to_string().parse::<f64>().unwrap_or(0.0)
             + comp_rots.to_string().parse::<f64>().unwrap_or(0.0) * rate;
         let tf = total_base.to_string().parse::<f64>().unwrap_or(0.0)
@@ -1361,7 +1377,7 @@ fn evaluate_comparator_board(
     let live_q = ledger["Q_live"].as_u64().unwrap_or(0) + synth_anc;
     let disj_q = ledger["Q_disjoint"].as_u64().unwrap_or(live_q) + synth_anc;
 
-    Ok(json!({
+    let mut reply = json!({
         "ok": true,
         "board": "comparator",
         "stage": "comparator",
@@ -1395,7 +1411,34 @@ fn evaluate_comparator_board(
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if synth == "direct" && !total_rots.is_zero() {
+        let eps_den = &avail_d * &total_rots;
+        if native_synthesis::is_finer_than_56_bits(&avail_n, &eps_den) {
+            if let Ok(price) = native_synthesis::direct_rotation_price(
+                &avail_n,
+                &eps_den,
+                native_synthesis::RotationBasis::V111Live,
+            ) {
+                let sampled_sha =
+                    digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+                reply["rotation_price"] = native_synthesis::rotation_price_receipt_json(
+                    &price,
+                    &avail_n,
+                    &eps_den,
+                    &sampled_sha,
+                );
+                if !price.rankable {
+                    reply["rankable"] = json!(false);
+                    reply["ranking"] = json!({
+                        "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                        "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                    });
+                }
+            }
+        }
+    }
+    Ok(reply)
 }
 
 fn parse_u128_field(v: &Value) -> Option<u128> {
@@ -2469,9 +2512,24 @@ impl Session {
             binding["delta"] = d_val.clone();
         }
         let method_digest = digest(&bytes(&binding));
+        let rot_receipt = if !historical {
+            accounting::direct_rotation_receipt_for_bill(&bill, &binding, &delta)
+        } else {
+            None
+        };
         let mut out = json!({"ok":true,"stage":"resolved","state":state,"board":board,
             "binding_sha256":method_digest,"product":product_evidence,"resolved":plan,"bill":bill,
             "parent":parent_id,"experiment":experiment,"hosted_verdict":false,"qualified":false});
+        if let Some((rp, unranked_wait)) = rot_receipt {
+            out["rotation_price"] = rp;
+            if unranked_wait {
+                out["rankable"] = json!(false);
+                out["ranking"] = json!({
+                    "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                    "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                });
+            }
+        }
         // The binary prices any operand width; the product boards score only
         // 2048-bit operands (A8). A publisher ranks a result only when true.
         if matches!(board, "pp" | "ptp") {

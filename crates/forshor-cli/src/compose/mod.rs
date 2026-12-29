@@ -471,6 +471,9 @@ impl<'a> Program<'a> {
                 "limit_ppb":self.budget.limit,"within_limit":fits,
                 "scope":"additional synthesis and Fourier loss only; assumes residual site contracts and common reference, excludes algorithmic precision loss"}});
         output["error"]["exact"] = exact.evidence();
+        if let Some(rp) = settlement.rotation_price {
+            output["rotation_price"] = rp;
+        }
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -678,6 +681,9 @@ impl<'a> Program<'a> {
             }
         });
         output["error"]["exact"] = exact.evidence();
+        if let Some(rp) = settlement.rotation_price {
+            output["rotation_price"] = rp;
+        }
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());

@@ -6,7 +6,10 @@ mod full;
 mod single;
 mod walk;
 use legacy_shared::synthesis_data as data;
-pub use data::{direct_rotation_price, sampled_rotation_price, DirectRefusal, RotationBasis, RotationPrice};
+pub use data::{
+    direct_rotation_price, is_finer_than_56_bits, rotation_price_receipt_json,
+    sampled_rotation_price, DirectRefusal, RotationBasis, RotationPrice,
+};
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as V};
