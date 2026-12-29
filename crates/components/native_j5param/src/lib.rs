@@ -223,19 +223,20 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     let data = 2.max(1 + qft_extra(n + 1));
     let auxiliary = 1.max(qft_extra(work));
     let comparison = 1.max(qft_extra(scratch));
-    let arithmetic = (data - 1) + auxiliary + comparison + 1;
+    let arithmetic = ((data - 1) + auxiliary + comparison + 1).max(measured);
+    let coherent_extra = measured.max(iqft_extra + adder as u32);
     let reserves = [iqft_extra, data, auxiliary, comparison];
     Ok(json!({
         "base_registers": rounds + n + 1 + work + scratch + 1,
         "phasePeaks": peaks, "iqft": IQFT, "iqft_extra": iqft_extra,
-        "measured_extra": measured, "coherent_extra": measured.max(iqft_extra + adder as u32),
+        "measured_extra": measured, "coherent_extra": coherent_extra,
         "widths": {"xW": rounds, "yW": n, "workW": work, "scratchW": scratch},
         "circuit": "j5", "borrow": "internal", "currency": "lean", "parts": parts,
         "body_counts": body, "coherent_counts": coherent, "iqft_counts": iqft,
         "reserve_need": {
             "exponent": iqft_extra, "data": data, "work": auxiliary, "scratch": comparison
         },
-        "coherent_disjoint_extra": arithmetic + iqft_extra,
+        "coherent_disjoint_extra": (arithmetic + iqft_extra).max(coherent_extra),
         "measured_disjoint_extra": arithmetic,
         "layout": layout(n, work, scratch, rounds, reserves)
     }))
@@ -316,17 +317,18 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         own_peak(n, scratch, request),
     );
     let measured = *peaks.iter().max().unwrap();
+    let coherent_extra = measured.max(iqft_peak);
     let data = 2.max(1 + qft_extra(n + 1));
     let auxiliary = 1.max(qft_extra(work));
     let comparison = 1.max(qft_extra(scratch));
-    let arithmetic = (data - 1) + auxiliary + comparison + 1;
+    let arithmetic = ((data - 1) + auxiliary + comparison + 1).max(measured);
     Ok(json!({
         "base_registers": rounds + n + 1 + work + scratch + 1,
         "phasePeaks": peaks,
         "iqft_indices": iqft_indices,
         "iqft_extra": iqft_peak,
         "measured_extra": measured,
-        "coherent_extra": measured.max(iqft_peak),
+        "coherent_extra": coherent_extra,
         "widths": {"exponents": exponents, "xW": rounds, "yW": n, "workW": work, "scratchW": scratch},
         "circuit": "j5", "borrow": "internal", "currency": "lean",
         "parts": parts,
@@ -334,7 +336,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         "coherent_counts": coherent,
         "iqft_counts": iqft_total,
         "reserve_need": {"exponents": exp_reserves, "exponent": exp_reserve_sum, "data": data, "work": auxiliary, "scratch": comparison},
-        "coherent_disjoint_extra": arithmetic + exp_reserve_sum,
+        "coherent_disjoint_extra": (arithmetic + exp_reserve_sum).max(coherent_extra),
         "measured_disjoint_extra": arithmetic
     }))
 }

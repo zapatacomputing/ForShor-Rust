@@ -474,7 +474,7 @@ mod tests {
         let custom = s.check(&serde_json::to_vec(&custom_req).unwrap());
         assert_eq!(custom["ok"], true, "custom slice failed: {custom}");
         assert_eq!(custom["resources"]["slices"]["policy"], "CustomK2");
-        assert_eq!(custom["resources"]["Q"], 6144);
+        assert_eq!(custom["resources"]["Q"], 6145);
         assert_ne!(custom["resources"]["base"], base["resources"]["base"]);
 
         // Custom slice policy with explicit PP tree via `child` alias.

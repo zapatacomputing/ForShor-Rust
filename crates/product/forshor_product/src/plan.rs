@@ -194,7 +194,7 @@ fn check_borrow(graph: &[Node], order: &[usize], bill: &Value, triple: bool) -> 
     let adder_peak = bill["adder_peak"].as_u64().ok_or(Error::Disagreement)?;
     if counts["cnot"] != counts["clifford"]
         || bill["Q"].as_u64() != board_q.checked_add(adder_peak)
-        || (bill["adder"] == "cuccaro" && adder_peak != 0)
+        || (bill["adder"] == "cuccaro" && adder_peak > 1)
         || !guard::borrow_bill(
             &units(&primitives["TOF"], &primitives["AND"])?,
             &digits(&primitives["CNOT"])?,

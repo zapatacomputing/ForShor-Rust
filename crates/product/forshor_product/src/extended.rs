@@ -1520,10 +1520,12 @@ fn finalize_shave_receipt(
     widths: &[u32],
     slice_meta: Option<Value>,
 ) -> Outcome<Value> {
-    // A Gidney adder's carries are clean qubits live only while it runs, so the
-    // widest one adds to the board's live peak (0 for Cuccaro adders).
-    let dirty_q = u64::from(cfg.external_borrow)
-        + u64::from(primary.adder_peak.max(slices.adder_peak));
+    // A Gidney adder's carries (or a Cuccaro adder's 1-qubit Toffoli helper) are
+    // clean qubits live only while the adder runs, so the widest one adds to the
+    // board's live peak; under a kick form its carries (or B3 probe) are idle
+    // during the node's additions and lend that helper.
+    let adder_q = u64::from(primary.adder_peak.max(slices.adder_peak));
+    let dirty_q = u64::from(cfg.external_borrow) + adder_q;
     let adder_ands = &primary.ands + &slices.ands;
     let ctrl_q = if control_wires > 0 {
         u64::from(control_wires) + u64::from(control_wires.saturating_sub(1)) + if masked {
@@ -1548,6 +1550,7 @@ fn finalize_shave_receipt(
         let total_sites = &primary.kick_sites + &slices.kick_sites;
         let base_tof = &tof + &kick_ands * 2u32;
         let base_t = (&base_tof + &adder_ands) * 4u32;
+        let borrow_q = u64::from(cfg.external_borrow);
         let (q_total, t_total, t_kind, kick_block) = match cfg.kick_form {
             KickForm::B2u => {
                 let b = if total_sites.is_zero() {
@@ -1560,7 +1563,7 @@ fn finalize_shave_receipt(
                 let prep_rate = kick_prep_rate(slots, cfg);
                 let prep_t = (slots as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
-                let q = base_q + dirty_q + ctrl_q + transient_q + 2 * slots;
+                let q = base_q + borrow_q + ctrl_q + slots + (transient_q + slots).max(adder_q);
                 (
                     q,
                     t,
@@ -1588,7 +1591,7 @@ fn finalize_shave_receipt(
                 let prep_t = ((w - 3) as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
                 let carries = if reg_map.is_empty() { w - 3 } else { w - 2 };
-                let q = base_q + dirty_q + ctrl_q + transient_q + w + carries;
+                let q = base_q + borrow_q + ctrl_q + w + (transient_q + carries).max(adder_q);
                 (
                     q,
                     t,
@@ -1623,7 +1626,7 @@ fn finalize_shave_receipt(
                 // Expected T = base_T + SITE * 114001/100, rounded up once.
                 let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
-                let q = base_q + dirty_q + ctrl_q + transient_q + 1;
+                let q = base_q + borrow_q + ctrl_q + (transient_q + 1).max(adder_q);
                 (
                     q,
                     t,

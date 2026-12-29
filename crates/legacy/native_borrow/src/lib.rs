@@ -635,13 +635,11 @@ fn unsigned_with_leaf(
 }
 
 /// Clean qubits the widest adder of these unextended AF rectangles holds while
-/// it runs: 0 for Cuccaro (the carry chain lives in the borrowed source bit),
-/// the widest term's carries for Gidney (`borrow_primitive::term_adders`).
+/// it runs: 1 for Cuccaro when any term adder runs (the 4 T dirty-target
+/// Toffoli clean helper), the widest term's carries for Gidney
+/// (`borrow_primitive::term_adders`).
 pub fn unsigned_need(request: &Value, calls: &[(u32, u32, bool)]) -> Result<u64> {
     let (cfg, leaf) = resolve_cfg(request)?;
-    if !cfg.gidney && !leaf.signed {
-        return Ok(0);
-    }
     let bands = request["bands"]
         .as_array()
         .filter(|b| (1..=4096).contains(&b.len()))
@@ -701,7 +699,7 @@ fn arithmetic_ct_default(request: &Value, width: u64, t: u64) -> Result<(u64, u6
         )?;
     }
     let (base, rotations) = total.charge()?;
-    Ok((base, rotations, 2))
+    Ok((base, rotations, 2 + u64::from(total.tof > 0)))
 }
 
 /// Arithmetic CT under an explicit `NodeCfg`.
@@ -1016,14 +1014,20 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     // scratch adders and six even-width one-qubit negations per exponent bit.
     let (own, _) = template(false);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
-    let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
-    let extra = *peaks.iter().max().unwrap();
     let mut coherent = body;
     coherent.include(iqft, 1)?;
+    // Every product or Fourier phase whose shave nodes build Cuccaro term
+    // adders holds 1 clean helper qubit during its dirty-target Toffolis; if a
+    // product phase leaves 0 pool qubits free at its peak (such as the
+    // 3-qubit Fourier phase plus 1 helper = 4 > 3), the design peak rises by 1.
+    let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
+    let adder = u32::from(coherent.tof > 0);
+    let extra = (*peaks.iter().max().unwrap()) + adder;
+    let iqft_extra = 2 + u32::from(iqft.tof > 0);
     let counters = |c: Counts| json!({"TOF":c.tof,"CNOT":c.cnot,"CP":c.cp,"CCP":c.ccp,"LIN":c.lin,"NL":c.leaves});
     Ok(json!({
         "base_registers":X + DATA + 1 + WORK + SCRATCH + 1,"phasePeaks":peaks,"iqft":6,
-        "measured_extra":extra,"coherent_extra":extra.max(2),"iqft_extra":2,
+        "measured_extra":extra,"coherent_extra":extra.max(iqft_extra),"iqft_extra":iqft_extra,
         "widths":{"xW":X,"yW":DATA,"workW":WORK,"scratchW":SCRATCH},
         "circuit":"j5","borrow":"internal","currency":"lean","parts":parts,
         "body_counts":counters(body),"coherent_counts":counters(coherent),"iqft_counts":counters(iqft)
@@ -1271,18 +1275,28 @@ fn ledger_with_ext(
     let step_car = if kicked(&[0, 1, 2, 3]) { kick_carries } else { 0 };
     let qft_car = if kicked(&[4, 5, 7]) || ext_sites > 0 { kick_carries } else { 0 };
     let iqft_car = if kicked(&[6]) { kick_carries } else { 0 };
-    let peaks = [
-        step_car + dirty + adder,
-        2 + qft_car + dirty + adder,
-        2 + qft_car + dirty + adder,
-        step_car + dirty + adder,
+    let base_peaks = [
+        step_car + dirty,
+        2 + qft_car + dirty,
+        2 + qft_car + dirty,
+        step_car + dirty,
         own_peak,
-        2 + qft_car + dirty + adder,
-        step_car + dirty + adder,
-        step_car + dirty + adder,
+        2 + qft_car + dirty,
+        step_car + dirty,
+        step_car + dirty,
     ];
-    let extra = *peaks.iter().max().unwrap();
-    let iqft_extra = 2 + iqft_car + dirty + iqft.adder_need.max(iqft.leaf_need);
+    let peaks = [
+        dirty + step_car.max(adder),
+        2 + dirty + qft_car.max(adder),
+        2 + dirty + qft_car.max(adder),
+        dirty + step_car.max(adder),
+        own_peak,
+        2 + dirty + qft_car.max(adder),
+        dirty + step_car.max(adder),
+        dirty + step_car.max(adder),
+    ];
+    let extra = (*peaks.iter().max().unwrap()).max((*base_peaks.iter().max().unwrap()) + u32::from(!cfg.gidney && kick_carries == 0 && adder > 0));
+    let iqft_extra = 2 + dirty + iqft_car.max(iqft.adder_need.max(iqft.leaf_need));
     let counters = |c: &OptCounts| {
         json!({
             "TOF": c.tof, "CNOT": c.cnot, "CP": c.cp, "CCP": c.ccp,
@@ -1556,7 +1570,7 @@ mod tests {
         assert_eq!(prod_b3["resources"]["T_kind"], "EXPECTED");
 
         let ct_ext = arithmetic_ct_with_cfg(&base_req, 2347, 40, cfg_ext).expect("ct external");
-        assert_eq!(ct_ext.2, 3);
+        assert_eq!(ct_ext.2, 4);
         let uns = unsigned_with_cfg(&base_req, &[(64, 64, true), (64, 32, false)], cfg_cnot)
             .expect("unsigned cnot");
         assert_eq!(uns.len(), 2);
