@@ -8,6 +8,7 @@
 use crate::table::{Budget, Table};
 use crate::wire::{AfNodeCfg, KickForm, Mode, NamedForest, Overflow, OverflowSpec, Request, SlicePolicy, TreeInput};
 use crate::{digest, Error, Outcome};
+use forshor_schema::budget::{BudgetRule, ErrorUnit};
 use guard::Node;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -1394,10 +1395,18 @@ fn delta_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
     (BigUint::from(n), BigUint::from(d))
 }
 
-/// The most adaptive-B3 sites whose certified losses fit delta/2:
-/// floor(B3_SITE_ALLOWANCE_DEN * delta / 2) (1_125_000_000 at delta = 1e-2).
+/// The most adaptive-B3 sites whose certified losses, weighted by the active
+/// budget rule, stay strictly below delta/2: `sites / B3_SITE_ALLOWANCE_DEN`
+/// times the half-diamond weight is below delta/2 (2_249_999_999 at
+/// delta = 1e-2, where the weight is one half).
 pub fn b3_max_sites(delta_num: &BigUint, delta_den: &BigUint) -> BigUint {
-    BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num / (delta_den * 2u32)
+    let w = BudgetRule::ACTIVE.weight(ErrorUnit::HalfDiamond);
+    let num = BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num * w.den;
+    let den = delta_den * 2u32 * w.num;
+    if num.is_zero() {
+        return BigUint::zero();
+    }
+    (&num + &den - 1u32) / &den - 1u32
 }
 
 fn kick_b2_width(sites: &BigUint, cfg: AfNodeCfg) -> Outcome<u64> {
@@ -1676,6 +1685,7 @@ fn finalize_shave_receipt(
                         "per_site_expected_T": atlas.t_num as f64 / atlas.t_den as f64,
                         "per_site_expected_T_exact": format!("{}/{}", atlas.t_num, atlas.t_den), "phase_T": big_to_json(&phase_t),
                         "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
+                        "error_unit": "half_diamond",
                         "site_allowance": format!("1/{}", atlas.allowance_den)
                     }),
                 )

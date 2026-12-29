@@ -5,6 +5,7 @@ mod cma;
 mod full;
 mod single;
 mod walk;
+use forshor_schema::budget::{BudgetRule, ErrorUnit};
 use legacy_shared::synthesis_data as data;
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
@@ -37,7 +38,9 @@ pub fn b3_site_allowance(atlas: &Atlas) -> String {
     format!("1/{}", atlas.allowance_den)
 }
 
-/// `required_ppb`: the parts per billion of the pool `sites` sites need.
+/// `required_ppb`: the half-diamond loss `sites` sites add up to, in parts per
+/// billion of one. Each site's loss is `1/allowance_den` in half-diamond
+/// distance, and the pool counts it at the rule's half-diamond weight.
 pub fn b3_required_ppb(sites: u64, atlas: &Atlas) -> u128 {
     (u128::from(sites) * 1_000_000_000).div_ceil(atlas.allowance_den)
 }
@@ -47,33 +50,47 @@ pub fn b3_required_ppb(sites: u64, atlas: &Atlas) -> u128 {
 pub fn b3_refusal_text(sites: u64, max_sites: &dyn std::fmt::Display, atlas: &Atlas) -> String {
     format!(
         "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-         ({} each, total within delta/2); required_ppb={}",
+         ({} each in half-diamond distance, counted at half weight, total below delta/2); required_ppb={}",
         b3_site_allowance(atlas),
         b3_required_ppb(sites, atlas)
     )
 }
 
-/// The B3 sites' certified loss in `unit`-sized pool units, rounded up.
+/// The B3 sites' certified loss in `unit`-sized pool units, rounded up: the
+/// half-diamond bound itself, before the pool's weight.
 pub fn b3_units(unit: &N, sites: u64, atlas: &Atlas) -> N {
     let den = N::from(atlas.allowance_den);
     (unit * sites + (&den - 1u32)) / den
 }
 
-/// The most B3 sites a share of `share` units (of size `unit`) certifies.
-pub fn b3_max_sites_in(share: &N, unit: &N, atlas: &Atlas) -> N {
-    share * N::from(atlas.allowance_den) / unit
+/// What the B3 sites' loss takes from the pool under `rule`: the half-diamond
+/// bound weighted by the rule, rounded up.
+pub fn b3_charge(unit: &N, sites: u64, atlas: &Atlas, rule: &BudgetRule) -> N {
+    rule.charge(ErrorUnit::HalfDiamond, &b3_units(unit, sites, atlas))
 }
 
-/// The B3 sites' certified loss in pool units, rounded up, or the
-/// `kick_b3_atlas` refusal when the union bound over `sites` exceeds `share`.
-fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N, atlas: &Atlas) -> Result<N> {
+/// The most B3 sites a share of `share` units (of size `unit`) certifies under
+/// `rule`: the largest count whose charge is strictly below the share.
+pub fn b3_max_sites_in(share: &N, unit: &N, atlas: &Atlas, rule: &BudgetRule) -> N {
+    if share.is_zero() {
+        return N::zero();
+    }
+    let w = rule.weight(ErrorUnit::HalfDiamond);
+    // charge(S) < share  <=>  ceil(S*unit/den) <= floor((share - 1) * w.den / w.num)
+    let cap = (share - 1u32) * w.den / w.num;
+    cap * N::from(atlas.allowance_den) / unit
+}
+
+/// The B3 sites' pool charge in pool units, rounded up, or the `kick_b3_atlas`
+/// refusal when it does not stay strictly below `share`.
+fn b3_allowance(cfg: &PoolCfg, sites: u64, share: &N, atlas: &Atlas, rule: &BudgetRule) -> Result<N> {
     // In pool units (scale = 10^62 * driver_factor), rounded up to 62
     // decimal places so the reservation prints as an exact decimal.
     let places = N::from(10u8).pow(62);
-    let allowance = b3_units(&places, sites, atlas) * &cfg.driver_factor;
-    if allowance > *share {
+    let allowance = b3_charge(&places, sites, atlas, rule) * &cfg.driver_factor;
+    if allowance >= *share {
         // The most sites that fit, from the share.
-        let max_sites = b3_max_sites_in(share, &cfg.scale, atlas);
+        let max_sites = b3_max_sites_in(share, &cfg.scale, atlas, rule);
         return Err(b3_refusal_text(sites, &max_sites, atlas));
     }
     Ok(allowance)
@@ -841,17 +858,44 @@ mod tests {
     #[test]
     fn b3_allowance_is_the_union_bound_rounded_up() {
         let cfg = PoolCfg::default_1e2();
-        let a = b3_allowance(&cfg, 63_750, &cfg.pool, b3_standalone()).unwrap();
-        // 63750 / 225e9 = 2.8333...e-7, up to 62 places.
-        assert_eq!(cfg.amount(&a), "28333333333333333333333333333333333333333333333333333334e-62");
-        assert!(b3_allowance(&cfg, 1_125_000_000, &cfg.pool, b3_standalone()).is_ok());
-        let e = b3_allowance(&cfg, 1_125_000_001, &cfg.pool, b3_standalone()).unwrap_err();
-        assert!(e.starts_with("kick_b3_atlas: 1125000001 kick sites; the B3 atlas certifies at most 1125000000"), "{e}");
+        let rule = BudgetRule::ACTIVE;
+        let a = b3_allowance(&cfg, 63_750, &cfg.pool, b3_standalone(), &rule).unwrap();
+        // 63750 / 225e9 = 2.8333...e-7 in half-diamond distance, charged at half
+        // weight: 1.41666...e-7, up to 62 places.
+        assert_eq!(cfg.amount(&a), "14166666666666666666666666666666666666666666666666666667e-62");
+        // Strictly below delta/2 once halved: sites * 1/225e9 < 1/100.
+        assert!(b3_allowance(&cfg, 2_249_999_999, &cfg.pool, b3_standalone(), &rule).is_ok());
+        let e = b3_allowance(&cfg, 2_250_000_000, &cfg.pool, b3_standalone(), &rule).unwrap_err();
+        assert!(e.starts_with("kick_b3_atlas: 2250000000 kick sites; the B3 atlas certifies at most 2249999999"), "{e}");
         assert_eq!(b3_phase_t(63_750, b3_standalone()).unwrap(), 72_675_638);
         assert_eq!(b3_phase_t(100, b3_standalone()).unwrap(), b3_standalone().t_num);
     }
 
-    fn ptp_k2_band() -> V {
+    #[test]
+    fn b3_charge_follows_the_rule() {
+        let unit = N::from(10u8).pow(62);
+        let raw = b3_units(&unit, 63_750, b3_standalone());
+        assert_eq!(b3_charge(&unit, 63_750, b3_standalone(), &BudgetRule::V120PoolDelta), raw);
+        assert_eq!(
+            b3_charge(&unit, 63_750, b3_standalone(), &BudgetRule::V111BLite),
+            (&raw + 1u32) / 2u32
+        );
+    }
+
+    #[test]
+    fn b3_max_sites_is_the_largest_strictly_fitting_count() {
+        let unit = N::from(10u8).pow(62);
+        let share = &unit / 200u32;
+        let atlas = b3_standalone();
+        for rule in [BudgetRule::V111BLite, BudgetRule::V120PoolDelta] {
+            let m = b3_max_sites_in(&share, &unit, atlas, &rule);
+            let m64 = u64::try_from(&m).unwrap();
+            assert!(b3_charge(&unit, m64, atlas, &rule) < share);
+            assert!(b3_charge(&unit, m64 + 1, atlas, &rule) >= share);
+        }
+    }
+
+        fn ptp_k2_band() -> V {
         json!({
             "threshold": 14,
             "k": 2,

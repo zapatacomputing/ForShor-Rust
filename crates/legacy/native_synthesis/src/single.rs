@@ -209,7 +209,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         if m == B3 {
             // One B3 probe replaces each synthesised rotation; the probe is
             // measured and reset, one qubit live while it runs.
-            let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone())?;
+            let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone(), &BudgetRule::ACTIVE)?;
             let phase = b3_phase_t(r, b3_standalone())?;
             let total = base.checked_add(phase).ok_or("B3 range")?;
             return answer_in(
@@ -221,7 +221,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                     "method": B3, "overflow": "shave", "arithmetic_T": base, "phase_T": phase,
                     "sites": r, "per_site_expected_T": b3_per_site_t(b3_standalone()), "probe_qubits": 1,
                     "site_allowance": b3_site_allowance(b3_standalone()), "allowance": cfg.amount(&allowance),
-                    "t_kind": "expected_adaptive"
+                    "error_unit": "half_diamond", "t_kind": "expected_adaptive"
                 }),
                 &(&cfg.pool - &allowance),
                 0,
@@ -335,7 +335,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
         // leaf) is one B3 probe. The probe holds one qubit beside the leaf's
         // product register while it runs and is reset after; nothing stays
         // resident.
-        let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone())?;
+        let allowance = b3_allowance(cfg, r, &cfg.pool, b3_standalone(), &BudgetRule::ACTIVE)?;
         let phase = b3_phase_t(r, b3_standalone())?;
         let peak = |s| {
             layout.peak(|w| {
@@ -357,7 +357,7 @@ pub(super) fn price(req: &V, p: &V, leaf: &V, m: &str, triple: bool, cfg: &PoolC
                 "method": B3, "arithmetic_T": arithmetic, "phase_T": phase, "sites": r,
                 "per_site_expected_T": b3_per_site_t(b3_standalone()), "probe_qubits": 1,
                 "site_allowance": b3_site_allowance(b3_standalone()), "allowance": cfg.amount(&allowance),
-                "leaf_saving_T": saved, "t_kind": "expected_adaptive",
+                "leaf_saving_T": saved, "error_unit": "half_diamond", "t_kind": "expected_adaptive",
                 "sliced_add": sliced, "scratch_negation": scratch_neg
             }),
             &(&cfg.pool - &allowance),

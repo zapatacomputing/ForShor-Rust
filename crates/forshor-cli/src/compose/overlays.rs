@@ -3287,10 +3287,13 @@ fn apply_design_wide_leaf(
                 "phase_expected_T": total_phase_t.to_string(),
                 "resident_catalyst": 0,
                 "site_allowance_ppb": allowance_ppb,
+                "error_unit": "half_diamond",
                 "site_allowance_units60": ((&total_sites * units60_scale() + (&allowance_den - 1u32)) / &allowance_den).to_string(),
                 "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
             })),
-            allowance_ppb,
+            // What the sites take from the pool: their half-diamond bound at
+            // the active rule's weight, so the reservation matches the ledger.
+            super::exact_ledger::charged_ppb(allowance_ppb, forshor_schema::budget::ErrorUnit::HalfDiamond),
         ));
     }
     Ok((None, 0))

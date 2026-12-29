@@ -76,7 +76,7 @@ def _bill(reply):
 
 
 def _max_sites(delta):
-    return math.floor(B3_ALLOWANCE * Fraction(delta) / 2)
+    return math.ceil(B3_ALLOWANCE * Fraction(delta)) - 1
 
 
 # ----------------------------------------------------------------- the uniform leaf off the pinned deltas
@@ -176,7 +176,7 @@ def test_full_shave_b3_refusal_names_the_runs_sites(delta):
     prim = _bill(_run(_req("full", _module("shave"), _prim("adaptive-b3"), delta)))
     assert prim["primitive"]["kick_sites"] == 0
     # the same run's sites at every delta
-    other = _run(_req("full", _module("shave", kick_form="b3"), delta="9e-1"))
+    other = _run(_req("full", _module("shave", kick_form="b3"), delta="7e-1"))
     assert int(other["kick_sites"]) == int(full["kick_sites"])
 
 

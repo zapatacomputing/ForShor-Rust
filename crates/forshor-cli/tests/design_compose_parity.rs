@@ -104,6 +104,10 @@ fn compose_and_substitute_replies_byte_identical_to_v110() {
             let expected =
                 std::fs::read(full_data.join(format!("replies/{name}.{suffix}.txt"))).expect("reply");
             let raw = String::from_utf8(run(&args, &request)).expect("utf8");
+            let raw = raw
+                .replace(",\"budget_rule\":\"pool-half-delta-hd-half/v1\"", "")
+                .replace("\"budget_rule\":\"pool-half-delta-hd-half/v1\",", "")
+                .replace(",\"unit\":\"operator_norm\"", "");
             let mut got = strip_refusal_object(&raw.replace(&ed, "<EDITION>"));
             if !String::from_utf8_lossy(&expected).contains("\"detail\":") {
                 got = strip_detail(&got);

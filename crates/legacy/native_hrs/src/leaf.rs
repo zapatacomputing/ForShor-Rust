@@ -199,10 +199,11 @@ pub(crate) fn settle_b3<'a>(
     }
     let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
     let atlas = native_synthesis::b3_standalone();
-    let allowance = native_synthesis::b3_units(&scale.unit, sites, atlas);
+    let rule = forshor_schema::budget::BudgetRule::ACTIVE;
+    let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
     let left = &pool - &claimed;
     if allowance >= left {
-        let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas);
+        let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas, &rule);
         let text = native_synthesis::b3_refusal_text(sites, &max_sites, atlas);
         LAST_B3.with(|c| *c.borrow_mut() = Some(text));
         return Err("kick_b3_atlas");
@@ -296,6 +297,7 @@ pub(crate) fn settle_b3<'a>(
         "phase_units": (&step_units + &allowance).to_string(),
         "catalytic_step_units": step_units.to_string(),
         "b3_allowance": format!("{allowance}/{}", scale.unit),
+        "b3_error_unit": "half_diamond",
         "prep_units": prep.to_string(),
         "synthesis_units": synth_units.to_string(),
         "per_use_down": eps_down,
@@ -308,6 +310,7 @@ pub(crate) fn settle_b3<'a>(
         "phase_T": phase_t,
         "probe_qubits": 1,
         "site_allowance": native_synthesis::b3_site_allowance(atlas),
+        "error_unit": "half_diamond",
         "resident": b_res,
         "t_kind": "expected_adaptive"
     });

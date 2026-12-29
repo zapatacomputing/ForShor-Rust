@@ -549,7 +549,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     let b3 = leaf == Some(B3);
     let mut b3_block = V::Null;
     if b3 {
-        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed), b3_standalone())?;
+        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed), b3_standalone(), &BudgetRule::ACTIVE)?;
         let phase = b3_phase_t(leaf_count, b3_standalone())?;
         claimed += &allowance;
         if claimed >= cfg.pool {
@@ -560,7 +560,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         b3_block = json!({
             "sites": leaf_count, "phase_T": phase, "per_site_expected_T": b3_per_site_t(b3_standalone()),
             "probe_qubits": 1, "site_allowance": b3_site_allowance(b3_standalone()),
-            "allowance": cfg.amount(&allowance), "t_kind": "expected_adaptive"
+            "allowance": cfg.amount(&allowance), "error_unit": "half_diamond", "t_kind": "expected_adaptive"
         });
     }
     let mut share = &cfg.pool - &claimed;

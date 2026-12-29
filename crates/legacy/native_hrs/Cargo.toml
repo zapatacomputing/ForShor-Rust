@@ -22,3 +22,4 @@ native_grow = { path = "../native_grow" }
 native_rounds = { path = "../native_rounds" }
 native_catalytic = { path = "../../components/native_catalytic" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }

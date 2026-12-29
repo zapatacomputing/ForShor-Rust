@@ -1531,7 +1531,7 @@ mod tests {
         )
         .is_err());
 
-        // Standalone B3 via price_product_with_cfg succeeds when SITE <= 1_125_000_000.
+        // Standalone B3 via price_product_with_cfg succeeds when SITE <= 2_249_999_999.
         let prod_b3 = price_product_with_cfg(
             &base_req,
             NodeCfg {

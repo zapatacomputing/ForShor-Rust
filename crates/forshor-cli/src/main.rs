@@ -2557,6 +2557,19 @@ const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
 const UNPRICED_RESULT: &str = "unpriced_result";
 
+/// The pinned atlases, other than the standalone one, that certify a loss small
+/// enough for `sites` sites when the standalone atlas allows `max_sites`.
+/// Each fits only if it surely does: the standalone bound scaled to its
+/// allowance, rounded down.
+fn b3_atlases_that_fit(sites: u64, max_sites: u64) -> Vec<String> {
+    let den0 = b3_atlas::ATLASES[0].allowance_den;
+    b3_atlas::ATLASES[1..]
+        .iter()
+        .filter(|a| u128::from(max_sites) * a.allowance_den / den0 >= u128::from(sites))
+        .map(|a| format!("atlas-{} fits", b3_atlases::atlas_id_str(a.id)))
+        .collect()
+}
+
 /// Attach what a refusal reply carries beyond its reason: the typed facts behind it, the participant sentence
 /// (`detail`, when the check gave none) and the machine-readable `refusal_object`. Both texts come from the one
 /// rule table.
@@ -2587,8 +2600,14 @@ fn attach_refusal_detail(reply: &mut Value) {
                 figure("required_ppb"),
             ) {
                 let text = reply["detail"].as_str().unwrap_or_default();
+                let fits = b3_atlases_that_fit(sites, max_sites);
+                let fits = if fits.is_empty() {
+                    String::new()
+                } else {
+                    format!(" A pinned atlas with a smaller per-site loss can carry it: {}.", fits.join(", "))
+                };
                 reply["detail"] = json!(format!(
-                    "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
+                    "{text} Under half-diamond weighting the bound on the B3 sum is 1/100 at delta = 1e-2. This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}.{fits}"
                 ));
             }
         }

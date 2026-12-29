@@ -242,10 +242,11 @@ impl KickPlan {
     /// claimed from what the declared losses leave; no gradient to prepare.
     fn b3_reserve(&mut self, scale: &Scale, sites: u64) -> Result<()> {
         let atlas = native_synthesis::b3_standalone();
-        let allowance = native_synthesis::b3_units(&scale.unit, sites, atlas);
+        let rule = forshor_schema::budget::BudgetRule::ACTIVE;
+        let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
         let left = &self.pool - &self.claims;
         if allowance >= left {
-            let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas);
+            let max_sites = native_synthesis::b3_max_sites_in(&left, &scale.unit, atlas, &rule);
             record_b3_refusal(native_synthesis::b3_refusal_text(sites, &max_sites, atlas));
             return Err("kick_b3_atlas");
         }

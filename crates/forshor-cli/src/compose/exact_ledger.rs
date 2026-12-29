@@ -19,8 +19,8 @@ use num_bigint::BigUint as Nat;
 use num_traits::Zero;
 use serde_json::{json, Value};
 
-/// Every published board prices against half the board's delta.
-const RULE: BudgetRule = BudgetRule::V111BLite;
+/// The rule every board prices under: the pool and each unit's weight.
+const RULE: BudgetRule = BudgetRule::ACTIVE;
 
 pub fn from_ppb(ppb: u64) -> Nat {
     ledger::units_of_ppb(ppb)
@@ -37,9 +37,33 @@ fn parse_units(v: &Value) -> Option<Nat> {
 
 struct Item {
     name: String,
+    /// What the item takes from the pool, in whole ppb: its own ceiling
+    /// weighted by the rule's weight for `unit`, rounded up.
     ppb: u64,
+    /// The item's bound in `unit`, in units of 10^-60.
     units: Nat,
     unit: ErrorUnit,
+}
+
+/// The unit an evidence record states its bound in; operator norm unless it
+/// says otherwise.
+fn unit_of(ev: &Value) -> ErrorUnit {
+    match ev["error_unit"].as_str() {
+        Some("half_diamond") => ErrorUnit::HalfDiamond,
+        _ => ErrorUnit::OperatorNorm,
+    }
+}
+
+fn unit_label(unit: ErrorUnit) -> &'static str {
+    match unit {
+        ErrorUnit::OperatorNorm => "operator_norm",
+        ErrorUnit::HalfDiamond => "half_diamond",
+    }
+}
+
+/// The whole-ppb charge of a `ppb` ceiling stated in `unit`, rounded up.
+pub fn charged_ppb(ppb: u64, unit: ErrorUnit) -> u64 {
+    u64::try_from(RULE.charge(unit, &Nat::from(ppb))).unwrap_or(u64::MAX)
 }
 
 #[derive(Default)]
@@ -53,6 +77,10 @@ impl Ledger {
     /// (an upper bound). A finer bound can never exceed its own ceiling; if a
     /// producer reports one that does, the larger is kept.
     fn push(&mut self, name: &str, ppb: u64, units: Option<Nat>) {
+        self.push_unit(name, ppb, units, ErrorUnit::OperatorNorm);
+    }
+
+    fn push_unit(&mut self, name: &str, ppb: u64, units: Option<Nat>, unit: ErrorUnit) {
         let ceiling = from_ppb(ppb);
         let units = match units {
             Some(u) if u <= ceiling => u,
@@ -61,9 +89,13 @@ impl Ledger {
         if ppb == 0 && units.is_zero() {
             return;
         }
-        // No producer states a half-diamond distance yet; one that does sets
-        // its own unit here and the pool then weights it.
-        self.items.push(Item { name: name.to_owned(), ppb, units, unit: ErrorUnit::OperatorNorm });
+        // The producer states the unit of its bound; the pool weights it.
+        self.items.push(Item {
+            name: name.to_owned(),
+            ppb: charged_ppb(ppb, unit),
+            units,
+            unit,
+        });
     }
 
     pub fn push_exact(&mut self, name: &str, ppb: u64, units: Nat) {
@@ -118,7 +150,12 @@ impl Ledger {
         match ev["kind"].as_str().unwrap_or("") {
             "catalytic_b2" => self.push("catalytic_b2_rounding", ppb_of(&ev["rounding_ppb_ceil"]), parse_units(&ev["rounding_units60"])),
             "load_free_leaf_p" => self.push("load_free_leaf_rounding", ppb_of(&ev["rounding_ppb_ceil"]), parse_units(&ev["rounding_units60"])),
-            "adaptive_b3" => self.push("adaptive_b3_sites", ppb_of(&ev["site_allowance_ppb"]), parse_units(&ev["site_allowance_units60"])),
+            "adaptive_b3" => self.push_unit(
+                "adaptive_b3_sites",
+                ppb_of(&ev["site_allowance_ppb"]),
+                parse_units(&ev["site_allowance_units60"]),
+                unit_of(ev),
+            ),
             "cma_leaf" | "cma_leaf_multi" => self.push("cma_leaf", ppb_of(&ev["claimed_ppb"]), parse_units(&ev["claimed_units60"])),
             "mixed_b2_cma" => {
                 self.push_primitive(&ev["catalytic_b2"]);
@@ -145,10 +182,14 @@ impl Ledger {
         let items: Vec<Value> = self
             .items
             .iter()
-            .map(|i| json!({"item": i.name, "ceiling_ppb": i.ppb, "units": i.units.to_string()}))
+            .map(|i| {
+                json!({"item": i.name, "unit": unit_label(i.unit), "ceiling_ppb": i.ppb,
+                       "units": i.units.to_string()})
+            })
             .collect();
         json!({
             "unit": "10^-60",
+            "budget_rule": RULE.id(),
             "rule": "triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds",
             "items": items,
             "total_units": self.total().to_string(),

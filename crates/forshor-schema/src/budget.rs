@@ -30,6 +30,25 @@ pub struct Weight {
 }
 
 impl BudgetRule {
+    /// The rule every published board is priced under. Flipping it moves the
+    /// pool and every half-diamond weight together; nothing else names them.
+    pub const ACTIVE: BudgetRule = BudgetRule::V111BLite;
+
+    /// The rule's stable identifier, recorded in every ledger it decides.
+    pub fn id(self) -> &'static str {
+        match self {
+            BudgetRule::V111BLite => "pool-half-delta-hd-half/v1",
+            BudgetRule::V120PoolDelta => "pool-delta-factor-one/v1",
+        }
+    }
+
+    /// `units` of `unit`, weighted by this rule and rounded up, in the same
+    /// scale as `units`.
+    pub fn charge(self, unit: ErrorUnit, units: &BigUint) -> BigUint {
+        let w = self.weight(unit);
+        (units * w.num + (w.den - 1)) / w.den
+    }
+
     /// The pool in units of 10^-60: delta/2 = 5 * 10^57 at delta = 1e-2, or
     /// the whole delta = 10^58.
     pub fn pool(self) -> BigUint {
@@ -61,6 +80,17 @@ mod tests {
         let ten = BigUint::from(10u32);
         assert_eq!(BudgetRule::V111BLite.pool(), BigUint::from(5u32) * ten.pow(57));
         assert_eq!(BudgetRule::V120PoolDelta.pool(), ten.pow(58));
+    }
+
+    #[test]
+    fn budget_rule_ids_and_charges() {
+        assert_eq!(BudgetRule::V111BLite.id(), "pool-half-delta-hd-half/v1");
+        assert_eq!(BudgetRule::V120PoolDelta.id(), "pool-delta-factor-one/v1");
+        assert_eq!(BudgetRule::ACTIVE, BudgetRule::V111BLite);
+        let three = BigUint::from(3u32);
+        assert_eq!(BudgetRule::V111BLite.charge(ErrorUnit::HalfDiamond, &three), BigUint::from(2u32));
+        assert_eq!(BudgetRule::V111BLite.charge(ErrorUnit::OperatorNorm, &three), three);
+        assert_eq!(BudgetRule::V120PoolDelta.charge(ErrorUnit::HalfDiamond, &three), three);
     }
 
     #[test]

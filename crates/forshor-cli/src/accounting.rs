@@ -158,9 +158,13 @@ impl DeltaSpec {
         })
     }
 
-    /// Exact reduced rotation pool `delta / 2`.
+    /// Exact reduced error pool: `delta` times the active rule's pool share
+    /// (one half under the published rule). The rule's pool is stated at
+    /// delta = 1e-2, in units of 10^-60.
     pub fn half_delta(&self) -> (BigUint, BigUint) {
-        reduce_pair(self.num.clone(), &self.den * 2u32)
+        let share_num = forshor_schema::budget::BudgetRule::ACTIVE.pool();
+        let share_den = BigUint::from(10u32).pow(58);
+        reduce_pair(&self.num * share_num, &self.den * share_den)
     }
 
     pub fn half_delta_str(&self) -> String {

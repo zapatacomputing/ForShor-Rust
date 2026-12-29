@@ -453,6 +453,7 @@ dependencies = [
  "column_check",
  "dispatch",
  "forshor-kernel-toomcook-fast",
+ "forshor-schema",
  "guard",
  "num-bigint",
  "num-traits",
@@ -762,6 +763,7 @@ name = "native_hrs"
 version = "0.1.0"
 dependencies = [
  "b2u_kick",
+ "forshor-schema",
  "hrs_signed_leaf",
  "legacy_shared",
  "method_rules",
@@ -782,6 +784,7 @@ name = "native_j5hybrid"
 version = "0.1.0"
 dependencies = [
  "b2u_kick",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -918,6 +921,7 @@ version = "0.1.0"
 dependencies = [
  "b3_atlas",
  "exact_budget",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "num-bigint",
