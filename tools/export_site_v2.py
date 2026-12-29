@@ -3220,6 +3220,79 @@ def _step_synth_method(spec: Any) -> str | None:
     return None
 
 
+_SAMPLED_MEAN_CACHE: Optional[list[dict[str, Any]]] = None
+
+
+def _load_sampled_mean_rows() -> list[dict[str, Any]]:
+    global _SAMPLED_MEAN_CACHE
+    if _SAMPLED_MEAN_CACHE is not None:
+        return _SAMPLED_MEAN_CACHE
+    here = Path(__file__).resolve().parent
+    p = here.parent / "data" / "synthesis" / "sampled_mean_v1.json"
+    if p.is_file():
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        rows = []
+        for r in raw.get("rows") or []:
+            eps_n, eps_d = r["eps"].split("/")
+            mt_n, mt_d = r["mean_T"].split("/")
+            rows.append({
+                "mode": r["mode"],
+                "k": int(r["k"]),
+                "eps": Fraction(int(eps_n), int(eps_d)),
+                "mean_T": Fraction(int(mt_n), int(mt_d)),
+            })
+        _SAMPLED_MEAN_CACHE = rows
+        return rows
+    _SAMPLED_MEAN_CACHE = []
+    return []
+
+
+def _rat_to_f64(num: int, den: int) -> float:
+    shift = 62 + den.bit_length() - num.bit_length()
+    if shift >= 0:
+        a, b = num << shift, den
+    else:
+        a, b = num, den << (-shift)
+    q = a // b
+    if a % b != 0:
+        q |= 1
+    return float(q) * (2.0 ** (-shift))
+
+
+def _sampled_or_linear_rate(
+    eps_op: Fraction,
+    method: str,
+    linear_rate: float,
+    *,
+    overlay_bill: Optional[dict[str, Any]] = None,
+) -> float:
+    rows = _load_sampled_mean_rows()
+    mode = "fallback" if method == "fallback" else "mixed"
+    diamond = 2 * Fraction(eps_op)
+    mode_rows = [r for r in rows if r["mode"] == mode and r["eps"] <= diamond]
+    if mode_rows:
+        best = max(mode_rows, key=lambda r: r["eps"])
+        mt: Fraction = best["mean_T"]
+        sampled_val = _rat_to_f64(mt.numerator, mt.denominator)
+        cand = max(sampled_val, linear_rate)
+    elif rows:
+        num, den = diamond.numerator, diamond.denominator
+        q = (den + num - 1) // num
+        k_bits = (q - 1).bit_length() if q > 1 else 0
+        cand = max(float(4 * k_bits + 10), linear_rate)
+    else:
+        cand = linear_rate
+    if isinstance(overlay_bill, dict):
+        attr = overlay_bill.get("attribution")
+        if isinstance(attr, list):
+            for srec in attr:
+                if isinstance(srec, dict) and srec.get("method") == method and isinstance(srec.get("rate"), (int, float)):
+                    sr = float(srec["rate"])
+                    if sr > 0:
+                        return cand if abs(sr - cand) < abs(sr - linear_rate) else linear_rate
+    return cand
+
+
 def _build_synthesis_blocks(
     design: dict[str, Any],
     f_baseline: dict[str, Any],
@@ -3426,7 +3499,8 @@ def _build_synthesis_blocks(
         elif m in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[m]
             eps_dia = 2.0 * base_eps
-            r_val = a * math.log2(1.0 / eps_dia) + b
+            lin_val = a * math.log2(1.0 / eps_dia) + b
+            r_val = _sampled_or_linear_rate(eps_exact, m, lin_val, overlay_bill=overlay_bill)
             rate_of[m] = r_val
             methods_out[m] = {
                 "kind": "law",
@@ -3494,7 +3568,9 @@ def _build_synthesis_blocks(
         elif global_method in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[global_method]
             eps_p = float(p_eps_exact)
-            p_new = p_rots * (a * math.log2(1.0 / (2.0 * eps_p)) + b) + 1.0
+            lin_p = a * math.log2(1.0 / (2.0 * eps_p)) + b
+            r_p = _sampled_or_linear_rate(p_eps_exact, global_method, lin_p, overlay_bill=overlay_bill)
+            p_new = p_rots * r_p + 1.0
         else:
             p_new = p_base
         cat_prep = {
@@ -3833,7 +3909,9 @@ def _build_leaf_block(
                 }
             else:
                 a_law, b_law = SYNTHESIS_LAWS[method]
-                m_rate = a_law * math.log2(1.0 / (2.0 * af_eps)) + b_law
+                lin_rate = a_law * math.log2(1.0 / (2.0 * af_eps)) + b_law
+                eps_op_rat = (Fraction(1, 2) * DELTA_EXACT[delta]) / af_rots
+                m_rate = _sampled_or_linear_rate(eps_op_rat, method, lin_rate, overlay_bill=leaf_bill)
                 rate_params = {
                     "rateKind": "law",
                     "lawA": a_law,
@@ -4960,7 +5038,7 @@ def _build_af_driver_block(
         "readoutTBase": int(base["TBase"]),
         "readoutRotations": int(base["rotations"]),
         "roles": roles_out,
-        "release": "ForShor-Rust v1.1.0",
+        "release": "ForShor-Rust v1.1.1",
         "budget": {
             "delta": "1e-2",
             "pool": "1/200",
@@ -4985,7 +5063,7 @@ def _build_af_driver_block(
             for r in roles_out
         ],
         "allowanceUpper": allow_upper_str,
-        "release": "ForShor-Rust v1.1.0",
+        "release": "ForShor-Rust v1.1.1",
         "certificate": cert,
         "peakTheorem": peak_thm,
     }
@@ -6011,7 +6089,7 @@ def build_forshor_rust_model(
         "id": FORSHOR_RUST_MODEL_ID,
         "forshorRust": {
             "repo": FORSHOR_RUST_REPO,
-            "version": str(prov.get("version") or "1.1.0"),
+            "version": str(prov.get("version") or "1.1.1"),
             "commit": commit,
             "binarySha256": sha256_file(binary),
             "edition": str(prov["edition"]),

@@ -217,12 +217,13 @@ def test_j5_catalytic_b2_is_the_uniform_leafs_b2u_walk(delta):
 
 def test_kick_carries_are_live_only_in_kicked_phases():
     """A catalytic step alone kicks its step's products: the Fourier phases
-    stay plain, so the run peaks at max(3, 2, carries) above the registers
-    and the catalyst (`SF17p.j5_semiclassical_partial`), not at 2 + carries."""
+    stay plain (2 split extensions + 1 Cuccaro Toffoli helper = 3), so the run
+    peaks at max(3, carries) above the registers and the catalyst
+    (`SF17p.j5_semiclassical_partial`), not at 2 + carries."""
     step = _bill(_full(_module(), _design(STEP1)))
     kick = step["kick"]
     peaks = step["pre_overlay_phase_peaks"]
-    assert [peaks[i] for i in (1, 2, 5)] == [2, 2, 2]
+    assert [peaks[i] for i in (1, 2, 5)] == [3, 3, 3]
     assert [peaks[i] for i in (0, 3, 6, 7)] == [kick["carries"]] * 4
     assert step["Q"] == step["registers"] + kick["catalyst"] + max(3, kick["carries"])
 

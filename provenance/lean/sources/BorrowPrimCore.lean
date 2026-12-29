@@ -79,8 +79,28 @@ def term
     let i5 ← i4 - 2#u64
     ok (a, mask, i2, i5)
 
+/-- [borrow_primitive::term_adders]:
+    Source: 'src/lib.rs', lines 79:0-86:1
+    Visibility: public -/
+def term_adders
+  (a : Std.U32) (gidney : Bool) : Result (Std.U64 × Std.U64 × Std.U32) := do
+  if a = 0#u32
+  then ok (0#u64, 0#u64, 0#u32)
+  else
+    if gidney
+    then
+      let i ← lift (UScalar.cast .U64 a)
+      let i1 ← 2#u64 * i
+      let i2 ← i1 - 1#u64
+      ok (0#u64, i2, a)
+    else
+      let i ← lift (UScalar.cast .U64 a)
+      let i1 ← 4#u64 * i
+      let i2 ← i1 - 2#u64
+      ok (i2, 0#u64, 1#u32)
+
 /-- [borrow_primitive::taps]:
-    Source: 'src/lib.rs', lines 64:0-75:1
+    Source: 'src/lib.rs', lines 89:0-100:1
     Visibility: public -/
 def taps
   (blocks : Std.U32) (partners : Std.U32) : Result (Std.U64 × Std.U64) := do
@@ -97,7 +117,7 @@ def taps
       ok (i, i1)
 
 /-- [borrow_primitive::compensation]:
-    Source: 'src/lib.rs', lines 79:0-87:1
+    Source: 'src/lib.rs', lines 104:0-112:1
     Visibility: public -/
 def compensation
   (width : Std.U32) (signed : Bool) : Result (Std.U64 × Std.U64) := do
@@ -114,7 +134,7 @@ def compensation
       ok (i1, i2)
 
 /-- [borrow_primitive::triple_grid]:
-    Source: 'src/lib.rs', lines 90:0-102:1
+    Source: 'src/lib.rs', lines 115:0-127:1
     Visibility: public -/
 def triple_grid (width : Std.U32) : Result (Std.U64 × Std.U64) := do
   if width > 2048#u32

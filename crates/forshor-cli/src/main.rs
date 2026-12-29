@@ -29,7 +29,7 @@ static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
 const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
 const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
-    None => "1.1.0",
+    None => "1.1.1",
 };
 const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
@@ -214,7 +214,7 @@ fn product_options(submitted: &Value) -> Value {
     product
 }
 
-fn normalized_request(mut input: Value) -> Result<Value> {
+fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
     {
         let o = input.as_object_mut().ok_or("request_object")?;
         o.entry("exact_widths").or_insert(json!(true));
@@ -224,6 +224,11 @@ fn normalized_request(mut input: Value) -> Result<Value> {
             o.remove("sliced_add");
         }
     }
+    Ok(input)
+}
+
+fn normalized_request(mut input: Value) -> Result<Value> {
+    input = normalized_request_fields_only(input)?;
     forshor_product::normalize_tree_in_value(&mut input);
     Ok(input)
 }
@@ -280,6 +285,7 @@ fn bound_parent(parent: &Value, request: &Value, choices: &Value) -> Result<()> 
     // The adder circuit is a pricing choice of this evaluation (like delta),
     // not part of the parent's policy: bind the policy without it.
     let mut request = request.clone();
+    forshor_product::normalize_tree_in_value(&mut request);
     for r in [&mut pp, &mut request] {
         if let Some(o) = r.as_object_mut() {
             o.remove("adder");
@@ -2067,10 +2073,24 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
+        let norm_req = |v: Value| {
+            if kind == 2 {
+                normalized_request_fields_only(v)
+            } else {
+                normalized_request(v)
+            }
+        };
+        let set_id_req = |r: &Value| {
+            let mut product = r["request"].clone();
+            if r["methods"]["adder"] == "sliced" {
+                product["sliced_add"] = json!(true);
+            }
+            norm_req(product)
+        };
         let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_identity(r)?,
-            (_, Some(v), _) => normalized_request(v.clone())?,
-            (_, _, Some(p)) => set_identity(p)?,
+            (Some(r), _, _) => set_id_req(r)?,
+            (_, Some(v), _) => norm_req(v.clone())?,
+            (_, _, Some(p)) => set_id_req(p)?,
             _ => return Err("missing_product"),
         };
         let mut choices = match record {
@@ -3258,8 +3278,10 @@ mod review_regressions {
         }
 
         // Ancilla-free (shave) Cuccaro row charges +1 clean helper qubit at its dirty-target
-        // Toffoli sites where no idle clean qubit exists (pp Q 4096 -> 4097, full Q 12893 -> 12894,
-        // T unchanged), while grow-route Cuccaro rows with idle clean qubits keep ΔQ = 0.
+        // Toffoli sites where no idle clean qubit exists (pp Q 4096 -> 4097; full coherent Q
+        // 12891 registers + 3 peak_extra = 12894 at 2n = 4096 rounds, as the 3-qubit template
+        // phase covers the 2+1 Fourier/adder peak), while grow-route Cuccaro rows with idle clean
+        // qubits keep ΔQ = 0.
         {
             let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
             let shave_req = json!({
@@ -3299,10 +3321,12 @@ mod review_regressions {
                 "experiment": true,
             })));
             assert_eq!(full_out["ok"], true, "shave full: {full_out}");
+            assert_eq!(full_out["bill"]["registers"], 12891);
+            assert_eq!(full_out["bill"]["peak_extra"], 3);
             assert_eq!(full_out["bill"]["Q"], 12894);
-            assert_eq!(full_out["bill"]["base_T"], 186326981868u64);
-            assert_eq!(full_out["bill"]["rotations"], 358182943563u64);
-            assert_eq!(full_out["bill"]["T"].as_f64().unwrap().to_bits(), 51187716129822.12f64.to_bits());
+            assert_eq!(full_out["bill"]["base_T"], 186372483584u64);
+            assert_eq!(full_out["bill"]["rotations"], 358270388612u64);
+            assert_eq!(full_out["bill"]["T"].as_f64().unwrap().to_bits(), 51200600842367.98f64.to_bits());
 
             // Grow-route Cuccaro row with idle clean workspace keeps ΔQ = 0 (4454).
             let grow_row = by_id("1f05d77cfbd3406be8d3547e9b6b1a7bb8faa360").unwrap();
@@ -4727,7 +4751,7 @@ mod scoring_rules {
         }
 
         // 2. `compose` board parity (bothHRS and Scratch, with `leaf: {"form": "signed_product"}`)
-        // at the Order Finding board size (n=2048, work=2347, rounds=4095).
+        // at the Order Finding board size (n=2048, work=2347, rounds=4096).
         for hrs in [false, true] {
             let make_compose = |tr: &[u32]| {
                 let mut c = json!({
@@ -4738,7 +4762,7 @@ mod scoring_rules {
                     "use": {"default": "l", "step1": "s", "step2": "s", "step4": "s", "step5": "s"},
                     "readout": "semiclassical",
                     "power_order": "descending",
-                    "sizes": [{"n": 2048, "work": 2347, "rounds": 4095}]
+                    "sizes": [{"n": 2048, "work": 2347, "rounds": 4096}]
                 });
                 if hrs {
                     c["comparator"] = json!({"kind": "hrs", "step3": "flag_carry"});

@@ -118,5 +118,5 @@ def test_compose_ancilla_free_step_follows_the_adder_law():
         q[adder] = inst["Q_live"]
     cu, gi = parts["cuccaro"]["step4"], parts["gidney"]["step4"]
     assert int(gi["base_T"]) < int(cu["base_T"])
-    assert int(cu["phase_extra"]) == 0 < int(gi["phase_extra"])
+    assert int(cu["phase_extra"]) == 1 < int(gi["phase_extra"])
     assert q["gidney"] > q["cuccaro"]

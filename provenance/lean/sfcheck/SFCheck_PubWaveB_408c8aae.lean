@@ -17,10 +17,11 @@ import Layer1WaveBNonVacuity
 #print axioms ForShor2.TariffsBridge.s5_tariffs_negation_spec
 #print axioms ForShor2.TariffsBridge.s5_tariffs_adder_spec
 
--- BorrowPrimBridge (6 public theorems)
+-- BorrowPrimBridge (7 public theorems)
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_split_spec
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_residue_spec
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_term_spec
+#print axioms ForShor2.BorrowPrimBridge.s5_borrow_term_adders_spec
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_taps_spec
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_compensation_spec
 #print axioms ForShor2.BorrowPrimBridge.s5_borrow_triple_grid_spec

@@ -1017,12 +1017,20 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     let mut coherent = body;
     coherent.include(iqft, 1)?;
     // Every product or Fourier phase whose shave nodes build Cuccaro term
-    // adders holds 1 clean helper qubit during its dirty-target Toffolis; if a
-    // product phase leaves 0 pool qubits free at its peak (such as the
-    // 3-qubit Fourier phase plus 1 helper = 4 > 3), the design peak rises by 1.
-    let peaks = [0u32, 2, 2, 0, 3, 2, 0, 0];
+    // adders holds 1 clean helper qubit during its dirty-target Toffolis; the
+    // template phase (index 4) runs its own adders under `own_peak = 3`.
     let adder = u32::from(coherent.tof > 0);
-    let extra = (*peaks.iter().max().unwrap()) + adder;
+    let peaks = [
+        adder,
+        2 + adder,
+        2 + adder,
+        adder,
+        3,
+        2 + adder,
+        adder,
+        adder,
+    ];
+    let extra = *peaks.iter().max().unwrap();
     let iqft_extra = 2 + u32::from(iqft.tof > 0);
     let counters = |c: Counts| json!({"TOF":c.tof,"CNOT":c.cnot,"CP":c.cp,"CCP":c.ccp,"LIN":c.lin,"NL":c.leaves});
     Ok(json!({
@@ -1275,16 +1283,6 @@ fn ledger_with_ext(
     let step_car = if kicked(&[0, 1, 2, 3]) { kick_carries } else { 0 };
     let qft_car = if kicked(&[4, 5, 7]) || ext_sites > 0 { kick_carries } else { 0 };
     let iqft_car = if kicked(&[6]) { kick_carries } else { 0 };
-    let base_peaks = [
-        step_car + dirty,
-        2 + qft_car + dirty,
-        2 + qft_car + dirty,
-        step_car + dirty,
-        own_peak,
-        2 + qft_car + dirty,
-        step_car + dirty,
-        step_car + dirty,
-    ];
     let peaks = [
         dirty + step_car.max(adder),
         2 + dirty + qft_car.max(adder),
@@ -1295,7 +1293,7 @@ fn ledger_with_ext(
         dirty + step_car.max(adder),
         dirty + step_car.max(adder),
     ];
-    let extra = (*peaks.iter().max().unwrap()).max((*base_peaks.iter().max().unwrap()) + u32::from(!cfg.gidney && kick_carries == 0 && adder > 0));
+    let extra = *peaks.iter().max().unwrap();
     let iqft_extra = 2 + dirty + iqft_car.max(iqft.adder_need.max(iqft.leaf_need));
     let counters = |c: &OptCounts| {
         json!({
