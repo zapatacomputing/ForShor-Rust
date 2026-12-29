@@ -176,7 +176,7 @@ fn public_messages_have_no_audit_codes() {
     // Built from pieces so that this file itself carries no such labels.
     let bad_texts = [
         ["see F", "-02 for details"].concat(),
-        ["L1", "-C04 failed"].concat(),
+        ["L", "1-C04 failed"].concat(),
         ["the wa", "ve of fixes"].concat(),
         ["in pha", "se1 only"].concat(),
         ["after gree", "ning"].concat(),
