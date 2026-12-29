@@ -22,6 +22,7 @@ trap-forbidden-paths = [
 ]
 
 [dependencies]
+design_decode = { path = "../kernel/design_decode" }
 num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -71,5 +72,6 @@ forshor-consumer-ctrl-modmul = { path = "../components/forshor-consumer-ctrl-mod
 forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-phase-baseline" }
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
+forshor-provider-mb-linear-qft = { path = "../../providers/forshor-provider-mb-linear-qft" }
 forshor-cost = { path = "../forshor-cost" }
 forshor-receipt = { path = "../forshor-receipt" }

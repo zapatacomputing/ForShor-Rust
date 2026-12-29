@@ -468,6 +468,15 @@ MB_LINEAR_QFT_MUTANTS = [
     ('mbqft-decay-allow-zero-modeb',
      'if mode == MODE_BREEDING_FACTORY && decay_num == 0u128 {\n        return None;\n    }',
      'if false && mode == MODE_BREEDING_FACTORY && decay_num == 0u128 {\n        return None;\n    }'),
+    ('mbqft-drop-decoder-item',
+     '    let sum1: u128 = match checked_add_u128(trunc_scaled, fact_scaled) {',
+     '    let sum1: u128 = match checked_add_u128(trunc_scaled, 0u128) {'),
+    ('mbqft-alpha-le-tau',
+     '    if lhs < rhs {',
+     '    if lhs <= rhs {'),
+    ('mbqft-per-site-ceil-expected-t',
+     '    let t_ceil: u128 = ceil_div_u128(total_num, t_den);',
+     '    let t_ceil: u128 = ceil_div_u128(site_t_num, t_den) * (n_sites as u128);'),
 ]
 IP_MODMUL_MUTANTS = [
     ('ipmul-width-bounds-drop-max',
@@ -659,12 +668,50 @@ HRS_SIGNED_LEAF_MUTANTS = [
 ]
 
 
+DESIGN_DECODE_MUTANTS = [
+    ("decode-allow-uncoherent-under-ctrl",
+     "        if in_ctrl && !nf.coherent {\n            return None;\n        }",
+     "        if false && in_ctrl && !nf.coherent {\n            return None;\n        }"),
+    ("decode-allow-nonadj-under-adj",
+     "        if in_adj && !(nf.coherent && nf.adjointable) {\n            return None;\n        }",
+     "        if false && in_adj && !(nf.coherent && nf.adjointable) {\n            return None;\n        }"),
+    ("decode-allow-measured-overlay-under-ctrl",
+     "        if (in_ctrl || in_adj) && is_measured_overlay_form(form) {\n            return None;\n        }",
+     "        if false && (in_ctrl || in_adj) && is_measured_overlay_form(form) {\n            return None;\n        }"),
+    ("decode-allow-treenode-arity-1",
+     "        if avail < 4usize || p1 < 2u32 {\n            return None;\n        }",
+     "        if avail < 4usize || p1 < 1u32 {\n            return None;\n        }"),
+    ("decode-drop-ctrl-propagation",
+     "        if p1 >= 1u32 {\n            Some((2usize, 1u64, true, in_adj))",
+     "        if p1 >= 1u32 {\n            Some((2usize, 1u64, in_ctrl, in_adj))"),
+]
+
+
+EXPANDER_CHECK_MUTANTS = [
+    ("expander-strict-gt-instead-ge",
+     "    lhs >= rhs",
+     "    lhs > rhs"),
+    ("expander-drop-gamma-num",
+     "    let diff: u128 = (gamma_den - gamma_num) as u128;",
+     "    let diff: u128 = gamma_den as u128;"),
+    ("expander-skip-cert-subset",
+     "        if k > s_max {\n            if !last_ok || comb[0usize] != m - s_max {\n                return (EXPANDER_CHECK_INVALID, steps);\n            }\n            return (EXPANDER_CHECK_OK, steps);\n        }",
+     "        if k >= s_max {\n            return (EXPANDER_CHECK_OK, steps);\n        }"),
+    ("expander-drop-step-limit",
+     "    if step_limit > MAX_ENUM_STEPS {\n        return (EXPANDER_CHECK_LIMIT, 0u64);\n    }",
+     "    if false && step_limit > MAX_ENUM_STEPS {\n        return (EXPANDER_CHECK_LIMIT, 0u64);\n    }"),
+    ("expander-allow-odd-m",
+     "        || m % 4usize != 0usize",
+     "        || false"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 26 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 28 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -693,10 +740,12 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
         ("design_fold", "kernel/design_fold/src/lib.rs", cmd("design_fold"), DESIGN_FOLD_MUTANTS),
+        ("design_decode", "kernel/design_decode/src/lib.rs", cmd("design_decode"), DESIGN_DECODE_MUTANTS),
         ("exact_ledger", "kernel/exact_ledger/src/lib.rs", cmd("exact_ledger"), EXACT_LEDGER_MUTANTS),
         ("adder_split", "kernel/adder_split/src/lib.rs", cmd("adder_split"), ADDER_SPLIT_MUTANTS),
         ("b2u_kick", "kernel/b2u_kick/src/lib.rs", cmd("b2u_kick"), B2U_KICK_MUTANTS),
         ("hrs_signed_leaf", "kernel/hrs_signed_leaf/src/lib.rs", cmd("hrs_signed_leaf"), HRS_SIGNED_LEAF_MUTANTS),
+        ("expander_check", "kernel/expander_check/src/lib.rs", cmd("expander_check"), EXPANDER_CHECK_MUTANTS),
         ("forshor-kernel-merged-window", "kernel/forshor-kernel-merged-window/src/lib.rs",
          cmd("forshor_kernel_merged_window"), MERGED_WINDOW_MUTANTS),
         ("forshor-kernel-anf-window", "kernel/forshor-kernel-anf-window/src/lib.rs",

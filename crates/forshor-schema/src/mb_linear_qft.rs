@@ -33,6 +33,7 @@ use num_traits::One;
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{AssuranceGrade, CostBasis, Refusal, RefusalClass};
+use crate::expander_cert::ExpanderCert;
 use crate::ingress::pre_scan_json_object;
 use crate::rotation_pricing::BigRat;
 use crate::subroutine_ty::ExactRat;
@@ -49,8 +50,10 @@ pub const MAX_MB_QFT_EXPANDER_DEGREE: u64 = 1_024;
 #[serde(rename_all = "snake_case")]
 pub enum MbLinearQftMode {
     /// Mode A (`B = 0`): prepare each ideal Fourier Choi state `|F_{2b}>` on demand and teleport.
+    #[serde(alias = "a", alias = "direct_streaming")]
     ModeADirectStreaming,
     /// Mode B (`B = ceil(2Q / m) >= 1`): Weyl-twirled raw Choi copies + expander syndrome breeding.
+    #[serde(alias = "b", alias = "expander_breeding")]
     ModeBExpanderBreeding,
 }
 
@@ -124,6 +127,8 @@ pub struct MbLinearQftSpec {
     pub per_rotation_eps: ExactRat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expander: Option<ExpanderBreedingParams>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expander_cert: Option<ExpanderCert>,
     pub claimed_assurance: AssuranceGrade,
 }
 
@@ -139,11 +144,14 @@ pub struct MbLinearQftSummary {
 }
 
 /// Sound float-free rational UPPER bound on `alpha_{w_0} = 12 * pi^2 * 4^{-w_0}`.
-/// Uses `pi^2 < 987/100` ⇒ `12 * pi^2 < 11844/100 = 2961/25`.
+/// Uses `12 * pi^2 < 118_435_252_824 / 1_000_000_000` (`118.435252824`).
 fn alpha_w0_rational_upper(w0: u64) -> BigRat {
     let shift = (w0 as usize).saturating_mul(2);
     let pow4: BigUint = BigUint::one() << shift;
-    BigRat::new(BigInt::from(2961u32), BigUint::from(25u32) * pow4)
+    BigRat::new(
+        BigInt::from(118_435_252_824u64),
+        BigUint::from(1_000_000_000u64) * pow4,
+    )
 }
 
 /// Sound float-free rational LOWER bound on Lemma 3.1 block truncation diamond error
@@ -325,7 +333,7 @@ impl MbLinearQftSpec {
 
         let breeding_rounds_b = match self.mode {
             MbLinearQftMode::ModeADirectStreaming => {
-                if self.expander.is_some() {
+                if self.expander.is_some() || self.expander_cert.is_some() {
                     return Err(Refusal::new(
                         "E:mb-qft-param-range",
                         RefusalClass::Rejection,
@@ -337,11 +345,21 @@ impl MbLinearQftSpec {
             MbLinearQftMode::ModeBExpanderBreeding => {
                 let exp = self.expander.as_ref().ok_or_else(|| {
                     Refusal::new(
-                        "E:mb-qft-param-range",
+                        "E:mb-qft-no-certificate",
                         RefusalClass::Rejection,
-                        "ModeBExpanderBreeding requires explicit expander parameters",
+                        "ModeBExpanderBreeding requires explicit expander parameters and an expander_cert",
                     )
                 })?;
+                if let Some(cert) = &self.expander_cert {
+                    cert.to_flat_matrix()?;
+                    if cert.m != exp.batch_size_m || cert.d != exp.expander_degree_d {
+                        return Err(Refusal::new(
+                            "E:mb-qft-no-certificate",
+                            RefusalClass::Rejection,
+                            "expander_cert (m, d) does not match expander (batch_size_m, expander_degree_d)",
+                        ));
+                    }
+                }
                 if exp.batch_size_m < 4
                     || exp.batch_size_m > MAX_MB_QFT_BATCH_M
                     || exp.batch_size_m % 4 != 0
@@ -506,6 +524,7 @@ mod tests {
             diamond_error_budget: ExactRat::from_u128(1, 1000).unwrap(),
             per_rotation_eps: ExactRat::from_u128(1, 1_000_000_000).unwrap(),
             expander: None,
+            expander_cert: None,
             claimed_assurance: AssuranceGrade::S5,
         }
     }

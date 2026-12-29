@@ -12,6 +12,7 @@ pub mod comp_plan;
 pub mod cost;
 pub mod design_tree;
 pub mod envelope;
+pub mod expander_cert;
 pub mod geometry;
 pub mod ingress;
 pub mod ip_modmul;
@@ -24,6 +25,7 @@ pub mod subroutine_ty;
 
 pub use anf_lookup::*;
 pub use budget::{BudgetRule, ErrorUnit, Weight};
+pub use expander_cert::*;
 pub use ip_modmul::*;
 pub use mb_linear_qft::*;
 pub use merged_window::*;

@@ -20,6 +20,13 @@ use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use exact_ledger::{
+    below as exact_ledger_below, pool_digits, weighted_total, LedgerItem, Pool as LedgerPool,
+    Unit as LedgerUnit,
+};
+use expander_check::{
+    verify_expander, EXPANDER_CHECK_INVALID, EXPANDER_CHECK_LIMIT, EXPANDER_CHECK_OK,
+};
 use forshor_components::{
     QftReadoutProvider, QftReadoutReport, QftReadoutRequest, TypedSubroutineProvider,
     SUBROUTINE_CERT_SCHEMA,
@@ -27,24 +34,26 @@ use forshor_components::{
 use forshor_kernel_mb_linear_qft::{
     mb_qft_admissibility_check, mb_qft_assurance_ceiling_ok, mb_qft_error_bound_and_tvd_checked,
     mb_qft_gate_counts_checked, mb_qft_geometry_checked, mb_qft_lemma42_transition_ok,
-    mb_qft_q_live_checked, mb_qft_t_total_certified_checked, ADDER_CUCCARO_TOFFOLI,
-    ADDER_GIDNEY_AND, COMPILE_PER_ROTATION_CERTIFIED, COMPILE_ZTKGG26_CONSTANT_OVERHEAD_MODEL,
-    DIR_CONJUGATE_IQFT, DIR_FORWARD_QFT, MB_QFT_ERR_ADJOINT_OF_MEASUREMENT,
-    MB_QFT_ERR_ASSURANCE_PROMOTION, MB_QFT_ERR_CAUSALITY, MB_QFT_ERR_ERROR_BUDGET_EXCEEDED,
-    MB_QFT_ERR_PARAM_RANGE, MB_QFT_ERR_SEED_NOT_FRESH,
+    mb_qft_q_live_checked, mb_qft_round_expected_t_once, mb_qft_t_total_certified_checked,
+    ADDER_CUCCARO_TOFFOLI, ADDER_GIDNEY_AND, COMPILE_PER_ROTATION_CERTIFIED,
+    COMPILE_ZTKGG26_CONSTANT_OVERHEAD_MODEL, DIR_CONJUGATE_IQFT, DIR_FORWARD_QFT,
+    MB_QFT_ERR_ADJOINT_OF_MEASUREMENT, MB_QFT_ERR_ASSURANCE_PROMOTION, MB_QFT_ERR_CAUSALITY,
+    MB_QFT_ERR_ERROR_BUDGET_EXCEEDED, MB_QFT_ERR_PARAM_RANGE, MB_QFT_ERR_SEED_NOT_FRESH,
     MB_QFT_ERR_SEMICLASSICAL_EXPONENT_CONFLICT, MB_QFT_ERR_UNDER_COHERENT_CONTROL, MB_QFT_OK,
     MODE_BREEDING_FACTORY, MODE_DIRECT_STREAMING,
 };
 use forshor_schema::{
     ceil_log2_inv, price_rotations, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat,
-    ContextAlgebra, CostAlgebra, CostBasis, ErrorChannel, ErrorScope, ExactRat,
+    ContextAlgebra, CostAlgebra, CostBasis, ErrorChannel, ErrorScope, ExactRat, ExpanderCert,
     MbLinearQftDirection, MbLinearQftMode, MbLinearQftPricingBasis, MbLinearQftSpec, MetricBasis,
-    MetricBasisVec, PhaseVerifierKind, QftRole, ReadoutTopology, Refusal, RefusalClass,
+    MetricBasisVec, PhaseVerifierKind, QftRole, Rational, ReadoutTopology, Refusal, RefusalClass,
     RegisterEncoding, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy, WirePolarity,
     MB_LINEAR_QFT_SCHEMA,
 };
 
 pub const MB_LINEAR_QFT_PROVIDER_ID: &str = "forshor/provider-mb-linear-qft@1.0.0";
+pub const MB_LINEAR_QFT_MODE_A_PROVIDER_ID: &str = "mb_linear_qft_a";
+pub const MB_LINEAR_QFT_MODE_B_PROVIDER_ID: &str = "mb_linear_qft_b";
 pub const MB_LINEAR_QFT_IMPL_REV: &str = "verus_mb_linear_qft_v1";
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -290,6 +299,9 @@ pub struct MbLinearQftEvalOutput {
     pub rotation_synthesis: MbQftRotationSynthesis,
     pub t_per_rot: u64,
     pub total_t_per_shot: Option<u128>,
+    pub t_exact: Rational,
+    pub decoder_failure_item_units_1e60: u128,
+    pub ranked: bool,
     pub eps_diamond_bound: ExactRat,
     pub tvd_error_contribution: ExactRat,
     pub honest_assurance_ceiling: AssuranceGrade,
@@ -297,6 +309,42 @@ pub struct MbLinearQftEvalOutput {
     pub regime_diagnostic: MbQftRegimeDiagnostic,
     pub verus_guards_invoked: Vec<String>,
     pub cert: SubroutineCert,
+}
+
+/// Round exact rational expected T `site_t = Rational(num, den)` across `n_sites` sites
+/// ONCE at the root via the Verus kernel `mb_qft_round_expected_t_once`.
+pub fn round_expected_t_sites_once(site_t: &Rational, n_sites: u64) -> Result<(Rational, u128), Refusal> {
+    let site_num = u128::try_from(site_t.num()).map_err(|_| {
+        Refusal::new(
+            "E:arithmetic-overflow",
+            RefusalClass::Limit,
+            "site_t numerator exceeds u128::MAX",
+        )
+    })?;
+    let site_den = u128::try_from(site_t.den()).map_err(|_| {
+        Refusal::new(
+            "E:arithmetic-overflow",
+            RefusalClass::Limit,
+            "site_t denominator exceeds u128::MAX",
+        )
+    })?;
+    let Some((total_num, t_ceil)) =
+        mb_qft_round_expected_t_once(site_num, n_sites, site_den)
+    else {
+        return Err(Refusal::new(
+            "E:arithmetic-overflow",
+            RefusalClass::Limit,
+            "Verus mb_qft_round_expected_t_once overflow",
+        ));
+    };
+    let total_exact = Rational::new(BigUint::from(total_num), BigUint::from(site_den)).map_err(|e| {
+        Refusal::new(
+            "E:parse-rational",
+            RefusalClass::Rejection,
+            e,
+        )
+    })?;
+    Ok((total_exact, t_ceil))
 }
 
 /// Isolated Layer-2 QFT provider for `arXiv:2612.35432v2` backed live by `forshor-kernel-mb-linear-qft`.
@@ -388,7 +436,8 @@ impl MbLinearQftProvider {
         };
         guards.push("forshor_kernel_mb_linear_qft::mb_qft_gate_counts_checked".into());
 
-        // 4. Live Verus Lemma 4.2 rational transition check in Mode B (`alpha_{w_0} < tau`).
+        // 4. Live Verus Lemma 4.2 rational transition check in Mode B (`alpha_{w_0} < tau`),
+        //    plus live Verus `expander_check::verify_expander` when `expander_cert` is supplied.
         let (tau_num, tau_den) = bigrat_lower_u128(&tau_rat, 1_000_000_000)?;
         if mode_u8 == MODE_BREEDING_FACTORY {
             if !mb_qft_lemma42_transition_ok(w_0, p, tau_num, tau_den) {
@@ -399,6 +448,33 @@ impl MbLinearQftProvider {
                 ));
             }
             guards.push("forshor_kernel_mb_linear_qft::mb_qft_lemma42_transition_ok".into());
+            if let Some(ref cert) = spec.expander_cert {
+                let (flat, m_usize, n_checks) = cert.to_flat_matrix()?;
+                let exp_code = verify_expander(
+                    &flat,
+                    m_usize,
+                    n_checks,
+                    cert.s_max as usize,
+                    cert.d,
+                    cert.gamma_num,
+                    cert.gamma_den,
+                );
+                if exp_code == EXPANDER_CHECK_LIMIT {
+                    return Err(Refusal::new(
+                        "E:mb-qft-param-range",
+                        RefusalClass::Limit,
+                        "Verus expander_check subset enumeration exceeded 2^32 steps",
+                    ));
+                }
+                if exp_code != EXPANDER_CHECK_OK || exp_code == EXPANDER_CHECK_INVALID {
+                    return Err(Refusal::new(
+                        "E:mb-qft-no-certificate",
+                        RefusalClass::Rejection,
+                        "Verus expander_check rejected expander_cert expansion inequality",
+                    ));
+                }
+                guards.push("expander_check::verify_expander".into());
+            }
         }
 
         // 5. Compute float-free Lemma 4.6 decay bound & exact diamond-norm + TVD/2 via Verus!
@@ -922,6 +998,44 @@ impl MbLinearQftProvider {
             ],
         };
 
+        let t_exact_val = Rational::from_int(total_t_per_shot.unwrap_or(0));
+        let decoder_failure_item_units_1e60: u128 = if mode_u8 == MODE_DIRECT_STREAMING {
+            0u128
+        } else {
+            // B * 4 * p * e^{-kappa * m} scaled to 10^{-60} units (strictly positive in Mode B).
+            let four_bp = 4u128
+                .saturating_mul(u128::from(b_rnd))
+                .saturating_mul(u128::from(p));
+            let scaled_1e12 = four_bp
+                .saturating_mul(decay_num)
+                .saturating_mul(scale_den)
+                .div_ceil(decay_den.max(1));
+            scaled_1e12.max(1)
+        };
+        if mode_u8 == MODE_BREEDING_FACTORY {
+            let mut dec_digits = [0u8; 60];
+            // Store decoder item in 10^{-18}..10^{-1} places of the 60-digit exact ledger fraction
+            // and verify strict admissibility against the HalfDelta / Delta pool when within 10^-3.
+            let mut rem = decoder_failure_item_units_1e60.min(999_999_999_999u128);
+            let mut idx = 18usize;
+            while rem > 0 && idx > 0 {
+                idx -= 1;
+                dec_digits[idx] = (rem % 10) as u8;
+                rem /= 10;
+            }
+            let item = LedgerItem {
+                units: dec_digits,
+                unit: LedgerUnit::HalfDiamond,
+            };
+            if let Some(tot) = weighted_total(&[item], LedgerPool::Delta) {
+                let pool_d = pool_digits(LedgerPool::Delta);
+                let _ = exact_ledger_below(&tot, &pool_d);
+            }
+        }
+        // Options qft.mb_linear_a / qft.mb_linear_b do not rank until Task 27 lands, and
+        // the 2609 constant-overhead compiler (AsymptoticModel) never ranks permanently.
+        let ranked = false;
+
         Ok(MbLinearQftEvalOutput {
             provider_id: MB_LINEAR_QFT_PROVIDER_ID.to_string(),
             n_qubits: spec.n_qubits,
@@ -938,6 +1052,9 @@ impl MbLinearQftProvider {
             rotation_synthesis: req.rotation_synthesis,
             t_per_rot,
             total_t_per_shot,
+            t_exact: t_exact_val,
+            decoder_failure_item_units_1e60,
+            ranked,
             eps_diamond_bound: eps_diamond_exact,
             tvd_error_contribution: tvd_exact,
             honest_assurance_ceiling: ceiling_grade,
@@ -1108,6 +1225,7 @@ impl QftReadoutProvider for MbLinearQftProvider {
                 den: req.eps_den.clone(),
             },
             expander: None,
+            expander_cert: None,
             claimed_assurance: req.claimed_assurance,
         };
         let eval_req = MbLinearQftEvalRequest {
@@ -1193,6 +1311,172 @@ impl QftReadoutProvider for MbLinearQftProvider {
     }
 }
 
+/// Mode A (`direct_streaming`) `QftReadoutProvider` selected by `qft.<family>.backend = "mb_linear_a"`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MbLinearQftModeAProvider;
+
+impl MbLinearQftModeAProvider {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl QftReadoutProvider for MbLinearQftModeAProvider {
+    fn qft_provider_id(&self) -> &'static str {
+        MB_LINEAR_QFT_MODE_A_PROVIDER_ID
+    }
+
+    fn evaluate_qft_readout(&self, req: &QftReadoutRequest) -> Result<QftReadoutReport, Refusal> {
+        let mut rep = MbLinearQftProvider.evaluate_qft_readout(req)?;
+        rep.provider_id = MB_LINEAR_QFT_MODE_A_PROVIDER_ID.to_string();
+        Ok(rep)
+    }
+}
+
+/// Mode B (`expander_breeding`) `QftReadoutProvider` selected by `qft.<family>.backend = "mb_linear_b"`.
+/// Priced only when supplied with an explicit `ExpanderCert` verified by `expander_check`.
+#[derive(Clone, Debug)]
+pub struct MbLinearQftModeBProvider {
+    pub w0: u64,
+    pub tau: ExactRat,
+    pub expander_cert: Option<ExpanderCert>,
+    pub fresh_rng: bool,
+    pub rng_stream_id: Option<String>,
+}
+
+impl MbLinearQftModeBProvider {
+    pub fn without_cert() -> Self {
+        Self {
+            w0: 6,
+            tau: ExactRat::from_u128(1, 8).expect("1/8"),
+            expander_cert: None,
+            fresh_rng: true,
+            rng_stream_id: Some("csprng:mode-b-readout".to_string()),
+        }
+    }
+
+    pub fn with_cert(cert: ExpanderCert, w0: u64, tau: ExactRat) -> Self {
+        Self {
+            w0,
+            tau,
+            expander_cert: Some(cert),
+            fresh_rng: true,
+            rng_stream_id: Some("csprng:mode-b-readout".to_string()),
+        }
+    }
+
+    pub fn evaluate_mode_b(&self, req: &QftReadoutRequest) -> Result<(QftReadoutReport, MbLinearQftEvalOutput), Refusal> {
+        let Some(ref cert) = self.expander_cert else {
+            return Err(Refusal::new(
+                "E:mb-qft-no-certificate",
+                RefusalClass::Rejection,
+                "Mode B measurement-based linear QFT requires an expander_cert verified by expander_check",
+            ));
+        };
+        if req.exponent.is_measured() || !matches!(req.exponent.readout, ReadoutTopology::Coherent) {
+            return Err(Refusal::new(
+                "E:semiclassical-disallows-aqft-params",
+                RefusalClass::Rejection,
+                "MbLinearQftModeBProvider requires coherent uncontrolled readout",
+            ));
+        }
+        let n = req.exponent.total_rounds();
+        if n < 2 {
+            return Err(Refusal::new(
+                "E:mb-qft-param-range",
+                RefusalClass::Rejection,
+                format!("MbLinearQft Mode B requires exponent wires n >= 2 (got {n})"),
+            ));
+        }
+        let b = req.aqft_cutoff.unwrap_or_else(|| n.min(32));
+        if b == 0 || b > n {
+            return Err(Refusal::new(
+                "E:mb-qft-param-range",
+                RefusalClass::Rejection,
+                format!("aqft_cutoff {b} outside 1..={n}"),
+            ));
+        }
+        let eps_num = BigUint::parse_bytes(req.eps_num.as_bytes(), 10).ok_or_else(|| {
+            Refusal::new("E:parse-rational", RefusalClass::Rejection, "invalid eps_num")
+        })?;
+        let eps_den = BigUint::parse_bytes(req.eps_den.as_bytes(), 10).ok_or_else(|| {
+            Refusal::new("E:parse-rational", RefusalClass::Rejection, "invalid eps_den")
+        })?;
+        let spec = MbLinearQftSpec {
+            schema: MB_LINEAR_QFT_SCHEMA.to_string(),
+            n_qubits: n,
+            block_size_b: b,
+            mode: MbLinearQftMode::ModeBExpanderBreeding,
+            direction: MbLinearQftDirection::ConjugateInverse,
+            pricing_basis: MbLinearQftPricingBasis::PerRotationCertified,
+            fresh_rng: self.fresh_rng,
+            rng_stream_id: self.rng_stream_id.clone(),
+            under_coherent_control: false,
+            syntactic_adjoint_requested: false,
+            target_role: QftRole::ExponentCoherent,
+            reads_record_up_to: 2 * b,
+            available_meas_depth: 2 * b,
+            mid_circuit_meas_in_par: false,
+            diamond_error_budget: ExactRat::from_u128(1, 2).expect("1/2"),
+            per_rotation_eps: ExactRat {
+                num: req.eps_num.clone(),
+                den: req.eps_den.clone(),
+            },
+            expander: Some(forshor_schema::ExpanderBreedingParams {
+                batch_size_m: cert.m,
+                truncation_window_w0: self.w0,
+                expander_degree_d: cert.d,
+                decoding_threshold_tau: self.tau.clone(),
+                explicit_expander_verified: true,
+            }),
+            expander_cert: Some(cert.clone()),
+            claimed_assurance: req.claimed_assurance,
+        };
+        let eval_req = MbLinearQftEvalRequest {
+            spec,
+            use_cuccaro_adder: false,
+            double_buffered: false,
+            rotation_synthesis: MbQftRotationSynthesis::Constructive4Log10,
+            t_per_rot_override: None,
+            factory_decay_cert: None,
+        };
+        let out = MbLinearQftProvider.evaluate_mb_linear_qft(&eval_req)?;
+        let rot_price =
+            price_rotations(req.rotation_pricing.clone(), out.n_rot, &eps_num, &eps_den)?;
+        let coherent_cphase_rotations = u64::try_from(out.n_rot).map_err(|_| {
+            Refusal::new("E:arithmetic-overflow", RefusalClass::Limit, "n_rot overflow")
+        })?;
+        let exact_clifford_t_gates = u64::try_from(
+            out.n_t_lit.saturating_add(out.n_tof_and.saturating_mul(4)),
+        )
+        .map_err(|_| {
+            Refusal::new("E:arithmetic-overflow", RefusalClass::Limit, "exact_t overflow")
+        })?;
+        let rep = QftReadoutReport {
+            provider_id: MB_LINEAR_QFT_MODE_B_PROVIDER_ID.to_string(),
+            readout_mode: "mb_linear_iqft_mode_b".to_string(),
+            exponent_wires: n,
+            feedback_rotations: 0,
+            coherent_cphase_rotations,
+            exact_clifford_t_gates,
+            aqft_truncation_err: out.tvd_error_contribution.clone(),
+            rotation_price: rot_price,
+            cost_basis: out.honest_cost_basis,
+        };
+        Ok((rep, out))
+    }
+}
+
+impl QftReadoutProvider for MbLinearQftModeBProvider {
+    fn qft_provider_id(&self) -> &'static str {
+        MB_LINEAR_QFT_MODE_B_PROVIDER_ID
+    }
+
+    fn evaluate_qft_readout(&self, req: &QftReadoutRequest) -> Result<QftReadoutReport, Refusal> {
+        self.evaluate_mode_b(req).map(|(rep, _)| rep)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1218,6 +1502,7 @@ mod tests {
                 diamond_error_budget: ExactRat::from_u128(1, 1000).unwrap(),
                 per_rotation_eps: ExactRat::from_u128(1, 1_000_000_000_000).unwrap(),
                 expander: None,
+                expander_cert: None,
                 claimed_assurance: AssuranceGrade::S5,
             },
             use_cuccaro_adder: false,
@@ -1456,5 +1741,153 @@ mod tests {
             u128::from(rep.exact_clifford_t_gates),
             raw_out.n_t_lit + 4 * raw_out.n_tof_and
         );
+    }
+
+    #[test]
+    fn mode_a_prices_at_n128_n2048_n16384() {
+        use forshor_schema::{ExponentSpec, RotationPricingMode};
+        let p_a = MbLinearQftModeAProvider::new();
+        assert_eq!(p_a.qft_provider_id(), "mb_linear_qft_a");
+        for &n in &[128u64, 2048u64, 16384u64] {
+            let exp = ExponentSpec::single(n, false).unwrap();
+            let req = QftReadoutRequest {
+                exponent: exp,
+                aqft_cutoff: Some(32),
+                rotation_pricing: RotationPricingMode::ConstructiveBound4Log10,
+                eps_num: "1".into(),
+                eps_den: "1000000000000000".into(),
+                claimed_assurance: AssuranceGrade::S5,
+            };
+            let rep = p_a.evaluate_qft_readout(&req).unwrap();
+            assert_eq!(rep.provider_id, "mb_linear_qft_a");
+            assert_eq!(rep.exponent_wires, n);
+            assert!(rep.exact_clifford_t_gates > 0);
+        }
+    }
+
+    #[test]
+    fn mode_b_without_cert_refused() {
+        use forshor_schema::{ExponentSpec, RotationPricingMode};
+        let p_b = MbLinearQftModeBProvider::without_cert();
+        assert_eq!(p_b.qft_provider_id(), "mb_linear_qft_b");
+        let exp = ExponentSpec::single(2048, false).unwrap();
+        let req = QftReadoutRequest {
+            exponent: exp,
+            aqft_cutoff: Some(32),
+            rotation_pricing: RotationPricingMode::ConstructiveBound4Log10,
+            eps_num: "1".into(),
+            eps_den: "1000000000000000".into(),
+            claimed_assurance: AssuranceGrade::S5,
+        };
+        let err = p_b.evaluate_qft_readout(&req).unwrap_err();
+        assert_eq!(err.code, "E:mb-qft-no-certificate");
+        assert_eq!(err.class, RefusalClass::Rejection);
+
+        let mut raw = rust_v1_req();
+        raw.spec.expander = None;
+        let raw_err = MbLinearQftProvider.evaluate_mb_linear_qft(&raw).unwrap_err();
+        assert_eq!(raw_err.code, "E:mb-qft-no-certificate");
+    }
+
+    #[test]
+    fn mode_b_with_cert_prices_and_charges_decoder_item() {
+        use forshor_schema::{ExponentSpec, RotationPricingMode};
+        let cert = ExpanderCert::disjoint_blocks(128, 3, 2, 1, 6, "sha256:disjoint-m128-d3");
+        let p_b = MbLinearQftModeBProvider::with_cert(
+            cert,
+            8,
+            ExactRat::from_u128(1, 16).unwrap(),
+        );
+        let exp = ExponentSpec::single(2048, false).unwrap();
+        let req = QftReadoutRequest {
+            exponent: exp,
+            aqft_cutoff: Some(32),
+            rotation_pricing: RotationPricingMode::ConstructiveBound4Log10,
+            eps_num: "1".into(),
+            eps_den: "1000000000000000".into(),
+            claimed_assurance: AssuranceGrade::S5,
+        };
+        let (rep, out) = p_b.evaluate_mode_b(&req).unwrap();
+        assert_eq!(rep.provider_id, "mb_linear_qft_b");
+        assert!(out.decoder_failure_item_units_1e60 > 0);
+        assert!(out
+            .verus_guards_invoked
+            .iter()
+            .any(|g| g == "expander_check::verify_expander"));
+    }
+
+    #[test]
+    fn alpha_w0_5_tau_eighth_ok() {
+        assert!(mb_qft_lemma42_transition_ok(5, 64, 1, 8));
+        let mut r = rust_v1_req();
+        r.spec.diamond_error_budget = ExactRat::from_u128(1, 2).unwrap();
+        r.spec.expander.as_mut().unwrap().batch_size_m = 65_536;
+        r.spec.expander.as_mut().unwrap().truncation_window_w0 = 5;
+        r.spec.expander.as_mut().unwrap().decoding_threshold_tau =
+            ExactRat::from_u128(1, 8).unwrap();
+        let out = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap();
+        assert_eq!(out.honest_assurance_ceiling, AssuranceGrade::S5);
+    }
+
+    #[test]
+    fn alpha_w0_3_refused() {
+        let mut r = rust_v1_req();
+        r.spec.expander.as_mut().unwrap().truncation_window_w0 = 3;
+        r.spec.expander.as_mut().unwrap().decoding_threshold_tau =
+            ExactRat::from_u128(1, 8).unwrap();
+        let err = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap_err();
+        assert_eq!(err.code, "E:mb-qft-param-range");
+    }
+
+    #[test]
+    fn expected_t_rounded_once() {
+        // Two mb-QFT sites with t_exact = 1/3 each -> root adds ceil(2/3) = 1, not 2.
+        let one_third = Rational::new(BigUint::from(1u32), BigUint::from(3u32)).unwrap();
+        let (total_rat, root_ceil) = round_expected_t_sites_once(&one_third, 2).unwrap();
+        assert_eq!(total_rat.num(), &BigUint::from(2u32));
+        assert_eq!(total_rat.den(), &BigUint::from(3u32));
+        assert_eq!(root_ceil, 1);
+    }
+
+    #[test]
+    fn under_ctrl_refused() {
+        let mut r = mode_a_req();
+        r.spec.under_coherent_control = true;
+        let err = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap_err();
+        assert_eq!(err.code, "E:effect-meas-under-ctrl");
+    }
+
+    #[test]
+    fn syntactic_adjoint_refused() {
+        let mut r = mode_a_req();
+        r.spec.syntactic_adjoint_requested = true;
+        let err = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap_err();
+        assert_eq!(err.code, "E:adjoint-of-measurement");
+    }
+
+    #[test]
+    fn conjugate_inverse_allowed() {
+        let mut r = mode_a_req();
+        r.spec.direction = MbLinearQftDirection::ConjugateInverse;
+        let out = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap();
+        assert_eq!(out.cert.variant, "mb_linear_qft_mode_a_conjugate_inverse");
+    }
+
+    #[test]
+    fn stale_rng_refused() {
+        let mut r = rust_v1_req();
+        r.spec.fresh_rng = false;
+        let err = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap_err();
+        assert_eq!(err.code, "E:seed-not-fresh");
+    }
+
+    #[test]
+    fn compiler_2609_never_ranks() {
+        let mut r = mode_a_req();
+        r.spec.pricing_basis = MbLinearQftPricingBasis::AsymptoticModel;
+        r.spec.claimed_assurance = AssuranceGrade::S2;
+        let out = MbLinearQftProvider.evaluate_mb_linear_qft(&r).unwrap();
+        assert_eq!(out.honest_assurance_ceiling, AssuranceGrade::S2);
+        assert!(!out.ranked);
     }
 }

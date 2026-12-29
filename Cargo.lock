@@ -3,10 +3,24 @@
 version = 4
 
 [[package]]
+name = "adder_split"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "b2u_kick"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "block-buffer"
@@ -15,20 +29,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
 dependencies = [
  "generic-array",
-]
-
-[[package]]
-name = "adder_split"
-version = "0.1.0"
-dependencies = [
- "vstd",
-]
-
-[[package]]
-name = "b2u_kick"
-version = "0.1.0"
-dependencies = [
- "vstd",
 ]
 
 [[package]]
@@ -85,6 +85,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design_decode"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "design_fold"
 version = "0.1.0"
 dependencies = [
@@ -117,6 +124,13 @@ version = "0.1.0"
 
 [[package]]
 name = "exact_ledger"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "expander_check"
 version = "0.1.0"
 dependencies = [
  "vstd",
@@ -158,6 +172,7 @@ name = "forshor-cli"
 version = "1.1.0"
 dependencies = [
  "borrow_primitive",
+ "design_decode",
  "exact_budget",
  "f2_phase_verus",
  "forshor-components",
@@ -165,6 +180,7 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-mb-linear-qft",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
  "forshor-receipt",
@@ -350,6 +366,8 @@ dependencies = [
 name = "forshor-provider-mb-linear-qft"
 version = "0.1.0"
 dependencies = [
+ "exact_ledger",
+ "expander_check",
  "forshor-components",
  "forshor-kernel-mb-linear-qft",
  "forshor-schema",
