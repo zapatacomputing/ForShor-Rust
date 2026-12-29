@@ -160,11 +160,20 @@ def test_catalog_only_at_the_pinned_widths():
 
 
 def test_a_modulus_above_the_certified_precisions_waits():
+    # With pinned catalog sites at n=4096 (k=3, work_pad=67), the catalog refuses on width:
     reply = _run(request([(313, 26), (2, 27)], n=4096))
     assert reply.get("ok") is False
-    assert reply["reason"] == "windowed_precision_schedule_pending"
-    assert reply["class"] == "wait"
-    assert "n <= 2086 until the precision schedule lands" in json.dumps(reply["refusal"])
+    assert reply["reason"] == "windowed_catalog_width"
+    # With policy sites, the binary waits on the policy-site seam (provider-level test checks kMin pricing):
+    policy_sites = {
+        "u1": {"policy": {"board": "ptp", "policy": {"leaf": "signed"}}},
+        "u2": {"policy": {"board": "pp", "policy": {"leaf": "signed"}}},
+        "u5": {"policy": {"board": "ptp", "policy": {"leaf": "signed"}}},
+    }
+    reply_pol = _run(request([(313, 26), (2, 27)], n=4096, sites=policy_sites))
+    assert reply_pol.get("ok") is False
+    assert reply_pol["reason"] == "windowed_policy_site_pending"
+    assert reply_pol["class"] == "wait"
 
 
 def test_a_historical_head_is_refused_not_replayed():

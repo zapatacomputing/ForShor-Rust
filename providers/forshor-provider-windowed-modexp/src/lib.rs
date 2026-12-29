@@ -78,10 +78,70 @@ pub const PRECISION_BITS: u64 = 31;
 pub const U4_GUARD_BITS: u64 = 14;
 /// Windows the recovery certificate covers at the primary width.
 pub const MAX_WINDOWS_AT_PRIMARY: u32 = 158;
-/// The widest modulus today's precisions are certified for. Above it the certified window
-/// range is empty at these precisions, so nothing is priced until the precision schedule
-/// that widens them lands.
+/// The widest modulus today's precisions are certified for (`k = 0`). Above it (`n ∈ [2087, 16384]`),
+/// the design is priced at the Package-2 extra-precision schedule `k = k_min(n)` (`1..=7`) with
+/// `basis: "certificate_pending"`, `rankable: false`, and `class: "wait"` (`windowed_precision_schedule_pending`).
 pub const RECOVERY_MAX_N: u32 = 2086;
+/// Largest extra-precision step in the Package-2 schedule (`k_min(n) <= 7` for `n <= 16384`).
+pub const KMAX: u32 = 7;
+
+/// Package-2 minimal extra-precision schedule `kMin(n)` for `n ∈ [128, 16384]`:
+/// - `k = 0`: `n ∈ [128, 2086]`
+/// - `k = 1`: `n ∈ [2087, 2902]`
+/// - `k = 2`: `n ∈ [2903, 3982]`
+/// - `k = 3`: `n ∈ [3983, 5427]`
+/// - `k = 4`: `n ∈ [5428, 7317]`
+/// - `k = 5`: `n ∈ [7318, 9801]`
+/// - `k = 6`: `n ∈ [9802, 13018]`
+/// - `k = 7`: `n ∈ [13019, 16384]`
+pub const fn k_min(n: u32) -> u32 {
+    if n <= 2086 {
+        0
+    } else if n <= 2902 {
+        1
+    } else if n <= 3982 {
+        2
+    } else if n <= 5427 {
+        3
+    } else if n <= 7317 {
+        4
+    } else if n <= 9801 {
+        5
+    } else if n <= 13018 {
+        6
+    } else {
+        7
+    }
+}
+
+/// The per-window precision knobs at extra precision `k = k_min(n)`:
+/// comparator grid `2^-(21+k)`, work pad `58 + 3k`, QFT precision `31 + k`,
+/// readout cutoff `26 + k`, site row precision `32 + k`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrecisionKnobs {
+    pub k: u32,
+    pub eps_exp: u64,
+    pub work_pad: u64,
+    pub qft_precision: u64,
+    pub readout_cutoff: u64,
+    pub site_row_precision: u64,
+}
+
+pub const fn knobs_for_k(k: u32) -> PrecisionKnobs {
+    let k64 = k as u64;
+    PrecisionKnobs {
+        k,
+        eps_exp: 21 + k64,
+        work_pad: WORK_EXTRA + 3 * k64,
+        qft_precision: PRECISION_BITS + k64,
+        readout_cutoff: READOUT_CUTOFF + k64,
+        site_row_precision: 32 + k64,
+    }
+}
+
+pub const fn knobs_for_n(n: u32) -> PrecisionKnobs {
+    knobs_for_k(k_min(n))
+}
 /// The signed U4 step's AND count at the primary width, from the published construction.
 pub const U4_ANDS_AT_PRIMARY: u128 = 1_437_149;
 /// The signed U4 step's T at the primary width: four per AND.
@@ -319,25 +379,37 @@ pub fn catalyst_prep() -> Result<FrozenWordsPrice, Refusal> {
 
 /// How often one semiclassical readout chain of `chain` wires spends the rotation by
 /// `2*pi/2^k`, for `k = 2..=cutoff`: `chain + 1 - k` times.
-fn readout_uses(chain: u64) -> Result<Vec<(u64, u128)>, Refusal> {
+fn readout_uses_at(chain: u64, cutoff: u64) -> Result<Vec<(u64, u128)>, Refusal> {
     let top = chain.checked_add(1).ok_or_else(|| overflow("readout chain"))?;
-    Ok((2..=READOUT_CUTOFF).map(|k| (k, u128::from(tsub(top, k)))).collect())
+    Ok((2..=cutoff).map(|k| (k, u128::from(tsub(top, k)))).collect())
 }
 
-/// Rotations of one semiclassical readout chain of `chain` wires:
+/// Rotations of one semiclassical readout chain of `chain` wires at `cutoff`:
 /// `Σ_{k=2}^{cutoff} (chain + 1 - k)`.
-pub fn readout_rotations(chain: u64) -> Result<u128, Refusal> {
+pub fn readout_rotations_at(chain: u64, cutoff: u64) -> Result<u128, Refusal> {
     let mut acc: u128 = 0;
-    for (_, count) in readout_uses(chain)? {
+    for (_, count) in readout_uses_at(chain, cutoff)? {
         acc = acc.checked_add(count).ok_or_else(|| overflow("readout rotations"))?;
     }
     Ok(acc)
 }
 
+/// Rotations of one semiclassical readout chain of `chain` wires:
+/// `Σ_{k=2}^{cutoff} (chain + 1 - k)`.
+pub fn readout_rotations(chain: u64) -> Result<u128, Refusal> {
+    readout_rotations_at(chain, READOUT_CUTOFF)
+}
+
+/// One semiclassical readout chain spent as frozen words at `cutoff`, priced by the one frozen-word
+/// pricer: T and synthesis error both come from the pool.
+pub fn readout_words_at(chain: u64, cutoff: u64) -> Result<FrozenWordsPrice, Refusal> {
+    frozen_words_price(&readout_uses_at(chain, cutoff)?)
+}
+
 /// One semiclassical readout chain spent as frozen words, priced by the one frozen-word
 /// pricer: T and synthesis error both come from the pool.
 pub fn readout_words(chain: u64) -> Result<FrozenWordsPrice, Refusal> {
-    frozen_words_price(&readout_uses(chain)?)
+    readout_words_at(chain, READOUT_CUTOFF)
 }
 
 // --- the decoded design --------------------------------------------------------------
@@ -518,10 +590,11 @@ impl WindowedModExp {
     }
 
     /// The windowed layout's geometry: the board geometry at this width, with the
-    /// windowed run's own work-register padding. One geometry pricer, no parallel
-    /// width arithmetic.
+    /// windowed run's own work-register padding (`58 + 3 * k_min(n)`). One geometry pricer,
+    /// no parallel width arithmetic.
     pub fn geometry(n: u32) -> Result<OrderFindingGeometry, Refusal> {
-        OrderFindingGeometry::for_n_with(n, WORK_EXTRA, 2 * u64::from(n)).map_err(|e| {
+        let knobs = knobs_for_n(n);
+        OrderFindingGeometry::for_n_with(n, knobs.work_pad, 2 * u64::from(n)).map_err(|e| {
             Refusal::new(e.code(), RefusalClass::Rejection, e.to_string())
         })
     }
@@ -573,17 +646,8 @@ impl WindowedModExp {
         adder: AdderChoice,
         collab: &WindowedCollaborators<'_>,
     ) -> Result<WindowedDesign, Refusal> {
-        if req.n > RECOVERY_MAX_N {
-            return Err(Refusal::new(
-                WINDOWED_PRECISION_SCHEDULE_PENDING,
-                RefusalClass::Unsupported,
-                format!(
-                    "rule: the windowed run's recovery is certified at today's precisions for moduli of at most {RECOVERY_MAX_N} bits, and this design is {} bits wide; it is not priced at precisions nobody has certified for it. Fix: n <= {RECOVERY_MAX_N} until the precision schedule lands",
-                    req.n
-                ),
-            ));
-        }
         let geo = Self::geometry(req.n)?;
+        let knobs = knobs_for_n(req.n);
         let n = u64::from(geo.n);
         let pairs = req.run_pairs();
         let max_windows = Self::max_windows(&geo);
@@ -636,18 +700,18 @@ impl WindowedModExp {
         }
 
         // --- the fixed leaves of every window ---
-        let qft_work = qft_t(geo.work_w, PRECISION_BITS)?;
-        let qft_data = qft_t(geo.data_carry_w, PRECISION_BITS)?;
-        let transform_ws = tsub(PRECISION_BITS, 2);
+        let qft_work = qft_t(geo.work_w, knobs.qft_precision)?;
+        let qft_data = qft_t(geo.data_carry_w, knobs.qft_precision)?;
+        let transform_ws = tsub(knobs.qft_precision, 2);
         push(
             &mut nodes,
             NODE_QFT_WORK,
-            price_of(qft_work, u128::from(qft_ands(geo.work_w, PRECISION_BITS)?), live, transform_ws, vec![])?,
+            price_of(qft_work, u128::from(qft_ands(geo.work_w, knobs.qft_precision)?), live, transform_ws, vec![])?,
         );
         push(
             &mut nodes,
             NODE_QFT_DATA,
-            price_of(qft_data, u128::from(qft_ands(geo.data_carry_w, PRECISION_BITS)?), live, transform_ws, vec![])?,
+            price_of(qft_data, u128::from(qft_ands(geo.data_carry_w, knobs.qft_precision)?), live, transform_ws, vec![])?,
         );
 
         let priced = adder.priced_adder()?;
@@ -762,7 +826,8 @@ impl WindowedModExp {
         push(&mut nodes, NODE_PREP, price_of(prep.t, 0, live, 0, prep_errors)?);
 
         let chain = geo.exponent_bits;
-        let (readout_t, readout_rots, readout_exact, errors) = self.readout_price(req, chain)?;
+        let (readout_t, readout_rots, readout_exact, errors) =
+            self.readout_price_at(req, chain, knobs.readout_cutoff)?;
         nodes.push(PricedNode {
             id: NODE_READOUT,
             price: NodePrice {
@@ -828,14 +893,14 @@ impl WindowedModExp {
         } else {
             "expected"
         };
-        let receipt = json!({
+        let mut receipt = json!({
             "schema": forshor_schema::windowed::WINDOWED_SCHEMA,
             "n": geo.n,
             "windows": windows,
             "runs": pairs.iter().map(|(c, w)| json!([c, w])).collect::<Vec<_>>(),
             "max_windows": max_windows,
-            "work_extra": WORK_EXTRA,
-            "precision_bits": PRECISION_BITS,
+            "work_extra": knobs.work_pad,
+            "precision_bits": knobs.qft_precision,
             "lookup": Value::Object(lookup_receipt),
             "sites": Value::Object(site_receipts),
             "readout": {
@@ -843,6 +908,7 @@ impl WindowedModExp {
                 "rotations": readout_rots,
                 "t_exact": readout_t.to_string(),
                 "t_kind": if readout_exact { "exact" } else { "expected" },
+                "cutoff": knobs.readout_cutoff,
             },
             "synthesis": match req.synthesis {
                 Synthesis::RossSelinger => "ross_selinger",
@@ -853,6 +919,14 @@ impl WindowedModExp {
             "u4_basis": match u4_basis { U4Basis::PinnedExact => "exact", U4Basis::WorstCaseBound => "bound" },
             "max_windows_basis": if windows_certified { "certificate" } else { "bound" },
             "t_kind": t_kind,
+            "precision_schedule": {
+                "k": knobs.k,
+                "eps_exp": knobs.eps_exp,
+                "work_pad": knobs.work_pad,
+                "qft_precision": knobs.qft_precision,
+                "readout_cutoff": knobs.readout_cutoff,
+                "site_row_precision": knobs.site_row_precision,
+            },
             // the recovery certificate's failure bound is a ledger of real terms, not a
             // closed rational: it is named here and not charged until its certificate is
             // recorded, so no number is invented for it
@@ -860,12 +934,17 @@ impl WindowedModExp {
                 "basis": "certificate_pending",
                 "certificate": "node_sound_windowed_recovery_n",
                 "max_n": RECOVERY_MAX_N,
+                "k_min": knobs.k,
             },
             "option": option_id,
             "site_kind": site_kind,
             "rankable": false,
             "at_primary_width": geo.n == PRIMARY_N,
         });
+        if knobs.k > 0 {
+            receipt["class"] = Value::String("wait".to_string());
+            receipt["reason"] = Value::String(WINDOWED_PRECISION_SCHEDULE_PENDING.to_string());
+        }
 
         Ok(WindowedDesign { tree, registry, receipt, option_id, rankable: false, windows })
     }
@@ -1006,18 +1085,19 @@ impl WindowedModExp {
     /// mixed) is charged the measured mean T per rotation at the precision the design
     /// declares for its readout rotations, which is an expected count, and each rotation
     /// charges that precision to the ledger.
-    fn readout_price(
+    fn readout_price_at(
         &self,
         req: &WindowedRequest,
         chain: u64,
+        cutoff: u64,
     ) -> Result<(Rational, u128, bool, Vec<(String, ErrorUnit, BigUint)>), Refusal> {
         let chains: u128 = if req.readout == Readout::Coherent { 2 } else { 1 };
-        let rotations = readout_rotations(chain)?
+        let rotations = readout_rotations_at(chain, cutoff)?
             .checked_mul(chains)
             .ok_or_else(|| overflow("readout rotations"))?;
         match rotation_mode(req.synthesis) {
             RotationMode::FrozenWords => {
-                let words = readout_words(chain)?;
+                let words = readout_words_at(chain, cutoff)?;
                 let t = words.t.checked_mul(chains).ok_or_else(|| overflow("readout T"))?;
                 let error = words.error.mul_u128(chains);
                 Ok((
@@ -1065,6 +1145,15 @@ impl WindowedModExp {
                 ))
             }
         }
+    }
+
+    #[allow(dead_code)]
+    fn readout_price(
+        &self,
+        req: &WindowedRequest,
+        chain: u64,
+    ) -> Result<(Rational, u128, bool, Vec<(String, ErrorUnit, BigUint)>), Refusal> {
+        self.readout_price_at(req, chain, READOUT_CUTOFF)
     }
 }
 
@@ -1540,15 +1629,64 @@ mod tests {
         let lookup = StubLookup::default();
         let erase = StubErase::default();
         let site = StubSites { t: 1_000, workspace: 7 };
-        // 2086 is the widest certified modulus: it prices
-        decode_with(&design(2086, &[(160, 26), (1, 12)], policy()), &lookup, &erase, &site)
-            .expect("the widest certified width prices");
-        let e = err(decode_with(&design(4096, &[(313, 26), (2, 27)], policy()), &lookup, &erase, &site));
-        assert_eq!(e.code, WINDOWED_PRECISION_SCHEDULE_PENDING);
-        assert!(is_wait(&e.code));
-        assert!(e.reason.contains("n <= 2086 until the precision schedule lands"), "{}", e.reason);
-        let e = err(decode_with(&design(2087, &[(160, 26), (1, 14)], pinned("native")), &lookup, &erase, &site));
-        assert_eq!(e.code, WINDOWED_PRECISION_SCHEDULE_PENDING);
+        // Check all kMin interval boundaries:
+        for (n, want_k) in [
+            (128, 0),
+            (2048, 0),
+            (2086, 0),
+            (2087, 1),
+            (2902, 1),
+            (2903, 2),
+            (3982, 2),
+            (3983, 3),
+            (4096, 3),
+            (5427, 3),
+            (5428, 4),
+            (7317, 4),
+            (7318, 5),
+            (9801, 5),
+            (9802, 6),
+            (13018, 6),
+            (13019, 7),
+            (16384, 7),
+        ] {
+            assert_eq!(k_min(n), want_k, "n = {n}");
+        }
+        // 2086 is the widest k=0 modulus: it prices without wait class
+        let d2086 = decode_with(&design(2086, &[(160, 26), (1, 12)], policy()), &lookup, &erase, &site)
+            .expect("the widest k=0 width prices");
+        assert_eq!(d2086.receipt["precision_schedule"]["k"], 0);
+        assert!(d2086.receipt.get("class").is_none());
+
+        // Above 2086 (e.g., 4096 with k=3, 2087 with k=1): prices at Package-2 precisions via kMin(n)
+        // with basis certificate_pending, rankable false, and class wait (windowed_precision_schedule_pending).
+        let d4096 = decode_with(&design(4096, &[(313, 26), (2, 27)], policy()), &lookup, &erase, &site)
+            .expect("4096 prices at k=3");
+        assert_eq!(d4096.receipt["precision_schedule"]["k"], 3);
+        assert_eq!(d4096.receipt["precision_schedule"]["eps_exp"], 24);
+        assert_eq!(d4096.receipt["precision_schedule"]["work_pad"], 67);
+        assert_eq!(d4096.receipt["precision_schedule"]["qft_precision"], 34);
+        assert_eq!(d4096.receipt["precision_schedule"]["readout_cutoff"], 29);
+        assert_eq!(d4096.receipt["precision_schedule"]["site_row_precision"], 35);
+        assert_eq!(d4096.receipt["work_extra"], 67);
+        assert_eq!(d4096.receipt["precision_bits"], 34);
+        assert_eq!(d4096.receipt["readout"]["cutoff"], 29);
+        assert_eq!(d4096.receipt["recovery"]["basis"], "certificate_pending");
+        assert_eq!(d4096.receipt["rankable"], false);
+        assert!(!d4096.rankable);
+        assert_eq!(d4096.receipt["class"], "wait");
+        assert_eq!(d4096.receipt["reason"], WINDOWED_PRECISION_SCHEDULE_PENDING);
+
+        let d2087 = decode_with(&design(2087, &[(160, 26), (1, 14)], policy()), &lookup, &erase, &site)
+            .expect("2087 prices at k=1");
+        assert_eq!(d2087.receipt["precision_schedule"]["k"], 1);
+        assert_eq!(d2087.receipt["work_extra"], 61);
+        assert_eq!(d2087.receipt["precision_bits"], 32);
+        assert_eq!(d2087.receipt["readout"]["cutoff"], 27);
+        assert_eq!(d2087.receipt["recovery"]["basis"], "certificate_pending");
+        assert_eq!(d2087.receipt["rankable"], false);
+        assert_eq!(d2087.receipt["class"], "wait");
+        assert_eq!(d2087.receipt["reason"], WINDOWED_PRECISION_SCHEDULE_PENDING);
     }
 
     fn closed_form(c: u32) -> u128 {

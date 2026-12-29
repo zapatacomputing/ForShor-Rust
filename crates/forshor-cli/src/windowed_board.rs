@@ -168,7 +168,7 @@ pub fn evaluate(
     // the block is the one place the strict count and the run's T kind are computed
     let strict = block["strict_qubits"].clone();
     let t_kind = block["t_kind"].clone();
-    json!({
+    let mut reply = json!({
         "ok": true,
         "stage": "resolved",
         "state": "windowed",
@@ -194,7 +194,14 @@ pub fn evaluate(
         "option": design.option_id,
         "hosted_verdict": false,
         "qualified": false,
-    })
+    });
+    if let Some(c) = reply["receipt"]["windowed"].get("class").cloned() {
+        reply["class"] = c;
+    }
+    if let Some(r) = reply["receipt"]["windowed"].get("reason").cloned() {
+        reply["reason"] = r;
+    }
+    reply
 }
 
 /// Whether a full-board submission names a windowed modular exponentiation.
