@@ -118,26 +118,29 @@ impl Summary {
     }
 
     /// The fold half of [`Engine::visit`]: it composes a child's census into its
-    /// parent's. The product boards no longer consult it: they decode their
-    /// request into a design tree and fold it with the design kernel. Under
-    /// `trap-legacy-fold` any surviving caller on a priced path panics here.
+    /// parent's. The PhaseProduct board no longer takes this path: it decodes its
+    /// request into a design tree and folds it with the design kernel.
     fn include(&mut self, child: Self, count: u64) -> Result<()> {
-        #[cfg(feature = "trap-legacy-fold")]
-        {
-            let _ = (&child, count);
-            forshor_components::trap_legacy_fold("native_param::product::Summary::include")
+        self.cost.add(child.cost, count)?;
+        self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
+        self.signed_workspace = self.signed_workspace.max(child.signed_workspace);
+        self.peak = self.peak.max(child.peak);
+        self.signed_peak = self.signed_peak.max(child.signed_peak);
+        self.rx = self.rx.max(child.rx);
+        self.rz = self.rz.max(child.rz);
+        Ok(())
+    }
+
+    /// The peak this census gives one band node, composed as [`Engine::visit`]
+    /// composes it: the node's own operations (`own`), then each checkpoint call
+    /// (`(peak, count)`), one at a time through [`Summary::include`], all under
+    /// the node's `frame` = dx + dz growth bits.
+    pub fn band_peak(own: u64, children: &[(u64, u64)], frame: u64) -> Result<u64> {
+        let mut out = Summary { peak: own, ..Summary::default() };
+        for &(peak, count) in children {
+            out.include(Summary { peak, ..Summary::default() }, count)?;
         }
-        #[cfg(not(feature = "trap-legacy-fold"))]
-        {
-            self.cost.add(child.cost, count)?;
-            self.signed_saving = accumulate(self.signed_saving, child.signed_saving, count)?;
-            self.signed_workspace = self.signed_workspace.max(child.signed_workspace);
-            self.peak = self.peak.max(child.peak);
-            self.signed_peak = self.signed_peak.max(child.signed_peak);
-            self.rx = self.rx.max(child.rx);
-            self.rz = self.rz.max(child.rz);
-            Ok(())
-        }
+        out.peak.checked_add(frame).ok_or_else(|| "band peak overflow".to_owned())
     }
 
     pub fn workspace(self) -> Result<u64> {
@@ -342,16 +345,5 @@ impl Engine {
         out.finish();
         self.qfts.insert(n, out);
         Ok(out)
-    }
-}
-
-#[cfg(all(test, feature = "trap-legacy-fold"))]
-mod trap_tests {
-    use super::Summary;
-
-    #[test]
-    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
-    fn the_legacy_fold_trap_fires() {
-        let _ = Summary::default().include(Summary::leaf(4, 4), 1);
     }
 }

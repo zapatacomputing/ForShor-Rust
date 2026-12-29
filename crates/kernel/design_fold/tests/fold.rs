@@ -27,7 +27,7 @@ fn tuple(o: &FoldOut) -> (u128, u128, u128, u64, u64) {
 }
 
 const MIXED: [u32; 26] =
-    [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 2, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4];
+    [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 4, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4];
 
 #[test]
 fn mixed_tree_exact() {
@@ -66,7 +66,7 @@ fn par_sum_when_tight() {
 #[test]
 fn treenode_frame() {
     // max(own, children) + frame, on both peak and live.
-    let o = fold(&[6, 2, 7, 0, 0, 2, 0, 3, 0, 3, 0, 3], &costs(), 6).unwrap();
+    let o = fold(&[6, 4, 7, 0, 0, 2, 0, 3, 0, 3, 0, 3], &costs(), 6).unwrap();
     assert_eq!((o.peak, o.live), (48, 48));
 }
 
@@ -79,6 +79,7 @@ fn malformed_tokens() {
         &[5, 0, 0, 0, 0][..],
         &[0, 0, 0, 0][..],
         &[6, 1, 0, 0, 0, 0][..],
+        &[6, 3, 0, 0, 0, 0, 0, 0][..],
         &[9, 0, 0][..],
         &[2, 0][..],
     ] {

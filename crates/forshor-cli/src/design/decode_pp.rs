@@ -1,11 +1,13 @@
-//! Decoding a PhaseProduct or PhaseTripleProduct request into the typed design tree.
+//! Decoding a PhaseProduct request into the typed design tree.
 //!
-//! The structural validator already resolves a request into its call graph: which
-//! band every site takes, the working width it proposes, and the sites its
-//! checkpoints call. This decoder reads that graph and writes the same design as a
-//! tree: a band site is a `TreeNode` of radix k whose frame is the growth bits it
-//! holds, child 0 is the site's own adders and negations, and the other `2k - 1`
-//! children are its checkpoint calls. A site with no band is a product leaf.
+//! The structural validator resolves a request into its call graph, without
+//! pricing it: which band every site takes, the working width it proposes, and
+//! the sites its checkpoints call. This decoder reads that graph and writes the
+//! same design as a tree: a band site of radix k is a `TreeNode` with `2k`
+//! children whose frame is the growth bits it holds, child 0 is a `Seq` of the
+//! site's own adders and negations (one per operand side and operation), and the
+//! other `2k - 1` children are its checkpoint calls. A site with no band is a
+//! signed product leaf.
 //!
 //! The operand registers are held beside the whole product, so the root is a `Par`
 //! of the product and one operand node: the parallel law then gives exactly the
@@ -20,7 +22,7 @@ use forshor_schema::design_tree::{
 use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 
-use super::providers_pp::{BAND_OWN, OPERANDS, PP_LEAF, PTP_LEAF};
+use super::providers_pp::{ADDER, NEGATE, OPERANDS, PP_SIGNED_LEAF};
 
 /// The product boards this decoder serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,21 +59,31 @@ fn request_of(req: &Value) -> Result<&Value, Refusal> {
     }
 }
 
+/// The product request of a board message (or the message itself).
+pub fn product_request(req: &Value) -> Result<&Value, Refusal> {
+    request_of(req)
+}
+
+/// The structural refusal of a request, as a decoder refusal.
+pub fn refused(product: &Value) -> Refusal {
+    let reason = product["reason"].as_str().unwrap_or("refused");
+    Refusal::new(
+        PRODUCT_REFUSED,
+        RefusalClass::Rejection,
+        format!("this request has no design: the structural check refused it ({reason})"),
+    )
+}
+
 /// Decodes a product board message into its design tree. The structural
-/// validator resolves the design; this writes it as a tree.
+/// validator resolves the design, unpriced; this writes it as a tree.
 pub fn decode_pp(req: &Value, kind: Board) -> Result<DesignTree, Refusal> {
     let request = request_of(req)?;
     let bytes = serde_json::to_vec(request).map_err(|e| malformed(format!("request: {e}")))?;
-    let product = forshor_product::Session::default().check(&bytes);
-    if product["ok"] != Value::Bool(true) {
-        let reason = product["reason"].as_str().unwrap_or("refused");
-        return Err(Refusal::new(
-            PRODUCT_REFUSED,
-            RefusalClass::Rejection,
-            format!("this request has no design: the structural check refused it ({reason})"),
-        ));
+    match forshor_product::Session::default().structure(&bytes) {
+        forshor_product::Structured::Design(design) => tree_from_product(request, &design.view(), kind),
+        forshor_product::Structured::OptionGap(reason) => Err(option_unavailable(reason)),
+        forshor_product::Structured::Reply(product) => Err(refused(&product)),
     }
-    tree_from_product(request, &product, kind)
 }
 
 /// Which operand widths a graph site carries. A rectangular design states every
@@ -102,10 +114,9 @@ struct Design<'a> {
     graph: &'a [Value],
     bands: &'a [Value],
     sides: usize,
-    leaf: &'static str,
     scratch_negation: bool,
     sliced_add: bool,
-    adder: String,
+    gidney: bool,
     built: usize,
 }
 
@@ -119,28 +130,52 @@ impl Design<'_> {
         })
     }
 
-    fn own(&self, band: usize, commons: &[u32]) -> Result<Tree, Refusal> {
+    /// A band site's own part: its operations at each side's working width,
+    /// one at a time (`Seq`), in the order the band lists them.
+    fn own(&mut self, band: usize, commons: &[u32]) -> Result<Tree, Refusal> {
         let ops = self
             .bands
             .get(band)
             .and_then(|b| b.get("ops"))
-            .cloned()
+            .and_then(Value::as_array)
             .ok_or_else(|| malformed("a site names a band the request does not define"))?;
-        let params = BTreeMap::from([
-            ("widths".to_owned(), json!(commons)),
-            ("ops".to_owned(), ops),
-            ("scratch_negation".to_owned(), json!(self.scratch_negation)),
-            ("sliced_add".to_owned(), json!(self.sliced_add)),
-            ("adder".to_owned(), json!(self.adder)),
-        ]);
-        Ok(self.node(BAND_OWN, params))
+        let mut steps = Vec::new();
+        for &w in commons {
+            for op in ops {
+                let op = op.as_array().ok_or_else(|| malformed("a band operation is not a list"))?;
+                match op.first().and_then(Value::as_u64) {
+                    Some(2) => steps.push(self.node(
+                        NEGATE,
+                        BTreeMap::from([
+                            ("width".to_owned(), json!(w)),
+                            ("scratch".to_owned(), json!(self.scratch_negation)),
+                        ]),
+                    )),
+                    Some(3) => steps.push(self.node(
+                        ADDER,
+                        BTreeMap::from([
+                            ("width".to_owned(), json!(w)),
+                            ("shift".to_owned(), op.get(4).cloned().unwrap_or(json!(0))),
+                            ("sliced".to_owned(), json!(self.sliced_add)),
+                            ("gidney".to_owned(), json!(self.gidney)),
+                        ]),
+                    )),
+                    _ => (),
+                }
+            }
+        }
+        if steps.is_empty() {
+            return Err(option_unavailable("a band with no additions or negations has no design tree yet"));
+        }
+        self.built += steps.len();
+        Ok(Tree::Conn { conn: Connector::Seq, children: steps })
     }
 
     fn build(&mut self, index: usize, depth: usize) -> Result<Tree, Refusal> {
         if depth > MAX_CHAIN {
             return Err(Refusal::new(
                 DESIGN_TREE_TOO_DEEP,
-                RefusalClass::Rejection,
+                RefusalClass::Limit,
                 "the design's band chain is deeper than the tree limit",
             ));
         }
@@ -148,7 +183,7 @@ impl Design<'_> {
         if self.built > MAX_TREE_NODES / 2 {
             return Err(Refusal::new(
                 DESIGN_TREE_TOO_LARGE,
-                RefusalClass::Rejection,
+                RefusalClass::Limit,
                 "this design has more sites than a design tree holds",
             ));
         }
@@ -159,7 +194,7 @@ impl Design<'_> {
         let widths = site_widths(site, self.sides, "width", "widths")?;
         let Some(band) = site.get("band").and_then(Value::as_u64) else {
             let params = BTreeMap::from([("widths".to_owned(), json!(widths))]);
-            return Ok(self.node(self.leaf, params));
+            return Ok(self.node(PP_SIGNED_LEAF, params));
         };
         let band = usize::try_from(band).map_err(|_| malformed("band index out of range"))?;
         let radix = self
@@ -187,9 +222,8 @@ impl Design<'_> {
                     .ok_or_else(|| option_unavailable("this design has a checkpoint with no call"))
             })
             .collect::<Result<_, Refusal>>()?;
-        // A tree-node connector of radix k carries its own part and 2k - 1
-        // checkpoint calls. A product of three registers proposes 3k - 2
-        // checkpoints instead, which that arity law does not state.
+        // A PhaseProduct band node of radix k carries its own part and 2k - 1
+        // checkpoint calls.
         if calls.len() != 2 * usize::from(radix) - 1 {
             return Err(option_unavailable(format!(
                 "a band node of radix {radix} with {} checkpoints has no design tree yet",
@@ -201,54 +235,37 @@ impl Design<'_> {
         for id in calls {
             children.push(self.build(id, depth + 1)?);
         }
+        let arity = u8::try_from(children.len())
+            .map_err(|_| malformed("a band node has more than 255 children"))?;
         Ok(Tree::Conn {
-            conn: Connector::TreeNode { radix, frame },
+            conn: Connector::TreeNode { arity, frame },
             children,
         })
     }
 }
 
-/// Writes an already validated product design as a design tree.
+/// Writes a validated, unpriced product design (`Structure::view`) as a design
+/// tree. Which options have a tree is decided once, by the structural
+/// validator; this only writes the design it resolved.
 pub fn tree_from_product(
     request: &Value,
     product: &Value,
     kind: Board,
 ) -> Result<DesignTree, Refusal> {
-    // Options whose circuits this decoder does not write yet. They keep their
-    // own price; only the tree is unavailable.
-    for (key, reason) in [
-        ("forest", "a product forest"),
-        ("trees", "a named product forest"),
-        ("slice_policy", "a slice policy"),
-        ("control", "an explicit control wire"),
-    ] {
-        if request.get(key).is_some_and(|v| !v.is_null()) {
-            return Err(option_unavailable(format!("{reason} has no design tree yet")));
-        }
-    }
-    for key in ["controlled", "masked"] {
-        if request.get(key) == Some(&Value::Bool(true)) {
-            return Err(option_unavailable(format!(
-                "a {key} product has no design tree yet"
-            )));
-        }
-    }
-    if request.get("overflow").is_some_and(|v| v != "grow") {
-        return Err(option_unavailable(
-            "only a grow design has a design tree so far",
-        ));
-    }
     let triple = product["mode"] == "PhaseTripleProduct";
     if triple != (kind == Board::Ptp) {
         return Err(malformed(
             "the board and the design's mode name different products",
         ));
     }
-    let sides = if triple { 3 } else { 2 };
+    if triple {
+        return Err(option_unavailable("a product of three registers has no design tree yet"));
+    }
+    let sides = 2;
     let graph = product["graph"]
         .as_array()
         .filter(|g| !g.is_empty())
-        .ok_or_else(|| option_unavailable("this design has no resolved call graph"))?;
+        .ok_or_else(|| malformed("this design has no resolved call graph"))?;
     let bands = request["bands"]
         .as_array()
         .ok_or_else(|| malformed("the request defines no bands"))?;
@@ -256,14 +273,9 @@ pub fn tree_from_product(
         graph,
         bands,
         sides,
-        leaf: if triple { PTP_LEAF } else { PP_LEAF },
         scratch_negation: request.get("scratch_negation") == Some(&Value::Bool(true)),
         sliced_add: request.get("sliced_add") == Some(&Value::Bool(true)),
-        adder: request
-            .get("adder")
-            .and_then(Value::as_str)
-            .unwrap_or("cuccaro")
-            .to_owned(),
+        gidney: request.get("adder") == Some(&json!("gidney")),
         built: 0,
     };
     let product_tree = design.build(0, 0)?;
@@ -289,7 +301,7 @@ mod tests {
     use super::*;
 
     fn band(k: u64) -> Value {
-        json!({"k": k, "ops": [[3, 1, 0, 0, 0]], "points": [], "threshold": 4})
+        json!({"k": k, "ops": [[3, 1, 0, 0, 0], [2, 1]], "points": [], "threshold": 4})
     }
 
     /// A one-band square design: root site, its own part, and `2k - 1` leaves.
@@ -317,60 +329,43 @@ mod tests {
             panic!("the product is a band site");
         };
         // frame = 2 sides x (k * common - width) = 2 x (2 * 9 - 16).
-        assert_eq!(*conn, Connector::TreeNode { radix: 2, frame: 4 });
+        assert_eq!(*conn, Connector::TreeNode { arity: 4, frame: 4 });
         assert_eq!(kids.len(), 4);
-        let Tree::Node(own) = &kids[0] else { panic!("child 0 is the site's own part") };
-        assert_eq!(own.provider, BAND_OWN);
-        assert_eq!(own.params["widths"], json!([9, 9]));
+        // Child 0: each side's add then negation, one at a time.
+        let Tree::Conn { conn: Connector::Seq, children: own } = &kids[0] else {
+            panic!("child 0 is the site's own part")
+        };
+        let ids: Vec<_> = own
+            .iter()
+            .map(|t| match t {
+                Tree::Node(n) => (n.provider.as_str(), n.params["width"].clone()),
+                _ => panic!("an operation"),
+            })
+            .collect();
+        assert_eq!(ids, vec![(ADDER, json!(9)), (NEGATE, json!(9)), (ADDER, json!(9)), (NEGATE, json!(9))]);
         for kid in &kids[1..] {
             let Tree::Node(leaf) = kid else { panic!("a checkpoint call") };
-            assert_eq!((leaf.provider.as_str(), &leaf.params["widths"]), (PP_LEAF, &json!([9, 9])));
+            assert_eq!((leaf.provider.as_str(), &leaf.params["widths"]), (PP_SIGNED_LEAF, &json!([9, 9])));
         }
         let Tree::Node(operands) = &children[1] else { panic!("the operand registers") };
         assert_eq!((operands.provider.as_str(), &operands.params["widths"]), (OPERANDS, &json!([16, 16])));
     }
 
     #[test]
-    fn a_rectangular_triple_design_states_every_side() {
-        let request = json!({"mode": "PhaseTripleProduct", "bands": [band(2)], "widths": [9, 8, 7]});
-        let product = json!({
-            "mode": "PhaseTripleProduct", "width": 9, "widths": [9, 8, 7],
-            "graph": [{"width": 9, "widths": [9, 8, 7], "band": null, "children": []}],
-        });
-        let tree = tree_from_product(&request, &product, Board::Ptp).unwrap();
-        let Tree::Conn { children, .. } = &tree.root else { panic!("Par") };
-        let Tree::Node(leaf) = &children[0] else { panic!("one leaf") };
-        assert_eq!((leaf.provider.as_str(), &leaf.params["widths"]), (PTP_LEAF, &json!([9, 8, 7])));
-        let Tree::Node(operands) = &children[1] else { panic!("operands") };
-        assert_eq!(operands.params["widths"], json!([9, 8, 7]));
-    }
-
-    #[test]
-    fn options_without_a_decoder_say_so_instead_of_guessing() {
-        let (mut request, product) = square_product();
-        request["overflow"] = json!("shave");
+    fn a_band_node_whose_checkpoints_the_arity_law_does_not_state_is_refused() {
+        let (request, mut product) = square_product();
+        product["graph"][0]["children"] = json!([1, 1, 1, 1]);
         let r = tree_from_product(&request, &product, Board::Pp).unwrap_err();
         assert_eq!((r.code.as_str(), r.class), (OPTION_UNAVAILABLE, RefusalClass::Stop));
-        let (mut request, product) = square_product();
-        request["controlled"] = json!(true);
-        assert_eq!(tree_from_product(&request, &product, Board::Pp).unwrap_err().code, OPTION_UNAVAILABLE);
+        assert!(r.reason.contains("4 checkpoints"), "{}", r.reason);
     }
 
     #[test]
-    fn a_band_node_whose_checkpoints_the_arity_law_does_not_state_is_refused() {
-        // A triple product of radix k proposes 3k - 2 checkpoints; the tree-node
-        // connector states 2k - 1 of them, so this design has no tree yet.
+    fn a_three_register_design_waits_for_its_decoder() {
         let request = json!({"mode": "PhaseTripleProduct", "bands": [band(2)]});
-        let product = json!({
-            "mode": "PhaseTripleProduct", "width": 16,
-            "graph": [
-                {"width": 16, "band": 0, "common": 9, "children": [1, 1, 1, 1]},
-                {"width": 9, "band": null, "children": []},
-            ],
-        });
+        let product = json!({"mode": "PhaseTripleProduct", "width": 9, "graph": []});
         let r = tree_from_product(&request, &product, Board::Ptp).unwrap_err();
-        assert_eq!((r.code.as_str(), r.class), (OPTION_UNAVAILABLE, RefusalClass::Stop));
-        assert!(r.reason.contains("4 checkpoints"), "{}", r.reason);
+        assert_eq!(r.code, OPTION_UNAVAILABLE);
     }
 
     #[test]

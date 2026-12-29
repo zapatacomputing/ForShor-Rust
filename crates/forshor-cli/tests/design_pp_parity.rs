@@ -21,7 +21,8 @@ fn bin() -> PathBuf {
 }
 
 fn data() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/design_pp_parity")
+    let dir = std::env::var("FORSHOR_CLI_DIR").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").to_owned());
+    PathBuf::from(dir).join("tests/data/design_pp_parity")
 }
 
 fn run(args: &[&str], stdin: &[u8]) -> Vec<u8> {

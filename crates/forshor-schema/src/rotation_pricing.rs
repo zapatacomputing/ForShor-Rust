@@ -913,6 +913,45 @@ fn validate_mode_params(
     Ok(())
 }
 
+/// The kind of rotation gate placed under a control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlledKind {
+    /// Controlled `Rz(theta)`: `Rz(theta/2) CNOT Rz(-theta/2) CNOT`.
+    Rz,
+    /// Controlled phase: `Rz(theta/2)` on each wire, then `CNOT Rz(-theta/2) CNOT`.
+    Phase,
+}
+
+/// What `n` controlled rotations cost as the circuits actually built: synthesized
+/// words, CNOTs, and one synthesis-error item per word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlledRotationBill {
+    pub words: u128,
+    pub error_items: u128,
+    pub cnots: u128,
+}
+
+/// Price `n` controlled rotations of `kind` as emitted. A word's recorded global
+/// phase never lowers this bill: a controlled word is rebuilt, not reused.
+pub fn controlled_rotation(
+    kind: ControlledKind,
+    n: u128,
+) -> Result<ControlledRotationBill, Refusal> {
+    let overflow = || {
+        Refusal::new(
+            "E:rot-pricing-overflow",
+            RefusalClass::Rejection,
+            "controlled rotation count overflows u128",
+        )
+    };
+    let per = match kind {
+        ControlledKind::Rz => 2,
+        ControlledKind::Phase => 3,
+    };
+    let words = n.checked_mul(per).ok_or_else(overflow)?;
+    Ok(ControlledRotationBill { words, error_items: words, cnots: n * 2 })
+}
+
 /// Float-free output of pricing `rotations` non-Clifford `R_z` gates at per-rotation error `eps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1160,6 +1199,26 @@ pub fn price_rotations_sited(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controlled_rotation_bills_two_words_two_items() {
+        let b = controlled_rotation(ControlledKind::Rz, 7).unwrap();
+        assert_eq!((b.words, b.error_items, b.cnots), (14, 14, 14));
+        let b = controlled_rotation(ControlledKind::Phase, 7).unwrap();
+        assert_eq!((b.words, b.error_items, b.cnots), (21, 21, 14));
+        assert_eq!(controlled_rotation(ControlledKind::Rz, 0).unwrap().words, 0);
+        assert!(controlled_rotation(ControlledKind::Phase, u128::MAX).is_err());
+    }
+
+    #[test]
+    fn controlled_word_is_never_priced_as_one_word() {
+        for n in 1..5u128 {
+            for k in [ControlledKind::Rz, ControlledKind::Phase] {
+                let b = controlled_rotation(k, n).unwrap();
+                assert!(b.words >= 2 * n && b.error_items == b.words);
+            }
+        }
+    }
 
     #[test]
     fn rotation_pricing_mode_rejects_unknown_fields_on_all_variants() {

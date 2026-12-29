@@ -5,6 +5,7 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
+pub mod anf_lookup;
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
@@ -13,21 +14,28 @@ pub mod design_tree;
 pub mod envelope;
 pub mod geometry;
 pub mod ingress;
+pub mod ip_modmul;
+pub mod mb_linear_qft;
+pub mod merged_window;
 pub mod pebble;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod subroutine_ty;
 
+pub use anf_lookup::*;
 pub use budget::ErrorUnit;
+pub use ip_modmul::*;
+pub use mb_linear_qft::*;
+pub use merged_window::*;
 pub use rational::Rational;
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
-    SymExpr, WireBinding, COMP_PLAN_SCHEMA,
+    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, RotationGate,
+    SymCostSpec, SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,

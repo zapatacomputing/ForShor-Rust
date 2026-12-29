@@ -91,7 +91,10 @@ fn header(tokens: &[u32], i: usize) -> Result<(usize, u64), Refusal> {
         3 | 8 => (2, 1),
         4 => (1, 1),
         5 | 7 | 9 => (3, 1),
-        6 => (4, 2 * at(1)? as u64),
+        6 => match at(1)? {
+            a if a >= 2 => (4, a as u64),
+            _ => return Err(malformed()),
+        },
         _ => return Err(malformed()),
     })
 }
@@ -172,8 +175,18 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
     a
 }
 
+/// Occurrence-weighted totals of a design: for every count name a node shape
+/// states (and `"rotations"`), Σ occurrences × the node's count.
+pub type Census = BTreeMap<String, u128>;
+
 /// Price a design tree.
 pub fn price(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Result<Cost, Refusal> {
+    price_census(tree, reg, delta).map(|(cost, _)| cost)
+}
+
+/// Price a design tree and return, from the same pass, its occurrence-weighted
+/// counts. Nothing else re-sums the tree.
+pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Result<(Cost, Census), Refusal> {
     // `to_tokens` validates the tree first, so every `design_tree_*` refusal surfaces here.
     let (tokens, table) = tree.to_tokens()?;
     let (folded, keys) = contexts(&tokens)?;
@@ -184,6 +197,7 @@ pub fn price(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Result<Cost
 
     let mut providers = Vec::with_capacity(table.len());
     let mut shapes = Vec::with_capacity(table.len());
+    let mut shapes_controlled = Vec::with_capacity(table.len());
     for node in &table {
         let p = reg.get(&node.provider).ok_or_else(|| {
             Refusal::new(
@@ -193,12 +207,28 @@ pub fn price(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Result<Cost
             )
         })?;
         shapes.push(p.shape(node)?);
+        shapes_controlled.push(p.shape_in(node, true)?);
         providers.push(p);
     }
 
+    let mut census: Census = BTreeMap::new();
+    let mut tally = |name: &str, occurrences: u128, each: u128| -> Result<(), Refusal> {
+        let add = occurrences.checked_mul(each).ok_or_else(|| overflow(format!("{name} count overflow")))?;
+        let slot = census.entry(name.to_owned()).or_insert(0);
+        *slot = slot.checked_add(add).ok_or_else(|| overflow(format!("{name} count overflow")))?;
+        Ok(())
+    };
+    for (t, &(node, controlled, _)) in keys.iter().enumerate() {
+        let shape = if controlled { &shapes_controlled[node as usize] } else { &shapes[node as usize] };
+        tally("rotations", occ[t], shape.rotations)?;
+        for (name, each) in &shape.counts {
+            tally(name, occ[t], *each)?;
+        }
+    }
+
     let mut rotation_groups: BTreeMap<String, u128> = BTreeMap::new();
-    for (t, &(node, _, _)) in keys.iter().enumerate() {
-        let shape = &shapes[node as usize];
+    for (t, &(node, controlled, _)) in keys.iter().enumerate() {
+        let shape = if controlled { &shapes_controlled[node as usize] } else { &shapes[node as usize] };
         if let Some(g) = &shape.group {
             let add = occ[t].checked_mul(shape.rotations).ok_or_else(|| overflow("rotation count overflow"))?;
             let slot = rotation_groups.entry(g.clone()).or_insert(0);
@@ -270,11 +300,12 @@ pub fn price(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Result<Cost
         }
         leaf_items.extend(p.leaf);
     }
-    Ok(Cost {
+    let cost = Cost {
         t_exact: Rational::new(BigUint::from(out.t_num), BigUint::from(t_den)).map_err(|_| malformed())?,
         toffoli: out.toffoli,
         peak_qubits: out.peak,
         error_items,
         leaf_items,
-    })
+    };
+    Ok((cost, census))
 }

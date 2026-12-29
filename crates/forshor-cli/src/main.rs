@@ -118,7 +118,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 18,
+        "verus_crates": 23,
     })
 }
 
@@ -1236,32 +1236,22 @@ fn evaluate_comparator_board(
     };
 
     let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
-    let mut comp_base = BigUint::zero();
-    let mut comp_rots = BigUint::zero();
-    let mut total_base = BigUint::zero();
-    let mut total_rots = BigUint::zero();
-    let mut comp_parts = Vec::new();
-    for p in parts {
-        let role = p["role"].as_str().unwrap_or("");
-        let b = p["base_T"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["base_T"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        let r = p["rotations"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["rotations"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        total_base += &b;
-        total_rots += &r;
-        if matches!(role, "scratch" | "step4" | "own") {
-            comp_base += &b;
-            comp_rots += &r;
-            comp_parts.push(p.clone());
+    let in_comp = |p: &Value| matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own");
+    let comp_parts: Vec<Value> = parts.iter().filter(|p| in_comp(p)).cloned().collect();
+    // The run's and the comparator's own base T and rotations are one design
+    // pass each; a figure past the pass's limits keeps the ledger sums.
+    let all_parts: Vec<&Value> = parts.iter().collect();
+    let comp_refs: Vec<&Value> = comp_parts.iter().collect();
+    let (comp_base, comp_rots, total_base, total_rots) = match (
+        design::price_full::part_totals(&comp_refs),
+        design::price_full::part_totals(&all_parts),
+    ) {
+        (Ok((cb, cr)), Ok((tb, tr))) => (cb, cr, tb, tr),
+        (Err(e), _) | (_, Err(e)) if !design::price_full::ledger_may_answer(&e) => {
+            return Err(design::price_full::price_refusal(&e));
         }
-    }
-
+        _ => legacy_part_sums(parts),
+    };
     let (half_n, half_d) = delta.half_delta();
     // Deduct exact HRS omission ceiling (`error_ppb_ceil / 10^9`) from `delta / 2`,
     // refusing fail-closed if cuts exhaust the rotation error pool!
@@ -2236,7 +2226,19 @@ impl Session {
         }
         let request_data = bytes(&request);
         // Kick forms size their catalyst and B3 sites against the run's delta.
-        let mut product = if delta.is_default_one_percent() {
+        let mut product = if kind == 0 {
+            // The PhaseProduct board prices through the one design pricer.
+            let budget = forshor_schema::rational::Rational::new(delta.num.clone(), delta.den.clone())
+                .map_err(|_| "rational_zero_denominator")?;
+            let (reply, _) = design::price_pp::product_reply(
+                &mut self.product,
+                &request,
+                &request_data,
+                &budget,
+                delta.is_default_one_percent(),
+            )?;
+            reply
+        } else if delta.is_default_one_percent() {
             self.product.check(&request_data)
         } else {
             self.product.check_at(&request_data, &delta.num, &delta.den)
@@ -2292,15 +2294,6 @@ impl Session {
             });
             json::attach_unknown_field_diagnostic(&mut reply);
             return Ok(reply);
-        }
-        // One pricer: a product design's published qubit count and base T are the
-        // design fold's, over the tree this request decodes to.
-        if let Some(board_kind) = match kind {
-            0 => Some(design::Board::Pp),
-            1 => Some(design::Board::Ptp),
-            _ => None,
-        } {
-            design::price_pp::reprice_product(&request, &mut product, board_kind)?;
         }
         let mut plan = match methods::resolve(&choices, kind, &product, request["overflow"] == "shave")
         {
@@ -2916,7 +2909,7 @@ fn main() -> io::Result<()> {
     }
     if raw_args.first().map(String::as_str) == Some("design-tree") {
         let Some(out) = design::parse_flags(&raw_args[1..]) else {
-            eprintln!("usage: forshor design-tree [--json | --tokens] < request");
+            eprintln!("usage: forshor design-tree [--json | --tokens | --route] < request");
             std::process::exit(2);
         };
         let mut raw = Vec::new();
@@ -3185,7 +3178,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 18);
+        assert_eq!(prov["verus_crates"], 23);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -3758,6 +3751,7 @@ mod review_regressions {
                     fixed_torus_unit: false,
                     controlled_t_delta: None,
                     pre_controlled: false,
+                    rotation_gate: Default::default(),
                 },
             };
             let mut v = serde_json::to_value(&ir).unwrap();
@@ -4714,5 +4708,40 @@ mod scoring_rules {
                                "submitted": leaf(json!({"form": "hwp"}))}));
         assert_eq!(full["ok"], false, "{full}");
         assert_eq!(full["reason"], "leaf_not_offered", "{full}");
+    }
+}
+
+/// The comparator board's ledger sums, for a figure the design pass does not
+/// take. Panics under `trap-legacy-fold`.
+fn legacy_part_sums(
+    parts: &[Value],
+) -> (num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint) {
+    #[cfg(feature = "trap-legacy-fold")]
+    {
+        let _ = parts;
+        panic!("LEGACY_FOLD_REACHED(forshor_cli): comparator part sums");
+    }
+    #[cfg(not(feature = "trap-legacy-fold"))]
+    {
+        use num_bigint::BigUint;
+        use num_traits::Zero;
+        let figure = |v: &Value| {
+            v.as_str()
+                .and_then(|s| s.parse::<BigUint>().ok())
+                .or_else(|| v.as_u64().map(BigUint::from))
+                .unwrap_or_else(BigUint::zero)
+        };
+        let (mut comp_base, mut comp_rots) = (BigUint::zero(), BigUint::zero());
+        let (mut total_base, mut total_rots) = (BigUint::zero(), BigUint::zero());
+        for p in parts {
+            let (b, r) = (figure(&p["base_T"]), figure(&p["rotations"]));
+            total_base += &b;
+            total_rots += &r;
+            if matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own") {
+                comp_base += &b;
+                comp_rots += &r;
+            }
+        }
+        (comp_base, comp_rots, total_base, total_rots)
     }
 }

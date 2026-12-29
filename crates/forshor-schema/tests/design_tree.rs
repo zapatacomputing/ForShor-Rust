@@ -42,8 +42,9 @@ fn design_tree_malformed_inputs_refuse_typed() {
         (seq(vec![]), "design_tree_empty"),
         (conn(Connector::Par, vec![]), "design_tree_empty"),
         (conn(Connector::Repeat { count: 0 }, vec![leaf("a")]), "design_tree_repeat_zero"),
-        (conn(Connector::TreeNode { radix: 2, frame: 0 }, vec![leaf("own"), leaf("c")]), "design_tree_arity"),
-        (conn(Connector::TreeNode { radix: 1, frame: 0 }, vec![leaf("own"), leaf("c")]), "design_tree_arity"),
+        (conn(Connector::TreeNode { arity: 3, frame: 0 }, vec![leaf("own"), leaf("c")]), "design_tree_arity"),
+        (conn(Connector::TreeNode { arity: 1, frame: 0 }, vec![leaf("own")]), "design_tree_arity"),
+        (conn(Connector::TreeNode { arity: 0, frame: 0 }, vec![]), "design_tree_arity"),
         (conn(Connector::Adj, vec![leaf_measured("m")]), "design_tree_adj_not_adjointable"),
         (conn(Connector::Ctrl { controls: 1 }, vec![leaf_measured("m")]), "design_tree_ctrl_incoherent"),
         (nest_seq(257), "design_tree_too_deep"),
@@ -87,7 +88,7 @@ fn mixed() -> Tree {
         conn(Connector::Repeat { count: 3 }, vec![leaf("windowed")]),
         conn(Connector::Ctrl { controls: 1 }, vec![leaf("pp_leaf_ctrl")]),
         conn(
-            Connector::TreeNode { radix: 2, frame: 0 },
+            Connector::TreeNode { arity: 4, frame: 0 },
             vec![leaf("adder_gidney"), node("b3", false, false), node("b3", false, false), node("b3", false, false)],
         ),
         conn(Connector::Adj, vec![leaf("af_shave")]),
@@ -101,7 +102,7 @@ fn tokens_round_trip_preorder() {
     let (tokens, nodes) = t.to_tokens().unwrap();
     assert_eq!(
         tokens,
-        vec![1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 2, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]
+        vec![1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 4, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]
     );
     let names: Vec<&str> = nodes.iter().map(|n| n.provider.as_str()).collect();
     assert_eq!(names, ["windowed", "pp_leaf_ctrl", "adder_gidney", "b3", "af_shave"]);
@@ -114,10 +115,10 @@ fn wide_values_split_lo_hi() {
     let t = tree(conn(Connector::WindowStep { windows: (9u64 << 32) | 2 }, vec![leaf("a")]));
     assert_eq!(t.to_tokens().unwrap().0, vec![7, 2, 9, 0, 0]);
     let t = tree(conn(
-        Connector::TreeNode { radix: 2, frame: (3u64 << 32) | 4 },
+        Connector::TreeNode { arity: 4, frame: (3u64 << 32) | 4 },
         vec![leaf("a"), leaf("b"), leaf("c"), leaf("d")],
     ));
-    assert_eq!(t.to_tokens().unwrap().0[..4], [6, 2, 4, 3]);
+    assert_eq!(t.to_tokens().unwrap().0[..4], [6, 4, 4, 3]);
 }
 
 #[test]

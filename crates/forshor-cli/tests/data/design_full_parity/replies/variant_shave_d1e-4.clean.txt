@@ -1,0 +1,1 @@
+{"edition":"<EDITION>","input_sha256":"c5ac03c474b18fa031d8cc9dc143d987334c3f97a99f3a7e759becca28bccd6a","ok":false,"profile":"ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2","reason":"transform_pool_exhausted","stage":"methods","state":"refused"}

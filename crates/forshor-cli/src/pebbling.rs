@@ -84,9 +84,8 @@ mod tests {
         for (i, s) in subs.iter().enumerate() {
             children.push(build(s, &format!("{path}_{i}")));
         }
-        let radix = ((children.len() + 1) / 2) as u8;
-        assert_eq!(children.len(), 2 * radix as usize, "the fixture's band arity is 2k");
-        Tree::Conn { conn: Connector::TreeNode { radix, frame: 0 }, children }
+        let arity = u8::try_from(children.len()).expect("fixture band arity fits u8");
+        Tree::Conn { conn: Connector::TreeNode { arity, frame: 0 }, children }
     }
 
     /// The fixture's tree with `s` on the root's own part.

@@ -30,11 +30,15 @@ pub struct Ctx {
     pub geometry: Option<OrderFindingGeometry>,
 }
 
-/// What a node contributes to the tree-wide rotation groups.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What one occurrence of a node contributes to the tree-wide totals: its
+/// rotations (and their group), and any other occurrence-weighted counts by
+/// name (for example `"toffoli"`, `"and"`, `"leaves"`). The design pricer
+/// returns Σ occurrences × count for every name, beside the cost.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeShape {
     pub rotations: u128,
     pub group: Option<String>,
+    pub counts: BTreeMap<String, u128>,
 }
 
 /// The price of one occurrence of a node.
@@ -58,6 +62,12 @@ pub struct NodePrice {
 pub trait NodeCostProvider: Send + Sync {
     fn id(&self) -> &'static str;
     fn shape(&self, node: &Node) -> Result<NodeShape, Refusal>;
+    /// The shape of one occurrence under `controlled`. A provider whose
+    /// controlled construction has a different rotation count overrides this;
+    /// it must agree with the count `price` bills under the same context.
+    fn shape_in(&self, node: &Node, _controlled: bool) -> Result<NodeShape, Refusal> {
+        self.shape(node)
+    }
     fn price(&self, node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal>;
 }
 
@@ -84,15 +94,3 @@ impl Registry {
         self.providers.iter().find(|p| p.id() == id).map(|p| p.as_ref())
     }
 }
-
-/// Entry hook for a legacy composition loop. Under the `trap-legacy-fold`
-/// feature it panics, so a test that must price through the design pricer
-/// fails if it reaches a legacy loop.
-#[cfg(feature = "trap-legacy-fold")]
-pub fn trap_legacy_fold(site: &str) -> ! {
-    panic!("LEGACY_FOLD_REACHED(forshor-components): {}", site);
-}
-
-#[cfg(not(feature = "trap-legacy-fold"))]
-#[inline]
-pub fn trap_legacy_fold(_site: &str) {}

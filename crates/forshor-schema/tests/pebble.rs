@@ -26,11 +26,12 @@ fn adj(t: Tree) -> Tree {
 fn seq(children: Vec<Tree>) -> Tree {
     Tree::Conn { conn: Connector::Seq, children }
 }
-/// A band node over three sub-parts: own part first, then the sub-parts.
+/// A band node over sub-parts: own part first, then the sub-parts.
 fn band(own: Tree, subs: Vec<Tree>) -> Tree {
     let mut children = vec![own];
     children.extend(subs);
-    Tree::Conn { conn: Connector::TreeNode { radix: 2, frame: 0 }, children }
+    let arity = u8::try_from(children.len()).expect("band arity fits u8");
+    Tree::Conn { conn: Connector::TreeNode { arity, frame: 0 }, children }
 }
 fn design(root: Tree) -> DesignTree {
     DesignTree { schema: DESIGN_TREE_SCHEMA.into(), geometry: None, root }
@@ -228,7 +229,7 @@ fn pebble_over_shapes_that_do_not_state_their_data_flow_refused() {
     }
     // A growth-bit reserve cannot be carried by the expansion.
     let inner = Tree::Conn {
-        conn: Connector::TreeNode { radix: 2, frame: 8 },
+        conn: Connector::TreeNode { arity: 4, frame: 8 },
         children: vec![leaf("own"), leaf("a"), leaf("b"), leaf("c")],
     };
     let t = band(with_pebble(leaf("own_root"), p), vec![inner, leaf("b"), leaf("c")]);
@@ -248,16 +249,18 @@ fn pebble_sizes_above_cap_are_limits() {
     assert_eq!((r.code.as_str(), r.class), (DESIGN_TREE_PEBBLE_TOO_LARGE, RefusalClass::Limit));
 
     // A region with more nodes than the cap is refused while it is read off the tree.
-    // `radix` is a u8, so the width comes from two nested band nodes (509 sub-parts each).
+    // `arity` is a u8, so the width comes from five nested band nodes (254 sub-parts each).
     let wide_band = |own: Tree, first: Tree| Tree::Conn {
-        conn: Connector::TreeNode { radix: 255, frame: 0 },
+        conn: Connector::TreeNode { arity: 255, frame: 0 },
         children: {
             let mut c = vec![own, first];
-            c.extend((0..508).map(|i| leaf(&format!("l{i}"))));
+            c.extend((0..253).map(|i| leaf(&format!("l{i}"))));
             c
         },
     };
-    let inner2 = wide_band(leaf("own_inner2"), leaf("i0"));
+    let inner4 = wide_band(leaf("own_inner4"), leaf("i0"));
+    let inner3 = wide_band(leaf("own_inner3"), inner4);
+    let inner2 = wide_band(leaf("own_inner2"), inner3);
     let inner1 = wide_band(leaf("own_inner1"), inner2);
     let wide = wide_band(with_pebble(leaf("own_root"), json!({"schedule": [], "peak": 1})), inner1);
     let r = expand_pebbles(&design(wide), &accept).unwrap_err();

@@ -1271,6 +1271,127 @@
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
   },
+  "pub_design_fold": {
+    "byte_identical": {
+      "design_fold": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "design_fold"
+    ],
+    "elapsed_seconds": 43.93,
+    "first": {
+      "crates": {
+        "design_fold": {
+          "aeneas_file": "DesignFold.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_fold::{impl core::clone::Clone for design_fold::Frame}",
+            "--start-from=design_fold::<2 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "zero_val",
+            "read_header",
+            "leaf_val",
+            "combine_exec",
+            "finish_exec",
+            "core_loop.body",
+            "core_loop",
+            "core",
+            "fold",
+            "occurrences_loop.body",
+            "occurrences_loop",
+            "occurrences"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 508,
+          "lean_name": "DesignFoldCore.lean",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
+          "namespace": "design_fold",
+          "recipe": "design_fold_opt",
+          "roots": [
+            "fold",
+            "occurrences"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+        }
+      },
+      "utc": "2026-12-28T04:51:51.899937+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "design_fold": {
+          "aeneas_file": "DesignFold.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_fold::{impl core::clone::Clone for design_fold::Frame}",
+            "--start-from=design_fold::<2 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "zero_val",
+            "read_header",
+            "leaf_val",
+            "combine_exec",
+            "finish_exec",
+            "core_loop.body",
+            "core_loop",
+            "core",
+            "fold",
+            "occurrences_loop.body",
+            "occurrences_loop",
+            "occurrences"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 508,
+          "lean_name": "DesignFoldCore.lean",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
+          "namespace": "design_fold",
+          "recipe": "design_fold_opt",
+          "roots": [
+            "fold",
+            "occurrences"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+        }
+      },
+      "utc": "2026-12-28T04:52:13.529592+00:00"
+    },
+    "schema": "forshor2.aeneas-public-reextract/v1",
+    "src_commit": "0b7fa01ba361fd0f5436623e0cd64d9a2c681a8f",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "design_fold_opt"
+  },
   "pub_sealed": {
     "byte_identical": {
       "f2_phase_verus": {

@@ -14,6 +14,7 @@ use forshor_components::{
     QftReadoutRequest, QuantumSubroutineProvider, SubroutineBinding, SubroutineDirection,
     SubroutineKind, SubroutinePlan, SubroutineRefusal, SubroutineRequest,
 };
+use forshor_schema::rotation_pricing::{controlled_rotation, ControlledKind};
 use forshor_schema::{
     price_rotations_sited, CostBasis, ExactRat, Refusal, RefusalClass, RotationPricingMode,
 };
@@ -532,7 +533,11 @@ impl QftReadoutProvider for UnifiedQftReadoutProvider {
                 }
             }
         }
-        let total_rot = (feedback_rotations as u128).saturating_add(coherent_cphase_rotations as u128);
+        // Each coherent controlled phase is built as three synthesized words
+        // (theta/2 on the control, theta/2 and -theta/2 on the target) and two
+        // CNOTs, and every word is one synthesis-error item.
+        let cphase_words = controlled_rotation(ControlledKind::Phase, coherent_cphase_rotations as u128)?.words;
+        let total_rot = (feedback_rotations as u128).saturating_add(cphase_words);
         // A mixed-rounding rotation is one catalytic site kick: the one site law prices it.
         let site_t = match req.rotation_pricing {
             RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => u32::try_from(catalyst_bits)
@@ -783,6 +788,34 @@ mod tests {
             verify_single_phase_block(&p_ok, &bad_req).unwrap_err(),
             SubroutineRefusal::WireCollision { wire: 0 }
         );
+    }
+
+    #[test]
+    fn coherent_cphase_is_billed_as_three_words() {
+        let req = |w| QftReadoutRequest {
+            exponent: forshor_schema::ExponentSpec::single(w, false).unwrap(),
+            aqft_cutoff: None,
+            rotation_pricing: RotationPricingMode::RossSelingerFit,
+            eps_num: "1".into(),
+            eps_den: "1000000".into(),
+            claimed_assurance: forshor_schema::AssuranceGrade::S2,
+        };
+        let rep = UnifiedQftReadoutProvider.evaluate_qft_readout(&req(8)).unwrap();
+        // k-th control spans min(k, 7) wires; the first two are exact Clifford+T.
+        let pairs: u64 = (0..8u64).map(|k| k.saturating_sub(2)).sum();
+        assert_eq!(rep.coherent_cphase_rotations, pairs);
+        assert_eq!(rep.feedback_rotations, 0);
+        assert_eq!(rep.rotation_price.rotations, 3 * u128::from(pairs));
+    }
+
+    #[test]
+    fn controlled_word_with_global_phase_fails_fixed_phase_check() {
+        let p_direct = MockQftProvider {
+            inject_global_minus_i: true,
+            ..Default::default()
+        };
+        let err = run_coherent_control_probe(&p_direct, SubroutineDirection::Forward, 1, 3, 0).unwrap_err();
+        assert!(matches!(err, SubroutineRefusal::GlobalPhaseViolation { .. }), "{:?}", err);
     }
 
     #[test]

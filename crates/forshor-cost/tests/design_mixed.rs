@@ -54,6 +54,7 @@ struct Double {
     plain: NodePrice,
     controlled: Option<NodePrice>,
     rotations: u128,
+    controlled_rotations: Option<u128>,
     log: Arc<Mutex<Vec<(&'static str, Ctx)>>>,
 }
 
@@ -62,7 +63,14 @@ impl NodeCostProvider for Double {
         self.id
     }
     fn shape(&self, _node: &Node) -> Result<NodeShape, Refusal> {
-        Ok(NodeShape { rotations: self.rotations, group: Some("g".into()) })
+        Ok(NodeShape { rotations: self.rotations, group: Some("g".into()), ..NodeShape::default() })
+    }
+    fn shape_in(&self, node: &Node, controlled: bool) -> Result<NodeShape, Refusal> {
+        let mut s = self.shape(node)?;
+        if let (true, Some(r)) = (controlled, self.controlled_rotations) {
+            s.rotations = r;
+        }
+        Ok(s)
     }
     fn price(&self, _node: &Node, ctx: &Ctx) -> Result<NodePrice, Refusal> {
         self.log.lock().unwrap().push((self.id, ctx.clone()));
@@ -83,6 +91,7 @@ fn counting_registry(spec: &[(&'static str, NodePrice, Option<NodePrice>)]) -> (
             plain: plain.clone(),
             controlled: controlled.clone(),
             rotations: i as u128 + 1,
+            controlled_rotations: None,
             log: calls.0.clone(),
         }))
         .unwrap();
@@ -102,7 +111,7 @@ fn design(root: Tree) -> DesignTree {
     DesignTree { schema: DESIGN_TREE_SCHEMA.into(), geometry: None, root }
 }
 
-/// Seq[ Repeat 3 (window), Ctrl 1 (pp leaf), TreeNode{2, 0}(adder, b3, b3, b3), Adj (shave) ].
+/// Seq[ Repeat 3 (window), Ctrl 1 (pp leaf), TreeNode{4, 0}(adder, b3, b3, b3), Adj (shave) ].
 fn mixed_tree() -> DesignTree {
     design(conn(
         Connector::Seq,
@@ -110,7 +119,7 @@ fn mixed_tree() -> DesignTree {
             conn(Connector::Repeat { count: 3 }, vec![node("windowed.catalog")]),
             conn(Connector::Ctrl { controls: 1 }, vec![node("pp.signed_leaf")]),
             conn(
-                Connector::TreeNode { radix: 2, frame: 0 },
+                Connector::TreeNode { arity: 4, frame: 0 },
                 vec![node("adder.gidney"), node("overlay.b3"), node("overlay.b3"), node("overlay.b3")],
             ),
             conn(Connector::Adj, vec![node("af.shave")]),
@@ -169,6 +178,31 @@ fn contexts_carry_controlled_multiplicity_and_rotation_groups() {
     assert_eq!(calls.contexts("overlay.b3")[0].multiplicity, 3);
     // rotations are 1..=5 by registration order; occurrences [3, 1, 1, 3, 1].
     assert_eq!(w.rotation_groups.get("g"), Some(&(3 + 2 + 3 + 3 * 4 + 5)));
+}
+
+#[test]
+fn a_controlled_occurrence_books_its_controlled_rotation_count() {
+    let log = Calls::default().0;
+    let mut reg = Registry::new();
+    for (id, rotations, controlled_rotations) in [("plain", 3u128, None), ("pp.signed_leaf", 2, Some(4u128))] {
+        reg.register(Box::new(Double {
+            id,
+            plain: price("1/1", 1, 1, 1, &[]),
+            controlled: None,
+            rotations,
+            controlled_rotations,
+            log: log.clone(),
+        }))
+        .unwrap();
+    }
+    let tree = design(conn(
+        Connector::Seq,
+        vec![node("plain"), conn(Connector::Ctrl { controls: 1 }, vec![node("pp.signed_leaf")])],
+    ));
+    price_tree(&tree, &reg, &delta()).unwrap();
+    let ctx = log.lock().unwrap().iter().find(|(p, _)| *p == "plain").unwrap().1.clone();
+    // 3 uncontrolled + 4 under the control, not 3 + 2.
+    assert_eq!(ctx.rotation_groups.get("g"), Some(&7));
 }
 
 #[test]
@@ -263,6 +297,6 @@ fn design_tree_refusals_pass_through() {
 fn mixed_tree_encodes_to_the_fixed_vector() {
     let tree = mixed_tree();
     let (tokens, table) = tree.to_tokens().unwrap();
-    assert_eq!(tokens, [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 2, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]);
+    assert_eq!(tokens, [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 4, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4]);
     assert_eq!(table.len(), 5);
 }
