@@ -1225,6 +1225,41 @@ mod slot3_tests {
     }
 
     #[test]
+    fn load_free_ctrl_phase_fix_is_s_zero_t() {
+        // The load-free kickback site, built with its measured temporary ANDs, leaves an
+        // exact global phase under control (independent statevector check in
+        // tools/qualtran_fit/test_load_free_phase.py, b = 4..8): the receipt says so, carries
+        // no phase fix, and the fix gate if one were ever proved is S = diag(1, i) at 0 T.
+        let mut session = forshor_product::Session::default();
+        for leaf in [
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true}),
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true,
+                   "rng_stream_id": "sha256:fresh-stream-001"}),
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": false, "fresh_rng": true}),
+        ] {
+            let req = json!({
+                "board": "compose",
+                "contract_version": 1,
+                "leaf": leaf,
+                "modules": {"m": "leaf"},
+                "use": {"default": "m"},
+                "readout": "semiclassical",
+                "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+            });
+            let out = evaluate(&req, &mut session).expect("load_free_leaf_p");
+            assert_eq!(out["ok"], true, "{out}");
+            let ev = &out["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+            // the compose design's modular steps are controlled, so the key is reported
+            assert_eq!(ev["global_phase"], "exact");
+            assert!(ev.get("phase_fix").is_none(), "no -i proved, so no phase fix: {ev}");
+            // 0 extra T: the phase charge is exactly sites x t_per_site.
+            let sites: u128 = ev["sites"].as_str().unwrap().parse().unwrap();
+            let per: u128 = ev["t_per_site"].as_u64().unwrap().into();
+            assert_eq!(ev["phase_T"].as_str().unwrap().parse::<u128>().unwrap(), sites * per);
+        }
+    }
+
+    #[test]
     fn hwp_and_load_free_leaf_p_positive_and_negative_controls() {
         let mut session = forshor_product::Session::default();
         // Exact weight-reduction check:

@@ -4732,6 +4732,8 @@ mod scoring_rules {
         let bill = &lf["bill"];
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
+        // The standalone product is uncontrolled: no controlled site, so no global-phase key.
+        assert!(ev.get("global_phase").is_none(), "{ev}");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
         assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
         assert_eq!(n(&ev["sites"]), rot0);
