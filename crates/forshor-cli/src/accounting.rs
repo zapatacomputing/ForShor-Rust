@@ -1402,7 +1402,12 @@ fn overlay_leaf_bill(
     };
     let form = leaf_v["form"].as_str().unwrap_or("");
     // Mixed rounding draws each kickback's rounding at random: its loss is an expectation.
-    let t_kind = if leaf_v["mixed_rounding"] == true { "expected" } else { "deterministic" };
+    // Under a fixed seed every shot applies the same rounding.
+    let t_kind = if leaf_v["mixed_rounding"] == true && leaf_v.get("seed_policy").is_none_or(|p| p["kind"] != "fixed") {
+        "expected"
+    } else {
+        "deterministic"
+    };
     let bill = json!({
         "Q": priced.q_live,
         "Q_disjoint": priced.q_disjoint,

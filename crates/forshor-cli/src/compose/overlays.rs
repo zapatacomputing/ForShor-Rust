@@ -19,7 +19,7 @@ use borrow_primitive::{residue as af_residue, split as af_split, term as af_term
 use forshor_components::{
     ControlMode, SubroutineDirection, SubroutineKind, SubroutineRefusal, SubroutineRequest,
 };
-use forshor_schema::GeneratorSchedule;
+use forshor_schema::{rounding_bound_per_site, GeneratorSchedule, SeedPolicy};
 use native_kick12::instance::{
     multipliers as kick_multipliers, multipliers_schedule as kick_multipliers_schedule,
 };
@@ -130,12 +130,16 @@ pub enum LeafSpec {
     },
     /// Merged / Load-Free `LoadFreeLeafP` replacing loaded `CtrlAddConstIntoCatalyst`
     /// with B1 `ConstKickback(b, k)` (saving `2*b - 1` transient ancillas; enforces `seed_not_fresh`
-    /// and honest `"MODEL"` cap when `mixed_rounding == true` without an explicit `rng_stream_id`).
+    /// and an honest `"MODEL"` cap when `mixed_rounding == true` with fresh draws; an
+    /// `rng_stream_id` alone is a label, not a committed transcript, and never earns `"BOUND"`).
+    /// `seed_policy` (default fresh per site and shot): a fixed seed prices the rounding at its
+    /// linear deterministic bound.
     LoadFreeLeafP {
         catalyst_bits: u64,
         mixed_rounding: bool,
         fresh_rng: bool,
         rng_stream_id: Option<String>,
+        seed_policy: SeedPolicy,
     },
 }
 
@@ -156,6 +160,7 @@ impl LeafSpec {
                 "mixed_rounding",
                 "fresh_rng",
                 "rng_stream_id",
+                "seed_policy",
             ],
         )
         .map_err(|_| "leaf_selector")?;
@@ -239,6 +244,7 @@ impl LeafSpec {
                     "mixed_rounding",
                     "fresh_rng",
                     "rng_stream_id",
+                    "seed_policy",
                 ])?;
                 let catalyst_bits = obj
                     .get("catalyst_bits")
@@ -250,11 +256,19 @@ impl LeafSpec {
                     Some(Value::Bool(b)) => *b,
                     _ => return Err("leaf_selector"),
                 };
+                let seed_policy = match obj.get("seed_policy") {
+                    None => SeedPolicy::FreshPerSiteShot,
+                    Some(v) => SeedPolicy::from_json(v).map_err(|_| "leaf_selector")?,
+                };
                 let fresh_rng = match obj.get("fresh_rng") {
-                    None => !mixed_rounding,
+                    None => !mixed_rounding && seed_policy.is_fresh(),
                     Some(Value::Bool(b)) => *b,
                     _ => return Err("leaf_selector"),
                 };
+                // A fixed seed is not a fresh draw: declaring both is a contradiction.
+                if fresh_rng && !seed_policy.is_fresh() {
+                    return Err("leaf_selector");
+                }
                 let rng_stream_id = match obj.get("rng_stream_id") {
                     None => None,
                     Some(v) => {
@@ -268,7 +282,7 @@ impl LeafSpec {
                         Some(s.to_owned())
                     }
                 };
-                if mixed_rounding && !fresh_rng {
+                if mixed_rounding && !fresh_rng && seed_policy.is_fresh() {
                     return Err("seed_not_fresh");
                 }
                 Ok(Self::LoadFreeLeafP {
@@ -276,6 +290,7 @@ impl LeafSpec {
                     mixed_rounding,
                     fresh_rng,
                     rng_stream_id,
+                    seed_policy,
                 })
             }
             _ => Err("leaf_selector"),
@@ -310,13 +325,21 @@ impl LeafSpec {
                 mixed_rounding,
                 fresh_rng,
                 rng_stream_id,
-            } => json!({
-                "form": "load_free_leaf_p",
-                "catalyst_bits": catalyst_bits,
-                "mixed_rounding": mixed_rounding,
-                "fresh_rng": fresh_rng,
-                "rng_stream_id": rng_stream_id
-            }),
+                seed_policy,
+            } => {
+                let mut d = json!({
+                    "form": "load_free_leaf_p",
+                    "catalyst_bits": catalyst_bits,
+                    "mixed_rounding": mixed_rounding,
+                    "fresh_rng": fresh_rng,
+                    "rng_stream_id": rng_stream_id
+                });
+                // The default policy adds nothing, so default designs describe byte-identically.
+                if !seed_policy.is_fresh() {
+                    d["seed_policy"] = seed_policy.to_json();
+                }
+                d
+            }
         }
     }
 }
@@ -3095,9 +3118,10 @@ fn apply_design_wide_leaf(
         mixed_rounding,
         fresh_rng,
         rng_stream_id,
+        seed_policy,
     }) = leaf
     {
-        if *mixed_rounding && !*fresh_rng {
+        if *mixed_rounding && !*fresh_rng && seed_policy.is_fresh() {
             return Err("seed_not_fresh");
         }
         let b = *catalyst_bits;
@@ -3111,10 +3135,11 @@ fn apply_design_wide_leaf(
             b.saturating_sub(2).max(1)
         };
         let t_per_site = 4 * kick_ands_per_site;
-        // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
-        // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
-        // or an explicit non-empty `rng_stream_id`).
-        let cost_basis = if *mixed_rounding && rng_stream_id.is_none() {
+        // Self-attested fresh draws are honestly capped at `"MODEL"`. `"BOUND"` needs a
+        // deterministic rounding: `mixed_rounding: false`, or a fixed seed (priced at its linear
+        // deterministic bound below). An `rng_stream_id` is a label, not a committed transcript,
+        // and never upgrades the basis.
+        let cost_basis = if *mixed_rounding && !seed_policy.rounding_is_deterministic() {
             "MODEL"
         } else {
             "BOUND"
@@ -3142,29 +3167,21 @@ fn apply_design_wide_leaf(
                 }
             }
         }
-        // Exact integer rounding error bound (linear pi/2^b deterministic; quadratic 5/2^(2b) mixed)!
-        // The same bound in units of 10^-60, rounded up once.
+        // Exact integer rounding error bound per site, from the one rotation pricer: quadratic
+        // 5/2^(2b) for mixed rounding with fresh per-site draws, linear pi/2^b for deterministic
+        // rounding and for a fixed seed (sites reading one draw are correlated). Summed over the
+        // sites, in ppb and in units of 10^-60, each rounded up once.
+        let (site_num, site_den) = rounding_bound_per_site(seed_policy, *mixed_rounding, b);
         let rounding_units60 = if total_sites.is_zero() {
             Nat::zero()
-        } else if *mixed_rounding {
-            let den = Nat::one() << ((2 * b) as usize);
-            (&total_sites * 5u32 * units60_scale() + &den - 1u32) / &den
         } else {
-            let den = pi_up_den() << (b as usize);
-            (pi_up_num() * &total_sites * units60_scale() + &den - 1u32) / &den
+            (&site_num * &total_sites * units60_scale() + &site_den - 1u32) / &site_den
         };
         let rounding_ppb = if total_sites.is_zero() {
             0u64
-        } else if *mixed_rounding {
-            let num = &total_sites * 5u32 * BILLION;
-            let den = Nat::one() << ((2 * b) as usize);
-            loss_ppb((num + &den - 1u32) / &den)
         } else {
-            let pi_n = pi_up_num();
-            let pi_d = pi_up_den();
-            let num = &pi_n * &total_sites * BILLION;
-            let den = &pi_d << (b as usize);
-            loss_ppb((num + &den - 1u32) / &den)
+            let num = &site_num * &total_sites * BILLION;
+            loss_ppb((num + &site_den - 1u32) / &site_den)
         };
         // The rounding loss sits outside the rotation pool, beside the other
         // transform reservations: the run's whole ledger is checked against
@@ -3237,6 +3254,16 @@ fn apply_design_wide_leaf(
         // fix would be S = diag(1, i) at 0 T and no Q, reported as `phase_fix` instead.
         if any_controlled_site {
             evidence["global_phase"] = json!("exact");
+        }
+        // The default policy adds no key, so default receipts stay byte-identical.
+        if let Some(c) = seed_policy.commitment_hex() {
+            evidence["seed_policy"] = json!(seed_policy.name());
+            evidence["seed_commitment"] = json!(c);
+            evidence["rounding_bound"] = json!(if *mixed_rounding {
+                "linear_deterministic"
+            } else {
+                "linear"
+            });
         }
         return Ok((Some(evidence), rounding_ppb));
     }
@@ -3521,5 +3548,112 @@ mod tests {
             take_nat(Nat::from(4u8), &Nat::from(3u8)),
             Err("overlay_census_exceeds_charge")
         );
+    }
+
+    const FIXED: &str = "abababababababababababababababababababababababababababababababab";
+
+    /// One uncontrolled product part with `rotations` leaf sites, priced through the same
+    /// overlay function every compose call uses.
+    fn price_leaf(leaf: &Value, rotations: u64) -> Result<(Value, u64, Value)> {
+        let spec = LeafSpec::parse(leaf)?;
+        let part = json!({
+            "role": "product", "count": 1, "base_T": "1000",
+            "rotations": rotations.to_string(),
+            "per_call": {"base_T": "1000", "rotations": rotations.to_string()},
+            "phase_extra": 10,
+            "reference": {"kernel": "standalone_product", "xw": 4, "zw": 4, "controlled": false}
+        });
+        let mut ledger = json!({
+            "registers": 0, "live_extra": 10, "Q_live": 10, "Q_disjoint": 10, "disjoint_extra": 10,
+            "disjoint_half_open": {"product": [0, 10]}, "parts": [part], "evidence": {}
+        });
+        let roles = json!({"product": {}});
+        let (ev, ppb) =
+            apply_primitive_and_leaf(&roles, &mut ledger, None, Some(&spec), 5_000_000, 0, 0, u64::MAX)?;
+        Ok((ev.ok_or("leaf_not_offered")?, ppb, ledger))
+    }
+
+    fn leaf(extra: Value) -> Value {
+        let mut l = json!({"form": "load_free_leaf_p", "catalyst_bits": 20, "mixed_rounding": true});
+        for (k, v) in extra.as_object().unwrap() {
+            l[k] = v.clone();
+        }
+        l
+    }
+
+    #[test]
+    fn default_seed_policy_is_fresh_and_byte_identical() {
+        // No seed_policy key and an explicit fresh policy give the same bytes everywhere.
+        for base in [json!({"fresh_rng": true}), json!({"mixed_rounding": false, "fresh_rng": true})] {
+            let plain = leaf(base.clone());
+            let mut explicit = plain.clone();
+            explicit["seed_policy"] = json!({"kind": "fresh_per_site_shot"});
+            let a = price_leaf(&plain, 2).unwrap();
+            let b = price_leaf(&explicit, 2).unwrap();
+            assert_eq!(serde_json::to_vec(&a.0).unwrap(), serde_json::to_vec(&b.0).unwrap());
+            assert_eq!(a.1, b.1);
+            assert_eq!(serde_json::to_vec(&a.2).unwrap(), serde_json::to_vec(&b.2).unwrap());
+            assert!(a.0.get("seed_policy").is_none());
+            assert_eq!(
+                LeafSpec::parse(&plain).unwrap().describe(),
+                LeafSpec::parse(&explicit).unwrap().describe()
+            );
+        }
+        // The fresh mixed item is the quadratic 2 * 5 / 2^40, rounded up once to 10^-60.
+        let (ev, _, _) = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        let den = Nat::one() << 40usize;
+        let want = (Nat::from(10u32) * units60_scale() + &den - 1u32) / &den;
+        assert_eq!(ev["rounding_units60"], json!(want.to_string()));
+    }
+
+    #[test]
+    fn shared_draw_prices_at_deterministic_bound() {
+        // Two load_free sites read one committed draw: the item is 2 * pi / 2^b (linear).
+        let fresh = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        let shared =
+            price_leaf(&leaf(json!({"seed_policy": {"kind": "fixed", "commitment": FIXED}})), 2).unwrap();
+        let den = pi_up_den() << 20usize;
+        let linear = (pi_up_num() * 2u32 * units60_scale() + &den - 1u32) / &den;
+        assert_eq!(shared.0["rounding_units60"], json!(linear.to_string()));
+        assert_ne!(shared.0["rounding_units60"], fresh.0["rounding_units60"]);
+        assert_eq!(shared.0["seed_policy"], "fixed");
+        assert_eq!(shared.0["seed_commitment"], FIXED);
+        assert_eq!(shared.0["rounding_bound"], "linear_deterministic");
+        // T is unchanged: same circuit, same sites, same parts.
+        assert_eq!(shared.0["phase_T"], fresh.0["phase_T"]);
+        assert_eq!(shared.0["t_per_site"], fresh.0["t_per_site"]);
+        assert_eq!(shared.2["parts"], fresh.2["parts"]);
+        // A fixed seed is deterministic, so its rounding is a bound.
+        assert_eq!(shared.0["cost_basis"], "BOUND");
+        // Under a fixed seed fresh_rng may be false (it is), but never true.
+        assert!(price_leaf(
+            &leaf(json!({"fresh_rng": false, "seed_policy": {"kind": "fixed", "commitment": FIXED}})),
+            2
+        )
+        .is_ok());
+        assert_eq!(
+            price_leaf(&leaf(json!({"fresh_rng": true, "seed_policy": {"kind": "fixed", "commitment": FIXED}})), 2)
+                .unwrap_err(),
+            "leaf_selector"
+        );
+        // Stale draws without a fixed seed stay refused.
+        assert_eq!(price_leaf(&leaf(json!({"fresh_rng": false})), 2).unwrap_err(), "seed_not_fresh");
+        // Malformed policies are selector errors.
+        for bad in [json!("fixed"), json!({"kind": "fixed"}), json!({"kind": "fixed", "commitment": "AB"}),
+                    json!({"kind": "fresh_per_site_shot", "commitment": FIXED}), json!({"kind": "lottery"})] {
+            assert_eq!(price_leaf(&leaf(json!({"seed_policy": bad})), 2).unwrap_err(), "leaf_selector");
+        }
+    }
+
+    #[test]
+    fn rng_stream_id_alone_stays_model() {
+        let (ev, _, _) =
+            price_leaf(&leaf(json!({"fresh_rng": true, "rng_stream_id": "sha256:fresh-stream-001"})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "MODEL");
+        assert_eq!(ev["rng_stream_id"], "sha256:fresh-stream-001");
+        let (ev, _, _) = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "MODEL");
+        let (ev, _, _) = price_leaf(&leaf(json!({"mixed_rounding": false, "fresh_rng": true})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "BOUND");
     }
 }
