@@ -1,5 +1,4 @@
 import ExactLedgerBridge
-
 namespace NVWitness
 
 set_option linter.unusedSimpArgs false
