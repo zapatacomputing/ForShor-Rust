@@ -105,8 +105,14 @@ struct Test {
 }
 
 impl Test {
+    #[cfg(test)]
     fn new(rotations: u64, rate: f64) -> Result<Self> {
-        if rotations == 0 || rotations > (1u64 << 53) / 400 || !rate.is_finite() || rate < 0.0 {
+        Self::new_with_scale(rotations, rate, 1)
+    }
+
+    fn new_with_scale(rotations: u64, rate: f64, scale: u64) -> Result<Self> {
+        let max_rot = (((1u64 << 53) / 400).saturating_mul(scale)).min(u64::MAX / 12_800);
+        if rotations == 0 || rotations > max_rot || !rate.is_finite() || rate < 0.0 {
             return Err("invalid controlled rotation price".into());
         }
         let eps = 0.005 / rotations as f64;
@@ -346,7 +352,8 @@ pub fn bins(
     rotations: u64,
     rate: f64,
 ) -> Result<Value> {
-    let test = Test::new(rotations, rate)?;
+    let scale = u64::from(geo.n).div_ceil(2048).max(1).pow(3);
+    let test = Test::new_with_scale(rotations, rate, scale)?;
     let sites = part["rotations"]
         .as_u64()
         .filter(|&s| s <= rotations)

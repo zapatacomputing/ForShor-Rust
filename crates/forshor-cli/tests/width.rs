@@ -158,14 +158,7 @@ fn geometry_bounds_inclusive_and_refusal() {
         assert_eq!(r["n"], n);
         assert_eq!(r["geometry_instance"], true);
         for b in ["pp", "ptp", "full", "compose"] {
-            let mut req = template(b, n);
-            if b == "full" {
-                // The full board has no declarable operand width yet: it is priced at its
-                // fixed width only, so no width is sent here (the range check on a declared
-                // width is exercised in the out-of-range arm below).
-                req["request"].as_object_mut().unwrap().remove("widths");
-            }
-            let r = run_json(req);
+            let r = run_json(template(b, n));
             assert!(priced(&r), "{b} n={n}: {r}");
         }
     }
@@ -624,12 +617,6 @@ fn legacy_hrs_catalytic_2048_identical() {
     assert_legacy_2048_identical(&["hrs_catalytic"]);
 }
 
-fn assert_refused_at(name: &str, n: u64, reason: &str) {
-    let reply = run(&with_sizes(&legacy_request(name), n));
-    assert!(reply.contains(r#""ok":false"#), "{name} n = {n}: {reply}");
-    assert!(reply.contains(&format!(r#""reason":"{reason}""#)), "{name} n = {n}: {reply}");
-}
-
 #[test]
 fn legacy_catalytic_steps_price_at_other_widths() {
     // The catalytic error grid is the run's scratch width, not the 2048 board's.
@@ -647,12 +634,9 @@ fn legacy_controlled_steps_price_at_other_widths() {
 }
 
 #[test]
-fn legacy_shave_routes_wait_for_the_run_width() {
+fn legacy_shave_routes_price_at_other_widths() {
     for name in ["borrow", "j5hybrid", "kicks_shave"] {
-        assert_refused_at(name, 4096, "width_pending");
-        assert_refused_at(name, 128, "width_pending");
-        let reply = run(&with_sizes(&legacy_request(name), 128));
-        assert!(reply.contains(r#""class":"wait""#), "{name}: {reply}");
+        assert_priced_at(name, &[128, 2048, 4096, 16384]);
     }
 }
 

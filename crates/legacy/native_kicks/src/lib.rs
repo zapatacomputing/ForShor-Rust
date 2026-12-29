@@ -242,7 +242,10 @@ pub fn derive(
     let measured = sub["submitted_readout"] == "semiclassical";
     let rotations = count(&reference["rotations"])?;
     let original_base = count(&reference["base_T"])?;
-    if rotations == 0 || rotations > (1u64 << 53) / 400 || original_base > 1u64 << 53 {
+    let scale = u64::from(geo.n).div_ceil(2048).max(1).pow(3);
+    let max_rot = (((1u64 << 53) / 400).saturating_mul(scale)).min(u64::MAX / 12_800);
+    let max_base = (1u64 << 53).saturating_mul(scale);
+    if rotations == 0 || rotations > max_rot || original_base > max_base {
         return Err("kick range");
     }
     let eps = POOL / rotations as f64;

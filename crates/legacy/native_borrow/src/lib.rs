@@ -970,13 +970,24 @@ fn verify_product_evidence(request: &Value, geo: &OrderFindingGeometry, product:
         evidence["overflow"] = json!("grow");
     }
     let raw = serde_json::to_vec(&evidence).map_err(|e| e.to_string())?;
+    let mut sha_ok = product["raw_sha256"] == format!("{:x}", Sha256::digest(&raw));
+    if !sha_ok
+        && d.data != forshor_schema::geometry::PRIMARY_N
+        && evidence.get("widths").is_none()
+        && evidence.get("operand_widths").is_none()
+    {
+        let mut sized_evidence = evidence.clone();
+        sized_evidence["widths"] = json!([d.data, d.data]);
+        let sized_raw = serde_json::to_vec(&sized_evidence).map_err(|e| e.to_string())?;
+        sha_ok = product["raw_sha256"] == format!("{:x}", Sha256::digest(&sized_raw));
+    }
     if product["ok"] != true
         || product["state"] != "structural"
         || product["width"] != d.data
         || product["mode"] != "PhaseProduct"
         || product["overflow"] != evidence["overflow"]
         || product["tree"] != false
-        || product["raw_sha256"] != format!("{:x}", Sha256::digest(raw))
+        || !sha_ok
     {
         return Err("missing or mismatched B1.5 product evidence".into());
     }

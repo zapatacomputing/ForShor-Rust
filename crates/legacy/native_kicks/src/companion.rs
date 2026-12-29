@@ -157,7 +157,10 @@ pub fn derive_companion(
     let measured = sub["submitted_readout"] == "semiclassical";
     let orig_rot = count(&reference["rotations"])?;
     let orig_base = count(&reference["base_T"])?;
-    if orig_rot == 0 || orig_rot > (1u64 << 53) / 400 || orig_base > 1u64 << 53 {
+    let scale = u64::from(geo.n).div_ceil(2048).max(1).pow(3);
+    let max_rot = (((1u64 << 53) / 400).saturating_mul(scale)).min(u64::MAX / 12_800);
+    let max_base = (1u64 << 53).saturating_mul(scale);
+    if orig_rot == 0 || orig_rot > max_rot || orig_base > max_base {
         return Err("kick range");
     }
     let parts = reference["parts"]
@@ -1478,7 +1481,9 @@ pub fn derive_hybrid(
     }
     let avail = &pool - &pre_claimed;
     let r_pre: u64 = entries.iter().map(|e| e.total_rot).sum();
-    if r_pre == 0 || r_pre > (1u64 << 53) / 400 {
+    let scale_rot = u64::from(geo.n).div_ceil(2048).max(1).pow(3);
+    let max_rot = (((1u64 << 53) / 400).saturating_mul(scale_rot)).min(u64::MAX / 12_800);
+    if r_pre == 0 || r_pre > max_rot {
         return Err("kick range");
     }
     let eps_elig = binary64(&avail, &(&scale.unit * r_pre), false)?;

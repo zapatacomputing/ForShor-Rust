@@ -2084,11 +2084,28 @@ impl Session {
             }
         }
         let request_data = bytes(&request);
+        let full_sized_n = if kind == 2 {
+            accounting::sizes_geometry(msg.get("sizes"))
+                .ok()
+                .map(|g| g.n)
+                .filter(|&n| n != forshor_schema::geometry::PRIMARY_N)
+        } else {
+            None
+        };
+        let product_data = if let Some(n) = full_sized_n.filter(|_| {
+            request.get("widths").is_none() && request.get("operand_widths").is_none()
+        }) {
+            let mut sized_req = request.clone();
+            sized_req["widths"] = json!([n, n]);
+            bytes(&sized_req)
+        } else {
+            request_data.clone()
+        };
         // Kick forms size their catalyst and B3 sites against the run's delta.
         let mut product = if delta.is_default_one_percent() {
-            self.product.check(&request_data)
+            self.product.check(&product_data)
         } else {
-            self.product.check_at(&request_data, &delta.num, &delta.den)
+            self.product.check_at(&product_data, &delta.num, &delta.den)
         };
         if product["reason"] == "kick_b3_atlas" {
             if let Some(facts) = forshor_product::take_refusal_facts() {
@@ -2105,7 +2122,7 @@ impl Session {
         if kind == 2 && product["reason"] == "kick_b3_atlas" && request.get("kick_form").is_some() {
             let facts = json::take_refusal_facts("kick_b3_atlas");
             let one = num_bigint::BigUint::from(1u8);
-            let part = self.product.check_at(&request_data, &one, &one);
+            let part = self.product.check_at(&product_data, &one, &one);
             forshor_product::take_refusal_facts();
             if part["ok"] == true || part["reason"] == "uncovered_shave" {
                 product_b3_refusal = Some((product, facts));
@@ -2127,6 +2144,11 @@ impl Session {
         if structural_only {
             let mut projection = request.clone();
             projection["overflow"] = json!("grow");
+            if let Some(n) = full_sized_n.filter(|_| {
+                projection.get("widths").is_none() && projection.get("operand_widths").is_none()
+            }) {
+                projection["widths"] = json!([n, n]);
+            }
             product = self.product.check(&bytes(&projection));
         }
         if product["ok"] != true {
@@ -2190,14 +2212,6 @@ impl Session {
             return Err("missing_phase_product_entry");
         }
 
-        // The ancilla-free (shave) routes price from product evidence that carries the run's width;
-        // the product layer still emits the 2048-bit instance, so they are priced at that width only
-        // until the evidence carries the run's.
-        if accounting::sizes_geometry(msg.get("sizes"))?.n != forshor_schema::geometry::PRIMARY_N
-            && request["overflow"] == "shave"
-        {
-            return Err("width_pending");
-        }
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
         if let Some(sizes) = msg.get("sizes") {
             binding["sizes"] = sizes.clone();
