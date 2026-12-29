@@ -234,3 +234,17 @@ impl Walk {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod controlled_rotation_tests {
+    use super::*;
+
+    #[test]
+    fn a_controlled_rotation_books_two_words_into_the_error_pool() {
+        let plain = Counts { rz: 5, ..Counts::default() };
+        assert_eq!(plain.charge().unwrap().1, 5);
+        let controlled = plain.control(true).unwrap();
+        assert_eq!((controlled.rz, controlled.crz), (0, 5));
+        assert_eq!(controlled.charge().unwrap().1, 10);
+    }
+}

@@ -28,6 +28,7 @@ use num_bigint::BigUint;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+use forshor_schema::rotation_pricing::{controlled_rotation, ControlledKind};
 use forshor_schema::{
     price_rotations, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat, CoercionEdgeRecord,
     CompNode, CompPlanIR, CompPlanReport, ContextAlgebra, CostAlgebra, CostBasis, ExactRat,
@@ -66,6 +67,10 @@ struct CompiledSub {
     ctrl_cost_attested: bool,
     /// True once this subtree has already been wrapped by an inner `CompNode::Ctrl`.
     already_controlled: bool,
+    /// Rotations still to be rebuilt when a `Ctrl` wraps this subtree, by gate kind.
+    /// A pre-controlled leaf, and anything a `Ctrl` already wrapped, contributes none.
+    open_rz: u128,
+    open_phase: u128,
 }
 
 fn grade_from_rank(r: u8) -> AssuranceGrade {
@@ -459,6 +464,8 @@ fn fold_repeat_sub(
     sub.ty.cost.rotations = sub.ty.cost.rotations.checked_mul(m128).ok_or_else(|| {
         Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "repeat rotations overflow")
     })?;
+    sub.open_rz = sub.open_rz.saturating_mul(m128);
+    sub.open_phase = sub.open_phase.saturating_mul(m128);
     sub.ty.cost.clifford_1q = sub.ty.cost.clifford_1q.checked_mul(m128).ok_or_else(|| {
         Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "repeat clifford_1q overflow")
     })?;
@@ -616,6 +623,46 @@ fn fold_ctrl_sub(
     // Single-qubit control (`k >= 1`) must not grant free control over unattested non-trivial leaves.
     // Either charge the declared `controlled_t_delta` into `t_single`, accept explicit `pre_controlled`
     // attestation, or honestly degrade unattested zero-delta controlled leaves to CostBasis::Model / max S2.
+    // A rotation under a control is rebuilt as the controlled circuit, not reused:
+    // an `Rz` is two words, two CNOTs and two error items; a phase is three words,
+    // two CNOTs and three error items, whatever phase the uncontrolled word was
+    // synthesized to and whatever `ctrl_t_delta` says.
+    let words_before = sub.open_rz.checked_add(sub.open_phase).ok_or_else(|| {
+        Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl rotation overflow")
+    })?;
+    if words_before > 0 {
+        let rz = controlled_rotation(ControlledKind::Rz, sub.open_rz)?;
+        let ph = controlled_rotation(ControlledKind::Phase, sub.open_phase)?;
+        let extra = rz
+            .words
+            .checked_add(ph.words)
+            .and_then(|w| w.checked_sub(words_before))
+            .ok_or_else(|| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl rotation overflow")
+            })?;
+        let extra_cnots = rz.cnots.checked_add(ph.cnots).ok_or_else(|| {
+            Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl cnot overflow")
+        })?;
+        sub.ty.cost.rotations = sub.ty.cost.rotations.checked_add(extra).ok_or_else(|| {
+            Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl rotation overflow")
+        })?;
+        sub.ty.cost.clifford_2q = sub.ty.cost.clifford_2q.checked_add(extra_cnots).ok_or_else(|| {
+            Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl clifford_2q overflow")
+        })?;
+        sub.ty.error.rot_count = sub.ty.cost.rotations;
+        let extra_sym = i64::try_from(extra).map_err(|_| {
+            Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl rotation overflow")
+        })?;
+        sub.sym.rotations = SymExpr::add(sub.sym.rotations, SymExpr::c(extra_sym));
+        if let Some(c2) = sub.sym.clifford_2q {
+            let extra_c2_sym = i64::try_from(extra_cnots).map_err(|_| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "ctrl clifford_2q overflow")
+            })?;
+            sub.sym.clifford_2q = Some(SymExpr::add(c2, SymExpr::c(extra_c2_sym)));
+        }
+        sub.open_rz = 0;
+        sub.open_phase = 0;
+    }
     if !sub.already_controlled {
         if sub.ctrl_t_delta > 0 {
             sub.ty.cost.t_single = sub
@@ -816,6 +863,8 @@ fn fold_seq_subs(
             ctrl_t_delta,
             ctrl_cost_attested: acc.ctrl_cost_attested && nxt.ctrl_cost_attested,
             already_controlled: acc.already_controlled && nxt.already_controlled,
+            open_rz: acc.open_rz.saturating_add(nxt.open_rz),
+            open_phase: acc.open_phase.saturating_add(nxt.open_phase),
         };
     }
     acc.node_id = id.to_string();
@@ -970,6 +1019,8 @@ fn fold_par_subs(id: &str, subs: Vec<CompiledSub>) -> Result<CompiledSub, Refusa
             ctrl_t_delta,
             ctrl_cost_attested: acc.ctrl_cost_attested && nxt.ctrl_cost_attested,
             already_controlled: acc.already_controlled && nxt.already_controlled,
+            open_rz: acc.open_rz.saturating_add(nxt.open_rz),
+            open_phase: acc.open_phase.saturating_add(nxt.open_phase),
         };
     }
     Ok(acc)
@@ -996,6 +1047,7 @@ fn compile_node(ctx: &mut CompileCtx<'_>, node: &CompNode, depth: usize) -> Resu
             fixed_torus_unit,
             controlled_t_delta,
             pre_controlled,
+            rotation_gate,
         } => {
             check_unique_id(ctx, id)?;
             if provider_id.is_empty() || variant.is_empty() {
@@ -1166,6 +1218,8 @@ fn compile_node(ctx: &mut CompileCtx<'_>, node: &CompNode, depth: usize) -> Resu
                 ctrl_t_delta,
                 ctrl_cost_attested,
                 already_controlled: false,
+                open_rz: if *pre_controlled || *rotation_gate != forshor_schema::RotationGate::Rz { 0 } else { ty.cost.rotations },
+                open_phase: if *pre_controlled || *rotation_gate != forshor_schema::RotationGate::Phase { 0 } else { ty.cost.rotations },
             })
         }
         CompNode::Seq { id, children } => {
@@ -1636,6 +1690,7 @@ mod tests {
             fixed_torus_unit: false,
             controlled_t_delta,
             pre_controlled,
+            rotation_gate: Default::default(),
         }
     }
 
@@ -1730,6 +1785,81 @@ mod tests {
             compile_comp_plan(&bad_rs_ir).unwrap_err().code,
             "E:error-budget-exceeded"
         );
+    }
+
+    fn ctrl_rotations(gate: forshor_schema::RotationGate, n: u128, pre: bool) -> (u128, u128, u128) {
+        let mut leaf = make_leaf("rot", 10, n, Some(5), pre);
+        if let CompNode::Leaf { rotation_gate, .. } = &mut leaf {
+            *rotation_gate = gate;
+        }
+        let plan = make_plan(
+            CompNode::Ctrl {
+                id: "c".into(),
+                controls: vec![CtrlPin { wire: "c0".into(), polarity: true }],
+                body: Box::new(leaf),
+            },
+            RotationPricingMode::RossSelingerFit,
+            "1",
+            "1000000",
+            AssuranceGrade::S2,
+        );
+        let rep = compile_comp_plan(&plan).expect("controlled rotation leaf");
+        (
+            rep.compiled_ty.cost.rotations,
+            rep.compiled_ty.error.rot_count,
+            rep.compiled_ty.cost.clifford_2q,
+        )
+    }
+
+    #[test]
+    fn controlled_rz_bills_two_words_two_items() {
+        assert_eq!(ctrl_rotations(forshor_schema::RotationGate::Rz, 7, false), (14, 14, 14));
+    }
+
+    #[test]
+    fn controlled_phase_bills_three_words_three_items() {
+        assert_eq!(ctrl_rotations(forshor_schema::RotationGate::Phase, 7, false), (21, 21, 14));
+        assert_eq!(ctrl_rotations(Default::default(), 7, false), (21, 21, 14));
+    }
+
+    #[test]
+    fn controlled_word_is_never_one_word_and_exact_phase_does_not_lower_the_bill() {
+        for gate in [forshor_schema::RotationGate::Rz, forshor_schema::RotationGate::Phase] {
+            let (words, items, cnots) = ctrl_rotations(gate, 5, false);
+            assert!(words >= 10 && items == words && cnots == 10);
+        }
+        assert_eq!(ctrl_rotations(forshor_schema::RotationGate::Phase, 7, true), (7, 7, 0));
+    }
+
+    #[test]
+    fn repeat_multiplies_controlled_rotations_and_ctrl_t_delta() {
+        let mut leaf = make_leaf("rot", 10, 4, Some(6), false);
+        if let CompNode::Leaf { rotation_gate, .. } = &mut leaf {
+            *rotation_gate = forshor_schema::RotationGate::Phase;
+        }
+        let rep_node = CompNode::Repeat {
+            id: "rep".into(),
+            count: SymExpr::c(3),
+            pebble: None,
+            body: Box::new(leaf),
+        };
+        let plan = make_plan(
+            CompNode::Ctrl {
+                id: "c".into(),
+                controls: vec![CtrlPin { wire: "c0".into(), polarity: true }],
+                body: Box::new(rep_node),
+            },
+            RotationPricingMode::RossSelingerFit,
+            "1",
+            "1000000",
+            AssuranceGrade::S5,
+        );
+        let rep = compile_comp_plan(&plan).expect("ctrl over repeat");
+        assert_eq!(rep.compiled_ty.cost.rotations, 3 * 4 * 3);
+        assert_eq!(rep.compiled_ty.error.rot_count, 3 * 4 * 3);
+        assert_eq!(rep.compiled_ty.cost.clifford_2q, 3 * 4 * 2);
+        assert_eq!(rep.compiled_ty.cost.t_single, 3 * 6);
+        assert_eq!(rep.t_arith, 3 * 10 * 4 + 3 * 6);
     }
 
     #[test]

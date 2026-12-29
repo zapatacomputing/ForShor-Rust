@@ -3666,6 +3666,7 @@ mod review_regressions {
                     fixed_torus_unit: false,
                     controlled_t_delta: None,
                     pre_controlled: false,
+                    rotation_gate: Default::default(),
                 },
             };
             let mut v = serde_json::to_value(&ir).unwrap();

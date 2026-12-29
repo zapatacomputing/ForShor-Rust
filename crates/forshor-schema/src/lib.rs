@@ -18,7 +18,7 @@ pub use circuit_ir::{
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
+    CoercionEdgeRecord, CompNode, CompPlanIR, RotationGate, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
     SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
