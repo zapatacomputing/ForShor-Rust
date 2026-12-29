@@ -5,6 +5,7 @@ mod cma;
 mod full;
 mod single;
 mod walk;
+use forshor_schema::{sampled_mean_t, BigRat, RotationMode};
 use legacy_shared::synthesis_data as data;
 use num_bigint::BigUint as N;
 use num_traits::{ToPrimitive, Zero};
@@ -552,8 +553,8 @@ impl Rates {
         let x = (1.0 / (2.0 * eps)).log2();
         match m {
             RS => Ok(fit),
-            "fallback" => Ok(1.03 * x + 5.75),
-            "mixed_fallback" => Ok(0.53 * x + 4.86),
+            "fallback" => sampled_rate(num, den, RotationMode::Fallback, 1.03 * x + 5.75),
+            "mixed_fallback" => sampled_rate(num, den, RotationMode::Mixed, 0.53 * x + 4.86),
             "direct" => data::DIRECT
                 .iter()
                 .find(|(d, _)| num * 2u32 * *d >= *den)
@@ -562,6 +563,28 @@ impl Rates {
             _ => Err("unsupported rotation method".into()),
         }
     }
+}
+/// T per rotation of a sampled-channel method at per-use share `num/den`: the pinned table's
+/// sampled mean at diamond precision `2 * num/den` (the point the linear law's
+/// `x = log2(1/(2 eps))` refers to). Floor: never below `legacy`, the earlier linear law, so no
+/// price moves down. A site finer than every table row is charged the constructive direct bound
+/// (priced, never refused).
+fn sampled_rate(num: &N, den: &N, mode: RotationMode, legacy: f64) -> Result<f64> {
+    let diamond = BigRat::from_biguints(num * 2u32, den.clone()).map_err(|e| e.reason)?;
+    let mean = sampled_mean_t(mode, &diamond).map_err(|e| e.reason)?;
+    Ok(rat_to_f64(&mean.mean_T).max(legacy))
+}
+// Correctly rounded `num/den` for a positive rational: 62-bit quotient plus a sticky bit.
+fn rat_to_f64(r: &BigRat) -> f64 {
+    let n = r.num.magnitude();
+    let d = &r.den;
+    let shift = 62i64 + d.bits() as i64 - n.bits() as i64;
+    let (a, b) = if shift >= 0 { (n << shift as usize, d.clone()) } else { (n.clone(), d << (-shift) as usize) };
+    let mut q = (&a / &b).to_u64().unwrap_or(u64::MAX);
+    if !(&a % &b).is_zero() {
+        q |= 1;
+    }
+    q as f64 * 2f64.powi(-(shift as i32))
 }
 fn prep_t_in(cfg: &PoolCfg, bits: u64, share: &N, m: &str) -> Result<f64> {
     let count = bits
@@ -789,6 +812,40 @@ pub fn derive_with_delta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Site eps = num/den; the sampled table is keyed at diamond 2*eps, so den = 2*10^k gives the row 10^-k.
+    fn price(k: u32, m: &str) -> f64 {
+        let den = N::from(2u8) * N::from(10u8).pow(k);
+        let eps = 0.5 * 10f64.powi(-(k as i32));
+        Rates::at(&N::from(1u8), &den, eps, 0.0, m).unwrap()
+    }
+
+    #[test]
+    fn fallback_charges_the_sampled_mean_per_rotation() {
+        assert_eq!(price(12, "fallback"), 47.96827707819494);
+        assert_eq!(price(15, "fallback"), 58.31655493263014);
+    }
+
+    #[test]
+    fn mixed_fallback_charges_the_sampled_mean_per_rotation() {
+        assert_eq!(price(12, "mixed_fallback"), 26.117946707385506);
+        assert_eq!(price(15, "mixed_fallback"), 31.341787685908045);
+    }
+
+    #[test]
+    fn mixed_fallback_floor_keeps_the_linear_law_where_the_table_is_lower() {
+        // k = 6: table 14.9985... is below the linear law 0.53*x+4.86 = 15.4237...; no price moves down.
+        let x = (1.0f64 / 1e-6).log2();
+        assert_eq!(price(6, "mixed_fallback"), 0.53 * x + 4.86);
+        assert!(price(6, "mixed_fallback") > 14.998521694697235);
+    }
+
+    #[test]
+    fn out_of_panel_site_is_priced_at_the_constructive_bound_not_refused() {
+        // 2*eps = 1e-16 is finer than every row: 4*ceil(log2(1e16)) + 10 = 226.
+        assert_eq!(price(16, "fallback"), 226.0);
+        assert_eq!(price(16, "mixed_fallback"), 226.0);
+    }
 
     fn k2_band() -> V {
         json!({
