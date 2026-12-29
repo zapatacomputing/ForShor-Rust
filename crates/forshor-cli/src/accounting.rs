@@ -2245,4 +2245,11 @@ mod tests {
             Err("error_pool_exhausted")
         );
     }
+
+    #[cfg(feature = "trap-legacy-fold")]
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn reference_reserving_part_sums_are_trapped() {
+        trap_legacy_fold("accounting::reference_reserving part sums");
+    }
 }

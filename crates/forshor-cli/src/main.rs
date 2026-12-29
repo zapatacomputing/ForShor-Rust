@@ -1189,32 +1189,22 @@ fn evaluate_comparator_board(
     };
 
     let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
-    let mut comp_base = BigUint::zero();
-    let mut comp_rots = BigUint::zero();
-    let mut total_base = BigUint::zero();
-    let mut total_rots = BigUint::zero();
-    let mut comp_parts = Vec::new();
-    for p in parts {
-        let role = p["role"].as_str().unwrap_or("");
-        let b = p["base_T"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["base_T"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        let r = p["rotations"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["rotations"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        total_base += &b;
-        total_rots += &r;
-        if matches!(role, "scratch" | "step4" | "own") {
-            comp_base += &b;
-            comp_rots += &r;
-            comp_parts.push(p.clone());
+    let in_comp = |p: &Value| matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own");
+    let comp_parts: Vec<Value> = parts.iter().filter(|p| in_comp(p)).cloned().collect();
+    // The run's and the comparator's own base T and rotations are one design
+    // pass each; a figure past the pass's limits keeps the ledger sums.
+    let all_parts: Vec<&Value> = parts.iter().collect();
+    let comp_refs: Vec<&Value> = comp_parts.iter().collect();
+    let (comp_base, comp_rots, total_base, total_rots) = match (
+        design::price_full::part_totals(&comp_refs),
+        design::price_full::part_totals(&all_parts),
+    ) {
+        (Ok((cb, cr)), Ok((tb, tr))) => (cb, cr, tb, tr),
+        (Err(e), _) | (_, Err(e)) if !design::price_full::ledger_may_answer(&e) => {
+            return Err(design::price_full::price_refusal(&e));
         }
-    }
-
+        _ => legacy_part_sums(parts),
+    };
     let (half_n, half_d) = delta.half_delta();
     // Deduct exact HRS omission ceiling (`error_ppb_ceil / 10^9`) from `delta / 2`,
     // refusing fail-closed if cuts exhaust the rotation error pool!
@@ -4636,5 +4626,40 @@ mod scoring_rules {
                                "submitted": leaf(json!({"form": "hwp"}))}));
         assert_eq!(full["ok"], false, "{full}");
         assert_eq!(full["reason"], "leaf_not_offered", "{full}");
+    }
+}
+
+/// The comparator board's ledger sums, for a figure the design pass does not
+/// take. Panics under `trap-legacy-fold`.
+fn legacy_part_sums(
+    parts: &[Value],
+) -> (num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint) {
+    #[cfg(feature = "trap-legacy-fold")]
+    {
+        let _ = parts;
+        panic!("LEGACY_FOLD_REACHED(forshor_cli): comparator part sums");
+    }
+    #[cfg(not(feature = "trap-legacy-fold"))]
+    {
+        use num_bigint::BigUint;
+        use num_traits::Zero;
+        let figure = |v: &Value| {
+            v.as_str()
+                .and_then(|s| s.parse::<BigUint>().ok())
+                .or_else(|| v.as_u64().map(BigUint::from))
+                .unwrap_or_else(BigUint::zero)
+        };
+        let (mut comp_base, mut comp_rots) = (BigUint::zero(), BigUint::zero());
+        let (mut total_base, mut total_rots) = (BigUint::zero(), BigUint::zero());
+        for p in parts {
+            let (b, r) = (figure(&p["base_T"]), figure(&p["rotations"]));
+            total_base += &b;
+            total_rots += &r;
+            if matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own") {
+                comp_base += &b;
+                comp_rots += &r;
+            }
+        }
+        (comp_base, comp_rots, total_base, total_rots)
     }
 }
