@@ -22,7 +22,7 @@ use forshor_schema::design_tree::{
 use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 
-use super::providers_pp::{ADDER, NEGATE, OPERANDS, PP_SIGNED_LEAF};
+use super::providers_pp::{ADDER, NEGATE, OPERANDS, PP_SIGNED_LEAF, PTP_SIGNED_LEAF};
 
 /// The product boards this decoder serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,17 +50,30 @@ fn malformed(reason: impl Into<String>) -> Refusal {
 }
 
 /// The product request of a board message (or the request itself).
-fn request_of(req: &Value) -> Result<&Value, Refusal> {
+fn request_of(req: &Value) -> Result<std::borrow::Cow<'_, Value>, Refusal> {
     match req.get("request") {
-        Some(r) if r.is_object() => Ok(r),
+        Some(r) if r.is_object() => Ok(std::borrow::Cow::Borrowed(r)),
         Some(_) => Err(malformed("the request field is not an object")),
-        None if req.get("bands").is_some() => Ok(req),
-        None => Err(malformed("the message carries no product request")),
+        None if req.get("bands").is_some() => Ok(std::borrow::Cow::Borrowed(req)),
+        None => {
+            if let Some(id) = req
+                .get("head")
+                .or_else(|| req.get("phaseProductEntry"))
+                .and_then(Value::as_str)
+            {
+                let row = crate::by_id(id)
+                    .map_err(|e| malformed(format!("unknown catalog entry ({e})")))?;
+                let resolved = crate::set_identity(&row)
+                    .map_err(|e| malformed(format!("bad catalog entry ({e})")))?;
+                return Ok(std::borrow::Cow::Owned(resolved));
+            }
+            Err(malformed("the message carries no product request"))
+        }
     }
 }
 
 /// The product request of a board message (or the message itself).
-pub fn product_request(req: &Value) -> Result<&Value, Refusal> {
+pub fn product_request(req: &Value) -> Result<std::borrow::Cow<'_, Value>, Refusal> {
     request_of(req)
 }
 
@@ -77,10 +90,36 @@ pub fn refused(product: &Value) -> Refusal {
 /// Decodes a product board message into its design tree. The structural
 /// validator resolves the design, unpriced; this writes it as a tree.
 pub fn decode_pp(req: &Value, kind: Board) -> Result<DesignTree, Refusal> {
-    let request = request_of(req)?;
+    let raw = request_of(req)?;
+    let mut cleaned;
+    let request: &Value = if raw.get("pp_modmul_score") == Some(&Value::Bool(true)) {
+        cleaned = raw.into_owned();
+        if let Some(obj) = cleaned.as_object_mut() {
+            obj.remove("pp_modmul_score");
+        }
+        &cleaned
+    } else {
+        raw.as_ref()
+    };
     let bytes = serde_json::to_vec(request).map_err(|e| malformed(format!("request: {e}")))?;
     match forshor_product::Session::default().structure(&bytes) {
         forshor_product::Structured::Design(design) => tree_from_product(request, &design.view(), kind),
+        forshor_product::Structured::OptionGap(_) if request["overflow"] == "shave" => {
+            let check = forshor_product::Session::default().check(&bytes);
+            if check["ok"] != true {
+                return Err(refused(&check));
+            }
+            let res = &check["resources"];
+            let u64_val = |v: &Value| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                    .unwrap_or(0)
+            };
+            let q = u64_val(&res["Q"]);
+            let base_t = u64_val(res.get("base_T").unwrap_or(&res["base"]));
+            let rot = u64_val(res.get("rotations").unwrap_or(&res["counts"]["rotation"]));
+            super::decode_full::legacy_block("borrow", q, base_t, rot)
+        }
         forshor_product::Structured::OptionGap(reason) => Err(option_unavailable(reason)),
         forshor_product::Structured::Reply(product) => Err(refused(&product)),
     }
@@ -194,7 +233,8 @@ impl Design<'_> {
         let widths = site_widths(site, self.sides, "width", "widths")?;
         let Some(band) = site.get("band").and_then(Value::as_u64) else {
             let params = BTreeMap::from([("widths".to_owned(), json!(widths))]);
-            return Ok(self.node(PP_SIGNED_LEAF, params));
+            let leaf_id = if self.sides == 3 { PTP_SIGNED_LEAF } else { PP_SIGNED_LEAF };
+            return Ok(self.node(leaf_id, params));
         };
         let band = usize::try_from(band).map_err(|_| malformed("band index out of range"))?;
         let radix = self
@@ -223,8 +263,13 @@ impl Design<'_> {
             })
             .collect::<Result<_, Refusal>>()?;
         // A PhaseProduct band node of radix k carries its own part and 2k - 1
-        // checkpoint calls.
-        if calls.len() != 2 * usize::from(radix) - 1 {
+        // checkpoint calls; a PhaseTripleProduct band node carries 3k - 2.
+        let expected_calls = if self.sides == 3 {
+            3 * usize::from(radix) - 2
+        } else {
+            2 * usize::from(radix) - 1
+        };
+        if calls.len() != expected_calls {
             return Err(option_unavailable(format!(
                 "a band node of radix {radix} with {} checkpoints has no design tree yet",
                 calls.len()
@@ -258,10 +303,7 @@ pub fn tree_from_product(
             "the board and the design's mode name different products",
         ));
     }
-    if triple {
-        return Err(option_unavailable("a product of three registers has no design tree yet"));
-    }
-    let sides = 2;
+    let sides = if triple { 3 } else { 2 };
     let graph = product["graph"]
         .as_array()
         .filter(|g| !g.is_empty())
@@ -361,11 +403,21 @@ mod tests {
     }
 
     #[test]
-    fn a_three_register_design_waits_for_its_decoder() {
+    fn a_three_register_design_decodes_to_a_tree() {
         let request = json!({"mode": "PhaseTripleProduct", "bands": [band(2)]});
-        let product = json!({"mode": "PhaseTripleProduct", "width": 9, "graph": []});
-        let r = tree_from_product(&request, &product, Board::Ptp).unwrap_err();
-        assert_eq!(r.code, OPTION_UNAVAILABLE);
+        let product = json!({
+            "mode": "PhaseTripleProduct", "width": 16,
+            "graph": [
+                {"width": 16, "band": 0, "common": 9, "children": [1, 1, 1, 1]},
+                {"width": 9, "band": null, "common": 0, "children": []},
+            ],
+        });
+        let tree = tree_from_product(&request, &product, Board::Ptp).unwrap();
+        let Tree::Conn { conn: Connector::Par, children } = &tree.root else { panic!() };
+        let Tree::Conn { conn, children: kids } = &children[0] else { panic!() };
+        // frame = 3 sides x (2 * 9 - 16) = 6; arity = 1 + 4 = 5.
+        assert_eq!(*conn, Connector::TreeNode { arity: 5, frame: 6 });
+        assert_eq!(kids.len(), 5);
     }
 
     #[test]

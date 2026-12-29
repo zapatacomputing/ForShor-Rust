@@ -9,6 +9,7 @@ use forshor_schema::{Refusal, RefusalClass};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod decode_compose;
 pub mod decode_full;
 pub mod decode_pp;
 #[cfg(test)]
@@ -35,6 +36,7 @@ pub fn decode(req: &Value) -> Result<DesignTree, Refusal> {
         "pp" => decode_pp(req, Board::Pp),
         "ptp" => decode_pp(req, Board::Ptp),
         "full" => decode_full_message(req),
+        "compose" | "substitute" => decode_compose::decode_compose_message(req),
         _ => Err(Refusal::new(
             BOARD_PENDING,
             RefusalClass::Stop,
@@ -127,8 +129,9 @@ fn route_doc(req: &Value) -> (Value, bool) {
         (refusal_doc(ROUTE_SCHEMA, &Refusal::new(code, RefusalClass::Stop, reason)), false)
     };
     let routed = match board {
-        "pp" => price_pp::route(req),
+        "pp" | "ptp" => price_pp::route(req),
         "full" => price_full::route(req),
+        "compose" | "substitute" => decode_compose::route(req),
         _ => return refusal(BOARD_PENDING, format!("board `{board}` is not priced by the design pricer yet")),
     };
     match routed {
@@ -186,7 +189,7 @@ mod tests {
 
     #[test]
     fn every_other_board_is_pending_for_now() {
-        for b in ["compose", "comp_plan", "nope"] {
+        for b in ["comp_plan", "nope"] {
             let (doc, ok) = run(Output::Json, json!({"board": b}).to_string().as_bytes());
             assert!(!ok);
             assert_eq!(doc["reason"], BOARD_PENDING);

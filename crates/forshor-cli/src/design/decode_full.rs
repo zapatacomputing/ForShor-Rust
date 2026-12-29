@@ -238,12 +238,29 @@ pub fn legacy_block(name: &str, q: u64, base_t: u64, rotations: u64) -> Result<D
 
 /// The resolved component ledger of a full-board message's product request.
 pub fn ledger_of(req: &Value) -> Result<Value, Refusal> {
-    let request = req
-        .get("request")
-        .filter(|r| r.is_object())
-        .ok_or_else(|| malformed("the message carries no product request"))?;
+    let request = super::decode_pp::product_request(req)
+        .map_err(|_| malformed("the message carries no product request"))?;
+    let mut cleaned;
+    let request: &Value = if request.get("pp_modmul_score") == Some(&Value::Bool(true)) {
+        cleaned = request.into_owned();
+        if let Some(obj) = cleaned.as_object_mut() {
+            obj.remove("pp_modmul_score");
+        }
+        &cleaned
+    } else {
+        request.as_ref()
+    };
     if request["overflow"] == "shave" {
         return Err(option_unavailable("an ancilla-free walk has no design tree yet"));
+    }
+    if request["sliced_add"] == true {
+        let mut unsliced = request.clone();
+        if let Some(obj) = unsliced.as_object_mut() {
+            obj.remove("sliced_add");
+        }
+        if native_census::derive(&unsliced).is_ok() {
+            return Err(option_unavailable("a sliced walk is priced as a legacy block"));
+        }
     }
     native_census::derive(request).map_err(|e| {
         if e.starts_with("census requires") {
@@ -255,18 +272,50 @@ pub fn ledger_of(req: &Value) -> Result<Value, Refusal> {
 }
 
 /// Decodes a full-board message into its design tree: the plain order-finding
-/// walk of the request it carries, at the readout it declares.
+/// walk of the request it carries, at the readout it declares, or its legacy
+/// block when the request uses an ancilla-free walk or a sliced overlay.
 pub fn decode_full(req: &Value, geometry: &OrderFindingGeometry) -> Result<DesignTree, Refusal> {
-    let row = ledger_of(req)?;
-    let measured = req["submitted"]["submitted_readout"] == "semiclassical";
-    tree_from_walk(&row, measured, geometry)
+    match ledger_of(req) {
+        Ok(row) => {
+            let measured = req["submitted"]["submitted_readout"] == "semiclassical";
+            tree_from_walk(&row, measured, geometry)
+        }
+        Err(r) if r.code == OPTION_UNAVAILABLE => {
+            let request = super::decode_pp::product_request(req)
+                .map_err(|_| malformed("the message carries no product request"))?;
+            let block_name = if request["overflow"] == "shave" {
+                "borrow"
+            } else if request["sliced_add"] == true {
+                "sliced"
+            } else {
+                "census"
+            };
+            legacy_block(block_name, geometry.base_registers_coherent, 0, 0)
+        }
+        Err(r) => Err(r),
+    }
 }
 
 /// The geometry a full-board message prices at: the one its ledger's own stated
-/// operand width gives. Never a default.
+/// operand width gives.
 pub fn geometry_for(req: &Value) -> Result<OrderFindingGeometry, Refusal> {
-    let row = ledger_of(req)?;
-    geometry_of(&row)
+    match ledger_of(req) {
+        Ok(row) => geometry_of(&row),
+        Err(r) if r.code == OPTION_UNAVAILABLE => {
+            let request = super::decode_pp::product_request(req)
+                .map_err(|_| malformed("the message carries no product request"))?;
+            let n = request["widths"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_u64)
+                .and_then(|w| u32::try_from(w).ok())
+                .unwrap_or(2048);
+            OrderFindingGeometry::for_n(n).map_err(|e| {
+                Refusal::new(e.code(), RefusalClass::Limit, format!("this run's width has no geometry: {n}"))
+            })
+        }
+        Err(r) => Err(r),
+    }
 }
 
 #[cfg(test)]
