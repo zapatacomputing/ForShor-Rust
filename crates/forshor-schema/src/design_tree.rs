@@ -78,9 +78,13 @@ pub enum Connector {
     Adj,
     Repeat { count: u64 },
     Par,
-    /// `radix` is k (needs `2k` children: own part, then `2k - 1`); `frame` is the
-    /// growth-bit reserve held for the whole node.
-    TreeNode { radix: u8, frame: u64 },
+    /// A band node. `arity` is the number of children, its own part first (at
+    /// least 2). `frame` is the dx + dz workspace the node holds for its whole
+    /// run: the growth bits of its operands (k copies of the working width less
+    /// the operand width, summed over the sides), resident under its own part and
+    /// under every checkpoint call. So peak = max(peak of the children) + frame
+    /// and live = max(live of the children) + frame; child 0's peak excludes it.
+    TreeNode { arity: u8, frame: u64 },
     WindowStep { windows: u64 },
     Module { slot: String },
     Overlay { scope: String, form: String },
@@ -108,14 +112,14 @@ impl Connector {
                     return Err(rule(DESIGN_TREE_EMPTY, "Seq/Par needs at least one child"));
                 }
             }
-            Connector::TreeNode { radix, .. } => {
-                if *radix < 2 {
-                    return Err(rule(DESIGN_TREE_ARITY, "TreeNode radix must be at least 2"));
+            Connector::TreeNode { arity, .. } => {
+                if *arity < 2 {
+                    return Err(rule(DESIGN_TREE_ARITY, "TreeNode arity must be at least 2"));
                 }
-                if n != 2 * (*radix as usize) {
+                if n != *arity as usize {
                     return Err(rule(
                         DESIGN_TREE_ARITY,
-                        format!("TreeNode radix {radix} needs {} children, got {n}", 2 * (*radix as usize)),
+                        format!("TreeNode declares {arity} children, got {n}"),
                     ));
                 }
             }
@@ -235,8 +239,8 @@ impl DesignTree {
                         Connector::Ctrl { controls } => tokens.extend([3, *controls]),
                         Connector::Adj => tokens.push(4),
                         Connector::Repeat { count } => tokens.extend([5, *count as u32, (*count >> 32) as u32]),
-                        Connector::TreeNode { radix, frame } => {
-                            tokens.extend([6, *radix as u32, *frame as u32, (*frame >> 32) as u32])
+                        Connector::TreeNode { arity, frame } => {
+                            tokens.extend([6, *arity as u32, *frame as u32, (*frame >> 32) as u32])
                         }
                         Connector::WindowStep { windows } => {
                             tokens.extend([7, *windows as u32, (*windows >> 32) as u32])

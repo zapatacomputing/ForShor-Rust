@@ -191,23 +191,34 @@ fn log2_upper_int_rat(x: &BigUint, bits: usize) -> (BigUint, BigUint) {
     (total_num, two_bits)
 }
 
+/// 100% float-free exact rational Ross-Selinger T per rotation at `eps = 1 / inv_eps`:
+/// `max(1, (123/40) * log2_upper(inv_eps, 24) + 43/50)` as `(num, den)`. The one
+/// per-rotation law of this board: the totals below and every caller that prices a
+/// single rotation site use it, so a rotation is never priced twice over.
+pub fn rs_t_per_rotation(inv_eps: &BigUint) -> (BigUint, BigUint) {
+    let (lg_num, lg_den) = log2_upper_int_rat(inv_eps, 24);
+    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
+    let per_num = lg_num * 615u32 + &lg_den * 172u32;
+    let per_den = lg_den * 200u32;
+    if per_num < per_den {
+        (BigUint::one(), BigUint::one())
+    } else {
+        (per_num, per_den)
+    }
+}
+
 /// 100% float-free exact rational Ross-Selinger total T-count `(t_num, t_den, t_ceil)`
 /// at standard board pool `eps = 1 / (200 * rotations)`:
 /// `T = base + rotations * max(1, (123/40) * log2_upper(200 * rotations, 24) + 43/50)`.
-fn exact_rs_total_t_rat(base: &BigUint, rotations: &BigUint) -> (BigUint, BigUint, BigUint) {
+pub(crate) fn exact_rs_total_t_rat(
+    base: &BigUint,
+    rotations: &BigUint,
+) -> (BigUint, BigUint, BigUint) {
     if rotations.is_zero() {
         return (base.clone(), BigUint::one(), base.clone());
     }
     let inv_eps = rotations * 200u32;
-    let (lg_num, lg_den) = log2_upper_int_rat(&inv_eps, 24);
-    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
-    let per_num = lg_num * 615u32 + &lg_den * 172u32;
-    let per_den = lg_den * 200u32;
-    let (eff_num, eff_den) = if per_num < per_den {
-        (BigUint::one(), BigUint::one())
-    } else {
-        (per_num, per_den)
-    };
+    let (eff_num, eff_den) = rs_t_per_rotation(&inv_eps);
     let tot_num = base * &eff_den + rotations * &eff_num;
     let tot_ceil = (&tot_num + &eff_den - BigUint::one()) / &eff_den;
     (tot_num, eff_den, tot_ceil)
@@ -301,6 +312,131 @@ fn check_dag_conservation(graph: &[ExtNode], order: &[usize], units: &[u64], exp
     Ok(())
 }
 
+/// The census price of a grow design: Toffoli, AND, rotation and leaf counts
+/// summed over its call graph with their conservation checks, the live peak
+/// over its paths, and the control charges. Only the boards the design pricer
+/// does not price yet still take it.
+fn grow_census(
+    req: &Request,
+    graph: &[ExtNode],
+    order: &[usize],
+    root_widths: &[u32],
+    control_wires: u32,
+    triple: bool,
+) -> Outcome<serde_json::Map<String, Value>> {
+    // Exact node costs & conservation checks.
+    let mut toffoli = BigUint::zero();
+    let mut ands = BigUint::zero();
+    let mut rotations = BigUint::zero();
+    let mut leaves = BigUint::zero();
+    let mut node_tof = vec![0u64; graph.len()];
+    let mut node_and = vec![0u64; graph.len()];
+    let mut node_rot = vec![0u64; graph.len()];
+    let mut node_leaf = vec![0u64; graph.len()];
+    let mut node_scratch = vec![0u64; graph.len()];
+
+    // Recompute occurrence weights for cost accumulation.
+    let mut occ = vec![BigUint::zero(); graph.len()];
+    occ[0] = BigUint::one();
+    for &i in order {
+        let count = occ[i].clone();
+        for &c in &graph[i].children {
+            occ[c] += &count;
+        }
+        if let Some(band) = graph[i].band {
+            let mut t_sum = 0u64;
+            let mut a_sum = 0u64;
+            let mut s_max = 0u64;
+            for &cw in &graph[i].common {
+                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
+                t_sum += t;
+                a_sum += a;
+                s_max = s_max.max(ex);
+            }
+            node_tof[i] = t_sum;
+            node_and[i] = a_sum;
+            node_scratch[i] = s_max;
+            toffoli += &count * t_sum;
+            ands += &count * a_sum;
+        } else {
+            let (t, a, r) = leaf_tariff_rect(&graph[i].widths, triple);
+            node_tof[i] = t;
+            node_and[i] = a;
+            node_rot[i] = r;
+            node_leaf[i] = 1;
+            toffoli += &count * t;
+            ands += &count * a;
+            rotations += &count * r;
+            leaves += &count;
+        }
+    }
+    check_dag_conservation(graph, order, &node_tof, &toffoli)?;
+    check_dag_conservation(graph, order, &node_and, &ands)?;
+    check_dag_conservation(graph, order, &node_rot, &rotations)?;
+    check_dag_conservation(graph, order, &node_leaf, &leaves)?;
+
+    // Live workspace peak across DAG paths.
+    let mut peak = vec![0u64; graph.len()];
+    let mut max_scratch = 0u64;
+    for &i in order.iter().rev() {
+        if let Some(band) = graph[i].band {
+            let k = u64::from(req.bands[band].k);
+            let growth: u64 = graph[i]
+                .common
+                .iter()
+                .zip(&graph[i].widths)
+                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
+                .sum();
+            let kids = graph[i]
+                .children
+                .iter()
+                .map(|&j| peak[j])
+                .max()
+                .unwrap_or(0);
+            let own = node_scratch[i];
+            max_scratch = max_scratch.max(node_scratch[i]);
+            peak[i] = growth + kids.max(own);
+        } else {
+            peak[i] = leaf_need_rect(&graph[i].widths, triple);
+        }
+    }
+    let _ = max_scratch;
+    let tail = 0u64;
+    let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
+
+    // Control / masking charges.
+    let ctrl_extra_q: u64;
+    if control_wires > 0 {
+        let reduce_ands = u64::from(control_wires.saturating_sub(1));
+        if req.masked {
+            let min_root = u64::from(root_widths.iter().copied().min().unwrap_or(0));
+            ands += BigUint::from(reduce_ands + min_root);
+            ctrl_extra_q = u64::from(control_wires) + reduce_ands + min_root;
+        } else {
+            // Leaf-controlled: +1 AND per product-bit rotation + multi-control reduction ANDs.
+            ands += &rotations + BigUint::from(reduce_ands);
+            ctrl_extra_q = u64::from(control_wires) + reduce_ands + 1;
+        }
+    } else {
+        ctrl_extra_q = 0;
+    }
+
+    let live = base_regs + peak[0] + tail + ctrl_extra_q;
+    let base = (&toffoli + &ands) * 4u32;
+    let (fit, label) = fit_cost(&base, &rotations);
+
+    let mut fields = serde_json::Map::new();
+    fields.insert("T_label".into(), json!(label));
+    fields.insert("T".into(), json!(fit));
+    fields.insert("Q".into(), json!(live));
+    fields.insert("base_T".into(), json!(base.to_string()));
+    fields.insert("leaves".into(), json!(leaves.to_string()));
+    fields.insert("toffoli".into(), json!(toffoli.to_string()));
+    fields.insert("and".into(), json!(ands.to_string()));
+    fields.insert("rotations".into(), json!(rotations.to_string()));
+    Ok(fields)
+}
+
 fn build_grow_extended(
     req: &Request,
     tables: &[Rc<Table>],
@@ -308,6 +444,7 @@ fn build_grow_extended(
     tree_tokens: Option<&[u32]>,
     root_widths: &[u32],
     control_wires: u32,
+    census: bool,
 ) -> Outcome<Value> {
     let triple = req.triple();
     let sides = if triple { 3usize } else { 2usize };
@@ -438,106 +575,15 @@ fn build_grow_extended(
     }
     check_dag_conservation(&graph, &order, &vec![1u64; graph.len()], &calls)?;
 
-    // Exact node costs & conservation checks.
-    let mut toffoli = BigUint::zero();
-    let mut ands = BigUint::zero();
-    let mut rotations = BigUint::zero();
-    let mut leaves = BigUint::zero();
-    let mut node_tof = vec![0u64; graph.len()];
-    let mut node_and = vec![0u64; graph.len()];
-    let mut node_rot = vec![0u64; graph.len()];
-    let mut node_leaf = vec![0u64; graph.len()];
-    let mut node_scratch = vec![0u64; graph.len()];
-
-    // Recompute occurrence weights for cost accumulation.
-    let mut occ = vec![BigUint::zero(); graph.len()];
-    occ[0] = BigUint::one();
-    for &i in &order {
-        let count = occ[i].clone();
-        for &c in &graph[i].children {
-            occ[c] += &count;
-        }
-        if let Some(band) = graph[i].band {
-            let mut t_sum = 0u64;
-            let mut a_sum = 0u64;
-            let mut s_max = 0u64;
-            for &cw in &graph[i].common {
-                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
-                t_sum += t;
-                a_sum += a;
-                s_max = s_max.max(ex);
-            }
-            node_tof[i] = t_sum;
-            node_and[i] = a_sum;
-            node_scratch[i] = s_max;
-            toffoli += &count * t_sum;
-            ands += &count * a_sum;
-        } else {
-            let (t, a, r) = leaf_tariff_rect(&graph[i].widths, triple);
-            node_tof[i] = t;
-            node_and[i] = a;
-            node_rot[i] = r;
-            node_leaf[i] = 1;
-            toffoli += &count * t;
-            ands += &count * a;
-            rotations += &count * r;
-            leaves += &count;
-        }
-    }
-    check_dag_conservation(&graph, &order, &node_tof, &toffoli)?;
-    check_dag_conservation(&graph, &order, &node_and, &ands)?;
-    check_dag_conservation(&graph, &order, &node_rot, &rotations)?;
-    check_dag_conservation(&graph, &order, &node_leaf, &leaves)?;
-
-    // Live workspace peak across DAG paths.
-    let mut peak = vec![0u64; graph.len()];
-    let mut max_scratch = 0u64;
-    for &i in order.iter().rev() {
-        if let Some(band) = graph[i].band {
-            let k = u64::from(req.bands[band].k);
-            let growth: u64 = graph[i]
-                .common
-                .iter()
-                .zip(&graph[i].widths)
-                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
-                .sum();
-            let kids = graph[i]
-                .children
-                .iter()
-                .map(|&j| peak[j])
-                .max()
-                .unwrap_or(0);
-            let own = node_scratch[i];
-            max_scratch = max_scratch.max(node_scratch[i]);
-            peak[i] = growth + kids.max(own);
-        } else {
-            peak[i] = leaf_need_rect(&graph[i].widths, triple);
-        }
-    }
-    let _ = max_scratch;
-    let tail = 0u64;
-    let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
-
-    // Control / masking charges.
-    let ctrl_extra_q: u64;
-    if control_wires > 0 {
-        let reduce_ands = u64::from(control_wires.saturating_sub(1));
-        if req.masked {
-            let min_root = u64::from(root_widths.iter().copied().min().unwrap_or(0));
-            ands += BigUint::from(reduce_ands + min_root);
-            ctrl_extra_q = u64::from(control_wires) + reduce_ands + min_root;
-        } else {
-            // Leaf-controlled: +1 AND per product-bit rotation + multi-control reduction ANDs.
-            ands += &rotations + BigUint::from(reduce_ands);
-            ctrl_extra_q = u64::from(control_wires) + reduce_ands + 1;
-        }
+    // A design the design pricer prices carries only the labels of its bill;
+    // its counts and widths are filled in by that pricer.
+    let priced = if census {
+        Some(grow_census(req, &graph, &order, root_widths, control_wires, triple)?)
+    } else if control_wires > 0 {
+        return Err(Error::Disagreement);
     } else {
-        ctrl_extra_q = 0;
-    }
-
-    let live = base_regs + peak[0] + tail + ctrl_extra_q;
-    let base = (&toffoli + &ands) * 4u32;
-    let (fit, label) = fit_cost(&base, &rotations);
+        None
+    };
 
     let equal_root = root_widths.windows(2).all(|w| w[0] == w[1]);
     let graph_json: Vec<Value> = graph
@@ -603,7 +649,7 @@ fn build_grow_extended(
         }
     }
 
-    let resources = json!({
+    let mut resources = json!({
         "basis": if !req.exact_widths {
             "legacy_single_product_scan"
         } else if triple && has_tree {
@@ -619,16 +665,11 @@ fn build_grow_extended(
         "control_wires": control_wires,
         "masked": req.masked,
         "delta": 0.01,
-        "T_label": label,
-        "T": fit,
-        "Q_label": "live_formula",
-        "Q": live,
-        "base_T": base.to_string(),
-        "leaves": leaves.to_string(),
-        "toffoli": toffoli.to_string(),
-        "and": ands.to_string(),
-        "rotations": rotations.to_string()
+        "Q_label": "live_formula"
     });
+    if let (Some(fields), Value::Object(doc)) = (priced, &mut resources) {
+        doc.extend(fields);
+    }
 
     Ok(json!({
         "nodes": nodes_json,
@@ -2886,7 +2927,7 @@ pub fn evaluate_single_plan(
 ) -> Outcome<Value> {
     match &req.overflow {
         OverflowSpec::Uniform(Overflow::Grow) => {
-            build_grow_extended(req, tables, thresholds, tree_tokens, root_widths, control_wires)
+            build_grow_extended(req, tables, thresholds, tree_tokens, root_widths, control_wires, true)
         }
         OverflowSpec::Uniform(Overflow::Shave) => build_shave_extended(
             req,
@@ -2911,14 +2952,47 @@ pub fn evaluate_single_plan(
     }
 }
 
-pub fn evaluate(
+/// An extended design up to its digest: the plan document, the reply without
+/// the plan's fields and `plan_sha256`, the request's normalized bytes and the
+/// inverse-certificate flags. Without `census` the plan's bill holds only its
+/// labels, for the design pricer to complete (`finish_parts` then digests it).
+pub struct ExtendedParts {
+    pub plan_doc: Value,
+    pub reply: Value,
+    pub normalized: Vec<u8>,
+    pub inv_cert_proofs: Option<Value>,
+}
+
+pub fn finish_parts(parts: ExtendedParts) -> Outcome<Value> {
+    let ExtendedParts { plan_doc, mut reply, normalized, inv_cert_proofs } = parts;
+    let mut hasher = Sha256::new();
+    hasher.update(crate::PROFILE.as_bytes());
+    hasher.update([0]);
+    hasher.update(&normalized);
+    hasher.update([0]);
+    serde_json::to_writer(&mut hasher, &plan_doc).map_err(|_| Error::Limit("plan_encoding"))?;
+    reply["plan_sha256"] = Value::String(format!("{:x}", hasher.finalize()));
+    if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, plan_doc) {
+        doc.extend(fields);
+        if let Some(proofs) = inv_cert_proofs {
+            doc.insert("inv_cert_proofs".to_owned(), proofs);
+        }
+    } else {
+        return Err(Error::Disagreement);
+    }
+    Ok(reply)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_parts(
     req: &Request,
     tables: &[Rc<Table>],
     thresholds: &[u64],
     built: usize,
     total: &Budget,
     delta: Option<(u128, u128)>,
-) -> Outcome<Value> {
+    census: bool,
+) -> Outcome<ExtendedParts> {
     if req.pp_modmul_score && req.triple() {
         return Err(Error::Refused("pp_modmul_requires_pp"));
     }
@@ -2967,6 +3041,9 @@ pub fn evaluate(
     let forest = extract_forest(req)?;
 
     let plan_doc = if let Some(members_spec) = forest {
+        if !census {
+            return Err(Error::Disagreement);
+        }
         let mut members_out = Vec::with_capacity(members_spec.len());
         let mut agg_calls = BigUint::zero();
         let mut agg_base = BigUint::zero();
@@ -3067,16 +3144,25 @@ pub fn evaluate(
                 return Err(Error::Refused("tree"));
             }
         }
-        let mut single_doc = evaluate_single_plan(
-            req,
-            tables,
-            thresholds,
-            single_tree,
-            &root_widths,
-            control_wires,
-            cfg,
-            slice_ref,
-        )?;
+        let mut single_doc = if census {
+            evaluate_single_plan(
+                req,
+                tables,
+                thresholds,
+                single_tree,
+                &root_widths,
+                control_wires,
+                cfg,
+                slice_ref,
+            )?
+        } else {
+            // Only an uncontrolled grow design without a forest, slice policy
+            // or multiplier score comes here (`crate::fold_gap`).
+            if !matches!(req.overflow, OverflowSpec::Uniform(Overflow::Grow)) || req.pp_modmul_score {
+                return Err(Error::Disagreement);
+            }
+            build_grow_extended(req, tables, thresholds, single_tree, &root_widths, control_wires, false)?
+        };
         if req.pp_modmul_score {
             let n_bits = root_widths.iter().copied().max().unwrap_or(2048);
             let mm = compute_pp_modmul_score(req, tables, thresholds, single_tree, n_bits, cfg)?;
@@ -3086,12 +3172,6 @@ pub fn evaluate(
     };
 
     let normalized = serde_json::to_vec(req).map_err(|_| Error::Limit("request_encoding"))?;
-    let mut hasher = Sha256::new();
-    hasher.update(crate::PROFILE.as_bytes());
-    hasher.update([0]);
-    hasher.update(&normalized);
-    hasher.update([0]);
-    serde_json::to_writer(&mut hasher, &plan_doc).map_err(|_| Error::Limit("plan_encoding"))?;
 
     let table_ids: Vec<_> = tables.iter().map(|t| &t.tag).collect();
     let general: Vec<_> = tables.iter().map(|t| t.general).collect();
@@ -3107,7 +3187,7 @@ pub fn evaluate(
     } else {
         "product_structure"
     };
-    let mut reply = json!({
+    let reply = json!({
         "ok": true,
         "state": "structural",
         "mode": req.mode,
@@ -3126,7 +3206,6 @@ pub fn evaluate(
         "table_evidence": if certificates.iter().all(|v| *v) { "verified_matrix_and_columns" } else { "verified_matrix" },
         "matrix_proofs": tables.len(),
         "design_sha256": digest(&normalized),
-        "plan_sha256": format!("{:x}", hasher.finalize()),
         "metrics": {
             "tables_built": built,
             "tables_reused": tables.len() - built,
@@ -3134,14 +3213,8 @@ pub fn evaluate(
             "bigint_cells": total.wide
         }
     });
-    if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, plan_doc) {
-        doc.extend(fields);
-        if req.has_any_inv_cert() {
-            let inv_proofs: Vec<_> = tables.iter().map(|t| t.inv_cert_verified).collect();
-            doc.insert("inv_cert_proofs".to_owned(), json!(inv_proofs));
-        }
-    } else {
-        return Err(Error::Disagreement);
-    }
-    Ok(reply)
+    let inv_cert_proofs = req
+        .has_any_inv_cert()
+        .then(|| json!(tables.iter().map(|t| t.inv_cert_verified).collect::<Vec<_>>()));
+    Ok(ExtendedParts { plan_doc, reply, normalized, inv_cert_proofs })
 }

@@ -3,10 +3,24 @@
 version = 4
 
 [[package]]
+name = "adder_split"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "b2u_kick"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "b3_atlas"
@@ -78,6 +92,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design_decode"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "design_fold"
 version = "0.1.0"
 dependencies = [
@@ -110,6 +131,13 @@ version = "0.1.0"
 
 [[package]]
 name = "exact_ledger"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "expander_check"
 version = "0.1.0"
 dependencies = [
  "vstd",
@@ -152,6 +180,7 @@ version = "1.1.0"
 dependencies = [
  "b3_atlas",
  "borrow_primitive",
+ "design_decode",
  "exact_budget",
  "f2_phase_verus",
  "forshor-components",
@@ -159,6 +188,7 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-mb-linear-qft",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
  "forshor-receipt",
@@ -253,7 +283,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "forshor-kernel-anf-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-ip-modmul"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-mb-linear-qft"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-merged-window"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "forshor-kernel-op-ir"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "forshor-kernel-synth-seven"
 version = "0.1.0"
 dependencies = [
  "vstd",
@@ -274,6 +339,60 @@ dependencies = [
  "forshor-components",
  "forshor-schema",
  "rns_arith_s5_core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-ip-modmul"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-ip-modmul",
+ "forshor-schema",
+ "num-bigint",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-lookup-anf"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-anf-window",
+ "forshor-schema",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-mb-linear-qft"
+version = "0.1.0"
+dependencies = [
+ "exact_ledger",
+ "expander_check",
+ "forshor-components",
+ "forshor-kernel-mb-linear-qft",
+ "forshor-schema",
+ "num-bigint",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-merged-window"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-kernel-merged-window",
+ "forshor-schema",
  "serde",
  "serde_json",
  "sha2",
@@ -378,6 +497,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hrs_signed_leaf"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -443,7 +569,9 @@ dependencies = [
 name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "borrow_primitive",
+ "hrs_signed_leaf",
  "method_rules",
  "num-bigint",
  "num-traits",
@@ -488,9 +616,11 @@ dependencies = [
 name = "native_borrow"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "b3_atlas",
  "borrow_primitive",
  "forshor_product",
+ "hrs_signed_leaf",
  "legacy_shared",
  "native_synthesis",
  "num-bigint",
@@ -631,6 +761,8 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
+ "hrs_signed_leaf",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -649,6 +781,7 @@ dependencies = [
 name = "native_j5hybrid"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -696,6 +829,7 @@ dependencies = [
 name = "native_kicks"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -766,6 +900,7 @@ dependencies = [
 name = "native_sliced"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "forshor_product",
  "native_census",
  "native_grow",

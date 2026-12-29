@@ -354,7 +354,7 @@ impl MergedWindowProvider {
                         }
                         if spec.algebraic_degree >= 2 && spec.declared_and_nodes == 0 {
                             return Err(Refusal::new(
-                                "E:anf-cl10-and-separation",
+                                "E:anf-and-separation",
                                 RefusalClass::Rejection,
                                 format!(
                                     "step {} AnfRedef encoding `{enc_id}` has degree {} >= 2 with 0 AND nodes",
@@ -395,7 +395,7 @@ impl MergedWindowProvider {
                         let raw_ands = anf_and_nodes_override.unwrap_or(step.table_width_in);
                         if raw_ands == 0 {
                             return Err(Refusal::new(
-                                "E:anf-cl10-and-separation",
+                                "E:anf-and-separation",
                                 RefusalClass::Rejection,
                                 format!(
                                     "anti-promotion refusal: step {} AnfRedef cannot bill 0 AND nodes on untrusted override",
@@ -928,7 +928,7 @@ mod tests {
             p.evaluate_detailed(&anf_req, Some(&dummy), None, Some(0))
                 .unwrap_err()
                 .code,
-            "E:anf-cl10-and-separation"
+            "E:anf-and-separation"
         );
 
         // negative control: Unattested AnfRedef claiming S5 MUST fail with E:assurance-promotion!

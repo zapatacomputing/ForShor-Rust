@@ -27,7 +27,7 @@ fn tuple(o: &FoldOut) -> (u128, u128, u128, u64, u64) {
 }
 
 const MIXED: [u32; 26] =
-    [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 2, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4];
+    [1, 4, 5, 3, 0, 0, 0, 3, 1, 0, 1, 6, 4, 0, 0, 0, 2, 0, 3, 0, 3, 0, 3, 4, 0, 4];
 
 #[test]
 fn mixed_tree_exact() {
@@ -66,7 +66,7 @@ fn par_sum_when_tight() {
 #[test]
 fn treenode_frame() {
     // max(own, children) + frame, on both peak and live.
-    let o = fold(&[6, 2, 7, 0, 0, 2, 0, 3, 0, 3, 0, 3], &costs(), 6).unwrap();
+    let o = fold(&[6, 4, 7, 0, 0, 2, 0, 3, 0, 3, 0, 3], &costs(), 6).unwrap();
     assert_eq!((o.peak, o.live), (48, 48));
 }
 
@@ -79,6 +79,7 @@ fn malformed_tokens() {
         &[5, 0, 0, 0, 0][..],
         &[0, 0, 0, 0][..],
         &[6, 1, 0, 0, 0, 0][..],
+        &[6, 3, 0, 0, 0, 0, 0, 0][..],
         &[9, 0, 0][..],
         &[2, 0][..],
     ] {
@@ -96,4 +97,15 @@ fn occurrences_scale_with_enclosing_repeats() {
     let mut occ = [0u128; 5];
     occurrences(&tokens, 5, &mut occ).unwrap();
     assert_eq!(occ, [18, 0, 0, 0, 0]);
+}
+
+#[test]
+fn fold_rounds_expected_t_once_at_root() {
+    // Two adaptive-b3 subtrees with t_exact = 5/2 and 7/2 (common denominator t_den = 2):
+    // root T must round once as ceil((5 + 7) / 2) = 6, NOT ceil(5/2) + ceil(7/2) = 3 + 4 = 7.
+    let tokens = [1u32, 2, 0, 0, 0, 1];
+    let b3_costs = [nc(5, 0, 5, 5), nc(7, 0, 5, 5)];
+    let o = fold(&tokens, &b3_costs, 2).unwrap();
+    assert_eq!(o.t_num, 12);
+    assert_eq!(o.t_ceil, 6);
 }

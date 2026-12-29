@@ -575,7 +575,7 @@ impl AnfEncodingSpec {
         if is_unverified {
             if self.algebraic_degree >= 2 && self.declared_and_nodes == 0 {
                 return Err(Refusal::new(
-                    "E:anf-cl10-and-separation",
+                    "E:anf-and-separation",
                     RefusalClass::Rejection,
                     "AND-node accounting violation: unverified_external_model with algebraic_degree >= 2 requires explicit declared_and_nodes >= 1 (never aliased to declared_clean_ancilla_peak)",
                 ));
@@ -756,7 +756,7 @@ mod tests {
         spec.declared_and_nodes = 0;
         assert_eq!(
             spec.validate().unwrap_err().code,
-            "E:anf-cl10-and-separation"
+            "E:anf-and-separation"
         );
 
         spec.declared_and_nodes = 3;

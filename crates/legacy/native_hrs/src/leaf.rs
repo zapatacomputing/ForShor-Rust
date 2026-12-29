@@ -399,11 +399,9 @@ pub(crate) fn settle_b2<'a>(
     let b2 = (4u64..=256)
         .find(|b| need <= (&b2_share << (*b as usize)))
         .ok_or("hybrid synthesis pool exhausted")?;
-    let carries = b2 - 3;
-    let per_site_t = 4 * carries + 1;
-    let b2_phase_t = b2_sites
-        .checked_mul(per_site_t)
-        .ok_or("hybrid count overflow")?;
+    let (b2_phase_t_128, carries) = b2u_kick::b2u_kick(b2_sites, b2 as u32, true);
+    let per_site_t = b2u_kick::b2r_site_t(b2 as u32);
+    let b2_phase_t = u64::try_from(b2_phase_t_128).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run
         .cost
         .base
@@ -732,9 +730,7 @@ impl ShapeWalker {
 }
 
 fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
+    hrs_signed_leaf::cma_rows(w as u32, g as u32)
 }
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
@@ -1032,7 +1028,10 @@ pub(crate) fn settle_cma<'a>(
         let shell_saving: u64 = g
             .cat
             .iter()
-            .map(|(&(lx, lz), &m)| 8 * (2 * (lx + lz) - 2 - lx.max(lz)) * m * g.calls)
+            .map(|(&(lx, lz), &m)| {
+                let (_, _, sav) = hrs_signed_leaf::hrs_signed_leaf_rect(lx as u32, lz as u32);
+                sav * m * g.calls
+            })
             .sum();
         let row_t = plan.ands.checked_mul(4).ok_or("hybrid count overflow")?;
         let removed: u64 = g
@@ -1044,9 +1043,7 @@ pub(crate) fn settle_cma<'a>(
             .cat
             .keys()
             .map(|&(lx, lz)| {
-                let n = lx + lz;
-                let q = if g.controlled { n } else { 0 };
-                n + (2 * lz + 1).max(q + plan.width - 2)
+                hrs_signed_leaf::cma_leaf_qubits(lx as u32, lz as u32, plan.width as u32, g.controlled)
             })
             .max()
             .unwrap_or(0);

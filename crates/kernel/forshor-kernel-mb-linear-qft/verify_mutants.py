@@ -93,6 +93,21 @@ MUTANTS: list[tuple[str, str, str]] = [
         "let tvd_den: u128 = 2u128 * scale_den;",
         "let tvd_den: u128 = scale_den;",
     ),
+    (
+        "q2-drop-decoder-item",
+        "    let sum1: u128 = match checked_add_u128(trunc_scaled, fact_scaled) {",
+        "    let sum1: u128 = match checked_add_u128(trunc_scaled, 0u128) {",
+    ),
+    (
+        "q2-alpha-le-tau",
+        "    if lhs < rhs {",
+        "    if lhs <= rhs {",
+    ),
+    (
+        "q2-per-site-ceil-expected-t",
+        "    let t_ceil: u128 = ceil_div_u128(total_num, t_den);",
+        "    let t_ceil: u128 = ceil_div_u128(site_t_num, t_den) * (n_sites as u128);",
+    ),
 ]
 
 

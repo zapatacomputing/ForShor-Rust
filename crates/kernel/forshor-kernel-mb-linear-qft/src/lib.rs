@@ -1011,6 +1011,7 @@ pub fn mb_qft_error_bound_and_tvd_checked(
             && (mode != MODE_BREEDING_FACTORY || decay_num >= 1u128)
             && eps_rot_den >= 1u128
             && (eps_d as nat) >= trunc_term
+            && (mode == MODE_BREEDING_FACTORY ==> (eps_d as nat) >= trunc_term + 1nat)
             && (trunc_term * (PI_DEN as nat) * pow2(b as nat)
                 >= (scale_den as nat) * 4nat * (PI_HI_NUM as nat) * lm2)
             && tvd_num == eps_d
@@ -1078,7 +1079,36 @@ pub fn mb_qft_error_bound_and_tvd_checked(
             Some(v) => v,
             None => return None,
         };
-        ceil_div_u128(f_num, decay_den)
+        proof {
+            assert(four_bp >= 8u128)
+                by (nonlinear_arith)
+                requires
+                    b_rnd >= 1u64,
+                    p >= 2u64,
+                    four_bp == 4u128 * (b_rnd as u128) * (p as u128);
+            assert(f_num1 >= 8u128)
+                by (nonlinear_arith)
+                requires
+                    four_bp >= 8u128,
+                    decay_num >= 1u128,
+                    (f_num1 as nat) == (four_bp as nat) * (decay_num as nat);
+            assert(f_num >= 8u128)
+                by (nonlinear_arith)
+                requires
+                    scale_den >= 1u128,
+                    f_num1 >= 8u128,
+                    (f_num as nat) == (scale_den as nat) * (f_num1 as nat);
+        }
+        let fs: u128 = ceil_div_u128(f_num, decay_den);
+        proof {
+            assert(fs >= 1u128)
+                by (nonlinear_arith)
+                requires
+                    (fs as nat) * (decay_den as nat) >= (f_num as nat),
+                    f_num >= 8u128,
+                    decay_den >= 1u128;
+        }
+        fs
     };
 
     // Term 3: Rotation synthesis error = 2 * N_rot * (eps_rot_num / eps_rot_den)
@@ -1106,6 +1136,33 @@ pub fn mb_qft_error_bound_and_tvd_checked(
     };
     let tvd_den: u128 = 2u128 * scale_den;
     Some((eps_diamond_scaled, eps_diamond_scaled, tvd_den))
+}
+
+/// Accumulate exact rational expected T `site_t_num / t_den` across `n_sites` sites
+/// and round up ONCE at the root: `t_ceil = ceil((site_t_num * n_sites) / t_den)`.
+pub fn mb_qft_round_expected_t_once(
+    site_t_num: u128,
+    n_sites: u64,
+    t_den: u128,
+) -> (out: Option<(u128, u128)>)
+    ensures
+        t_den == 0u128 ==> out.is_none(),
+        out.is_some() ==> {
+            let (total_num, t_ceil) = out.unwrap();
+            t_den >= 1u128
+            && (total_num as nat) == (site_t_num as nat) * (n_sites as nat)
+            && (t_ceil as nat) == spec_ceil_div(total_num as nat, t_den as nat)
+        },
+{
+    if t_den == 0u128 {
+        return None;
+    }
+    let total_num: u128 = match checked_mul_u128(site_t_num, n_sites as u128) {
+        Some(v) => v,
+        None => return None,
+    };
+    let t_ceil: u128 = ceil_div_u128(total_num, t_den);
+    Some((total_num, t_ceil))
 }
 
 // ============================================================================

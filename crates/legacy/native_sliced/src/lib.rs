@@ -61,22 +61,8 @@ fn parse(input: &mut &[usize], tables: &[Table], depth: usize) -> Result<Route> 
     }
 }
 
-// Full-path Qualtran Add / Subtract. One-bit replacement is CNOT, zero
-// surviving bits remove the gate (sliced_add_overlay._leaf). The columns
-// are rotation-free T, Clifford, and the separate CNOTCount metric.
-// The T column is the selected adder circuit (Cuccaro 2w-3 Toffoli by
-// default, Gidney w-1 ANDs), the same law as `tariffs::add_circuit`.
-fn tariff(width: u64, negative: bool, gidney: bool) -> [u64; 3] {
-    match width {
-        0 => [0, 0, 0],
-        1 => [0, 1, 1],
-        w => [
-            4 * if gidney { w - 1 } else { 2 * w - 3 },
-            (if negative { 10 } else { 7 }) * w - 10,
-            12 * w - 15,
-        ],
-    }
-}
+// Full-path Qualtran Add / Subtract: delegated to `adder_split::sliced_saving`
+// (Cuccaro 2w-3 Toffoli by default, Gidney w-1 ANDs; one-bit CNOT, zero-bit identity).
 
 #[derive(Default)]
 struct Counts {
@@ -128,17 +114,18 @@ impl Counts {
         }
         for (&(shift, negative), &ops) in &table.shifts {
             let count = nodes.checked_mul(2 * ops).ok_or(OVERFLOW)?;
-            let old = tariff(width, negative, self.gidney);
-            let new = tariff(width.saturating_sub(shift), negative, self.gidney);
+            let (sav_t, sav_cl, sav_cn) =
+                adder_split::sliced_saving(width, shift, negative, self.gidney);
+            let sav = [sav_t, sav_cl, sav_cn];
             let row = self
                 .levels
                 .entry((depth, width, shift, negative))
                 .or_default();
             add(&mut row[0], nodes, 1)?;
             add(&mut row[1], count, 1)?;
-            add(&mut row[2], old[0] - new[0], count)?;
+            add(&mut row[2], sav[0], count)?;
             for i in 0..3 {
-                add(&mut self.saved[i], old[i] - new[i], count)?;
+                add(&mut self.saved[i], sav[i], count)?;
             }
         }
         if let Some(children) = children {
