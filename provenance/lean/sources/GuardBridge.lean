@@ -55,7 +55,7 @@ Compiled with `-DwarningAsError=true`, ZERO `sorry`, ZERO `native_decide`,
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow guard_core
-open ForShor2.TariffsBridge (cuccaroModAddToffoli negateToffoliGates)
+open ForShor2.TariffsBridge (cuccaroModAddToffoli negateToffoliGates onequbitUnits)
 
 namespace ForShor2.GuardBridge
 
@@ -882,18 +882,22 @@ theorem s5_guard_working_width_spec (demands : Slice Std.U32) :
   exact ⟨w, hw, hfold, by omega, fun d hd => by rw [hfold]; exact h2 d hd,
     by rw [hfold]; exact h3⟩
 
-/-- Per-operation work specification mirroring Verus `guard::units::work` (`src/units.rs:31-44`). -/
-def localWorkStep (w : ℕ) (scratch sliced : Bool) (acc : ℕ × ℕ × ℕ) (op : alloc.vec.Vec Std.U32) : ℕ × ℕ × ℕ :=
+/-- Per-operation work specification mirroring Verus `guard::units::work` (`src/units.rs:31-48`). -/
+def localWorkStep (w : ℕ) (scratch sliced gidney : Bool) (acc : ℕ × ℕ × ℕ) (op : alloc.vec.Vec Std.U32) : ℕ × ℕ × ℕ :=
   let (t, a, q) := acc
   if h0 : 0 < op.val.length then
     if (op.val[0]'h0).val = 2 then
-      (t + (if scratch then cuccaroModAddToffoli w else negateToffoliGates w),
+      let nq := if scratch then w + 1 else if 4 ≤ w then 1 else 0
+      (t + (if scratch then cuccaroModAddToffoli w else onequbitUnits w),
        a,
-       if scratch then w + 1 else 1)
+       if nq > q then nq else q)
     else if h5 : op.val.length = 5 ∧ (op.val[0]'h0).val = 3 then
+      let e := if sliced then w - (op.val[4]'(by omega)).val else w
+      let units := if e < 2 then 0 else if gidney then e - 1 else 2 * e - 3
+      let anc := if e < 2 then 0 else if gidney then e - 1 else 1
       (t,
-       a + ((if sliced then w - (op.val[4]'(by omega)).val else w) - 1),
-       if q = 0 then 1 else q)
+       a + units,
+       if anc > q then anc else q)
     else (t, a, q)
   else (t, a, q)
 
@@ -903,7 +907,7 @@ def localOpShapeOk (op : alloc.vec.Vec Std.U32) : Prop :=
 
 private theorem guard_tariffs_negation_wp (width : Std.U32) (scratch : Bool) :
     guard_core.tariffs.negation width scratch ⦃ t =>
-      t.val = if scratch then cuccaroModAddToffoli width.val else negateToffoliGates width.val ⦄ := by
+      t.val = if scratch then cuccaroModAddToffoli width.val else onequbitUnits width.val ⦄ := by
   unfold guard_core.tariffs.negation
   have hu64 := u64_max_val
   have hu32 := u32_max_val
@@ -919,59 +923,144 @@ private theorem guard_tariffs_negation_wp (width : Std.U32) (scratch : Bool) :
     rw [WP.spec_ok, u64_sat_sub_val, hi, h2, h3, hwcast]; rfl
   | false =>
     simp only [Bool.false_eq_true, ite_false]
-    have h2u32 : (2#u32 : Std.U32).val = 2 := by decide
-    have h2ne0 : (2#u32 : Std.U32).val ≠ 0 := by decide
-    apply WP.spec_bind (U32.rem_spec width h2ne0); intro rem hrem
-    have hrem_eq : rem.val = width.val % 2 := by rw [hrem, h2u32]
-    by_cases heven : rem = 0#u32
-    · rw [ite_eq_left heven]
-      have hmod0 : width.val % 2 = 0 := by
-        have : rem.val = 0 := by rw [heven]; decide
-        omega
-      have h12 : (12#u64 : Std.U64).val = 12 := by decide
-      have h28 : (28#u64 : Std.U64).val = 28 := by decide
-      apply WP.spec_bind (U64.mul_spec (by rw [h12, hwcast]; omega)); intro i1 hi1
-      rw [WP.spec_ok, u64_sat_sub_val, hi1, h12, h28, hwcast]
-      unfold negateToffoliGates; rw [ite_eq_left hmod0]
-    · rw [ite_eq_right heven]
-      have hmod_ne0 : width.val % 2 ≠ 0 := fun hz =>
-        heven (UScalar.eq_of_val_eq (by rw [hrem_eq, hz]; decide))
-      have h10 : (10#u64 : Std.U64).val = 10 := by decide
-      have h18 : (18#u64 : Std.U64).val = 18 := by decide
-      apply WP.spec_bind (U64.mul_spec (by rw [h10, hwcast]; omega)); intro i1 hi1
-      rw [WP.spec_ok, u64_sat_sub_val, hi1, h10, h18, hwcast]
-      unfold negateToffoliGates; rw [ite_eq_right hmod_ne0]
+    by_cases hw2 : UScalar.cast .U64 width <= 2#u64
+    · rw [ite_eq_left hw2, WP.spec_ok]
+      have : width.val ≤ 2 := by scalar_tac
+      unfold onequbitUnits; rw [ite_eq_left this]; decide
+    · rw [ite_eq_right hw2]
+      have hgt2 : ¬ width.val ≤ 2 := by scalar_tac
+      by_cases hw3 : UScalar.cast .U64 width = 3#u64
+      · rw [ite_eq_left hw3, WP.spec_ok]
+        have h3 : width.val = 3 := by scalar_tac
+        unfold onequbitUnits; simp [h3]
+      · rw [ite_eq_right hw3]
+        have hne3 : width.val ≠ 3 := by scalar_tac
+        by_cases hw4 : UScalar.cast .U64 width = 4#u64
+        · rw [ite_eq_left hw4, WP.spec_ok]
+          have h4 : width.val = 4 := by scalar_tac
+          unfold onequbitUnits; simp [h4]
+        · rw [ite_eq_right hw4]
+          have hne4 : width.val ≠ 4 := by scalar_tac
+          by_cases hw5 : UScalar.cast .U64 width = 5#u64
+          · rw [ite_eq_left hw5, WP.spec_ok]
+            have h5 : width.val = 5 := by scalar_tac
+            unfold onequbitUnits; simp [h5]
+          · rw [ite_eq_right hw5]
+            have hne5 : width.val ≠ 5 := by scalar_tac
+            by_cases hw6 : UScalar.cast .U64 width = 6#u64
+            · rw [ite_eq_left hw6, WP.spec_ok]
+              have h6 : width.val = 6 := by scalar_tac
+              unfold onequbitUnits; simp [h6]
+            · rw [ite_eq_right hw6]
+              have hne6 : width.val ≠ 6 := by scalar_tac
+              have hge7 : 7 ≤ width.val := by omega
+              have h2u32 : (2#u32 : Std.U32).val = 2 := by decide
+              have h2ne0 : (2#u32 : Std.U32).val ≠ 0 := by decide
+              apply WP.spec_bind (U32.rem_spec width h2ne0); intro rem hrem
+              have hrem_eq : rem.val = width.val % 2 := by rw [hrem, h2u32]
+              by_cases heven : rem = 0#u32
+              · rw [ite_eq_left heven]
+                have hmod0 : width.val % 2 = 0 := by
+                  have : rem.val = 0 := by rw [heven]; decide
+                  omega
+                have h12 : (12#u64 : Std.U64).val = 12 := by decide
+                have h28 : (28#u64 : Std.U64).val = 28 := by decide
+                apply WP.spec_bind (U64.mul_spec (by rw [h12, hwcast]; omega)); intro i1 hi1
+                refine WP.spec_mono (U64.sub_spec (y := 28#u64) (by rw [hi1, h12, h28, hwcast]; omega)) ?_
+                intro res ⟨hres, _⟩
+                unfold onequbitUnits negateToffoliGates
+                simp [hgt2, hne3, hne4, hne5, hne6, hmod0, hres, hi1, h12, h28, hwcast]
+              · rw [ite_eq_right heven]
+                have hmod_ne0 : width.val % 2 ≠ 0 := fun hz =>
+                  heven (UScalar.eq_of_val_eq (by rw [hrem_eq, hz]; decide))
+                have h10 : (10#u64 : Std.U64).val = 10 := by decide
+                have h18 : (18#u64 : Std.U64).val = 18 := by decide
+                apply WP.spec_bind (U64.mul_spec (by rw [h10, hwcast]; omega)); intro i1 hi1
+                refine WP.spec_mono (U64.sub_spec (y := 18#u64) (by rw [hi1, h10, h18, hwcast]; omega)) ?_
+                intro res ⟨hres, _⟩
+                unfold onequbitUnits negateToffoliGates
+                simp [hgt2, hne3, hne4, hne5, hne6, hmod_ne0, hres, hi1, h10, h18, hwcast]
 
-private theorem guard_tariffs_adder_wp (width shift : Std.U32) (sliced : Bool) :
-    guard_core.tariffs.adder width shift sliced ⦃ a =>
-      a.val = (if sliced then width.val - shift.val else width.val) - 1 ⦄ := by
-  unfold guard_core.tariffs.adder
-  have h1 : (1#u32 : Std.U32).val = 1 := by decide
-  cases sliced with
+private theorem guard_tariffs_negation_ancilla_wp (width : Std.U32) (scratch : Bool) :
+    guard_core.tariffs.negation_ancilla width scratch ⦃ q =>
+      q.val = (if scratch then width.val + 1 else if 4 ≤ width.val then 1 else 0) ⦄ := by
+  unfold guard_core.tariffs.negation_ancilla
+  have hu64 := u64_max_val
+  have hw_ub : width.val < 2 ^ 32 := by scalar_tac
+  cases scratch with
   | true =>
-    simp only [ite_true, lift, bind_ok, WP.spec_ok]
-    have hcast : (UScalar.cast .U64 (core.num.U32.saturating_sub (core.num.U32.saturating_sub width shift) 1#u32)).val =
-        (core.num.U32.saturating_sub (core.num.U32.saturating_sub width shift) 1#u32).val := by scalar_tac
-    rw [hcast, u32_sat_sub_val, u32_sat_sub_val, h1]
+    simp only [ite_true, lift, bind_ok]
+    have hwcast : (UScalar.cast .U64 width).val = width.val := by scalar_tac
+    have h1 : (1#u64 : Std.U64).val = 1 := by decide
+    refine WP.spec_mono (U64.add_spec (by rw [hwcast, h1]; omega)) fun q hq => by rw [hq, hwcast, h1]
   | false =>
-    simp only [Bool.false_eq_true, ite_false, lift, bind_ok, WP.spec_ok]
-    have hcast : (UScalar.cast .U64 (core.num.U32.saturating_sub width 1#u32)).val =
-        (core.num.U32.saturating_sub width 1#u32).val := by scalar_tac
-    rw [hcast, u32_sat_sub_val, h1]
+    simp only [Bool.false_eq_true, ite_false]
+    by_cases hge : width >= 4#u32
+    · rw [ite_eq_left hge, WP.spec_ok]
+      have hw4 : 4 ≤ width.val := by scalar_tac
+      simp [hw4]
+    · rw [ite_eq_right hge, WP.spec_ok]
+      have hw4 : ¬ 4 ≤ width.val := by scalar_tac
+      simp [hw4]
+
+private theorem guard_tariffs_add_circuit_wp (width shift : Std.U32) (sliced gidney : Bool) :
+    guard_core.tariffs.add_circuit width shift sliced gidney ⦃ res =>
+      let e := if sliced then width.val - shift.val else width.val
+      res.1.val = (if e < 2 then 0 else if gidney then e - 1 else 2 * e - 3) ∧
+      res.2.val = (if e < 2 then 0 else if gidney then e - 1 else 1) ⦄ := by
+  unfold guard_core.tariffs.add_circuit
+  have hu64 := u64_max_val
+  have hw_ub : width.val < 2 ^ 32 := by scalar_tac
+  have hw1 : ∃ w1 : Std.U32,
+      (if sliced then ok (core.num.U32.saturating_sub width shift) else ok width) = ok w1 ∧
+      w1.val = (if sliced then width.val - shift.val else width.val) := by
+    cases sliced <;> refine ⟨_, rfl, ?_⟩
+    · rfl
+    · simp [u32_sat_sub_val]
+  obtain ⟨w1, hw1ok, hw1v⟩ := hw1
+  rw [hw1ok, bind_ok]
+  simp only [lift, bind_ok]
+  have hecast : (UScalar.cast .U64 w1).val = w1.val := by scalar_tac
+  have hw1_ub : w1.val < 2 ^ 32 := by scalar_tac
+  by_cases hlt : UScalar.cast .U64 w1 < 2#u64
+  · rw [ite_eq_left hlt, WP.spec_ok]
+    have he2 : w1.val < 2 := by scalar_tac
+    rw [← hw1v]
+    simp [he2]
+  · rw [ite_eq_right hlt]
+    have hge : 2 ≤ w1.val := by scalar_tac
+    have hne2 : ¬ w1.val < 2 := by omega
+    rw [← hw1v]
+    cases gidney with
+    | true =>
+      change (do let i ← UScalar.cast .U64 w1 - 1#u64; ok (i, i)) ⦃ res => _ ⦄
+      have h1 : (1#u64 : Std.U64).val = 1 := by decide
+      apply WP.spec_bind (U64.sub_spec (y := 1#u64) (by rw [hecast, h1]; omega)); intro i ⟨hi, _⟩
+      rw [WP.spec_ok]
+      simp [hne2, hi, hecast, h1]
+    | false =>
+      change (do let i ← 2#u64 * UScalar.cast .U64 w1; let i1 ← i - 3#u64; ok (i1, 1#u64)) ⦃ res => _ ⦄
+      have h1 : (1#u64 : Std.U64).val = 1 := by decide
+      have h2 : (2#u64 : Std.U64).val = 2 := by decide
+      have h3 : (3#u64 : Std.U64).val = 3 := by decide
+      apply WP.spec_bind (U64.mul_spec (by rw [h2, hecast]; omega)); intro i hi
+      apply WP.spec_bind (U64.sub_spec (y := 3#u64) (by rw [hi, h2, hecast, h3]; omega)); intro i1 ⟨hi1, _⟩
+      rw [WP.spec_ok]
+      simp [hne2, hi1, hi, hecast, h1, h2, h3]
 
 private theorem local_terms_loop_wp
-    (ops : Slice (alloc.vec.Vec Std.U32)) (width : Std.U32) (triple scratch sliced : Bool)
+    (ops : Slice (alloc.vec.Vec Std.U32)) (width : Std.U32) (triple scratch sliced gidney : Bool)
     (i : Std.Usize) (t a q : Std.U64)
     (hlen : ops.val.length ≤ 65536)
     (hw1 : 1 ≤ width.val) (hw2 : width.val ≤ 2048)
     (hi : i.val ≤ ops.val.length)
-    (ht : t.val ≤ 24576 * i.val) (ha : a.val ≤ 2048 * i.val)
-    (hacc : (t.val, a.val, q.val) = (ops.val.take i.val).foldl (localWorkStep width.val scratch sliced) (0, 0, 0))
+    (ht : t.val ≤ 24576 * i.val) (ha : a.val ≤ 4096 * i.val)
+    (hacc : (t.val, a.val, q.val) = (ops.val.take i.val).foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0))
     (hprev : ∀ k (hk : k < i.val), localOpShapeOk (ops.val[k]'(by omega))) :
-    units.local_terms_loop ops width triple scratch sliced i t a q ⦃ res =>
+    units.local_terms_loop ops width triple scratch sliced gidney i t a q ⦃ res =>
       (res.isSome ↔ ∀ op ∈ ops.val, localOpShapeOk op) ∧
       (∀ r, res = some r →
-        let w := ops.val.foldl (localWorkStep width.val scratch sliced) (0, 0, 0)
+        let w := ops.val.foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)
         let sides := if triple then 3 else 2
         r.1.val = sides * w.1 ∧ r.2.1.val = sides * w.2.1 ∧ r.2.2.val = w.2.2) ⦄ := by
   unfold units.local_terms_loop
@@ -980,13 +1069,13 @@ private theorem local_terms_loop_wp
   have hus := usize_max_ge_u32
   by_cases hlt : i < Slice.len ops
   · have hilt : i.val < ops.val.length := by scalar_tac
-    have hbody : units.local_terms_loop.body ops width triple scratch sliced i t a q ⦃ cf =>
+    have hbody : units.local_terms_loop.body ops width triple scratch sliced gidney i t a q ⦃ cf =>
         (cf = done none ∧ ¬ localOpShapeOk (ops.val[i.val]'hilt)) ∨
         (∃ i1 t1 a1 q1, cf = cont (i1, t1, a1, q1) ∧ i1.val = i.val + 1 ∧
-          t1.val ≤ 24576 * i1.val ∧ a1.val ≤ 2048 * i1.val ∧
+          t1.val ≤ 24576 * i1.val ∧ a1.val ≤ 4096 * i1.val ∧
           localOpShapeOk (ops.val[i.val]'hilt) ∧
           (t1.val, a1.val, q1.val) =
-            (ops.val.take i1.val).foldl (localWorkStep width.val scratch sliced) (0, 0, 0)) ⦄ := by
+            (ops.val.take i1.val).foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)) ⦄ := by
       unfold units.local_terms_loop.body
       rw [ite_eq_left hlt]
       apply WP.spec_bind (Slice.index_usize_spec ops i hilt); intro op hop
@@ -1017,18 +1106,18 @@ private theorem local_terms_loop_wp
             rw [hneg]
             cases scratch with
             | true => simp only [ite_true, cuccaroModAddToffoli]; omega
-            | false => simp only [Bool.false_eq_true, ite_false, negateToffoliGates]; split_ifs <;> omega
+            | false => simp only [Bool.false_eq_true, ite_false, onequbitUnits, negateToffoliGates]; split_ifs <;> omega
           apply WP.spec_bind (U64.add_spec (by omega)); intro t1 ht1
-          have hq1_wp : (if scratch = true then do let i5 ← lift (UScalar.cast .U64 width); i5 + 1#u64 else ok 1#u64)
-              ⦃ q1 => q1.val = if scratch then width.val + 1 else 1 ⦄ := by
-            cases scratch with
-            | true =>
-              simp only [ite_true, lift, bind_ok]
-              have hwcast : (UScalar.cast .U64 width).val = width.val := by scalar_tac
-              have h1u64 : (1#u64 : Std.U64).val = 1 := by decide
-              refine WP.spec_mono (U64.add_spec (by omega)) fun q1 hq1 => by omega
-            | false =>
-              simp only [Bool.false_eq_true, ite_false, WP.spec_ok]; decide
+          apply WP.spec_bind (guard_tariffs_negation_ancilla_wp width scratch); intro nq hnq
+          have hq1_wp : (if nq > q then ok nq else ok q)
+              ⦃ q1 => q1.val = if nq.val > q.val then nq.val else q.val ⦄ := by
+            by_cases hnqgt : nq > q
+            · rw [ite_eq_left hnqgt, WP.spec_ok]
+              have : nq.val > q.val := by scalar_tac
+              simp [this]
+            · rw [ite_eq_right hnqgt, WP.spec_ok]
+              have : ¬ nq.val > q.val := by scalar_tac
+              simp [this]
           apply WP.spec_bind hq1_wp; intro q1 hq1
           apply WP.spec_bind (Usize.add_spec (by omega)); intro i1 hi1
           rw [WP.spec_ok]
@@ -1041,7 +1130,7 @@ private theorem local_terms_loop_wp
           dsimp only
           rw [dite_eq_left hop_pos, ite_eq_left htag2_v]
           simp only [Prod.mk.injEq]
-          exact ⟨by rw [ht1, hneg], trivial, hq1⟩
+          exact ⟨by rw [ht1, hneg], trivial, by rw [hq1, hnq]⟩
         · rw [ite_eq_right htag2]
           have hne2 : ((ops.val[i.val]'hilt).val[0]'hop_pos).val ≠ 2 := fun h =>
             htag2 (UScalar.eq_of_val_eq (by rw [hop0_val, h]; decide))
@@ -1061,18 +1150,20 @@ private theorem local_terms_loop_wp
                 (by rw [alloc.vec.Vec.length]; omega)); intro op4 hop4
               have hop4_val : op4.val = ((ops.val[i.val]'hilt).val[4]'(by omega)).val := by
                 have := congrArg UScalar.val hop4; simpa [h4u] using this
-              apply WP.spec_bind (guard_tariffs_adder_wp width op4 sliced); intro addv haddv
-              have hadd_le : addv.val ≤ 2048 := by rw [haddv]; split_ifs <;> omega
+              obtain ⟨ac, hac_ok, hac1, hac2⟩ := wp_to_exists (guard_tariffs_add_circuit_wp width op4 sliced gidney)
+              rw [hac_ok, bind_ok]
+              have hadd_le : ac.1.val ≤ 4096 := by
+                rw [hac1]; split_ifs <;> omega
               apply WP.spec_bind (U64.add_spec (by omega)); intro a1 ha1
-              have hq1_wp : (if q = 0#u64 then ok 1#u64 else ok q) ⦃ q1 => q1.val = if q.val = 0 then 1 else q.val ⦄ := by
-                by_cases hq0 : q = 0#u64
-                · rw [ite_eq_left hq0, WP.spec_ok]
-                  have hqz : q.val = 0 := by rw [hq0]; decide
-                  have h1u64 : (1#u64 : Std.U64).val = 1 := by decide
-                  simp [hqz, h1u64]
-                · rw [ite_eq_right hq0, WP.spec_ok]
-                  have hqnz : q.val ≠ 0 := fun h => hq0 (UScalar.eq_of_val_eq (by simpa using h))
-                  simp [hqnz]
+              have hq1_wp : (if ac.2 > q then ok ac.2 else ok q)
+                  ⦃ q1 => q1.val = if ac.2.val > q.val then ac.2.val else q.val ⦄ := by
+                by_cases hgtq : ac.2 > q
+                · rw [ite_eq_left hgtq, WP.spec_ok]
+                  have : ac.2.val > q.val := by scalar_tac
+                  simp [this]
+                · rw [ite_eq_right hgtq, WP.spec_ok]
+                  have : ¬ ac.2.val > q.val := by scalar_tac
+                  simp [this]
               apply WP.spec_bind hq1_wp; intro q1 hq1
               apply WP.spec_bind (Usize.add_spec (by omega)); intro i1 hi1
               rw [WP.spec_ok]
@@ -1085,7 +1176,7 @@ private theorem local_terms_loop_wp
               dsimp only
               rw [dite_eq_left hop_pos, ite_eq_right hne2, dite_eq_left ⟨heq5, htag3_v⟩]
               simp only [Prod.mk.injEq]
-              exact ⟨trivial, by rw [ha1, haddv, hop4_val], hq1⟩
+              exact ⟨trivial, by rw [ha1, hac1, hop4_val], by rw [hq1, hac2, hop4_val]⟩
           · rw [ite_eq_right htag3]
             have hne3 : ((ops.val[i.val]'hilt).val[0]'hop_pos).val ≠ 3 := fun h =>
               htag3 (UScalar.eq_of_val_eq (by rw [hop0_val, h]; decide))
@@ -1110,12 +1201,12 @@ private theorem local_terms_loop_wp
         · have : k = i.val := by omega
           subst this; exact hok_i
       have hdec : ops.val.length - i1.val < ops.val.length - i.val := by omega
-      have ih := local_terms_loop_wp ops width triple scratch sliced i1 t1 a1 q1
+      have ih := local_terms_loop_wp ops width triple scratch sliced gidney i1 t1 a1 q1
         hlen hw1 hw2 (by omega) ht1 ha1 hacc1 hprev1
       unfold units.local_terms_loop at ih
       exact ih
   · have hieq : i.val = ops.val.length := by scalar_tac
-    have hbody_done : units.local_terms_loop.body ops width triple scratch sliced i t a q ⦃ cf =>
+    have hbody_done : units.local_terms_loop.body ops width triple scratch sliced gidney i t a q ⦃ cf =>
         ∃ r, cf = done (some r) ∧
           let sides := if triple then 3 else 2
           r.1.val = sides * t.val ∧ r.2.1.val = sides * a.val ∧ r.2.2.val = q.val ⦄ := by
@@ -1129,7 +1220,7 @@ private theorem local_terms_loop_wp
         have h1 : sides.val * t.val ≤ 3 * (24576 * 65536) := Nat.mul_le_mul hs_le (by omega)
         omega
       have hsa_le : sides.val * a.val ≤ U64.max := by
-        have h1 : sides.val * a.val ≤ 3 * (2048 * 65536) := Nat.mul_le_mul hs_le (by omega)
+        have h1 : sides.val * a.val ≤ 3 * (4096 * 65536) := Nat.mul_le_mul hs_le (by omega)
         omega
       apply WP.spec_bind (U64.mul_spec hst_le); intro rt hrt
       apply WP.spec_bind (U64.mul_spec hsa_le); intro ra hra
@@ -1147,22 +1238,22 @@ private theorem local_terms_loop_wp
     cases hr'
     rw [hieq, List.take_length] at hacc
     dsimp only
-    have h1 : (ops.val.foldl (localWorkStep width.val scratch sliced) (0, 0, 0)).1 = t.val := by rw [← hacc]
-    have h2 : (ops.val.foldl (localWorkStep width.val scratch sliced) (0, 0, 0)).2.1 = a.val := by rw [← hacc]
-    have h3 : (ops.val.foldl (localWorkStep width.val scratch sliced) (0, 0, 0)).2.2 = q.val := by rw [← hacc]
+    have h1 : (ops.val.foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)).1 = t.val := by rw [← hacc]
+    have h2 : (ops.val.foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)).2.1 = a.val := by rw [← hacc]
+    have h3 : (ops.val.foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)).2.2 = q.val := by rw [← hacc]
     exact ⟨by rw [h1]; exact hr1, by rw [h2]; exact hr2, by rw [h3]; exact hr3⟩
 termination_by ops.val.length - i.val
 
 /-- **WB-18b (`guard::units::local_terms`):**
-Totality + exact bidirectional spec delegating to `tariffs::{negation, adder}`. -/
+Totality + exact bidirectional spec delegating to `tariffs::{negation, negation_ancilla, add_circuit}`. -/
 theorem s5_guard_local_terms_spec
-    (ops : Slice (alloc.vec.Vec Std.U32)) (width : Std.U32) (triple scratch sliced : Bool) :
+    (ops : Slice (alloc.vec.Vec Std.U32)) (width : Std.U32) (triple scratch sliced gidney : Bool) :
     ∃ out : Option (Std.U64 × Std.U64 × Std.U64),
-      guard_core.units.local_terms ops width triple scratch sliced = ok out ∧
+      guard_core.units.local_terms ops width triple scratch sliced gidney = ok out ∧
       (out.isSome ↔ ops.val.length ≤ 65536 ∧ 1 ≤ width.val ∧ width.val ≤ 2048 ∧
         ∀ op ∈ ops.val, localOpShapeOk op) ∧
       (∀ r, out = some r →
-        let w := ops.val.foldl (localWorkStep width.val scratch sliced) (0, 0, 0)
+        let w := ops.val.foldl (localWorkStep width.val scratch sliced gidney) (0, 0, 0)
         let sides := if triple then 3 else 2
         r.1.val = sides * w.1 ∧ r.2.1.val = sides * w.2.1 ∧ r.2.2.val = w.2.2) :=
   wp_to_exists (by
@@ -1196,7 +1287,7 @@ theorem s5_guard_local_terms_spec
           have hw2 : width.val ≤ 2048 := by scalar_tac
           have h0u : (0#usize : Std.Usize).val = 0 := by decide
           have h0u64 : (0#u64 : Std.U64).val = 0 := by decide
-          refine WP.spec_mono (local_terms_loop_wp ops width triple scratch sliced 0#usize 0#u64 0#u64 0#u64
+          refine WP.spec_mono (local_terms_loop_wp ops width triple scratch sliced gidney 0#usize 0#u64 0#u64 0#u64
             hlen hw1 hw2 (by omega) (by omega) (by omega) (by simp [h0u, h0u64])
             (fun k hk => by omega)) fun out ⟨hiff, hval⟩ => ?_
           exact ⟨⟨fun hs => ⟨hlen, hw1, hw2, hiff.mp hs⟩, fun ⟨_, _, _, hall⟩ => hiff.mpr hall⟩, hval⟩)

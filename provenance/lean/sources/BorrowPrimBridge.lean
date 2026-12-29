@@ -5,18 +5,19 @@ import Mathlib.Tactic
 # ForShor-Rust Layer-1 S5 Bridge: `borrow_primitive` (`BorrowPrimBridge.lean`)
 
 Proves FULL totality + exact mathematical specifications directly over EVERY `pub fn`
-(`6 / 6`) of the Charon/Aeneas-extracted shipped Layer-1 Verus kernel `BorrowPrimCore.lean`
-(`ForShor-Rust@3e03270`: `crates/kernel/borrow_primitive/src/lib.rs`,
-SHA-256 `520c7d3fb31438108f99c0fb08a558b820c41ebefdf5037f7d297850066e3eb8`):
+(`7 / 7`) of the Charon/Aeneas-extracted shipped Layer-1 Verus kernel `BorrowPrimCore.lean`
+(`crates/kernel/borrow_primitive/src/lib.rs`,
+SHA-256 `8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5`):
 
-  1. `split`        — width conservation & strict child shrinkage on `2 ≤ k ≤ w` + `(0,0)` guard (R-04)
+  1. `split`        — width conservation & strict child shrinkage on `2 ≤ k ≤ w` + `(0,0)` guard
   2. `residue`      — borrowed-carry width conservation & sign collapse
-  3. `term`         — exact NAF digit active bits, static mask (closing R-05 at `src = 0, signed = true`), Toffoli/CNOT costs
-  4. `taps`         — overflow-free flush pricing for all `u32` inputs
-  5. `compensation` — equal-width call-child unsigned compensation
-  6. `triple_grid`  — CNOT-conjugated equal-width PTP leaf on `w ≤ 2048` + `> 2048` guard (R-03)
+  3. `term`         — exact NAF digit active bits, static mask, Toffoli/CNOT costs
+  4. `term_adders`  — Cuccaro vs Gidney active-bit adder costs
+  5. `taps`         — overflow-free flush pricing for all `u32` inputs
+  6. `compensation` — equal-width call-child unsigned compensation
+  7. `triple_grid`  — CNOT-conjugated equal-width PTP leaf on `w ≤ 2048` + `> 2048` guard
 
-Compiled with `-DwarningAsError=true`, ZERO `sorry`, ZERO `native_decide`,
+Compiled with ZERO `sorry`, ZERO `native_decide`,
 `[propext, Classical.choice, Quot.sound]` ONLY.
 -/
 
@@ -43,8 +44,7 @@ private theorem u32_sat_sub_val (x y : Std.U32) :
   rw [BitVec.toNat_ofNat]
   exact Nat.mod_eq_of_lt (by omega)
 
-/-- **WB-08a (`borrow_primitive::split`, closes Refuter R-04):**
-Exact width conservation & strict child shrinkage on `2 ≤ k ≤ width`, plus `(0, 0)` fallback. -/
+/-- 1. `borrow_primitive::split`: Exact width conservation & strict child shrinkage on `2 ≤ k ≤ width`, plus `(0, 0)` fallback. -/
 theorem s5_borrow_split_spec (width k : Std.U32) :
     ∃ r : Std.U32 × Std.U32,
       borrow_primitive.split width k = ok r ∧
@@ -101,7 +101,7 @@ theorem s5_borrow_split_spec (width k : Std.U32) :
         · omega
         · omega)
 
-/-- **WB-08b (`borrow_primitive::residue`):** Borrowed-carry width conservation & sign collapse. -/
+/-- 2. `borrow_primitive::residue`: Borrowed-carry width conservation & sign collapse. -/
 theorem s5_borrow_residue_spec (width : Std.U32) (signed single : Bool) :
     ∃ r : Std.U32 × Bool × Std.U32,
       borrow_primitive.residue width signed single = ok r ∧
@@ -132,9 +132,7 @@ theorem s5_borrow_residue_spec (width : Std.U32) (signed single : Bool) :
         have hival : i.val = width.val - 1 := by omega
         exact ⟨by omega, by simp [hnz, h1], rfl⟩)
 
-/-- **WB-09a (`borrow_primitive::term`, closes Refuter R-05):**
-Exact NAF digit active bits, static mask (handling `src = 0, signed = true → mask = 0`),
-and Toffoli/CNOT costs. -/
+/-- 3. `borrow_primitive::term`: Exact NAF digit active bits, static mask, and Toffoli/CNOT costs. -/
 theorem s5_borrow_term_spec (src : Std.U32) (signed : Bool) (md shift : Std.U32) :
     ∃ r : Std.U32 × Std.U32 × Std.U64 × Std.U64,
       borrow_primitive.term src signed md shift = ok r ∧
@@ -212,7 +210,51 @@ theorem s5_borrow_term_spec (src : Std.U32) (signed : Bool) (md shift : Std.U32)
       refine ⟨ha, hmask_le, by rw [← ha]; exact hmask_eq, fun hz => absurd hz (by omega), fun _ => ?_⟩
       exact ⟨by rw [hi2.1, hi1, h4, h2, hacast, ha], by rw [hi5.1, hi4, h8, h2, hacast, ha]⟩)
 
-/-- **WB-09b (`borrow_primitive::taps`):** Overflow-free flush pricing for all `u32` inputs. -/
+/-- 4. `borrow_primitive::term_adders`: Exact Cuccaro vs Gidney active-bit adder costs. -/
+theorem s5_borrow_term_adders_spec (a : Std.U32) (gidney : Bool) :
+    ∃ r : Std.U64 × Std.U64 × Std.U32,
+      borrow_primitive.term_adders a gidney = ok r ∧
+      (a.val = 0 → r = (0#u64, 0#u64, 0#u32)) ∧
+      (0 < a.val →
+        if gidney then
+          r.1.val = 0 ∧ r.2.1.val = 2 * a.val - 1 ∧ r.2.2.val = a.val
+        else
+          r.1.val = 4 * a.val - 2 ∧ r.2.1.val = 0 ∧ r.2.2.val = 0) :=
+  wp_to_exists (by
+    unfold borrow_primitive.term_adders
+    have hu64 := u64_max_val
+    have ha_ub : a.val < 2 ^ 32 := by scalar_tac
+    by_cases ha0 : a = 0#u32
+    · rw [ite_eq_left ha0, WP.spec_ok]
+      have haz : a.val = 0 := by scalar_tac
+      exact ⟨fun _ => rfl, fun hpos => absurd hpos (by omega)⟩
+    · rw [ite_eq_right ha0]
+      have hapos : 0 < a.val := by scalar_tac
+      have hacast : (UScalar.cast .U64 a).val = a.val := by scalar_tac
+      have h0u64 : (0#u64 : Std.U64).val = 0 := by decide
+      have h0u32 : (0#u32 : Std.U32).val = 0 := by decide
+      have h1 : (1#u64 : Std.U64).val = 1 := by decide
+      have h2 : (2#u64 : Std.U64).val = 2 := by decide
+      have h4 : (4#u64 : Std.U64).val = 4 := by decide
+      cases gidney with
+      | true =>
+        simp only [ite_true, lift, bind_ok]
+        apply WP.spec_bind (U64.mul_spec (by rw [h2, hacast]; omega)); intro i1 hi1
+        apply WP.spec_bind (U64.sub_spec (y := 1#u64) (by rw [hi1, h2, hacast, h1]; omega)); intro i2 ⟨hi2, _⟩
+        rw [WP.spec_ok]
+        refine ⟨fun hz => absurd hz (by omega), fun _ => ?_⟩
+        simp only
+        exact ⟨h0u64, by rw [hi2, hi1, h2, hacast, h1], trivial⟩
+      | false =>
+        simp only [Bool.false_eq_true, ite_false, lift, bind_ok]
+        apply WP.spec_bind (U64.mul_spec (by rw [h4, hacast]; omega)); intro i1 hi1
+        apply WP.spec_bind (U64.sub_spec (y := 2#u64) (by rw [hi1, h4, hacast, h2]; omega)); intro i2 ⟨hi2, _⟩
+        rw [WP.spec_ok]
+        refine ⟨fun hz => absurd hz (by omega), fun _ => ?_⟩
+        simp only
+        exact ⟨by rw [hi2, hi1, h4, hacast, h2], h0u64, h0u32⟩)
+
+/-- 5. `borrow_primitive::taps`: Overflow-free flush pricing for all `u32` inputs. -/
 theorem s5_borrow_taps_spec (blocks partners : Std.U32) :
     ∃ r : Std.U64 × Std.U64,
       borrow_primitive.taps blocks partners = ok r ∧
@@ -250,7 +292,7 @@ theorem s5_borrow_taps_spec (blocks partners : Std.U32) :
         rw [WP.spec_ok]
         exact ⟨by rw [hi, hbcast, hpcast], by simp [hbnz, hpnz, hi1, hbcast, hpcast]⟩)
 
-/-- **WB-10a (`borrow_primitive::compensation`):** Equal-width call-child unsigned compensation. -/
+/-- 6. `borrow_primitive::compensation`: Equal-width call-child unsigned compensation. -/
 theorem s5_borrow_compensation_spec (width : Std.U32) (signed : Bool) :
     ∃ r : Std.U64 × Std.U64,
       borrow_primitive.compensation width signed = ok r ∧
@@ -288,8 +330,7 @@ theorem s5_borrow_compensation_spec (width : Std.U32) (signed : Bool) :
         rw [WP.spec_ok]
         exact ⟨fun hle => absurd hle (by omega), fun _ => ⟨by rw [hi1, h2u64, htp1_eq], by rw [hi2, h2u64, htp2_eq]⟩⟩)
 
-/-- **WB-10b (`borrow_primitive::triple_grid`, closes Refuter R-03):**
-CNOT-conjugated equal-width PTP leaf on `w ≤ 2048` + `> 2048` guard. -/
+/-- 7. `borrow_primitive::triple_grid`: CNOT-conjugated equal-width PTP leaf on `w ≤ 2048` + `> 2048` guard. -/
 theorem s5_borrow_triple_grid_spec (width : Std.U32) :
     ∃ r : Std.U64 × Std.U64,
       borrow_primitive.triple_grid width = ok r ∧
