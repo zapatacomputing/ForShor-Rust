@@ -362,7 +362,7 @@ pub fn price_at(
         ("exponent", "exponent", rounds, 1),
     ];
     let max_width = families.iter().map(|f| f.2).max().ok_or("widths")?;
-    if max_width > 32768 {
+    if max_width > forshor_schema::geometry::limits::MAX_SCRATCH_WIDTH {
         return Err("transform_width");
     }
     let scale = Scale::new(max_width as usize);

@@ -16,7 +16,7 @@
 use crate::json::{self, Result};
 use serde_json::{json, Map, Value};
 
-const MAX_WIDTH: u64 = 2048;
+const MAX_WIDTH: u64 = forshor_schema::geometry::MAX_N as u64;
 
 fn width(obj: &Map<String, Value>, key: &str) -> Result<u64> {
     let w = json::opt_u64(obj, key)?.ok_or("component_width")?;

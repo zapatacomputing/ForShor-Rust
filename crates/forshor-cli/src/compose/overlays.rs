@@ -217,7 +217,7 @@ impl LeafSpec {
                     None => None,
                     Some(rv) => Some(
                         rv.as_u64()
-                            .filter(|&r| (1..=4096).contains(&r))
+                            .filter(|&r| (1..=forshor_schema::geometry::limits::R_CAP).contains(&r))
                             .ok_or("leaf_selector")?,
                     ),
                 };
@@ -775,7 +775,7 @@ struct AfAngle {
 
 impl AfAngle {
     fn new(mut num: BigInt, mut den: Nat, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16_384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("kick_census_or_limit");
         }
         if num.is_zero() {

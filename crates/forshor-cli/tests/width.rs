@@ -331,3 +331,130 @@ fn rules_table_carries_width_rows() {
         assert!(r.get("lean").is_none(), "{id}");
     }
 }
+
+// ---- parser and compose caps from shared geometry ----
+
+fn refused(reply: &Value) -> bool {
+    reply["ok"] == false
+}
+
+fn pp_with_shift(shift: u64) -> Value {
+    json!({
+        "board": "pp",
+        "request": {
+            "mode": "PhaseProduct",
+            "exact_widths": true,
+            "overflow": "shave",
+            "widths": [2048, 2048],
+            "bands": [{
+                "threshold": 2048,
+                "k": 2,
+                "points": [[false, 0], [false, -1], [false, 1]],
+                "ops": [
+                    [0, 1, shift],
+                    [1, 1, shift],
+                    [4, 0],
+                    [2, 1],
+                    [3, 0, 1, 0, 0],
+                    [4, 0],
+                    [2, 1],
+                    [3, 0, 1, 0, 0],
+                    [3, 0, 1, 0, 0],
+                    [4, 0],
+                    [3, 0, 1, 1, 0]
+                ]
+            }]
+        }
+    })
+}
+
+fn compose_selective_kick(n: u32) -> Value {
+    let n64 = u64::from(n);
+    let modulus = ((BigUint::from(1u32) << (n - 1)) + 1u32).to_string();
+    json!({
+        "board": "compose",
+        "contract_version": 1,
+        "modules": {"m": "leaf"},
+        "use": {"default": "m"},
+        "readout": "semiclassical",
+        "sizes": [{"n": n, "work": n64 + 299, "rounds": 1}],
+        "transforms": {
+            "modulus": modulus,
+            "base": "2",
+            "selective_kick": {"step1": {"max_gradient_bits": 24}}
+        }
+    })
+}
+
+fn component_probe(width: u64) -> Value {
+    json!({
+        "board": "component",
+        "component": "adder",
+        "width": width,
+        "adder": "cuccaro"
+    })
+}
+
+#[test]
+fn int_token_16384_bit_accepted_8193_digits_refused() {
+    let m = (BigUint::from(1u32) << 16383u32) + 1u32;
+    let r = run_json(serde_json::from_str(&format!(r#"{{"board":"pp","m":{m}}}"#)).unwrap());
+    assert_eq!(r["reason"], "unknown_field", "4933-digit token parsed: {r}");
+    let too_long = format!(r#"{{"board":"pp","m":1{}}}"#, "0".repeat(8192));
+    let r: Value = serde_json::from_str(&run(&too_long)).unwrap();
+    assert_eq!(r["reason"], "invalid_or_duplicate_json", "{r}");
+}
+
+#[test]
+fn ff_j_bounds() {
+    let mut body = Vec::with_capacity(32_769);
+    for _ in 0..32_768 {
+        body.push(json!({"op": "measureReset", "q": 0}));
+    }
+    body.push(json!({"op": "ffPhase", "q": 0, "j": 32_768}));
+    let make_req = |body: Vec<Value>, num_meas: u64| {
+        let mut req = template("compose", 128);
+        req.as_object_mut().unwrap().remove("fourier");
+        req["mlowgate"] = json!({
+            "schema": "forshor.mlowgate/v1",
+            "bit_order": "lsb_first",
+            "angle_unit": "pi",
+            "record": "rec[i] = outcome (0 or 1) of the i-th measureReset node executed (absolute slot, oldest first, 0-based); each measureReset appends one slot",
+            "ff_angle_rule": "ffPhase(q, j) applies Phase(q, theta) with theta = -(sum_{i=0}^{j-1} rec[i] / 2^(j-i)) in units of pi (a dyadic rational; a missing slot counts as 0)",
+            "num_measurements": num_meas,
+            "meta": {"control": 0, "rounds": num_meas},
+            "circuit": {"op": "seq", "body": body}
+        });
+        req
+    };
+    let ok_reply = run_json(make_req(body, 32_768));
+    assert!(priced(&ok_reply), "j=32768 failed: {ok_reply}");
+    let bad_reply = run_json(make_req(vec![json!({"op": "ffPhase", "q": 0, "j": 32_769})], 0));
+    assert_eq!(bad_reply["reason"], "mlowgate_ff_j_limit", "{bad_reply}");
+}
+
+#[test]
+fn shift_bounds() {
+    assert!(priced(&run_json(pp_with_shift(32_768))));
+    assert!(refused(&run_json(pp_with_shift(32_769))));
+}
+
+#[test]
+fn compose_modulus_16384_bits_with_selective_kick_priced() {
+    let r = run_json(compose_selective_kick(16384));
+    assert!(priced(&r), "{r}");
+}
+
+#[test]
+fn component_probe_accepts_n_up_to_max() {
+    assert!(priced(&run_json(component_probe(16384))));
+    let r = run_json(component_probe(16385));
+    assert!(refused(&r), "{r}");
+    assert_eq!(r["reason"], "component_width", "{r}");
+}
+
+#[test]
+fn scratch_width_of_16384_accepted() {
+    let r = run_json(template("compose", 16384));
+    assert!(priced(&r), "{r}");
+}

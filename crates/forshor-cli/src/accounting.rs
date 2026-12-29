@@ -89,9 +89,9 @@ fn parse_fraction_str(s: &str) -> Result<(BigUint, BigUint)> {
 
 /// Arbitrary-precision float-free parser for internal error-budget rational strings
 /// (e.g., `native_synthesis` `2^4400` driver-tail denominators of ~1,400 digits and
-/// `scale <= 62` scientific strings), bounded safely at 8,192 digits / scale 128.
+/// `scale <= 62` scientific strings), bounded safely at `MAX_RATIONAL_CHARS` digits / scale 128.
 fn parse_internal_fraction_str(s: &str) -> Result<(BigUint, BigUint)> {
-    parse_fraction_str_bounded(s, 8192, 128)
+    parse_fraction_str_bounded(s, forshor_schema::geometry::limits::MAX_RATIONAL_CHARS, 128)
 }
 
 /// Exact float-free rational precision target `0 < delta < 1` for fixed boards.
