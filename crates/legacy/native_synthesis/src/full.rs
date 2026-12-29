@@ -151,26 +151,55 @@ struct Site {
     gradient: u64,
     workspace: u64,
 }
-fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
-    if row["widths"] != json!({"yW":2048,"xW":4095,"workW":2347,"scratchW":4398})
-        || row["base_registers"] != 12890
-    {
-        return Err("unsupported reference register widths".into());
+/// The reference ledger's register widths, read from the row and checked against the template's relations.
+struct RowGeometry {
+    y_w: u64,
+    x_w: u64,
+    work_w: u64,
+    scratch_w: u64,
+    base_registers: u64,
+    measured_registers: u64,
+}
+
+impl RowGeometry {
+    fn from_row(row: &V) -> Result<Self> {
+        let w = &row["widths"];
+        let (y_w, x_w) = (nat(&w["yW"])?, nat(&w["xW"])?);
+        let (work_w, scratch_w) = (nat(&w["workW"])?, nat(&w["scratchW"])?);
+        let n_range = u64::from(forshor_schema::geometry::MIN_N)..=u64::from(forshor_schema::geometry::MAX_N);
+        if !n_range.contains(&y_w)
+            || work_w < y_w + 3
+            || !(2..=forshor_schema::geometry::MAX_EXPONENT_BITS).contains(&x_w)
+            || scratch_w != y_w + work_w + 3
+        {
+            return Err("unsupported reference register widths".into());
+        }
+        let body = (y_w + 1) + work_w + scratch_w + 1;
+        let (base_registers, measured_registers) = (x_w + body, 1 + body);
+        if row["base_registers"] != base_registers {
+            return Err("unsupported reference register widths".into());
+        }
+        Ok(Self { y_w, x_w, work_w, scratch_w, base_registers, measured_registers })
     }
+}
+
+fn census(row: &V, plan: &Design, cfg: &PoolCfg, geom: &RowGeometry) -> Result<Vec<Site>> {
+    let (yw, xw, ww, sw) = (geom.y_w, geom.x_w, geom.work_w, geom.scratch_w);
+    let side = ww + 1;
     let parts = row["parts"].as_array().ok_or("reference parts")?;
     let iqft = nat(&row["iqft"])?;
     let mut seen = BTreeSet::new();
     let mut sites = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let (name, count) = match (p["site"].as_str(), p["xw"].as_u64(), p["zw"].as_u64()) {
-            (Some("balanced_cphase_product"), Some(2049), Some(2348)) => ("step1", 4095),
-            (Some("balanced_cphase_product"), Some(2050), Some(2348)) => ("step5", 4095),
-            (Some("balanced_phase_product"), Some(2348), Some(2050)) => ("step2", 4095),
-            (Some("balanced_phase_product"), Some(2348), Some(4399)) => ("step4", 8190),
-            (Some("qft"), Some(2049), Some(0)) => ("data", 8190),
-            (Some("qft"), Some(2347), Some(0)) => ("work", 8190),
-            (Some("qft"), Some(4398), Some(0)) => ("scratch", 16380),
-            (Some("qft"), Some(4095), Some(0)) => ("exponent", 1),
+            (Some("balanced_cphase_product"), Some(a), Some(b)) if a == yw + 1 && b == side => ("step1", xw),
+            (Some("balanced_cphase_product"), Some(a), Some(b)) if a == yw + 2 && b == side => ("step5", xw),
+            (Some("balanced_phase_product"), Some(a), Some(b)) if a == side && b == yw + 2 => ("step2", xw),
+            (Some("balanced_phase_product"), Some(a), Some(b)) if a == side && b == sw + 1 => ("step4", 2 * xw),
+            (Some("qft"), Some(a), Some(0)) if a == yw + 1 => ("data", 2 * xw),
+            (Some("qft"), Some(a), Some(0)) if a == ww => ("work", 2 * xw),
+            (Some("qft"), Some(a), Some(0)) if a == sw => ("scratch", 4 * xw),
+            (Some("qft"), Some(a), Some(0)) if a == xw => ("exponent", 1),
             (Some("own"), None, None) => ("own", 1),
             _ => return Err("unknown reference component".into()),
         };
@@ -200,8 +229,8 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
             site = Site {
                 name: "feedback",
                 base: 0,
-                rotations: 4094,
-                count: 4094,
+                rotations: xw - 1,
+                count: xw - 1,
                 width: 1,
                 native: false,
                 gradient: 0,
@@ -345,7 +374,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     } else {
         (N::zero(), None, RS)
     };
-    let mut sites = census(row, &plan, cfg)?;
+    let geom = RowGeometry::from_row(row)?;
+    let mut sites = census(row, &plan, cfg, &geom)?;
     let driver = sub.get("submitted_aqft_driver");
     let driver_claim = if let Some(driver) = driver {
         apply_driver(driver, &plan, &mut sites, row, cfg)?
@@ -360,7 +390,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     if peak > 1 << 32 {
         return Err("peak range".into());
     }
-    let registers = if plan.measured { 8796 } else { 12890 };
+    let registers = if plan.measured { geom.measured_registers } else { geom.base_registers };
     let mut gradient = 0;
     let mut leaf_count = 0;
     let mut base = 0;
@@ -386,8 +416,8 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     let layout_opt = if leaf.is_some() && req["overflow"] != "shave" {
         let layout = walk::layout(req, row)?;
         // The template step: unit + max(2, negation), or its widest Gidney add
-        // (one 2049-bit and four 4398-bit adds hold e - 1 carries each).
-        let mut native_peak = if req["adder"] == "gidney" { 3u64.max(2049 - 1).max(4398 - 1) } else { 3 };
+        // (one (n + 1)-bit and four scratch-wide adds hold e - 1 carries each).
+        let mut native_peak = if req["adder"] == "gidney" { 3u64.max(geom.y_w).max(geom.scratch_w - 1) } else { 3 };
         for site in &sites {
             if let Some(p) = layout.sites.get(site.name) {
                 native_peak = native_peak.max(p.peak);
@@ -952,4 +982,43 @@ fn apply_driver(
             .ok_or("CT rotation range")?;
     }
     Ok(claim)
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+    use forshor_schema::geometry::OrderFindingGeometry;
+
+    fn row(n: u32) -> V {
+        let g = OrderFindingGeometry::for_n(n).unwrap();
+        json!({"widths": g.widths_json(), "base_registers": g.base_registers_coherent})
+    }
+
+    #[test]
+    fn row_geometry_at_2048_is_the_board_template() {
+        let g = RowGeometry::from_row(&row(2048)).unwrap();
+        assert_eq!((g.y_w, g.x_w, g.work_w, g.scratch_w), (2048, 4095, 2347, 4398));
+        assert_eq!((g.base_registers, g.measured_registers), (12890, 8796));
+    }
+
+    #[test]
+    fn row_geometry_follows_the_run_width() {
+        for n in [128u32, 4096, 16384] {
+            let g = OrderFindingGeometry::for_n(n).unwrap();
+            let r = RowGeometry::from_row(&row(n)).unwrap();
+            assert_eq!((r.y_w, r.x_w, r.work_w, r.scratch_w), (u64::from(g.n), g.x_w, g.work_w, g.scratch_w));
+            assert_eq!(r.base_registers, g.base_registers_coherent);
+            assert_eq!(r.measured_registers, g.base_registers_measured);
+        }
+    }
+
+    #[test]
+    fn row_geometry_refuses_inconsistent_registers() {
+        let mut r = row(4096);
+        r["base_registers"] = json!(1);
+        assert!(RowGeometry::from_row(&r).is_err());
+        let mut r = row(4096);
+        r["widths"]["scratchW"] = json!(4398);
+        assert!(RowGeometry::from_row(&r).is_err());
+    }
 }

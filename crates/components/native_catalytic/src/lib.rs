@@ -642,7 +642,7 @@ impl<'a> Rounds<'a> {
                     * factors.len() as u64
                     * product_cost
                     * grid_cost;
-                self.remaining = self.remaining.checked_sub(work).ok_or("phase_round time limit")?;
+                self.remaining = self.remaining.checked_sub(work).ok_or("phase_round_limit")?;
 
                 let mut reduced = BTreeMap::new();
                 for &(weight, mult) in &weights {

@@ -1760,6 +1760,11 @@ pub fn calculate_with_delta(
 // width here, then let the ordinary site owner allocate synthesis and error.
 fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -> Result<Value> {
     let geo = &binding_geometry(binding)?;
+    // The overlay prices from product evidence, which carries the 2048-bit instance only, so at any other
+    // width it is pending until the evidence carries the run's width.
+    if geo.n != forshor_schema::geometry::PRIMARY_N {
+        return Err("width_pending");
+    }
     let drivers = &binding["submitted"]["submitted_aqft_driver"];
     let mut components = std::borrow::Cow::Borrowed(row);
     if binding["submitted"]["submitted_full_run"]["design"]["phase_product"]

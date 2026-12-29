@@ -21,7 +21,7 @@ fn number(value: &Value) -> Result<u64> {
 
 fn decimal(value: &Value) -> Result<BigUint> {
     let text = value.as_str().ok_or("expected decimal string")?;
-    if text.len() > 1234 || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.len() > forshor_schema::geometry::limits::decimal_digits as usize || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err("invalid or oversized decimal string".into());
     }
     text.parse().map_err(|_| "invalid decimal string".into())
@@ -63,7 +63,7 @@ impl<'a> Choice<'a> {
             return Err("max_leaf_bits must be positive".into());
         }
         let modulus = decimal(&input["N"])?;
-        if !(2..=4096).contains(&modulus.bits()) || !modulus.bit(0) {
+        if !(2..=u64::from(forshor_schema::geometry::MAX_N)).contains(&modulus.bits()) || !modulus.bit(0) {
             return Err("expected odd 2..4096-bit N".into());
         }
         let (base, bases) = if controlled {
@@ -101,7 +101,7 @@ fn bind(
     let parts = ledger["parts"].as_array().ok_or("assembly parts")?;
     let scratch = number(&ledger["scratch"])?;
     let work = scratch.checked_sub(n + 3).ok_or("assembly widths")?;
-    if scratch > 8795 {
+    if scratch > forshor_schema::geometry::limits::MAX_SCRATCH_WIDTH {
         return Err("catalytic scratch limit".into());
     }
     let calls = number(&parts.last().ok_or("empty assembly")?["count"])?;
@@ -138,13 +138,13 @@ fn transform(choice: &Choice, request: &Value, part: &mut Value, scratch: u64) -
         }
         let factors = rounds::factors_schedule(choice.step, sched)?;
         let leaves = paths::leaves(request, part, None)?;
-        let grid = native_catalytic::controlled(&leaves, &factors, allowance, cutoff)?;
+        let grid = native_catalytic::controlled_at(&leaves, &factors, allowance, cutoff, scratch)?;
         let per_call = rounds::per_call(&leaves, &factors, &grid)?;
         (grid, Some(per_call))
     } else if let Some(a) = &choice.base {
         let factors = rounds::factors(choice.step, a, &choice.modulus, calls)?;
         let leaves = paths::leaves(request, part, None)?;
-        let grid = native_catalytic::controlled(&leaves, &factors, allowance, cutoff)?;
+        let grid = native_catalytic::controlled_at(&leaves, &factors, allowance, cutoff, scratch)?;
         let per_call = rounds::per_call(&leaves, &factors, &grid)?;
         (grid, Some(per_call))
     } else {
@@ -166,7 +166,7 @@ fn transform(choice: &Choice, request: &Value, part: &mut Value, scratch: u64) -
             }
         }
         (
-            native_catalytic::choose(&leaves, calls, allowance, cutoff)?,
+            native_catalytic::choose_at(&leaves, calls, allowance, cutoff, scratch)?,
             None,
         )
     };
@@ -308,7 +308,7 @@ fn evaluate(
     number(&ledger["Q_disjoint"])?
         .checked_add(extra)
         .ok_or("Q overflow")?;
-    let denominator = (BigUint::from(10u32).pow(60) * 7u32) << 4398usize;
+    let denominator = (BigUint::from(10u32).pow(60) * 7u32) << usize::try_from(scratch).map_err(|_| "catalytic scratch limit")?;
     Ok(
         json!({"parts":parts, "extra_q":extra, "total_live_extra":total_live,
         "evidence":{"model":"#397 phase-step-cma-v1 / I1", "conditional":true,

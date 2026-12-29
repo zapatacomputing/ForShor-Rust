@@ -446,12 +446,21 @@ fn legacy_controlled_steps_price_at_other_widths() {
 }
 
 #[test]
-fn legacy_controlled_compute_budgets_refuse_as_limits() {
-    // The controlled screens cost about n^3 (kicks: 0.5 s at 2048, 2.3 s at 4096, 40 s at 8192) and
-    // the controlled catalytic grid more (7.8 s at 2048, 87 s at 4096): past the budget they stop
-    // with the component time limit.
-    assert_refused_at("kicks", 16384, "component_timeout");
-    assert_refused_at("rounds", 4096, "component_timeout");
+fn legacy_controlled_steps_wait_past_their_width_gate() {
+    // The controlled screens cost about n^3 (kicks: 0.5 s at 2048, 2.3 s at 4096, 40 s at 8192) and the
+    // controlled catalytic grid more (7.8 s at 2048, 87 s at 4096). The gate reads the width and the selected
+    // backend only, so the answer is the same on every machine: a `wait`, never a clock-dependent limit.
+    for (name, widths) in [("kicks", [8192, 16384]), ("rounds", [4096, 16384])] {
+        for n in widths {
+            assert_refused_at(name, n, "width_compute_pending");
+            let reply = run(&with_sizes(&legacy_request(name), n));
+            assert!(reply.contains(r#""class":"wait""#), "{name} n = {n}: {reply}");
+            assert!(!reply.contains("component_timeout"), "{name} n = {n}: {reply}");
+        }
+    }
+    // The gate is exact: the widths below it still price, and 2048 is untouched.
+    assert_priced_at("kicks", &[4096]);
+    assert_priced_at("rounds", &[128]);
 }
 
 #[test]
@@ -459,6 +468,8 @@ fn legacy_shave_routes_wait_for_the_run_width() {
     for name in ["borrow", "j5hybrid", "kicks_shave"] {
         assert_refused_at(name, 4096, "width_pending");
         assert_refused_at(name, 128, "width_pending");
+        let reply = run(&with_sizes(&legacy_request(name), 128));
+        assert!(reply.contains(r#""class":"wait""#), "{name}: {reply}");
     }
 }
 

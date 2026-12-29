@@ -192,7 +192,10 @@ pub fn wrap_value_v2(
         let refusal_object = raw_reply
             .get("refusal_object")
             .and_then(|v| serde_json::from_value::<RefusalObject>(v.clone()).ok())
-            .map(|o| RefusalObject { class: VerdictClass::of_refusal(class), ..o });
+            .map(|o| RefusalObject {
+                class: crate::refusal_object::emitted_class(reason, VerdictClass::of_refusal(class)),
+                ..o
+            });
         let env = EnvelopeV2::refused(board, edition, input_sha256, code, class, reason, detail)
             .with_refusal_object(refusal_object);
         serde_json::to_value(env).expect("EnvelopeV2 serialize")
