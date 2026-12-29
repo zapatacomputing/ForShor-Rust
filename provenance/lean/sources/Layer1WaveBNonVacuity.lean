@@ -175,13 +175,13 @@ theorem nv_dispatch_pos_and_neg :
 -- 2. Non-Vacuity Witness for `tariffs` (`WB-07`, closes R-03)
 -- ============================================================================
 
-/-- Concrete positive & negative controls for all 3 `pub fn`s of `tariffs` (R-03). -/
+/-- Concrete positive & negative controls for all 7 `pub fn`s of `tariffs` (R-03). -/
 theorem nv_tariffs_pos_and_neg :
-    tariffs.leaf 0#u32 false = ok (0#u64, 0#u64, 0#u64) ∧
-    tariffs.leaf 2049#u32 true = ok (0#u64, 0#u64, 0#u64) ∧
-    tariffs.leaf 1#u32 false = ok (2#u64, 4#u64, 2#u64) ∧
-    tariffs.leaf 2#u32 true = ok (36#u64, 32#u64, 4#u64) ∧
-    tariffs.leaf 2048#u32 false = ok (16773120#u64, 16380#u64, 4096#u64) ∧
+    tariffs.leaf 0#u32 false = ok none ∧
+    tariffs.leaf 2049#u32 true = ok none ∧
+    tariffs.leaf 1#u32 false = ok (some (2#u64, 4#u64, 2#u64)) ∧
+    tariffs.leaf 2#u32 true = ok (some (36#u64, 32#u64, 4#u64)) ∧
+    tariffs.leaf 2048#u32 false = ok (some (16773120#u64, 16380#u64, 4096#u64)) ∧
     tariffs.negation 8#u32 false = ok 68#u64 ∧
     tariffs.negation 7#u32 false = ok 52#u64 ∧
     tariffs.negation 8#u32 true = ok 13#u64 ∧
@@ -191,33 +191,42 @@ theorem nv_tariffs_pos_and_neg :
     tariffs.adder 2#u32 5#u32 true = ok 0#u64 := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨r, hr, hout, _⟩ := s5_tariffs_leaf_spec 0#u32 false
-    rw [hr, hout (Or.inl (by decide))]
+    rw [hr, hout.mpr (Or.inl (by decide))]
   · obtain ⟨r, hr, hout, _⟩ := s5_tariffs_leaf_spec 2049#u32 true
-    rw [hr, hout (Or.inr (by decide))]
-  · obtain ⟨r, hr, _, hin⟩ := s5_tariffs_leaf_spec 1#u32 false
-    rw [hr]; congr 1
-    obtain ⟨h1, h2, h3⟩ := hin ⟨by decide, by decide⟩
-    rcases r with ⟨a, b, c⟩
-    have h1u : (1#u32 : Std.U32).val = 1 := by decide
-    simp only [h1u] at h1 h2 h3
-    exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
-      (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
-  · obtain ⟨r, hr, _, hin⟩ := s5_tariffs_leaf_spec 2#u32 true
-    rw [hr]; congr 1
-    obtain ⟨h1, h2, h3⟩ := hin ⟨by decide, by decide⟩
-    rcases r with ⟨a, b, c⟩
-    have h2u : (2#u32 : Std.U32).val = 2 := by decide
-    simp only [h2u] at h1 h2 h3
-    exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
-      (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
-  · obtain ⟨r, hr, _, hin⟩ := s5_tariffs_leaf_spec 2048#u32 false
-    rw [hr]; congr 1
-    obtain ⟨h1, h2, h3⟩ := hin ⟨by decide, by decide⟩
-    rcases r with ⟨a, b, c⟩
-    have hw : (2048#u32 : Std.U32).val = 2048 := by decide
-    simp only [hw] at h1 h2 h3
-    exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
-      (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
+    rw [hr, hout.mpr (Or.inr (by decide))]
+  · obtain ⟨r, hr, hnone, hin⟩ := s5_tariffs_leaf_spec 1#u32 false
+    cases r with
+    | none => exact absurd (hnone.mp rfl) (by decide)
+    | some t =>
+      rw [hr]; congr 2
+      obtain ⟨_, _, h1, h2, h3⟩ := hin t rfl
+      rcases t with ⟨a, b, c⟩
+      have h1u : (1#u32 : Std.U32).val = 1 := by decide
+      simp only [h1u] at h1 h2 h3
+      exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
+        (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
+  · obtain ⟨r, hr, hnone, hin⟩ := s5_tariffs_leaf_spec 2#u32 true
+    cases r with
+    | none => exact absurd (hnone.mp rfl) (by decide)
+    | some t =>
+      rw [hr]; congr 2
+      obtain ⟨_, _, h1, h2, h3⟩ := hin t rfl
+      rcases t with ⟨a, b, c⟩
+      have h2u : (2#u32 : Std.U32).val = 2 := by decide
+      simp only [h2u] at h1 h2 h3
+      exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
+        (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
+  · obtain ⟨r, hr, hnone, hin⟩ := s5_tariffs_leaf_spec 2048#u32 false
+    cases r with
+    | none => exact absurd (hnone.mp rfl) (by decide)
+    | some t =>
+      rw [hr]; congr 2
+      obtain ⟨_, _, h1, h2, h3⟩ := hin t rfl
+      rcases t with ⟨a, b, c⟩
+      have hw : (2048#u32 : Std.U32).val = 2048 := by decide
+      simp only [hw] at h1 h2 h3
+      exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide))
+        (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; decide)) (UScalar.eq_of_val_eq (by rw [h3]; decide)))
   · obtain ⟨t, ht, hv⟩ := s5_tariffs_negation_spec 8#u32 false
     rw [ht]; congr 1; exact UScalar.eq_of_val_eq (by rw [hv]; decide)
   · obtain ⟨t, ht, hv⟩ := s5_tariffs_negation_spec 7#u32 false
@@ -513,8 +522,8 @@ theorem nv_guard_pos_and_neg :
     -- `units.{working_width, local_terms, check_peak}`
     guard_core.units.working_width (mkSlice [4#u32, 12#u32, 7#u32]) = ok 12#u32 ∧
     guard_core.units.working_width (mkSlice ([] : List Std.U32)) = ok 1#u32 ∧
-    guard_core.units.local_terms (mkSlice [mkVec [2#u32, 0#u32]]) 8#u32 false false false = ok (some (136#u64, 0#u64, 1#u64)) ∧
-    guard_core.units.local_terms (mkSlice [mkVec ([] : List Std.U32)]) 8#u32 false false false = ok none ∧
+    guard_core.units.local_terms (mkSlice [mkVec [2#u32, 0#u32]]) 8#u32 false false false false = ok (some (136#u64, 0#u64, 1#u64)) ∧
+    guard_core.units.local_terms (mkSlice [mkVec ([] : List Std.U32)]) 8#u32 false false false false = ok none ∧
     guard_core.units.check_peak 10#u64 5#u64 (mkSlice [3#u64, 8#u64]) 18#u64 = ok true ∧
     guard_core.units.check_peak 10#u64 5#u64 (mkSlice [3#u64, 8#u64]) 19#u64 = ok false ∧
     -- `sum.{add, equal_nat}`
@@ -584,7 +593,7 @@ theorem nv_guard_pos_and_neg :
     rw [hw]; congr 1; exact UScalar.eq_of_val_eq (by rw [hfold]; simp)
   · obtain ⟨w, hw, hfold, _, _, _⟩ := s5_guard_working_width_spec (mkSlice ([] : List Std.U32))
     rw [hw]; congr 1; exact UScalar.eq_of_val_eq (by rw [hfold]; simp)
-  · obtain ⟨o, ho, hiff, hval⟩ := s5_guard_local_terms_spec (mkSlice [mkVec [2#u32, 0#u32]]) 8#u32 false false false
+  · obtain ⟨o, ho, hiff, hval⟩ := s5_guard_local_terms_spec (mkSlice [mkVec [2#u32, 0#u32]]) 8#u32 false false false false
     rw [ho]; congr 1
     have hs : o.isSome = true := hiff.mpr ⟨by simp, by decide, by decide, by
       intro op hop; simp at hop; subst hop; refine ⟨by simp, fun h => ?_⟩; exfalso; exact absurd h (by decide)⟩
@@ -592,10 +601,10 @@ theorem nv_guard_pos_and_neg :
     | none => cases hs
     | some r =>
       obtain ⟨h1, h2, h3⟩ := hval r rfl; rcases r with ⟨t, a, q⟩
-      exact congrArg some (Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; simp [localWorkStep, negateToffoliGates]))
+      exact congrArg some (Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; simp [localWorkStep, onequbitUnits, negateToffoliGates]))
         (Prod.ext (UScalar.eq_of_val_eq (by rw [h2]; simp [localWorkStep]))
           (UScalar.eq_of_val_eq (by rw [h3]; simp [localWorkStep]))))
-  · obtain ⟨o, ho, hiff, _⟩ := s5_guard_local_terms_spec (mkSlice [mkVec ([] : List Std.U32)]) 8#u32 false false false
+  · obtain ⟨o, ho, hiff, _⟩ := s5_guard_local_terms_spec (mkSlice [mkVec ([] : List Std.U32)]) 8#u32 false false false false
     rw [ho]; cases o with
     | none => rfl
     | some _ => exfalso; obtain ⟨hpos, _⟩ := (hiff.mp rfl).2.2.2 (mkVec []) (by simp); simp at hpos

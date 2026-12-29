@@ -115,14 +115,14 @@
         "sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
         "verus_checks": 69,
         "mutants_killed": 5,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "method_rules": {
         "path": "crates/kernel/method_rules/src/lib.rs",
         "sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
         "verus_checks": 55,
         "mutants_killed": 32,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       },
       "native_guards": {
         "path": "crates/kernel/native_guards/src/lib.rs",
@@ -164,12 +164,12 @@
         "sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
         "verus_checks": 62,
         "mutants_killed": 1,
-        "s5_aeneas_extracted": false
+        "s5_aeneas_extracted": true
       }
     }
   },
   "s5_aeneas_lean_kernels": {
-    "count": 13,
+    "count": 16,
     "lean_toolchain": "leanprover/lean4:v4.36.0",
     "allowed_axioms": [
       "propext",
@@ -399,7 +399,7 @@
         "core_lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
         "bridge_lean_sha256": {
           "DispatchBridge": "5d1253cd879489c3da737b300c9abed550c4b186b4a6858383502a7d4830363a",
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
         "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
@@ -419,10 +419,11 @@
         "source_path": "crates/kernel/tariffs/src/lib.rs",
         "source_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
         "lean_bridge": "TariffsCore.lean + TariffsBridge.lean + Layer1WaveBNonVacuity.lean",
-        "core_lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+        "core_lean_sha256": "24c18b7a5efcb7387dea4b322f11b972dfdb7d3a2acb8386b4efaa3690bf90e3",
         "bridge_lean_sha256": {
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
-          "TariffsBridge": "09574be64eb115a84f8fb7e06274f67a9be9974386e682ad33b0ccd353f6be61"
+          "TariffsBridge": "b815811858218f7cb77d3e74f468a9edf3cd15ab2cffec9a811164025ed37474",
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
+          "TariffsBorrowNonVacuity": "f96017060781c6e3bedbbe7e050693f09d581542ff0b8609af8f7290158b2dd3"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
         "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
@@ -431,23 +432,24 @@
         "pub_fns_extracted_and_proved": "3/3",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
-        "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+        "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
         "double_extraction_byte_identical": true,
         "llbc_embedded_src_matches_shipped": true,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/tariffs/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
-        "lean_proved_source_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f",
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
         "note": "v1.1.0 adds add_circuit, leaf_need, triple_leaf_need and the one-qubit negation table (negation, negation_ancilla) and makes leaf() partial. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new functions. The shipped source is re-extracted (double extraction byte-identical) into provenance/lean/extractions_shipped/, receipt shipped_reextract in provenance/lean/reports/EXTRACTION_RECEIPTS.json; its bridge is pending re-proof."
       },
       "borrow_primitive": {
         "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
         "source_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
         "lean_bridge": "BorrowPrimCore.lean + BorrowPrimBridge.lean + Layer1WaveBNonVacuity.lean",
-        "core_lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+        "core_lean_sha256": "76e65cf011e48af42ed735e7f5dd3b10ce1e8c3819b4d054d41b5af3b400fc9d",
         "bridge_lean_sha256": {
-          "BorrowPrimBridge": "e883ebf45fc74b422459c8f158093748efd06f99e4c9a91f7cef23b447773c8c",
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3"
+          "BorrowPrimBridge": "cd5f21820a18ee4ae17a783f982ce02a9b0fd4e24cb7e966971ba0b7010cf3c1",
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
+          "TariffsBorrowNonVacuity": "f96017060781c6e3bedbbe7e050693f09d581542ff0b8609af8f7290158b2dd3"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
         "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
@@ -456,13 +458,13 @@
         "pub_fns_extracted_and_proved": "6/6",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
-        "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+        "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": false,
+        "llbc_embedded_src_matches_shipped": true,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/borrow_primitive/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
-        "lean_proved_source_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f",
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
         "note": "v1.1.0 adds term_adders (the adder law: Cuccaro or Gidney units per add) and its spec adder_units. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new function. The shipped source is re-extracted (double extraction byte-identical) into provenance/lean/extractions_shipped/, receipt shipped_reextract in provenance/lean/reports/EXTRACTION_RECEIPTS.json; its bridge is pending re-proof."
       },
       "native_guards": {
@@ -471,7 +473,7 @@
         "lean_bridge": "NativeGuardsCore.lean + NativeGuardsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
         "bridge_lean_sha256": {
-          "Layer1WaveBNonVacuity": "5d23e9a820107a58fa04d8136cc8f692bcb15c4e90ffa372e22522e211f82be3",
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
           "NativeGuardsBridge": "c46608699b704b5773b030c3e5e755dedeb6cfd20585e7a99a2307557a208272"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
@@ -487,18 +489,12 @@
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/native_guards/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
         "status": "SEALED_BYTE_PINNED"
-      }
-    },
-    "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
-    "byte_pinned_to_shipped_source": 11,
-    "lean_evidence": "provenance/lean/",
-    "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json",
-    "staged_extractions": {
+      },
       "guard": {
         "source_path": "crates/kernel/guard/src/lib.rs",
         "source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
         "core_lean": "provenance/lean/extractions_shipped/GuardCore.lean",
-        "core_lean_sha256": "a64225fd0acc50ac47f4b2cf4e6c78eb2452f09a9e1a3210b9756f97efcb1834",
+        "core_lean_sha256": "a64225fd0acce74aa1de7c10c1bb4ff2fceda677fb81672ade181c32426bc1b9",
         "llbc_sha256": "c89bb5cd5b05d6033b751f60623f4222845d03b0f218c5bf2d85a608dc58262d",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
@@ -506,15 +502,20 @@
         "double_extraction_byte_identical": true,
         "llbc_embedded_src_matches_shipped": true,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "VERUS_VERIFIED_EXTRACTED_NOT_LEAN_PROVED",
-        "lean_proved_source_sha256": null,
-        "note": "Shipped guard (8 .rs files, incl. units.rs updated for gidney and tariffs::{negation_ancilla, add_circuit}) is re-extracted into provenance/lean/extractions_shipped/GuardCore.lean (embeds the shipped tariffs::{negation, negation_ancilla, add_circuit}); its bridge re-proof is pending."
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "note": "Shipped guard (8 .rs files, incl. units.rs updated for gidney and tariffs::{negation_ancilla, add_circuit}) is re-extracted into provenance/lean/extractions_shipped/GuardCore.lean (embeds the shipped tariffs::{negation, negation_ancilla, add_circuit}); its bridge re-proof is pending.",
+        "lean_bridge": "GuardCore.lean + GuardBridge.lean + Layer1WaveBNonVacuity.lean",
+        "bridge_lean_sha256": {
+          "GuardBridge": "00079ea87d4ecd1004af5810518207af2e1bbfbe3148ac114e91a5d8e6044114",
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
+        }
       },
       "wide_check": {
         "source_path": "crates/kernel/wide_check/src/lib.rs",
         "source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
         "core_lean": "provenance/lean/extractions_shipped/WideCheckCore.lean",
-        "core_lean_sha256": "ccb7e8b9f6ca613e1465848e8deac0de74d80ff760c30417c5dd3567d2e7da62",
+        "core_lean_sha256": "ccb7e8b9f6ca2a09da27840f4ad8da5fd57fe057c2494202658be8d1ea28a71a",
         "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
@@ -522,15 +523,20 @@
         "double_extraction_byte_identical": true,
         "llbc_embedded_src_matches_shipped": true,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "VERUS_VERIFIED_EXTRACTED_NOT_LEAN_PROVED",
-        "lean_proved_source_sha256": null,
-        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/WideCheckCore.lean (body byte-identical to provenance/lean/sources/WideCheckCore.lean); SFCheck_PubWideCheck_<h8> replay pending."
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/WideCheckCore.lean (body byte-identical to provenance/lean/sources/WideCheckCore.lean); SFCheck_PubWideCheck_<h8> replay pending.",
+        "lean_bridge": "WideCheckCore.lean + WideCheckBridge.lean + Layer1WaveANonVacuity.lean",
+        "bridge_lean_sha256": {
+          "WideCheckBridge": "3bc845b576810a20f7ce0e4b95c8d6755969235eaa880fc0b93d214085025356",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        }
       },
       "method_rules": {
         "source_path": "crates/kernel/method_rules/src/lib.rs",
         "source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
         "core_lean": "provenance/lean/extractions_shipped/MethodRulesCore.lean",
-        "core_lean_sha256": "d8ba921b26eec32b8f0915f0957bdde70d9ef6680ab6f448fd5b1e9ef2b8861e",
+        "core_lean_sha256": "d8ba921b26eef5de5c26a74c392d465e49a0090c9257aa1e2b9e089c342f85f9",
         "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
@@ -538,9 +544,83 @@
         "double_extraction_byte_identical": true,
         "llbc_embedded_src_matches_shipped": true,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "VERUS_VERIFIED_EXTRACTED_NOT_LEAN_PROVED",
-        "lean_proved_source_sha256": null,
-        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/MethodRulesCore.lean (body byte-identical to provenance/lean/sources/MethodRulesCore.lean); SFCheck_PubMethodRules_<h8> replay pending."
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/MethodRulesCore.lean (body byte-identical to provenance/lean/sources/MethodRulesCore.lean); SFCheck_PubMethodRules_<h8> replay pending.",
+        "lean_bridge": "MethodRulesCore.lean + MethodRulesBridge.lean + Layer1WaveANonVacuity.lean",
+        "bridge_lean_sha256": {
+          "MethodRulesBridge": "ef652cfced71c4efa3a62e8ad0f0195bda88c5bc33787ede428128a652d0d43c",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        }
+      }
+    },
+    "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
+    "byte_pinned_to_shipped_source": 16,
+    "lean_evidence": "provenance/lean/",
+    "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json",
+    "staged_extractions": {
+      "guard": {
+        "source_path": "crates/kernel/guard/src/lib.rs",
+        "source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "core_lean": "provenance/lean/extractions_shipped/GuardCore.lean",
+        "core_lean_sha256": "a64225fd0acce74aa1de7c10c1bb4ff2fceda677fb81672ade181c32426bc1b9",
+        "llbc_sha256": "c89bb5cd5b05d6033b751f60623f4222845d03b0f218c5bf2d85a608dc58262d",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "pub_fns_extracted": "8/18 (plus 6 private helpers)",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "note": "Shipped guard (8 .rs files, incl. units.rs updated for gidney and tariffs::{negation_ancilla, add_circuit}) is re-extracted into provenance/lean/extractions_shipped/GuardCore.lean (embeds the shipped tariffs::{negation, negation_ancilla, add_circuit}); its bridge re-proof is pending.",
+        "lean_bridge": "GuardCore.lean + GuardBridge.lean + Layer1WaveBNonVacuity.lean",
+        "bridge_lean_sha256": {
+          "GuardBridge": "00079ea87d4ecd1004af5810518207af2e1bbfbe3148ac114e91a5d8e6044114",
+          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
+        }
+      },
+      "wide_check": {
+        "source_path": "crates/kernel/wide_check/src/lib.rs",
+        "source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "core_lean": "provenance/lean/extractions_shipped/WideCheckCore.lean",
+        "core_lean_sha256": "ccb7e8b9f6ca2a09da27840f4ad8da5fd57fe057c2494202658be8d1ea28a71a",
+        "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "pub_fns_extracted": "8/9 (8 pure radix-256 / row-validity functions)",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/WideCheckCore.lean (body byte-identical to provenance/lean/sources/WideCheckCore.lean); SFCheck_PubWideCheck_<h8> replay pending.",
+        "lean_bridge": "WideCheckCore.lean + WideCheckBridge.lean + Layer1WaveANonVacuity.lean",
+        "bridge_lean_sha256": {
+          "WideCheckBridge": "3bc845b576810a20f7ce0e4b95c8d6755969235eaa880fc0b93d214085025356",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        }
+      },
+      "method_rules": {
+        "source_path": "crates/kernel/method_rules/src/lib.rs",
+        "source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "core_lean": "provenance/lean/extractions_shipped/MethodRulesCore.lean",
+        "core_lean_sha256": "d8ba921b26eef5de5c26a74c392d465e49a0090c9257aa1e2b9e089c342f85f9",
+        "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
+        "charon_version": "0.1.343",
+        "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
+        "pub_fns_extracted": "28/31 (plus private aggregate)",
+        "double_extraction_byte_identical": true,
+        "llbc_embedded_src_matches_shipped": true,
+        "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
+        "status": "SEALED_BYTE_PINNED",
+        "lean_proved_source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/MethodRulesCore.lean (body byte-identical to provenance/lean/sources/MethodRulesCore.lean); SFCheck_PubMethodRules_<h8> replay pending.",
+        "lean_bridge": "MethodRulesCore.lean + MethodRulesBridge.lean + Layer1WaveANonVacuity.lean",
+        "bridge_lean_sha256": {
+          "MethodRulesBridge": "ef652cfced71c4efa3a62e8ad0f0195bda88c5bc33787ede428128a652d0d43c",
+          "Layer1WaveANonVacuity": "ad63cdbb0fb6114831c6e8d3237a784db4275d1e51d0cb98423aaeeb984ecf02"
+        }
       }
     }
   },

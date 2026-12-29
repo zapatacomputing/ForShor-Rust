@@ -109,14 +109,12 @@ def test_sealed_sources_match_core_pins():
         assert sha256(SOURCES / core) == entry["core_lean_sha256"], name
 
 
-@pytest.mark.xfail(strict=True, reason="bridge pending re-proof on the shipped bytes")
 @pytest.mark.parametrize("kernel", sorted(EXTRACTED_FROM_SHIPPED))
 def test_tariffs_and_borrow_proved_on_shipped_bytes(kernel):
     entry = entry_for(kernel)
     assert entry["lean_proved_source_sha256"] == sha256(ROOT / entry["source_path"])
 
 
-@pytest.mark.xfail(strict=True, reason="bridge pending proof/replay on the shipped bytes")
 @pytest.mark.parametrize("kernel", sorted(FIRST_EXTRACTED_FROM_SHIPPED))
 def test_guard_wide_method_proved_on_shipped_bytes(kernel):
     entry = entry_for(kernel)
