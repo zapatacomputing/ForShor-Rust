@@ -137,3 +137,73 @@ pub fn legacy_pass(state: &str, bill: &Value) -> Result<(), &'static str> {
         Err(r) => Err(price_refusal(&r)),
     }
 }
+
+/// Base T and rotations of a set of ledger parts run one after another (the
+/// comparator board's role subsets), from one design pass: a `Seq` of one
+/// block per part. A part states `base_T` and `rotations` as numbers or
+/// decimal strings; one that states neither counts as none.
+pub fn part_totals(parts: &[&Value]) -> Result<(BigUint, BigUint), Refusal> {
+    use forshor_schema::design_tree::{Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA};
+    use std::collections::BTreeMap;
+    let too_big = || {
+        Refusal::new(
+            forshor_cost::design::FOLD_OVERFLOW,
+            RefusalClass::Limit,
+            "a part's figure does not fit in 64 bits",
+        )
+    };
+    let figure = |v: &Value| -> Result<u64, Refusal> {
+        match v {
+            Value::Null => Ok(0),
+            _ => whole(v).ok_or_else(too_big),
+        }
+    };
+    if parts.is_empty() {
+        return Ok((BigUint::from(0u8), BigUint::from(0u8)));
+    }
+    let mut members = Vec::with_capacity(parts.len());
+    for p in parts {
+        let params = BTreeMap::from([
+            ("base_t".to_owned(), Value::from(figure(&p["base_T"])?)),
+            ("rotations".to_owned(), Value::from(figure(&p["rotations"])?)),
+        ]);
+        members.push(Tree::Node(Node {
+            provider: providers_full::FULL_PART.to_owned(),
+            params,
+            coherent: true,
+            adjointable: true,
+        }));
+    }
+    let tree = DesignTree {
+        schema: DESIGN_TREE_SCHEMA.to_owned(),
+        geometry: None,
+        root: Tree::Conn { conn: Connector::Seq, children: members },
+    };
+    let delta = Rational::new(BigUint::from(1u8), BigUint::from(100u8))
+        .map_err(|e| Refusal::new(FULL_PRICE_DISAGREEMENT, RefusalClass::Stop, e))?;
+    let (_, census) = price_census(&tree, &providers_full::registry(), &delta)?;
+    let count = |name: &str| BigUint::from(census.get(name).copied().unwrap_or(0));
+    Ok((count("base_t"), count("rotations")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn part_totals_sum_through_one_design_pass() {
+        let p0 = json!({"base_T": 40, "rotations": 8});
+        let p1 = json!({"base_T": "12", "rotations": "3"});
+        let p2 = json!({});
+        let (b, r) = part_totals(&[&p0, &p1, &p2]).unwrap();
+        assert_eq!((b, r), (BigUint::from(52u8), BigUint::from(11u8)));
+    }
+
+    #[cfg(feature = "trap-legacy-fold")]
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn comparator_part_sums_are_trapped() {
+        let _ = crate::legacy_part_sums(&[json!({"base_T": 4, "rotations": 1, "role": "own"})]);
+    }
+}
