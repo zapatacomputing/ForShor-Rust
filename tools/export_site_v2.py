@@ -678,15 +678,30 @@ def scratch_negation_delta_t(w: int) -> int:
     return 4 * (max(0, 2 * w - 3) - _tariff_negation(w, False))
 
 
-def signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
-    """Exact `(shellT, boardT)` of one `lx x lz` signed-product leaf."""
+def _receipt_leaf_item(
+    leaf_bill: dict[str, Any] | None,
+    lx: int,
+    lz: int,
+) -> tuple[int, int, int]:
+    """Read `(shellT, boardT, charge)` for `(lx, lz)` from `leaf_bill["leaf_items"]` when present."""
+    if isinstance(leaf_bill, dict):
+        items = leaf_bill.get("leaf_items")
+        if not isinstance(items, list):
+            attr = leaf_bill.get("attribution")
+            if isinstance(attr, dict):
+                items = attr.get("leaf_items")
+        if isinstance(items, list):
+            for it in items:
+                sh = it.get("shape") or []
+                if len(sh) >= 2 and int(sh[0]) == lx and int(sh[-1]) == lz:
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    ch = int(it.get("charge", 0))
+                    return sh_t, bd_t, ch
     shell_t = 16 * lx * lz
     saving = 8 * (2 * (lx + lz) - 2 - max(lx, lz))
-    return shell_t, shell_t + saving
-
-
-def signed_product_leaf_charge(lx: int, lz: int) -> int:
-    return max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+    charge = max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+    return shell_t, shell_t + saving, charge
 
 
 def lagrange_coeffs(wire_points: list[tuple[bool, int]], limb: int) -> list[Fraction]:
@@ -2388,7 +2403,7 @@ def _build_single_phase_step_core(
     live = 0
     rounding_per_call = Fraction(0)
     for (lx, lz), m_cnt in sorted(shape_counts.items()):
-        sh_t, bd_t = signed_product_leaf_costs(lx, lz)
+        sh_t, bd_t, _ = _receipt_leaf_item(None, lx, lz)
         leaf_shapes.append([lx, lz, m_cnt, sh_t, bd_t])
         per_call += m_cnt
         sites_per_call += m_cnt * (lx + lz)
@@ -3592,8 +3607,6 @@ def _build_leaf_block(
         }
 
     if form == "signed_product":
-        if board == "ptp":
-            raise ValueError("signed_product leaf is offered on pp and full boards only")
         raw_attr = leaf_bill.get("attribution")
         attr = raw_attr if isinstance(raw_attr, dict) else {}
         if base_t is None or base_q is None:
@@ -3607,18 +3620,33 @@ def _build_leaf_block(
         if not math.isclose(computed_t, ranked_t, rel_tol=1e-9):
             raise RuntimeError(f"signed_product {board} T mismatch: derived={computed_t} vs forshor={ranked_t}")
 
-        if board == "pp":
-            raw_shapes = attr.get("shapes") or {}
+        if board in ("pp", "ptp"):
+            items = leaf_bill.get("leaf_items") or attr.get("leaf_items") or []
             shapes_list = []
-            for w_str, cnt in sorted(((int(k), int(v)) for k, v in raw_shapes.items())):
-                sh_t, bd_t = signed_product_leaf_costs(w_str, w_str)
-                shapes_list.append({
-                    "lx": w_str,
-                    "lz": w_str,
-                    "leaves": cnt,
-                    "shellT": sh_t,
-                    "boardT": bd_t,
-                })
+            if items:
+                for it in items:
+                    sh = it["shape"]
+                    w_str = int(sh[0])
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    shapes_list.append({
+                        "lx": w_str,
+                        "lz": int(sh[-1]),
+                        "leaves": int(it["count"]),
+                        "shellT": sh_t,
+                        "boardT": bd_t,
+                    })
+            else:
+                raw_shapes = attr.get("shapes") or {}
+                for w_str, cnt in sorted(((int(k), int(v)) for k, v in raw_shapes.items())):
+                    sh_t, bd_t, _ = _receipt_leaf_item(leaf_bill, w_str, w_str)
+                    shapes_list.append({
+                        "lx": w_str,
+                        "lz": w_str,
+                        "leaves": cnt,
+                        "shellT": sh_t,
+                        "boardT": bd_t,
+                    })
             return {
                 "schema": "forshor.phase-leaf-price/v1",
                 "form": "signed_product",
@@ -3694,11 +3722,11 @@ def _build_leaf_block(
                 leaves_per_call = 0
                 delta_per_call = 0
                 for (lx, lz), cnt in sorted(hist.items()):
-                    sh_t, bd_t = signed_product_leaf_costs(lx, lz)
+                    sh_t, bd_t, ch = _receipt_leaf_item(leaf_bill, lx, lz)
                     sh_list.append({"lx": lx, "lz": lz, "leaves": cnt, "shellT": sh_t, "boardT": bd_t})
                     leaves_per_call += cnt
                     delta_per_call += cnt * (sh_t - bd_t)
-                    max_ch = max(max_ch, signed_product_leaf_charge(lx, lz))
+                    max_ch = max(max_ch, ch)
                 if delta_per_call == 0:
                     continue
                 sites_out[sname] = {
@@ -3769,7 +3797,7 @@ def _build_leaf_block(
             leaves_per_call = 0
             delta_per_call = 0
             for (lx, lz), cnt in sorted(hist.items()):
-                sh_t, bd_t = signed_product_leaf_costs(lx, lz)
+                sh_t, bd_t, ch = _receipt_leaf_item(leaf_bill, lx, lz)
                 sh_list.append({
                     "lx": lx,
                     "lz": lz,
@@ -3779,7 +3807,7 @@ def _build_leaf_block(
                 })
                 leaves_per_call += cnt
                 delta_per_call += cnt * (sh_t - bd_t)
-                max_ch = max(max_ch, signed_product_leaf_charge(lx, lz))
+                max_ch = max(max_ch, ch)
             if calls * (-delta_per_call) != saving_t:
                 raise RuntimeError(
                     f"signed_product site {sname} saving mismatch: "

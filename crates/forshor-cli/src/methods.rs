@@ -548,7 +548,7 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
         admission_limits.push("legacy:hybrid_step_conflict");
     }
     if sliced
-        && (leaf != 0 && !matches!(leaf, 9 | 10)
+        && (leaf != 0 && (!matches!(leaf, 9 | 10) || triple || tree)
             || catalytic
             || has_method
             || tree && (hybrid || !drivers.is_empty()))

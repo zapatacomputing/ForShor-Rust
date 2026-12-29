@@ -618,7 +618,8 @@ fn answer_in(
     } else {
         &cfg.pool - share
     };
-    Ok(json!({
+    let leaf_items = attribution.get("leaf_items").cloned();
+    let mut out = json!({
         "Q": q, "T": t, "T_kind": if expected {"expected"} else {"deterministic"},
         "delta": cfg.delta_label, "attribution": attribution,
         "assumptions": {
@@ -634,7 +635,11 @@ fn answer_in(
             "per_use_down":per_use,
             "unallocated": unused, "reserved_before_rotations": cfg.amount(&reserved)
         }
-    }))
+    });
+    if let Some(items) = leaf_items {
+        out["leaf_items"] = items;
+    }
+    Ok(out)
 }
 fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
     if let Some(p) = sub.get("submitted_primitive") {
@@ -1327,5 +1332,53 @@ mod tests {
         assert!(r_s4["attribution"]["bits"].as_u64().unwrap() > r_s1["attribution"]["bits"].as_u64().unwrap());
         assert!(r_s4["Q"].as_u64().unwrap() > r_s1["Q"].as_u64().unwrap());
         let _ = req;
+    }
+
+    #[test]
+    fn single_q_model_matches_tariffs() {
+        for (board, triple, w, count, base_q, base_t, rots) in [
+            ("pp", false, 30u64, 625u64, 4300u64, "12051200", "37500"),
+            ("ptp", true, 138u64, 100u64, 7578u64, "95563180", "41200"),
+        ] {
+            let mode = if triple { "PhaseTripleProduct" } else { "PhaseProduct" };
+            let (mut req, mut product) = dummy_pp_product("grow", false, false);
+            req["mode"] = json!(mode);
+            product["mode"] = json!(mode);
+            product["nodes"] = json!([[w, -1, 0, count]]);
+            product["graph"] = json!([{"width": w, "band": null, "common": 0, "children": []}]);
+            product["resources"] = json!({
+                "Q": base_q,
+                "base_T": base_t,
+                "rotations": rots
+            });
+            let binding = json!({
+                "board": board,
+                "request": req,
+                "submitted": {
+                    "submitted_phase_leaf": {
+                        "schema": "forshor.phase-leaf/v1",
+                        "form": "signed_product"
+                    }
+                }
+            });
+            let bill = derive(&binding, &product, None).unwrap();
+            let items = bill["leaf_items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            let want_peak = if triple {
+                tariffs::triple_leaf_need(w as u32, w as u32, w as u32, true)
+            } else {
+                tariffs::leaf_need(w as u32, w as u32, true)
+            };
+            let plain_peak = if triple {
+                tariffs::triple_leaf_need(w as u32, w as u32, w as u32, false)
+            } else {
+                tariffs::leaf_need(w as u32, w as u32, false)
+            };
+            assert_eq!(items[0]["peak"], want_peak);
+            assert_eq!(
+                bill["Q"].as_u64().unwrap(),
+                base_q + want_peak - plain_peak
+            );
+        }
     }
 }

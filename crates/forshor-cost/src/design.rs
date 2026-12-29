@@ -298,7 +298,12 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
                 occurrences: occ[t],
             });
         }
-        leaf_items.extend(p.leaf);
+        if let Some(mut item) = p.leaf {
+            if let Ok(occ_u64) = u64::try_from(occ[t]) {
+                item.count = item.count.saturating_mul(occ_u64);
+            }
+            leaf_items.push(item);
+        }
     }
     let cost = Cost {
         t_exact: Rational::new(BigUint::from(out.t_num), BigUint::from(t_den)).map_err(|_| malformed())?,

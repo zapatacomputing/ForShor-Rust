@@ -1519,6 +1519,145 @@ pub fn signed_shave_product(request: &Value, product: &Value) -> Result<Value> {
     Ok(out)
 }
 
+pub fn shave_triple_walk_charge(
+    request: &Value,
+    x: u32,
+    y: u32,
+    z: u32,
+    controlled: bool,
+    signed_leaf: bool,
+) -> Result<ShaveWalkCharge> {
+    let (cfg, _) = resolve_cfg(request)?;
+    if cfg.kick_form != KickForm::None {
+        return Err("phase leaf beside kick_form".into());
+    }
+    if request["mode"] != "PhaseTripleProduct"
+        || request["overflow"] != "shave"
+        || request.get("tree").is_some()
+    {
+        return Err("signed shell requires exact shave PP bands".into());
+    }
+    let bands = request["bands"]
+        .as_array()
+        .filter(|b| (1..=4096).contains(&b.len()))
+        .ok_or("invalid band count")?
+        .iter()
+        .map(|b| OptBand::parse_mode(b, true))
+        .collect::<Result<Vec<_>>>()?;
+    let counts = CfgWalk::new(bands, cfg)
+        .with_signed_leaf(signed_leaf)
+        .triple_product(x, y, z, controlled)?;
+    let (base, rotations) = counts.charge()?;
+    Ok(ShaveWalkCharge {
+        base,
+        rotations,
+        adder_need: counts.adder_need,
+        leaf_need: counts.leaf_need,
+        leaf_calls: counts.leaves,
+        leaf_census: census_json(&counts),
+    })
+}
+
+pub fn signed_shave_triple_product(request: &Value, product: &Value) -> Result<Value> {
+    let res = &product["resources"];
+    let fault = |what: &str| format!("{WALK_DISAGREEMENT}: {what}");
+    let widths: Vec<u32> = match res.get("widths").and_then(Value::as_array) {
+        Some(ws) => ws
+            .iter()
+            .map(|w| w.as_u64().and_then(|w| u32::try_from(w).ok()))
+            .collect::<Option<_>>()
+            .ok_or("product widths")?,
+        None => {
+            let w = product["width"]
+                .as_u64()
+                .and_then(|w| u32::try_from(w).ok())
+                .ok_or("product width")?;
+            vec![w, w, w]
+        }
+    };
+    let &[x, y, z] = widths.as_slice() else {
+        return Err("signed shell requires two PhaseProduct operands".into());
+    };
+    let control_wires = match res.get("control_wires") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_u64().ok_or("control wires")?,
+    };
+    if (control_wires > 0) != (res["controlled"] == true) {
+        return Err(fault("control wires"));
+    }
+    let masked = res["masked"] == true;
+    let (cfg, _) = resolve_cfg(request)?;
+    let ctrl = control_wires > 0 && !masked;
+    let min_w = u64::from(x.min(y).min(z));
+    let control_tof = if control_wires > 0 {
+        2 * (control_wires - 1 + if masked { min_w } else { 0 })
+    } else {
+        0
+    };
+    let surcharge_base = 4 * control_tof;
+    let control_q = if control_wires > 0 {
+        control_wires + (control_wires - 1) + if masked { min_w } else { 1 }
+    } else {
+        0
+    };
+    let registers =
+        u64::from(x) + u64::from(y) + u64::from(z) + u64::from(cfg.external_borrow) + control_q;
+
+    let plain = shave_triple_walk_charge(request, x, y, z, ctrl, false)?;
+    let got = |key: &str, v: &Value| natural(v).ok_or_else(|| format!("product {key}"));
+    let product_base = got("base", &res["base"])?;
+    let product_rotations = got("rotations", &res["counts"]["rotation"])?;
+    let product_q = got("Q", &res["Q"])?;
+    if plain.base.checked_add(surcharge_base) != Some(product_base) {
+        return Err(fault(&format!(
+            "base {} + control {surcharge_base} != {product_base}",
+            plain.base
+        )));
+    }
+    if plain.rotations != product_rotations {
+        return Err(fault(&format!(
+            "rotations {} != {product_rotations}",
+            plain.rotations
+        )));
+    }
+    if registers + plain.workspace() != product_q {
+        return Err(fault(&format!(
+            "Q {registers} + {} != {product_q}",
+            plain.workspace()
+        )));
+    }
+
+    let signed = shave_triple_walk_charge(request, x, y, z, ctrl, true)?;
+    if signed.leaf_census != plain.leaf_census {
+        return Err(fault("leaf census"));
+    }
+    let mut out = res.clone();
+    let obj = out.as_object_mut().ok_or("product resources")?;
+    obj.insert("base".into(), json!(signed.base + surcharge_base));
+    obj.insert("Q".into(), json!(registers + signed.workspace()));
+    obj.get_mut("counts")
+        .and_then(Value::as_object_mut)
+        .ok_or("product counts")?
+        .insert("rotation".into(), json!(signed.rotations));
+    obj.insert(
+        "signed_shell".into(),
+        json!({
+            "walk": "one_shave_walk",
+            "walk_base_T": signed.base,
+            "walk_rotations": signed.rotations,
+            "surcharges": {"control_base_T": surcharge_base, "control_Q": control_q},
+            "registers": registers,
+            "workspace": signed.workspace(),
+            "extra_Q": signed.workspace().saturating_sub(plain.workspace()),
+            "leaf_need": signed.leaf_need,
+            "adder_need": signed.adder_need,
+            "leaf_calls": signed.leaf_calls,
+            "leaf_census": signed.leaf_census
+        }),
+    );
+    Ok(out)
+}
+
 /// Price a standalone PP or PTP ancilla-free request under explicit `NodeCfg`.
 pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
     let mut patched = request.clone();

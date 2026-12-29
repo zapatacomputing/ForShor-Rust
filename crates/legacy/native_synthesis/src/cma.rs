@@ -335,7 +335,7 @@ fn wide_hold(w: u64, triple: bool) -> u64 {
     if triple {
         single::triple_need(w)
     } else {
-        4 * w + 1
+        tariffs::leaf_need(w as u32, w as u32, true)
     }
 }
 

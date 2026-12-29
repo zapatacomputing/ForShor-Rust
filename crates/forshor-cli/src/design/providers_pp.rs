@@ -175,13 +175,20 @@ impl NodeCostProvider for SignedLeaf {
         let units = u128::from(toffoli) + u128::from(ands);
         let rotations = leaf_words(rotations, ctx.controlled)?;
         let peak = forshor_product::leaf_need_rect(&w, false);
+        let t = exact_t(units, rotations, ctx)?;
         Ok(NodePrice {
-            t: exact_t(units, rotations, ctx)?,
+            t: t.clone(),
             toffoli: units,
             peak,
             live: peak,
             errors: Vec::new(),
-            leaf: None,
+            leaf: Some(forshor_schema::cost::LeafItem {
+                shape: w,
+                form: "ordinary".to_owned(),
+                count: 1,
+                t_exact: t,
+                peak,
+            }),
         })
     }
 }

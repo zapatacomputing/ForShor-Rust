@@ -1435,12 +1435,18 @@ fn overlay_leaf_bill(
 fn shave_signed_product_resources(binding: &Value, product: &Value) -> Result<Option<Value>> {
     let request = &binding["request"];
     if request["overflow"] != "shave"
-        || request["mode"] != "PhaseProduct"
         || binding["submitted"]["submitted_phase_leaf"]["form"] != "signed_product"
     {
         return Ok(None);
     }
-    let resources = native_borrow::signed_shave_product(request, product).map_err(|e| {
+    let resources = if request["mode"] == "PhaseTripleProduct" {
+        native_borrow::signed_shave_triple_product(request, product)
+    } else if request["mode"] == "PhaseProduct" {
+        native_borrow::signed_shave_product(request, product)
+    } else {
+        return Ok(None);
+    }
+    .map_err(|e| {
         if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() {
             eprintln!("forshor: signed shave walk refused: {e}");
         }
