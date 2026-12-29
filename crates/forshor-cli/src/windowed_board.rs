@@ -166,6 +166,14 @@ pub fn evaluate(
         Ok(t) => t,
         Err(e) => return refusal_reply("pricing", &e),
     };
+    static DEFAULT_EMITTER: forshor_cost::DefaultSubroutineIrEmitter =
+        forshor_cost::DefaultSubroutineIrEmitter;
+    let ir_v2 = match forshor_cost::emit_subroutine_ir_v2(&design.tree, &|_| {
+        Some(&DEFAULT_EMITTER as &dyn forshor_components::SubroutineIrEmit)
+    }) {
+        Ok(ir) => ir,
+        Err(e) => return refusal_reply("pricing", &e),
+    };
     // the block is the one place the strict count and the run's T kind are computed
     let strict = block["strict_qubits"].clone();
     let t_kind = block["t_kind"].clone();
@@ -184,6 +192,7 @@ pub fn evaluate(
             "toffoli": cost.toffoli,
         },
         "receipt": {"windowed": block},
+        "subroutine_ir_v2_sha256": ir_v2.subroutine_ir_v2_sha256,
         // the record the cross-check consumes: the design tree this price was folded over
         "circuit_ir": {
             "schema": crate::design::TOKENS_SCHEMA,

@@ -9,6 +9,10 @@ pub mod cost;
 pub mod toffoli;
 pub mod design;
 pub mod legacy_fit;
+pub mod subroutine_ir;
+
+#[cfg(test)]
+extern crate self as forshor_cost;
 
 pub use circuit_ir::{
     ceil_div_u128_to_u64, emit_board_circuit_ir, emit_circuit_ir_from_bill,
@@ -17,3 +21,4 @@ pub use circuit_ir::{
 pub use comp_plan::compile_comp_plan;
 pub use cost::{Cost, ErrorItem, LeafItem};
 pub use forshor_schema::rotation_pricing;
+pub use subroutine_ir::{emit_subroutine_ir_v2, DefaultSubroutineIrEmitter};

@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+use forshor_schema::design_tree::DesignTree;
 use forshor_schema::{
     AssuranceGrade, ExactRat, IpModMulSpec, IpModMulVariant, Refusal, RefusalClass, SubroutineCert,
 };
@@ -26,7 +27,7 @@ pub struct ModMulEvalRequest {
 }
 
 /// Typed Layer-2 evaluation output returned by `ModMulSlot`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModMulEvalOutput {
     pub provider_id: String,
@@ -39,6 +40,8 @@ pub struct ModMulEvalOutput {
     pub rotations: u128,
     pub effective_error: ExactRat,
     pub cert: SubroutineCert,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<DesignTree>,
 }
 
 /// Pluggable Layer-2 algebraic trait slot for in-place modular multiplication.
@@ -50,14 +53,22 @@ pub trait ModMulSlot: Send + Sync {
 
 /// Validate a `ModMulEvalRequest` before provider execution.
 pub fn validate_modmul_request(req: &ModMulEvalRequest) -> Result<(), Refusal> {
+    validate_modmul_request_with_small_witness(req, false)
+}
+
+/// Validate a `ModMulEvalRequest` with optional small-witness width allowance (`2..=16_384`).
+pub fn validate_modmul_request_with_small_witness(
+    req: &ModMulEvalRequest,
+    allow_small: bool,
+) -> Result<(), Refusal> {
     if !req.multiplier_is_unit {
         return Err(Refusal::new(
-            "E:modmul-nonunit-multiplier",
+            "modmul_nonunit_multiplier",
             RefusalClass::Rejection,
             "in-place modular multiplication in (Z/NZ)^* requires multiplier gcd(a, N) == 1",
         ));
     }
-    req.spec.validate()?;
+    req.spec.validate_with_small_witness(allow_small)?;
     let ceiling = req.spec.honest_assurance_ceiling();
     if req.claimed_assurance.rank() > ceiling.rank() {
         return Err(Refusal::new(
@@ -78,7 +89,16 @@ pub fn validate_modmul_contract(
     req: &ModMulEvalRequest,
     out: &ModMulEvalOutput,
 ) -> Result<(), Refusal> {
-    validate_modmul_request(req)?;
+    validate_modmul_contract_with_small_witness(req, out, false)
+}
+
+/// Verify provider output with optional small-witness width allowance (`2..=16_384`).
+pub fn validate_modmul_contract_with_small_witness(
+    req: &ModMulEvalRequest,
+    out: &ModMulEvalOutput,
+    allow_small: bool,
+) -> Result<(), Refusal> {
+    validate_modmul_request_with_small_witness(req, allow_small)?;
     if out.variant != req.spec.variant || out.width_bits != req.spec.operand_width_n {
         return Err(Refusal::new(
             "E:ip-modmul-width-range",
@@ -239,6 +259,7 @@ mod tests {
                     plan_sha256: "5".repeat(64),
                     notes: vec![],
                 },
+                tree: None,
             };
             validate_modmul_contract(req, &out)?;
             Ok(out)
@@ -286,7 +307,7 @@ mod tests {
         nonunit.multiplier_is_unit = false;
         assert_eq!(
             slot.evaluate_modmul(&nonunit).unwrap_err().code,
-            "E:modmul-nonunit-multiplier"
+            "modmul_nonunit_multiplier"
         );
 
         // Negative: ExtReg reserve alias refused

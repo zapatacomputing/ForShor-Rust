@@ -19,6 +19,7 @@ pub mod mb_linear_qft;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
+pub mod subroutine_ir;
 pub mod subroutine_ty;
 pub mod toffoli;
 pub mod windowed;
@@ -66,6 +67,7 @@ pub use rotation_pricing::{
     RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
     APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
 };
+pub use subroutine_ir::*;
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,
     MetricBasis, MetricBasisVec, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy,

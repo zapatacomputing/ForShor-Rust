@@ -23,6 +23,7 @@ pub use universal_traits::{
     QromLookupRequest, QromLookupVariant, TableFamily, TableShape, TraceVerificationCert,
     TraceVerifierKind, TraceVerifierProvider, TypedSubroutineProvider, UnlookupPhaseFixupProvider,
     UnlookupRequest, UnlookupVariant, WindowSiteDims, WindowSiteRequest, WindowSiteRole,
+    SubroutineIrEmit,
     ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
     SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX, TABLE_DIGEST_MESSAGE,
     WINDOWED_CATALOG_WIDTH_CODE, WINDOWED_CATALOG_WIDTH_FIX, WINDOWED_CATALOG_WIDTH_MESSAGE,

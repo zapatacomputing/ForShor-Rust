@@ -300,7 +300,7 @@ struct CircuitIrHashPayload<'a> {
     toffoli_to_t: u64,
 }
 
-fn write_canonical_json(v: &Value, out: &mut Vec<u8>) {
+pub(crate) fn write_canonical_json(v: &Value, out: &mut Vec<u8>) {
     match v {
         Value::Object(map) => {
             out.push(b'{');
@@ -337,7 +337,7 @@ fn write_canonical_json(v: &Value, out: &mut Vec<u8>) {
 }
 
 /// Pure safe Rust FIPS 180-4 SHA-256 (zero external crate dependency in `forshor-schema`).
-fn sha256_hex_pure(data: &[u8]) -> String {
+pub(crate) fn sha256_hex_pure(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
