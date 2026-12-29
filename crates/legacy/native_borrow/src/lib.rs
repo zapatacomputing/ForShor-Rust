@@ -224,8 +224,8 @@ impl KickWidth {
     /// carries its gradient add holds: `(catalyst, carries)`.
     pub fn resident(self) -> (u32, u32) {
         match self {
-            KickWidth::None => (0, 0),
-            KickWidth::B2u { b } => (((b - 3) as u32), ((b - 3) as u32)),
+            KickWidth::None => b2u_kick::b2u_resident(0, false),
+            KickWidth::B2u { b } => b2u_kick::b2u_resident(b as u32, true),
             KickWidth::B2r { w, .. } => (w as u32, (w - 2) as u32),
             KickWidth::B3 => (0, 1),
         }

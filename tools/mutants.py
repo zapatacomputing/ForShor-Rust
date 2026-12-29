@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 18 ForShor-Rust Verus kernels (186 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 21 ForShor-Rust Verus kernels (201 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -356,12 +356,69 @@ EXACT_LEDGER_MUTANTS = [
 ]
 
 
+ADDER_SPLIT_MUTANTS = [
+    ("adder-split-units-minus-4",
+     "        let units: u128 = 2u128 * w - 3u128;",
+     "        let units: u128 = 2u128 * w - 4u128;"),
+    ("adder-split-t-factor-2",
+     "        let t: u128 = 4u128 * units;\n        (t, 1u64)",
+     "        let t: u128 = 2u128 * units;\n        (t, 1u64)"),
+    ("adder-split-pair-drop-t2",
+     "    (t1 + t2, q)",
+     "    (t1, q)"),
+    ("adder-circuit-gidney-anc-1",
+     "    } else if gidney {\n        (e - 1u64, e - 1u64)",
+     "    } else if gidney {\n        (e - 1u64, 1u64)"),
+    ("adder-sliced-saving-drop-new",
+     "    (old_t - new_t, old_cl - new_cl, old_cn - new_cn)",
+     "    (old_t, old_cl - new_cl, old_cn - new_cn)"),
+]
+
+
+B2U_KICK_MUTANTS = [
+    ("b2u-unkicked-nonzero-carry",
+     "    if !kicked || bits < 3u32 {\n        (0u128, 0u64)",
+     "    if !kicked || bits < 3u32 {\n        (0u128, 1u64)"),
+    ("b2u-slots-minus-2",
+     "        let slots: u64 = (bits - 3u32) as u64;\n        let per_site: u128 = 4u128 * (slots as u128) + 1u128;",
+     "        let slots: u64 = (bits - 2u32) as u64;\n        let per_site: u128 = 4u128 * (slots as u128) + 1u128;"),
+    ("b2u-drop-plus-1-t",
+     "        let per_site: u128 = 4u128 * (slots as u128) + 1u128;",
+     "        let per_site: u128 = 4u128 * (slots as u128);"),
+    ("b2u-resident-drop-carry",
+     "        let s: u32 = bits - 3u32;\n        (s, s)",
+     "        let s: u32 = bits - 3u32;\n        (s, 0u32)"),
+    ("b2u-cma-step-ands-minus-1",
+     "    if m <= 2u32 {\n        0u64\n    } else {\n        (m - 2u32) as u64\n    }",
+     "    if m <= 2u32 {\n        0u64\n    } else {\n        (m - 1u32) as u64\n    }"),
+]
+
+
+HRS_SIGNED_LEAF_MUTANTS = [
+    ("hrs-leaf-t-8x-instead-16x",
+     "        let t: u128 = 16u128 * sq;",
+     "        let t: u128 = 8u128 * sq;"),
+    ("hrs-leaf-q-drop-plus-1",
+     "        let q: u64 = 4u64 * w64 + 1u64;",
+     "        let q: u64 = 4u64 * w64;"),
+    ("hrs-rect-max-instead-min",
+     "        let min_ab: u64 = if a < b { a } else { b };",
+     "        let min_ab: u64 = if a > b { a } else { b };"),
+    ("hrs-rect-saving-drop-ded",
+     "        let saving_t: u64 = if gross > ded { gross - ded } else { 0u64 };",
+     "        let saving_t: u64 = gross;"),
+    ("hrs-cma-rows-drop-term2",
+     "        term1 + term2",
+     "        term1"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 18 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 21 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -391,6 +448,9 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
         ("design_fold", "kernel/design_fold/src/lib.rs", cmd("design_fold"), DESIGN_FOLD_MUTANTS),
         ("exact_ledger", "kernel/exact_ledger/src/lib.rs", cmd("exact_ledger"), EXACT_LEDGER_MUTANTS),
+        ("adder_split", "kernel/adder_split/src/lib.rs", cmd("adder_split"), ADDER_SPLIT_MUTANTS),
+        ("b2u_kick", "kernel/b2u_kick/src/lib.rs", cmd("b2u_kick"), B2U_KICK_MUTANTS),
+        ("hrs_signed_leaf", "kernel/hrs_signed_leaf/src/lib.rs", cmd("hrs_signed_leaf"), HRS_SIGNED_LEAF_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

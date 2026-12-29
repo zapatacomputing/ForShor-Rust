@@ -18,6 +18,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "adder_split"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "b2u_kick"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "borrow_cost"
 version = "0.1.0"
 dependencies = [
@@ -369,6 +383,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hrs_signed_leaf"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -434,7 +455,9 @@ dependencies = [
 name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "borrow_primitive",
+ "hrs_signed_leaf",
  "method_rules",
  "num-bigint",
  "num-traits",
@@ -479,8 +502,10 @@ dependencies = [
 name = "native_borrow"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "borrow_primitive",
  "forshor_product",
+ "hrs_signed_leaf",
  "legacy_shared",
  "native_synthesis",
  "num-bigint",
@@ -621,6 +646,8 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
+ "hrs_signed_leaf",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -639,6 +666,7 @@ dependencies = [
 name = "native_j5hybrid"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -686,6 +714,7 @@ dependencies = [
 name = "native_kicks"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -756,6 +785,7 @@ dependencies = [
 name = "native_sliced"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "forshor_product",
  "native_census",
  "native_grow",

@@ -138,9 +138,11 @@ impl OptCounts {
     }
 
     pub fn kick_charge_b2u(&self, b: u64) -> Result<u64> {
-        let slots = b.checked_sub(3).ok_or("invalid B2 width")?;
+        if b < 3 {
+            return Err("invalid B2 width".into());
+        }
         let base = 4u128 * (u128::from(self.tof) + u128::from(self.ands) + 2 * u128::from(self.kick_ands));
-        let kicks = u128::from(self.kick_sites) * u128::from(4 * slots + 1);
+        let (kicks, _) = b2u_kick::b2u_kick(self.kick_sites, b as u32, true);
         (base + kicks)
             .try_into()
             .map_err(|_| "kick B2u charge overflow".into())
@@ -175,7 +177,7 @@ impl OptCounts {
 }
 
 pub fn site_t(w: u64) -> u64 {
-    4 * w.saturating_sub(3) + 1
+    b2u_kick::b2r_site_t(w as u32)
 }
 
 fn kick_tail(v: i64) -> u64 {
@@ -554,11 +556,9 @@ impl CfgWalk {
         if self.signed_leaf {
             let (x, z) = (u64::from(wx), u64::from(wz));
             let rotations = x + z;
-            c.tof = 4u64
-                .checked_mul(x)
-                .and_then(|v| v.checked_mul(z))
-                .ok_or("signed leaf overflow")?;
-            c.leaf_need = u32::try_from((x + 3 * z).min(z + 3 * x) + 1).map_err(|_| "signed leaf need")?;
+            let (base_t, anc_q, _) = hrs_signed_leaf::hrs_signed_leaf_rect(wx, wz);
+            c.tof = base_t / 4;
+            c.leaf_need = u32::try_from(anc_q).map_err(|_| "signed leaf need")?;
             if self.cfg.kick_form != KickForm::None {
                 c.kick_sites = rotations;
                 if ctrl {

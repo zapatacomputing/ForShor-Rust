@@ -73,6 +73,9 @@ VERUS_CRATES = [
     ('forshor-kernel-toomcook-fast', []),
     ('design_fold', []),
     ('exact_ledger', []),
+    ('adder_split', []),
+    ('b2u_kick', []),
+    ('hrs_signed_leaf', []),
 ]
 
 MODERN_CRATES = [

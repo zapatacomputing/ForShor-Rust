@@ -56,9 +56,12 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (7)
+    # Layer-1 modular & S5 Verus kernels (10)
     "crates/kernel/design_fold",
     "crates/kernel/exact_ledger",
+    "crates/kernel/adder_split",
+    "crates/kernel/b2u_kick",
+    "crates/kernel/hrs_signed_leaf",
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
