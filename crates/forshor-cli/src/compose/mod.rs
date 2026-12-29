@@ -7,7 +7,6 @@ mod extended;
 pub mod fourier;
 pub mod mlowgate;
 pub(crate) mod overlays;
-mod quotient_census;
 mod refinement;
 pub mod standalone_leaf;
 pub mod substitute;
@@ -140,6 +139,18 @@ fn checked_roles(
             };
             if sign_all {
                 signing[id] = json!(sign_module(&mut req));
+            }
+            if req.is_object() {
+                let cfg =
+                    native_borrow::parse_node_cfg(&req).map_err(|_| "invalid_or_unsupported_kernel")?;
+                let honoured = native_borrow::NodeCfg {
+                    tap_merge: req["overflow"] == "shave" && cfg.tap_merge,
+                    gidney: req["overflow"] == "shave" && cfg.gidney,
+                    ..native_borrow::NodeCfg::default()
+                };
+                if cfg != honoured {
+                    return Err("module_node_option_ignored");
+                }
             }
             extended::validate_module(&req)?;
             evidence[id] = json!({"kernel":contract::family(&req),"source":source,"program_sha256":digest(&bytes(&req)),
@@ -853,6 +864,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
             "leaf",
             "provider",
             "disabled_providers",
+            "composeSpec",
         ],
     )?;
     if let Some(value) = msg.get("contract_version") {
@@ -944,6 +956,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                 value["order_finding_board"] = json!(input["n"] == 2048
                     && input["work"] == 2347
                     && input["rounds"] == 4095);
+                attach_ws2_compose_metadata(&mut value, &program, msg, sign_all)?;
                 results.push(value)
             }
             Ok((value, false)) => {
@@ -983,6 +996,191 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
         "plan":program.plan,"plan_sha256":id,"evaluations":results,
         "derived_pool_ppb":derived}),
     )
+}
+
+/// Post-pricing checks and metadata for lifted compose options:
+/// - `node_options` when an ancilla-free module declares `tap_merge`/`u4_merge`;
+/// - `refinement` on the evaluation object for `split_step_compare`;
+/// - `composeSpec.ancillaFree` with typed census site kinds on lifted AF designs,
+///   and `ancilla_free_census_mismatch` verification when `composeSpec` is supplied
+///   or when an AF product site disagrees with its ledger.
+fn attach_ws2_compose_metadata(
+    value: &mut Value,
+    program: &Program,
+    msg: &Object,
+    sign_all: bool,
+) -> Result<()> {
+    let any_tap_merge = program
+        .roles
+        .as_object()
+        .is_some_and(|m| {
+            m.values().any(|v| {
+                v.get("tap_merge") == Some(&Value::Bool(true))
+                    || v.get("u4_merge") == Some(&Value::Bool(true))
+            })
+        });
+    let any_shave = program
+        .roles
+        .as_object()
+        .is_some_and(|m| m.values().any(|v| v.get("overflow").and_then(Value::as_str) == Some("shave")));
+    let is_split = program
+        .transforms
+        .multiplier()
+        .is_some_and(|m| !m.is_reference() && !m.is_quotient_stream());
+    let is_quotient = program
+        .transforms
+        .multiplier()
+        .is_some_and(extended::MultiplierSpec::is_quotient_stream);
+    let is_quotient_profile = program
+        .transforms
+        .multiplier()
+        .is_some_and(|m| m.is_quotient_stream() && m.profile != "quotient_stream");
+    let has_lifted_af_option = sign_all
+        || any_tap_merge
+        || msg.contains_key("comparator")
+        || msg.contains_key("transforms")
+        || is_quotient
+        || is_split
+        || msg.contains_key("composeSpec")
+        || program.roles.as_object().is_some_and(|m| {
+            m.values()
+                .any(|v| v.get("overflow") == Some(&json!("shave")) && v.get("leaf_method").is_some())
+        });
+
+    if is_split {
+        if let Some(refinement) = value["instances"]
+            .get(0)
+            .and_then(|inst| inst.get("refinement"))
+            .cloned()
+        {
+            value["refinement"] = refinement;
+        }
+    }
+
+    let mut first_af_sites: Option<Vec<Value>> = None;
+    if let Some(instances) = value["instances"].as_array_mut() {
+        for inst in instances.iter_mut() {
+            if any_tap_merge {
+                inst["node_options"] = json!({
+                    "tap_merge": true,
+                    "cnot_taps": false,
+                    "external_borrow": false,
+                    "kick_form": "none"
+                });
+            }
+            if any_shave {
+                let parts = inst["ledger"]["parts"]
+                    .as_array()
+                    .ok_or("ancilla_free_census_mismatch")?;
+                let mut sum_base = Nat::zero();
+                let mut sum_rot = Nat::zero();
+                let mut af_sites = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let role = part["role"].as_str().ok_or("ancilla_free_census_mismatch")?;
+                    let count = part["count"].as_u64().ok_or("ancilla_free_census_mismatch")?;
+                    let bt: Nat = part["base_T"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let rt: Nat = part["rotations"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let pbt: Nat = part["per_call"]["base_T"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let prt: Nat = part["per_call"]["rotations"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    if &pbt * count != bt || &prt * count != rt {
+                        return Err("ancilla_free_census_mismatch");
+                    }
+                    sum_base += &bt;
+                    sum_rot += &rt;
+                    let r = &part["reference"];
+                    let kernel = r["kernel"].as_str().unwrap_or("");
+                    if matches!(role, "step1" | "step2" | "step4" | "step5")
+                        && program.roles[role]["overflow"] == "shave"
+                    {
+                        if !matches!(kernel, "internal_borrow" | "hrs_p4ab") {
+                            return Err("ancilla_free_census_mismatch");
+                        }
+                    }
+                    let kind = if r["leaf_method"] == "signed" {
+                        "signed_shell"
+                    } else if kernel == "quotient_stream_w1" {
+                        if is_quotient_profile {
+                            "quotient_profile"
+                        } else {
+                            "quotient_stream_w1"
+                        }
+                    } else if kernel == "quotient_stream_eliminated" {
+                        "quotient_stream_eliminated"
+                    } else if msg.contains_key("comparator")
+                        && matches!(role, "scratch" | "own" | "step4")
+                    {
+                        "hrs_pp"
+                    } else if r["overlay"] == "catalytic"
+                        || role == "catalyst"
+                        || kernel == "phase_gradient_prep"
+                    {
+                        "catalytic_part"
+                    } else if r["overlay"] == "selective_kick" || role == "preparation" {
+                        "kick_b2r"
+                    } else {
+                        "internal_borrow"
+                    };
+                    af_sites.push(json!({
+                        "role": role,
+                        "kind": kind,
+                        "count": count,
+                        "base_T": part["base_T"],
+                        "rotations": part["rotations"],
+                        "per_call": part["per_call"]
+                    }));
+                }
+                let expected_base: Nat = inst["charges"]["base_T"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("ancilla_free_census_mismatch")?;
+                let expected_rot: Nat = inst["charges"]["rotations"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("ancilla_free_census_mismatch")?;
+                if sum_base != expected_base || sum_rot != expected_rot {
+                    return Err("ancilla_free_census_mismatch");
+                }
+                if let Some(declared_af) = msg.get("composeSpec").and_then(|cs| cs.get("ancillaFree")) {
+                    let Some(arr) = declared_af.as_array() else {
+                        return Err("ancilla_free_census_mismatch");
+                    };
+                    if arr.len() != af_sites.len() {
+                        return Err("ancilla_free_census_mismatch");
+                    }
+                    for (got, want) in af_sites.iter().zip(arr.iter()) {
+                        if got["role"] != want["role"]
+                            || got["kind"] != want["kind"]
+                            || got["base_T"] != want["base_T"]
+                            || got["rotations"] != want["rotations"]
+                        {
+                            return Err("ancilla_free_census_mismatch");
+                        }
+                    }
+                }
+                if first_af_sites.is_none() {
+                    first_af_sites = Some(af_sites);
+                }
+            }
+        }
+    }
+    if has_lifted_af_option {
+        if let Some(af_sites) = first_af_sites {
+            value["composeSpec"] = json!({"ancillaFree": af_sites});
+        }
+    }
+    Ok(())
 }
 
 /// The participant-facing refusal sentence; `required_ppb=<n>` is machine-readable.
@@ -1080,7 +1278,7 @@ mod slot3_tests {
             let parts = out["evaluations"][0]["instances"][0]["ledger"]["parts"].as_array().unwrap().clone();
             assert!(parts.iter().all(|p| p["role"] != "step4"), "a quotient stream has no Step-4 product pair");
             let own = parts.iter().find(|p| p["role"] == "own").unwrap();
-            let c = quotient_census::round(n, w).unwrap();
+            let c = native_assembly::quotient_census::round(n, w).unwrap();
             assert_eq!(own["per_call"]["base_T"], json!(c.t.to_string()));
             assert_eq!(own["phase_extra"], json!(c.clean_peak));
             assert_eq!(own["reference"]["kernel"], "quotient_stream_w1");

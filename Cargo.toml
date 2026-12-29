@@ -57,9 +57,10 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (12)
+    # Layer-1 modular & S5 Verus kernels (13)
     "crates/kernel/design_fold",
     "crates/kernel/census_budget",
+    "crates/kernel/quotient_width",
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
@@ -83,8 +84,10 @@ members = [
     "providers/forshor-provider-lookup-anf",
     "providers/forshor-provider-mb-linear-qft",
     "providers/forshor-provider-merged-window",
-    # Layer-2 multiplier-topology providers (1)
+    # Layer-2 multiplier-topology providers (3)
     "providers/forshor-provider-multiplier-reference",
+    "providers/forshor-provider-multiplier-split",
+    "providers/forshor-provider-multiplier-quotient",
     # Layer-4 receipt & persistent cache (1)
     "crates/forshor-receipt",
     # Layer-5 unified CLI binary (1)

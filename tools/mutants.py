@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 24 ForShor-Rust Verus kernels (300 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 25 ForShor-Rust Verus kernels (306 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -340,6 +340,28 @@ CENSUS_BUDGET_MUTANTS = [
 ]
 
 
+QUOTIENT_WIDTH_MUTANTS = [
+    ("quotient-index-width-off-by-one",
+     "        cur = cur / 2;\n        acc = acc + 1;",
+     "        cur = cur / 2;\n        acc = acc + 2;"),
+    ("quotient-scratch-readded",
+     "    let iw = index_width(work);\n    iw.checked_add(2)",
+     "    let iw = index_width(work);\n    iw.checked_add(work)"),
+    ("quotient-peak-summed",
+     "    let r3 = match r2.checked_add(1) {\n        Some(v) => v,\n        None => return None,\n    };\n    let regs = match r3.checked_add(1) {",
+     "    let r3 = match r2.checked_add(2) {\n        Some(v) => v,\n        None => return None,\n    };\n    let regs = match r3.checked_add(1) {"),
+    ("split-drop-carry-bit",
+     "    let r4 = match r3.checked_add(1) {",
+     "    let r4 = match r3.checked_add(0) {"),
+    ("split-half-width-off-by-one",
+     "    let half = scratch / 2;",
+     "    let half = (scratch / 2) + 1;"),
+    ("split-lifetimes-summed",
+     "    let step4_peak = if half_lo_peak >= half_hi_peak {\n        half_lo_peak\n    } else {\n        half_hi_peak\n    };",
+     "    let step4_peak = half_lo_peak.saturating_add(half_hi_peak);"),
+]
+
+
 DESIGN_FOLD_MUTANTS = [
     ("seq-peak-sum",
      "                peak: if a.peak >= v.peak {\n                    a.peak\n                } else {\n                    v.peak\n                },",
@@ -674,7 +696,7 @@ def _sha(path: Path) -> str:
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 24 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 25 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -716,6 +738,7 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
         ("forshor-kernel-synth-seven", "kernel/forshor-kernel-synth-seven/src/lib.rs",
          cmd("forshor_kernel_synth_seven"), SYNTH_SEVEN_MUTANTS),
         ("census_budget", "kernel/census_budget/src/lib.rs", cmd("census_budget"), CENSUS_BUDGET_MUTANTS),
+        ("quotient_width", "kernel/quotient_width/src/lib.rs", cmd("quotient_width"), QUOTIENT_WIDTH_MUTANTS),
     ]
     jobs: list[tuple[str, str, list[str]]] = []
     by_crate: dict[str, int] = {}

@@ -1241,14 +1241,30 @@ fn ledger_with_ext(
     let mut parts = Vec::with_capacity(10);
     for (site, x, z, count, part, kicked) in &raw_parts {
         let (base, rotations) = if *kicked { charge_shared(part, width)? } else { part.charge()? };
-        parts.push(json!({"site":site,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
+        let kind = if leaf.signed {
+            "signed_shell"
+        } else if *kicked {
+            match width {
+                KickWidth::B2u { .. } => "kick_b2u",
+                KickWidth::B2r { .. } => "kick_b2r",
+                _ => "internal_borrow",
+            }
+        } else {
+            "internal_borrow"
+        };
+        parts.push(json!({"site":site,"kind":kind,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
     }
     let (own, own_peak) = template(cfg.gidney);
-    parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
+    parts.push(json!({"site":"own","kind":"internal_borrow","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     // The shared catalyst is prepared once per run; charge its gradient
     // rotations' Ross-Selinger T, as the product boards do.
     if kick_prep_t > 0 {
-        parts.push(json!({"site":"kick_prep","xw":null,"zw":null,"count":1,
+        let kind = match width {
+            KickWidth::B2u { .. } => "kick_b2u",
+            KickWidth::B2r { .. } => "kick_b2r",
+            _ => "internal_borrow",
+        };
+        parts.push(json!({"site":"kick_prep","kind":kind,"xw":null,"zw":null,"count":1,
                           "base":kick_prep_t,"rotations":0}));
     }
 

@@ -150,3 +150,19 @@ def test_compose_ancilla_free_step_follows_the_adder_law():
     assert int(gi["base_T"]) < int(cu["base_T"])
     assert int(cu["phase_extra"]) == 0 < int(gi["phase_extra"])
     assert q["gidney"] > q["cuccaro"]
+
+
+def test_shave_with_sliced_add_is_priced_and_matches_rsim():
+    _, module = _af_module()
+    plain = _run({"board": "pp", "request": copy.deepcopy(module)})
+    sliced = _run({"board": "pp", "request": dict(copy.deepcopy(module), sliced_add=True)})
+    assert plain["ok"] is True and sliced["ok"] is True
+    assert sliced["bill"] == plain["bill"]
+
+
+def test_contradictory_combination_keeps_its_own_code():
+    _, module = _af_module()
+    bad = dict(copy.deepcopy(module), tap_merge=True, u4_merge=False)
+    reply = _run({"board": "pp", "request": bad})
+    assert reply["ok"] is False
+    assert reply["reason"] != "shave_options"

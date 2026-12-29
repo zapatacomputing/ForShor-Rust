@@ -15,6 +15,8 @@ serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
 forshor-schema = { path = "../../forshor-schema" }
 forshor_product = { path = "../../product/forshor_product" }
+quotient_width = { path = "../../kernel/quotient_width" }
 native_param = { path = "../native_param" }
 native_j5param = { path = "../native_j5param" }
+native_triple = { path = "../native_triple" }
 native_driver12 = { path = "../native_driver12" }

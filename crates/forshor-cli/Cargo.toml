@@ -74,5 +74,7 @@ forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-pha
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
 forshor-provider-multiplier-reference = { path = "../../providers/forshor-provider-multiplier-reference" }
+forshor-provider-multiplier-split = { path = "../../providers/forshor-provider-multiplier-split" }
+forshor-provider-multiplier-quotient = { path = "../../providers/forshor-provider-multiplier-quotient" }
 forshor-cost = { path = "../forshor-cost" }
 forshor-receipt = { path = "../forshor-receipt" }

@@ -43,6 +43,7 @@ VERUS_WRAP_CRATES = {
     "native_guards",
     "pebble",
     "product_kernel",
+    "quotient_width",
     "tariffs",
     "wide_check",
 }
@@ -58,7 +59,9 @@ EXPECTED_TRACE_B_PKGS = [
     "forshor-provider-lookup-anf",
     "forshor-provider-mb-linear-qft",
     "forshor-provider-merged-window",
+    "forshor-provider-multiplier-quotient",
     "forshor-provider-multiplier-reference",
+    "forshor-provider-multiplier-split",
     "forshor-provider-phase-baseline",
     "forshor-provider-phase-ext",
 ]

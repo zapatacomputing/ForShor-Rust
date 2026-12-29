@@ -1,14 +1,10 @@
-//! Toffoli census of the scratch-free quotient-stream Steps 3 and 4 (lane Q "W1").
+//! Toffoli census of the scratch-free quotient-stream Steps 3 and 4.
 //!
 //! A transcription of ForShor's Lean `Shor.AF.Quotient.Census` modulus-free bounds
 //! (`Implementation/AF/Quotient/Census.lean`: `mcx`, `ctrlTof`, `chain`, `takahashi`, `increment`,
 //! `carryUB`, `offsetUBAux`, `offsetUB`, `visitUB`, `step3UB`, `step4UB`) and of `indexWidth`
-//! (`Nat.log2 m + 1`). Every function is integer-only and checked: an overflow is `None`.
-//! The Lean statement `Numerals2048Stmt` fixes `step3UB 2049 = 178276`,
-//! `step4UB 2049 2347 = 836740653` and `indexWidth 2347 = 12`; the tests reproduce them.
-//!
-//! The lowering's hypotheses are `3 <= d`, `3 <= m`, `d <= m + 2` (`d` = dataCarry width
-//! `n + 1`, `m` = work width); `round` refuses any other geometry.
+//! (`Nat.log2 m + 1`, cross-checked against `quotient_width::index_width`).
+//! Every function is integer-only and checked: an overflow is `None`.
 
 fn mcx(k: u128) -> u128 {
     if k > 2 {
@@ -124,13 +120,14 @@ pub fn round(n: u64, work: u64) -> Option<Round> {
     }
     let s3 = step3_ub(d)?;
     let s4 = step4_ub(d, m)?;
-    let ib = index_width(m);
+    let ib = quotient_width::index_width(work);
+    let clean_peak = quotient_width::quotient_clean_peak(work)?;
     Some(Round {
         step3_toffoli: s3,
         step4_toffoli: s4,
         t: 4u128.checked_mul(s3.checked_add(s4)?)?,
-        clean_peak: u64::try_from(2 + ib).ok()?,
-        index_width: u64::try_from(ib).ok()?,
+        clean_peak,
+        index_width: ib,
     })
 }
 
@@ -140,7 +137,6 @@ mod tests {
 
     #[test]
     fn lean_numerals_at_2048() {
-        // Shor.AF.Quotient.Numerals2048Stmt.
         assert_eq!(step3_ub(2049), Some(178_276));
         assert_eq!(step4_ub(2049, 2347), Some(836_740_653));
         assert_eq!(index_width(2347), 12);
@@ -148,20 +144,26 @@ mod tests {
         assert_eq!(r.step3_toffoli + r.step4_toffoli, 836_918_929);
         assert_eq!(r.t, 3_347_675_716);
         assert_eq!(r.clean_peak, 14);
+        assert_eq!(quotient_width::quotient_live_width(2048, 2347), Some(4413));
     }
 
     #[test]
     fn small_n_simulator_bounds() {
-        // qsverify/stage1/qsim.py c_step3_ub(n+1), c_step4_ub(n+1, w), index_width(w): the modulus-free
-        // bounds of the independently simulated census (exhaustive over basis states for d <= 6).
-        for (n, w, s3, s4, ib) in [(4u64, 5u64, 88u128, 685u128, 3u64), (6, 8, 148, 2249, 4), (8, 11, 220, 4413, 4),
-                                   (12, 16, 376, 11801, 5)] {
+        for (n, w, s3, s4, ib) in [
+            (4u64, 5u64, 88u128, 685u128, 3u64),
+            (6, 8, 148, 2249, 4),
+            (8, 11, 220, 4413, 4),
+            (12, 16, 376, 11801, 5),
+        ] {
             let r = round(n, w).unwrap();
-            assert_eq!((r.step3_toffoli, r.step4_toffoli, r.index_width), (s3, s4, ib), "n={n} w={w}");
+            assert_eq!(
+                (r.step3_toffoli, r.step4_toffoli, r.index_width),
+                (s3, s4, ib),
+                "n={n} w={w}"
+            );
             assert_eq!(r.t, 4 * (s3 + s4));
             assert_eq!(r.clean_peak, 2 + ib);
         }
-        // The lowering's hypotheses: 3 <= d, 3 <= m, d <= m + 2.
         assert!(round(1, 5).is_none());
         assert!(round(4, 2).is_none());
         assert!(round(8, 6).is_none());

@@ -79,6 +79,7 @@ VERUS_CRATES = [
     ('forshor-kernel-ip-modmul', []),
     ('forshor-kernel-synth-seven', []),
     ('census_budget', []),
+    ('quotient_width', []),
 ]
 
 MODERN_CRATES = [
@@ -133,6 +134,8 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-mb-linear-qft', 'providers/forshor-provider-mb-linear-qft', 'forshor_provider_mb_linear_qft'),
     ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
     ('forshor-provider-multiplier-reference', 'providers/forshor-provider-multiplier-reference', 'forshor_provider_multiplier_reference'),
+    ('forshor-provider-multiplier-split', 'providers/forshor-provider-multiplier-split', 'forshor_provider_multiplier_split'),
+    ('forshor-provider-multiplier-quotient', 'providers/forshor-provider-multiplier-quotient', 'forshor_provider_multiplier_quotient'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

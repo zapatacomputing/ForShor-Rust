@@ -721,7 +721,7 @@
       },
       "utc": "2026-12-23T23:12:22.254843+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
@@ -1266,7 +1266,7 @@
       },
       "utc": "2026-12-23T23:15:18.528583+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
@@ -1387,10 +1387,123 @@
       },
       "utc": "2026-12-28T04:52:13.529592+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "0b7fa01ba361fd0f5436623e0cd64d9a2c681a8f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "design_fold_opt"
+  },
+  "pub_quotient_width": {
+    "byte_identical": {
+      "quotient_width": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "quotient_width"
+    ],
+    "elapsed_seconds": 12.0,
+    "first": {
+      "crates": {
+        "quotient_width": {
+          "aeneas_file": "QuotientWidth.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=quotient_width::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "index_width_loop.body",
+            "index_width_loop",
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 192,
+          "lean_name": "QuotientCensusCore.lean",
+          "lean_sha256": "9bc9fd19ead0d24c122b15bb2e64725318be4cd74ed39a2927c383ec91da1434",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8c0d6506a79ee9c5798edaa88fce55231d5f2777a538495a6ad940878fae46e3",
+          "namespace": "quotient_width",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+        }
+      },
+      "utc": "2026-12-29T08:11:05.877323+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "quotient_width": {
+          "aeneas_file": "QuotientWidth.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=quotient_width::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "index_width_loop.body",
+            "index_width_loop",
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 192,
+          "lean_name": "QuotientCensusCore.lean",
+          "lean_sha256": "9bc9fd19ead0d24c122b15bb2e64725318be4cd74ed39a2927c383ec91da1434",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8c0d6506a79ee9c5798edaa88fce55231d5f2777a538495a6ad940878fae46e3",
+          "namespace": "quotient_width",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+        }
+      },
+      "utc": "2026-12-29T08:11:22.062966+00:00"
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "src_commit": "<head>",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "wave_a_b_verbatim"
   },
   "pub_sealed": {
     "byte_identical": {
@@ -2239,7 +2352,7 @@
       },
       "utc": "2026-12-23T23:12:10.916835+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"

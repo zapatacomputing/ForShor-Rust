@@ -62,6 +62,12 @@ fn multiplier_topologies() -> &'static MultiplierTopologyRegistry {
         registry.register(Box::new(
             forshor_provider_multiplier_reference::ReferenceMultiplierProvider,
         ));
+        registry.register(Box::new(
+            forshor_provider_multiplier_split::SplitMultiplierProvider,
+        ));
+        registry.register(Box::new(
+            forshor_provider_multiplier_quotient::QuotientMultiplierProvider,
+        ));
         registry
     })
 }
@@ -1352,8 +1358,24 @@ pub fn validate_multiplier_topology(
     if ledger["registers"] != expected_regs {
         return Err("multiplier_partition");
     }
+    let checked = if mult.is_quotient_stream() {
+        json!(["disjoint_partition", "register_widths", "multiplier_topology"])
+    } else {
+        let parts = ledger["parts"].as_array().ok_or("multiplier_partition")?;
+        if !parts.iter().any(|p| p["role"] == "step4") || !parts.iter().any(|p| p["role"] == "own") {
+            return Err("multiplier_partition");
+        }
+        json!([
+            "ordered_site_widths",
+            "control_and_owner_binding",
+            "kernel_identity",
+            "multiplicity",
+            "reserve_capacity",
+            "readout_dependency"
+        ])
+    };
     Ok(json!({
-        "checked": ["disjoint_partition", "register_widths", "multiplier_topology"],
+        "checked": checked,
         "topology": mult.topology_name(),
         "profile": mult.profile,
         "scratch_eliminated": mult.is_quotient_stream(),

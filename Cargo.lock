@@ -152,7 +152,9 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-multiplier-quotient",
  "forshor-provider-multiplier-reference",
+ "forshor-provider-multiplier-split",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
  "forshor-receipt",
@@ -363,12 +365,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "forshor-provider-multiplier-quotient"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-schema",
+ "native_assembly",
+ "quotient_width",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "forshor-provider-multiplier-reference"
 version = "0.1.0"
 dependencies = [
  "forshor-components",
  "forshor-schema",
  "native_assembly",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "forshor-provider-multiplier-split"
+version = "0.1.0"
+dependencies = [
+ "forshor-components",
+ "forshor-schema",
+ "native_assembly",
+ "quotient_width",
  "serde_json",
  "sha2",
 ]
@@ -570,8 +596,10 @@ dependencies = [
  "native_driver12",
  "native_j5param",
  "native_param",
+ "native_triple",
  "num-bigint",
  "num-traits",
+ "quotient_width",
  "serde",
  "serde_json",
  "sha2",
@@ -995,6 +1023,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "quotient_width"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]

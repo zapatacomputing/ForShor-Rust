@@ -7,6 +7,8 @@
 mod fourier;
 mod frame;
 pub mod plan;
+pub mod quotient_census;
+pub mod topologies;
 pub use frame::{Readout, ReadoutMulti};
 
 mod arithmetic;
@@ -147,7 +149,16 @@ impl Kernel {
                     Some(Some("gidney")) => true,
                     _ => return Err("adder".into()),
                 };
-                Ok(Self::Internal(Walk::new(bands)?.with_gidney(gidney)))
+                let tap_merge = request
+                    .get("tap_merge")
+                    .and_then(Value::as_bool)
+                    .or_else(|| request.get("u4_merge").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                Ok(Self::Internal(
+                    Walk::new(bands)?
+                        .with_gidney(gidney)
+                        .with_tap_merge(tap_merge),
+                ))
             }
             _ => Err("expected grow or shave".into()),
         }
