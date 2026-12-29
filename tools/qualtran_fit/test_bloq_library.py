@@ -272,6 +272,34 @@ class LeafCircuitTests(unittest.TestCase):
             u_cost = get_cost_value(leaf_forms.product_leaf_bloq(wx, wz), QECGatesCost())
             self.assertGreater(int(s_cost.and_bloq), int(u_cost.and_bloq))
 
+    def test_catalytic_kick_matches_signed_and_unsigned_reference(self) -> None:
+        """`gradient += x*z (mod 2^catalyst_bits)`, including a catalyst wider than the product.
+
+        Past the product's own width the kick must carry (unsigned) or sign-extend (signed)
+        into the gradient's high bits; adding only the low product bits drops both.
+        """
+        for wx, wz, cb, signed, controlled in (
+            (2, 2, 3, True, False), (2, 2, 4, True, False), (2, 2, 5, True, False),
+            (2, 1, 4, True, False), (2, 2, 5, False, False), (2, 1, 3, True, True),
+            (1, 2, 4, True, True),
+        ):
+            with self.subTest(wx=wx, wz=wz, cb=cb, signed=signed, controlled=controlled):
+                bloq = leaf_forms.CatalyticProductLeafBloq(
+                    wx, wz, catalyst_bits=cb, signed=signed, controlled=controlled)
+                u = bloq.decompose_bloq().tensor_contract()
+                n = wx + wz + cb + int(controlled)
+                self.assertEqual(u.shape, (1 << n, 1 << n))
+                for col in range(1 << n):
+                    c = (col >> (wx + wz + cb)) if controlled else 1
+                    xv = (col >> (wz + cb)) & ((1 << wx) - 1)
+                    zv = (col >> cb) & ((1 << wz) - 1)
+                    g = col & ((1 << cb) - 1)
+                    sx = xv - (1 << wx) if signed and xv >> (wx - 1) else xv
+                    sz = zv - (1 << wz) if signed and zv >> (wz - 1) else zv
+                    row = ((col >> cb) << cb) | ((g + (sx * sz if c else 0)) % (1 << cb))
+                    self.assertAlmostEqual(abs(u[row, col]), 1.0, places=9,
+                                           msg=f"column {col}")
+
     def test_signed_comparator_is_a_signed_comparison(self) -> None:
         """The leaf's reference is checked against a classical oracle, and the circuit to it."""
         w = 2
@@ -312,6 +340,40 @@ class LeafCircuitTests(unittest.TestCase):
                 self.assertLessEqual(
                     float(np.linalg.norm(u[:half, :half] - np.eye(half), ord=2)), 1e-12
                 )
+
+    def test_controlled_negation_matches_ctrl_body_and_explains_equal_t(self) -> None:
+        """Controlled negation is unitary-equivalent to `ctrl(body)` and explains why T ties body.
+
+        Uncontrolled `Negate(QUInt(w))` decomposes into `BitwiseNot` (w X gates) followed by
+        `AddK(QUInt(w), k=1)`, which allocates a w-qubit constant register, loads 1 with an X
+        gate, runs an uncontrolled w-bit `Add`, and unloads/frees the register (`w - 1` `And`s).
+        Controlled `NegationLeafBloq` replaces the w X gates of `BitwiseNot` with w CNOTs from
+        `ctrl`, and replaces the X load/unload of the +1 constant register with 2 CNOTs from
+        `ctrl` around the same uncontrolled `Add(QUInt(w))` (when `ctrl=0` the addend is 0 so
+        `Add` is the identity). Thus `and_bloq` (`w - 1`), `total_t_count` (`4*(w - 1)`), and
+        even `clifford` (`8*(w - 1)`) equal the uncontrolled body's exactly, while the live and
+        peak qubit counts increase to hold `ctrl` and the controlled increment's addend register.
+        """
+        for w in (2, 3, 4):
+            body = leaf_forms.NegationLeafBloq(w, controlled=False)
+            ctrl = leaf_forms.NegationLeafBloq(w, controlled=True)
+            u_body = body.decompose_bloq().tensor_contract()
+            u_ctrl = ctrl.decompose_bloq().tensor_contract()
+            dim = 1 << w
+            ctrl_of_body = np.block([
+                [np.eye(dim, dtype=np.complex128), np.zeros((dim, dim), dtype=np.complex128)],
+                [np.zeros((dim, dim), dtype=np.complex128), u_body],
+            ])
+            self.assertLessEqual(float(np.linalg.norm(u_ctrl - ctrl_of_body, ord=2)), 1e-12)
+            self.assertLessEqual(float(np.linalg.norm(u_ctrl - ctrl.reference_unitary(), ord=2)), 1e-12)
+            c_body = get_cost_value(body, QECGatesCost())
+            c_ctrl = get_cost_value(ctrl, QECGatesCost())
+            self.assertEqual(c_ctrl, get_cost_value(ctrl.decompose_bloq(), QECGatesCost()))
+            self.assertEqual(int(c_ctrl.and_bloq), w - 1)
+            self.assertEqual(c_ctrl.total_t_count(), c_body.total_t_count())
+            self.assertEqual(int(c_ctrl.clifford), int(c_body.clifford))
+            self.assertGreater(ctrl.widths[0], body.widths[0])
+            self.assertGreater(ctrl.widths[1], body.widths[1])
 
     def test_product_leaf_and_count_is_the_compositions(self) -> None:
         """`and_pairs_per_pass` is the circuit's own tally, not a number from elsewhere."""

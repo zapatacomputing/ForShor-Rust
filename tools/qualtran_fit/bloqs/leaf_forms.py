@@ -584,12 +584,12 @@ class CatalyticProductLeafBloq(Bloq):
         return Signature(regs)
 
     @property
-    def _kick_width(self) -> int:
-        return min(self.catalyst_bits, self._product.accumulator_bits)
+    def _extra_bits(self) -> int:
+        return max(0, self.catalyst_bits - self._product.accumulator_bits)
 
     @property
     def _kick(self) -> Bloq:
-        w = self._kick_width
+        w = self.catalyst_bits
         return CAdd(QUInt(w)) if self.controlled else Add(QUInt(w))
 
     def build_composite_bloq(self, bb: BloqBuilder, **soqs: SoquetT) -> Dict[str, SoquetT]:
@@ -604,15 +604,34 @@ class CatalyticProductLeafBloq(Bloq):
 
         self._product._multiplier(bb, rows_ops, cols, acc, forward=True)
         self._product._sign_corrections(bb, xs, zs, acc, forward=True)
-        w = self._kick_width
-        a_reg = _lsb_join(bb, acc[:w], w)
+        w = self.catalyst_bits
+        extra = self._extra_bits
+        if extra:
+            pad = _alloc_bits(bb, extra)
+            if self.signed:
+                for k in range(extra):
+                    acc[-1], pad[k] = bb.add(CNOT(), ctrl=acc[-1], target=pad[k])
+            a_bits = acc + pad
+        else:
+            pad = []
+            a_bits = acc[:w]
+        a_reg = _lsb_join(bb, a_bits, w)
         g_reg = _lsb_join(bb, grad[:w], w)
         if ctrl is None:
             a_reg, g_reg = bb.add(self._kick, a=a_reg, b=g_reg)
         else:
             ctrl, a_reg, g_reg = bb.add(self._kick, ctrl=ctrl, a=a_reg, b=g_reg)
-        acc[:w] = _lsb_split(bb, a_reg, w)
+        a_bits = _lsb_split(bb, a_reg, w)
         grad[:w] = _lsb_split(bb, g_reg, w)
+        if extra:
+            acc[:] = a_bits[: len(acc)]
+            pad = a_bits[len(acc) :]
+            if self.signed:
+                for k in reversed(range(extra)):
+                    acc[-1], pad[k] = bb.add(CNOT(), ctrl=acc[-1], target=pad[k])
+            _free_bits(bb, pad)
+        else:
+            acc[:w] = a_bits
         self._product._sign_corrections(bb, xs, zs, acc, forward=False)
         self._product._multiplier(bb, rows_ops, cols, acc, forward=False)
 
@@ -630,6 +649,8 @@ class CatalyticProductLeafBloq(Bloq):
         counts: Counter = Counter()
         self._product._multiplier_counts(counts, forward=True)
         self._product._correction_counts(counts, forward=True)
+        if self.signed and self._extra_bits:
+            counts[CNOT()] += 2 * self._extra_bits
         counts[self._kick] += 1
         self._product._correction_counts(counts, forward=False)
         self._product._multiplier_counts(counts, forward=False)
@@ -638,7 +659,7 @@ class CatalyticProductLeafBloq(Bloq):
     @property
     def widths(self) -> Tuple[int, int]:
         peak, live = self._product.widths
-        return peak + self.catalyst_bits, live + self.catalyst_bits
+        return peak + self._extra_bits + self.catalyst_bits, live + self.catalyst_bits
 
     def __str__(self) -> str:
         return f"CatalyticProductLeaf({self.wx}x{self.wz},b={self.catalyst_bits})"
@@ -1513,6 +1534,7 @@ def wired_leaves(*, controlled: bool) -> Tuple[Bloq, ...]:
         CatalyticProductLeafBloq(2, 2, 4, controlled=controlled),
         ProductAccumulatorLeafBloq(3, 2, signed=True, controlled=controlled),
         CatalyticProductLeafBloq(2, 2, 4, signed=True, controlled=controlled),
+        CatalyticProductLeafBloq(2, 1, 4, signed=True, controlled=controlled),
         RippleAdderLeafBloq(3, controlled=controlled),
         ExactQftLeafBloq(3, controlled=controlled),
         HrsSignedLeafBloq(3, controlled=controlled),

@@ -5,6 +5,7 @@ from .bloqs import (
     AsymmetricTwoCtrlModStepBloq,
     CuccaroPieceAdderBloq,
     GidneyPieceAdderBloq,
+    MAX_SUBROUTINE_WIDTH_BITS,
     ordered_soquet_trace_and_digests,
     toffoli_and_units,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "Counts",
     "Delta",
     "DesignTreeError",
+    "MAX_SUBROUTINE_WIDTH_BITS",
     "Widths",
     "bloq_for",
     "counts_for",
