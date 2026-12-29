@@ -886,6 +886,11 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     let mut spec = msg.clone();
     spec.remove("sizes");
     spec.remove("plan_sha256");
+    if let Some(mods) = spec.get_mut("modules").and_then(Value::as_object_mut) {
+        for m in mods.values_mut() {
+            forshor_product::normalize_tree_in_value(m);
+        }
+    }
     let language = if msg.contains_key("contract_version") {
         "ForShor-Rust/component-v1"
     } else {

@@ -215,13 +215,16 @@ fn product_options(submitted: &Value) -> Value {
 }
 
 fn normalized_request(mut input: Value) -> Result<Value> {
-    let o = input.as_object_mut().ok_or("request_object")?;
-    o.entry("exact_widths").or_insert(json!(true));
-    o.entry("scratch_negation").or_insert(json!(false));
-    o.entry("overflow").or_insert(json!("grow"));
-    if o.get("sliced_add") == Some(&Value::Bool(false)) {
-        o.remove("sliced_add");
+    {
+        let o = input.as_object_mut().ok_or("request_object")?;
+        o.entry("exact_widths").or_insert(json!(true));
+        o.entry("scratch_negation").or_insert(json!(false));
+        o.entry("overflow").or_insert(json!("grow"));
+        if o.get("sliced_add") == Some(&Value::Bool(false)) {
+            o.remove("sliced_add");
+        }
     }
+    forshor_product::normalize_tree_in_value(&mut input);
     Ok(input)
 }
 
@@ -4588,5 +4591,123 @@ mod scoring_rules {
         }));
         assert_eq!(comp["ok"], true, "{comp}");
         assert_eq!(comp["evaluations"][0]["order_finding_board"], true);
+    }
+
+    #[test]
+    fn nonshrinking_tree_nodes_collapse_to_leaf_on_pp_and_compose() {
+        // Band 0 (k=2) shrinks down to width 14; at width <= 14 it has common_width >= width (non-shrinking).
+        // Band 1 (k=2) has a temporary 32-bit shift so it is non-shrinking at width <= 32,
+        // while shrinking on an unbalanced rectangle whose top limb exceeds 32.
+        let b0 = pp_band(false);
+        let b1 = json!({
+            "threshold": 12, "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [
+                [0, 0, 26], [1, 0, 26],
+                [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                [3, 0, 1, 1, 0]
+            ]
+        });
+
+        // Build a 7-level k=2 tree reaching width <= 23 at its deepest leaf, then compare:
+        //   (0) collapsed leaf `0`
+        //   (1) 1-level non-shrinking node `[2, 1, 3, 0, 0, 0]`
+        //   (2) 2-level non-shrinking node `[2, 1, 3, 0, 0, 2, 1, 3, 0, 0, 0]`
+        //   (3) non-shrinking node followed by 4-level k=2 cascade
+        fn chain_with_tail(depth: usize, tail: &[u32]) -> Vec<u32> {
+            if depth == 0 {
+                return tail.to_vec();
+            }
+            let mut v = vec![2, 0, 3, 0, 0];
+            v.extend(chain_with_tail(depth - 1, tail));
+            v
+        }
+        fn k2_cascade(depth: usize, band: u32) -> Vec<u32> {
+            if depth == 0 {
+                return vec![0];
+            }
+            let mut v = vec![2, band, 3];
+            for _ in 0..3 {
+                v.extend(k2_cascade(depth - 1, band));
+            }
+            v
+        }
+
+        let tree_leaf = chain_with_tail(7, &[0]);
+        let tree_row1 = chain_with_tail(7, &[2, 1, 3, 0, 0, 0]);
+        let tree_row2 = chain_with_tail(7, &[2, 1, 3, 0, 0, 2, 1, 3, 0, 0, 0]);
+        let mut tail_row3 = vec![2, 1, 3, 0, 0];
+        tail_row3.extend(k2_cascade(4, 0));
+        let tree_row3 = chain_with_tail(7, &tail_row3);
+
+        let mod_for = |tr: &[u32]| {
+            json!({
+                "mode": "PhaseProduct",
+                "exact_widths": true,
+                "overflow": "grow",
+                "scratch_negation": false,
+                "sliced_add": true,
+                "bands": [b0, b1],
+                "tree": tr
+            })
+        };
+
+        // 1. Standalone `pp` board parity across all 4 trees.
+        let pp_base = run(&json!({"board": "pp", "request": mod_for(&tree_leaf), "submitted": {}}));
+        assert_complete(&pp_base);
+        for tr in [&tree_row1, &tree_row2, &tree_row3] {
+            let pp_ns = run(&json!({"board": "pp", "request": mod_for(tr), "submitted": {}}));
+            assert_complete(&pp_ns);
+            assert_eq!(pp_ns["bill"]["T"], pp_base["bill"]["T"]);
+            assert_eq!(pp_ns["bill"]["base_T"], pp_base["bill"]["base_T"]);
+            assert_eq!(pp_ns["bill"]["Q"], pp_base["bill"]["Q"]);
+            assert_eq!(pp_ns["bill"]["rotations"], pp_base["bill"]["rotations"]);
+            assert_eq!(pp_ns["product"]["plan"], pp_base["product"]["plan"]);
+            assert_eq!(pp_ns["product"]["design"], pp_base["product"]["design"]);
+        }
+
+        // 2. `compose` board parity (bothHRS and Scratch, with `leaf: {"form": "signed_product"}`)
+        // at the Order Finding board size (n=2048, work=2347, rounds=4095).
+        for hrs in [false, true] {
+            let make_compose = |tr: &[u32]| {
+                let mut c = json!({
+                    "board": "compose",
+                    "contract_version": 1,
+                    "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
+                    "modules": {"s": mod_for(tr), "l": "leaf"},
+                    "use": {"default": "l", "step1": "s", "step2": "s", "step4": "s", "step5": "s"},
+                    "readout": "semiclassical",
+                    "power_order": "descending",
+                    "sizes": [{"n": 2048, "work": 2347, "rounds": 4095}]
+                });
+                if hrs {
+                    c["comparator"] = json!({"kind": "hrs", "step3": "flag_carry"});
+                }
+                c
+            };
+            let base = run(&make_compose(&tree_leaf));
+            assert_eq!(base["ok"], true, "{base}");
+            assert!(base["circuit_ir"].is_object(), "{base}");
+            let b_inst = &base["evaluations"][0]["instances"][0];
+            for tr in [&tree_row1, &tree_row2, &tree_row3] {
+                let ns = run(&make_compose(tr));
+                assert_eq!(ns["ok"], true, "{ns}");
+                assert!(ns["circuit_ir"].is_object(), "{ns}");
+                let n_inst = &ns["evaluations"][0]["instances"][0];
+                assert_eq!(n_inst["charges"]["base_T"], b_inst["charges"]["base_T"], "hrs={hrs}");
+                assert_eq!(n_inst["charges"]["rotations"], b_inst["charges"]["rotations"], "hrs={hrs}");
+                assert_eq!(n_inst["price"]["T_model"], b_inst["price"]["T_model"], "hrs={hrs}");
+                assert_eq!(n_inst["Q_live"], b_inst["Q_live"], "hrs={hrs}");
+                assert_eq!(n_inst["Q"], b_inst["Q"], "hrs={hrs}");
+                assert_eq!(n_inst["error"], b_inst["error"], "hrs={hrs}");
+                assert_eq!(ns["plan_sha256"], base["plan_sha256"], "hrs={hrs}");
+                assert_eq!(
+                    ns["plan"]["modules"]["s"]["program_sha256"],
+                    base["plan"]["modules"]["s"]["program_sha256"],
+                    "hrs={hrs}"
+                );
+            }
+        }
     }
 }
