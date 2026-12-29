@@ -3,7 +3,7 @@
 Provides the 9-module typed Qualtran Bloq architecture (`tools/qualtran_fit/bloqs/`):
   - `legacy_circuit_ir` — legacy `forshor.circuit_ir/v1` leaf Bloqs & ordered soquet tracer
   - `subroutine_ir_v2` — zero-counter `forshor.subroutine_circuit_ir/v2` compiler (`MAX_SUBROUTINE_WIDTH_BITS = 1_048_576`)
-  - `arithmetic` — in-place adders (Cuccaro, TTK/Takahashi, Gidney 2018, BitSliced, Draper QFT, DKRS, Brent-Kung) & `InPlaceModMulBloq`
+  - `arithmetic` — in-place adders (Cuccaro, TTK, Gidney 2018, BitSliced, Draper QFT, DKRS, Brent-Kung) & `InPlaceModMulBloq`
   - `qft` — Exact, Banded, Catalytic, Cooley-Tukey, Semiclassical Readout, & Measurement-Based Linear QFT (`arXiv:2612.35432v2`)
   - `qrom_anf` — Standard Unary QROM, ANF Polynomial Lookup DAG (`clean_reversible_bennett` vs `measurement_phase_fixup`), & Domain Coercions
   - `phase_product` — rectangular `PhaseProduct`, Toom-Cook, NTT, Shave, & symmetric `a^2 z` squarer
@@ -78,7 +78,6 @@ from .arithmetic import (
     DkrsQclaAdderBloq,
     DraperQftAdderBloq,
     InPlaceModMulBloq,
-    TakahashiDirtyBennettBloq,
     TtkCleanAdderBloq,
     VALID_MODMUL_VARIANTS,
 )
@@ -174,7 +173,6 @@ BLOQ_REGISTRY: Dict[str, Type[Bloq]] = {
     # Arithmetic
     "cuccaro_adder": CuccaroAdderBloq,
     "ttk_clean_adder": TtkCleanAdderBloq,
-    "takahashi_dirty_bennett": TakahashiDirtyBennettBloq,
     "gidney_adder": GidneyAdderBloq,
     "bit_sliced_adder": BitSlicedShiftedAdderBloq,
     "draper_qft_adder": DraperQftAdderBloq,
@@ -342,7 +340,6 @@ __all__ = [
     "SubroutineDagBloq",
     "SubroutineIrV2Compiler",
     "SubroutineIrValidationError",
-    "TakahashiDirtyBennettBloq",
     "ToomCookLevelBloq",
     "ToomCookPtpLevelBloq",
     "TtkCleanAdderBloq",
