@@ -1039,9 +1039,11 @@ class InPlaceModMulBloq(VerifiedBloqBase):
         n = self.width_bits
         if self.variant == "beauregard_pair":
             if self.use_qft_draper:
-                # Matches Verus `forshor-kernel-ip-modmul::beauregard_pair_costs_checked` (ADDER_QFT_DRAPER, m = n)
-                rots = 4 * n * (n + 1) * (n + 2)
-                return {Rz(sympy.pi / 16): rots, CNOT(): 2 * rots}
+                # Matches Verus `forshor-kernel-ip-modmul::beauregard_pair_costs_checked` (ADDER_QFT_DRAPER, m = n):
+                # 4 * n * (n + 1) * (n + 2) controlled phases, each built as 3 rotation words + 2 CNOTs.
+                cphases = 4 * n * (n + 1) * (n + 2)
+                rots = 3 * cphases
+                return {Rz(sympy.pi / 16): rots, CNOT(): 2 * cphases}
             # Matches Verus `forshor-kernel-ip-modmul::beauregard_pair_costs_checked` (ADDER_CUCCARO_CLEAN, m = n):
             # 45 * (n * m + n * n) = 90 * n^2 Toffolis, 0 rotations.
             tof = 90 * n * n
