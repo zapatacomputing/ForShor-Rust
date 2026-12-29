@@ -945,9 +945,9 @@ fn ct_terms(choices: &Value, request: &Value) -> Vec<native_borrow::CtTerm> {
     let drivers = &choices["submitted_aqft_driver"];
     let mut terms = Vec::new();
     for (role, width, calls) in [
-        ("work", 2347u64, 8190u32),
-        ("dataCarry", 2049, 8190),
-        ("scratch", 4398, 16380),
+        ("work", 2347u64, 8192u32),
+        ("dataCarry", 2049, 8192),
+        ("scratch", 4398, 16384),
     ] {
         if drivers[role]["choice"] != "arithmeticCT" {
             continue;

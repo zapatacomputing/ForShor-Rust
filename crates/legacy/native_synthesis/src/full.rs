@@ -152,8 +152,8 @@ struct Site {
     workspace: u64,
 }
 fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
-    if row["widths"] != json!({"yW":2048,"xW":4095,"workW":2347,"scratchW":4398})
-        || row["base_registers"] != 12890
+    if row["widths"] != json!({"yW":2048,"xW":4096,"workW":2347,"scratchW":4398})
+        || row["base_registers"] != 12891
     {
         return Err("unsupported reference register widths".into());
     }
@@ -163,14 +163,14 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
     let mut sites = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let (name, count) = match (p["site"].as_str(), p["xw"].as_u64(), p["zw"].as_u64()) {
-            (Some("balanced_cphase_product"), Some(2049), Some(2348)) => ("step1", 4095),
-            (Some("balanced_cphase_product"), Some(2050), Some(2348)) => ("step5", 4095),
-            (Some("balanced_phase_product"), Some(2348), Some(2050)) => ("step2", 4095),
-            (Some("balanced_phase_product"), Some(2348), Some(4399)) => ("step4", 8190),
-            (Some("qft"), Some(2049), Some(0)) => ("data", 8190),
-            (Some("qft"), Some(2347), Some(0)) => ("work", 8190),
-            (Some("qft"), Some(4398), Some(0)) => ("scratch", 16380),
-            (Some("qft"), Some(4095), Some(0)) => ("exponent", 1),
+            (Some("balanced_cphase_product"), Some(2049), Some(2348)) => ("step1", 4096),
+            (Some("balanced_cphase_product"), Some(2050), Some(2348)) => ("step5", 4096),
+            (Some("balanced_phase_product"), Some(2348), Some(2050)) => ("step2", 4096),
+            (Some("balanced_phase_product"), Some(2348), Some(4399)) => ("step4", 8192),
+            (Some("qft"), Some(2049), Some(0)) => ("data", 8192),
+            (Some("qft"), Some(2347), Some(0)) => ("work", 8192),
+            (Some("qft"), Some(4398), Some(0)) => ("scratch", 16384),
+            (Some("qft"), Some(4096), Some(0)) => ("exponent", 1),
             (Some("own"), None, None) => ("own", 1),
             _ => return Err("unknown reference component".into()),
         };
@@ -200,8 +200,8 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
             site = Site {
                 name: "feedback",
                 base: 0,
-                rotations: 4094,
-                count: 4094,
+                rotations: 4095,
+                count: 4095,
                 width: 1,
                 native: false,
                 gradient: 0,
@@ -360,7 +360,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     if peak > 1 << 32 {
         return Err("peak range".into());
     }
-    let registers = if plan.measured { 8796 } else { 12890 };
+    let registers = if plan.measured { 8796 } else { 12891 };
     let mut gradient = 0;
     let mut leaf_count = 0;
     let mut base = 0;

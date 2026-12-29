@@ -6,7 +6,7 @@ use num_traits::{One, Zero};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const ROUNDS: u64 = 4095;
+const ROUNDS: u64 = 4096;
 const SIDE: u64 = 2348;
 
 // evaluation/export_v2/data/board_instance.json, instance.a, 2ed81b01.

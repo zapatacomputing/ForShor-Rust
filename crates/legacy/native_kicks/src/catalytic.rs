@@ -17,7 +17,7 @@ const MAX_MERGE: usize = 65_536;
 const MAX_ROUNDS: usize = 65_536;
 const DATA: u64 = 2048;
 const WORK: u64 = 2347;
-const X: u64 = 4095;
+const X: u64 = 4096;
 const SIDE: u64 = WORK + 1;
 
 type Columns = [u128; 66];

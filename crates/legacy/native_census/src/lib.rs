@@ -36,7 +36,7 @@ fn overflow_default() -> String {
 }
 
 // fullalg.core(2048), exact_balanced IR, m = 2^150 - 3.
-const X: u64 = 4095;
+const X: u64 = 4096;
 const DATA: u64 = 2048;
 const WORK: u64 = 2347;
 const SCRATCH: u64 = 4398;

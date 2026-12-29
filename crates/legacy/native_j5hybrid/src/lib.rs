@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 const DATA: u32 = 2048;
 const WORK: u32 = 2347;
-const ROUNDS: u64 = 4095;
+const ROUNDS: u64 = 4096;
 
 fn validate(binding: &Value, ledger: &Value) -> Result<()> {
     let request = &binding["request"];

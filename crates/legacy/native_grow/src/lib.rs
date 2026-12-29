@@ -58,8 +58,8 @@ struct Call {
 
 fn call(part: &Value, step: u8) -> Result<Call> {
     let (z, count) = match step {
-        2 => (STEP2_Z, 4095u64),
-        4 => (STEP4_Z, 8190u64),
+        2 => (STEP2_Z, 4096u64),
+        4 => (STEP4_Z, 8192u64),
         _ => return Err("grow census needs step 2 or 4".into()),
     };
     if part["site"] != "balanced_phase_product"
