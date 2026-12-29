@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Canonical offline verified build for all 66 ForShor-Rust product/kernel/legacy crates (23 Verus, 6 S5).
+"""Canonical offline verified build for all 67 ForShor-Rust product/kernel/legacy crates (23 Verus, 6 S5).
 
 Enforces:
   - Extern digest verification: Records SHA-256 of every `.rlib` extern input + target identity in `build.json`
-    and verifies all 66 product crates (76-crate canonical workspace) against `graph.verify_product_build` before publishing.
+    and verifies all 67 product crates (77-crate canonical workspace) against `graph.verify_product_build` before publishing.
   - Transactional publication: Compiles strictly in a unique private temp staging directory, automatically
     discards staging outputs on ANY failure/signal, and publishes `forshor` + `build.json`
     to the public output path ONLY via atomic `os.replace()` after all checks succeed.

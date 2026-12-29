@@ -53,6 +53,7 @@ EXPECTED_TRACE_B_PKGS = [
     "forshor-consumer-ctrl-modmul",
     "forshor-consumer-qft-readout",
     "forshor-provider-f2-phase-trace",
+    "forshor-provider-multiplier-reference",
     "forshor-provider-phase-baseline",
     "forshor-provider-phase-ext",
 ]

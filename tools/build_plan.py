@@ -131,6 +131,7 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-lookup-anf', 'providers/forshor-provider-lookup-anf', 'forshor_provider_lookup_anf'),
     ('forshor-provider-mb-linear-qft', 'providers/forshor-provider-mb-linear-qft', 'forshor_provider_mb_linear_qft'),
     ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
+    ('forshor-provider-multiplier-reference', 'providers/forshor-provider-multiplier-reference', 'forshor_provider_multiplier_reference'),
 ]
 
 MODULAR_CRATES = MODULAR_CORE_CRATES + MODULAR_PROVIDER_CRATES

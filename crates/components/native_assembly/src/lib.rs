@@ -546,13 +546,7 @@ fn bind(unit: &mut Unit, request: &Value, x: u64, z: u64, controlled: bool) -> R
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Tail {
-    Split,
-    Feedback,
-    // A separate unconditional-word circuit uses the existing exponent bits.
-    External,
-}
+pub use forshor_schema::Tail;
 
 /// One shot before synthesis. All part charges include multiplicity. Policy
 /// dimensions have H1's 2^20 envelope (measured rounds are a multiplicity,

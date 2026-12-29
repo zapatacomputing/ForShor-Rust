@@ -1,4 +1,4 @@
-"""Canonical 76-crate ForShor-Rust workspace profile & product extern-digest verifier."""
+"""Canonical 77-crate ForShor-Rust workspace profile & product extern-digest verifier."""
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
@@ -162,7 +162,7 @@ def declare_canonical_root(root: Path, fixture_profile, fixture_lock_text: str) 
     _req(ws_data.get("workspace", {}).get("resolver") == "3", "workspace resolver")
     _req(ws_data.get("profile", {}).get("release") == {"overflow-checks": True, "strip": "debuginfo"},
          "workspace release profile")
-    _req(len(members) == len(set(members)) and len(members) == 76, "workspace member coverage")
+    _req(len(members) == len(set(members)) and len(members) == 77, "workspace member coverage")
     for fdir in fixture_profile.dirs.values():
         _req(fdir in members, f"missing fixture member {fdir}")
     _req((root / "Cargo.lock.fixtures").read_text(encoding="utf-8") == fixture_lock_text,
@@ -347,7 +347,7 @@ def _verify_argv_and_depinfo(pkg: str, meta: dict, art: dict, is_verus: bool) ->
 def verify_product_build(ws_root: Path, manifest: dict, fixture_profile, fixture_lock_text: str,
                          *, expected_extern_digests: dict[str, str] | None = None,
                          check_disk: bool = True) -> dict:
-    """Verify the 66-crate product Cargo+Verus build manifest & extern digests."""
+    """Verify the 67-crate product Cargo+Verus build manifest & extern digests."""
     declared = declare_canonical_root(ws_root, fixture_profile, fixture_lock_text)
     pkg_meta = declared["packages"]
     product_pkgs = {p: m for p, m in pkg_meta.items() if p not in fixture_profile.dirs}

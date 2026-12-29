@@ -72,5 +72,6 @@ forshor-consumer-ctrl-modmul = { path = "../components/forshor-consumer-ctrl-mod
 forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-phase-baseline" }
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
+forshor-provider-multiplier-reference = { path = "../../providers/forshor-provider-multiplier-reference" }
 forshor-cost = { path = "../forshor-cost" }
 forshor-receipt = { path = "../forshor-receipt" }
