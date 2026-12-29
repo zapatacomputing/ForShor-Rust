@@ -2,6 +2,7 @@
 //! Zero sibling-provider coupling.
 #![forbid(unsafe_code)]
 
+pub mod adapters;
 pub mod adder_choice;
 pub mod design_spec_traits;
 pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};

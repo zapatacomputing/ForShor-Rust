@@ -1,0 +1,12 @@
+[package]
+name = "forshor-provider-adder-takahashi-dirty"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+dirty_adder = { path = "../../crates/kernel/dirty_adder" }
+forshor-components = { path = "../../crates/forshor-components" }
+forshor-schema = { path = "../../crates/forshor-schema" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }

@@ -2,6 +2,7 @@
 //! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 mod accounting;
 mod allocation;
 mod certify;
@@ -2435,7 +2436,8 @@ impl Session {
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_below_floor") => return Err("direct_below_floor"),
                 Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
-                    | "j5_hybrid_kick_form")) => return Err(reason),
+                    | "j5_hybrid_kick_form" | "measure_under_control" | "seed_not_fresh"
+                    | "a2z_not_phase_triple_product")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "component_worker_error")) => {
                     return Err(reason)
                 }

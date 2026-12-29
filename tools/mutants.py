@@ -94,6 +94,8 @@ GUARD_MUTANTS = [
     ("guard-seal-nul", "if input[i] == 0 { return None; }", "if false && input[i] == 0 { return None; }"),
     ("guard-compat-drop-exact", "if !exact { 1 }", "if false && !exact { 1 }"),
     ("guard-identical-drop-len", "if left.len() != right.len() { return false; }", "if false && left.len() != right.len() { return false; }"),
+    ("guard-reserve-active-only", "            if active[a] == reserve[b] {\n                return false;\n            }", "            if false && active[a] == reserve[b] {\n                return false;\n            }"),
+    ("guard-reserve-dup-ignored", "            if reserve[m] == reserve[r] {\n                return false;\n            }", "            if false && reserve[m] == reserve[r] {\n                return false;\n            }"),
 ]
 
 DIRTY_ADDER_MUTANTS = [
@@ -486,8 +488,8 @@ IP_MODMUL_MUTANTS = [
      '    if !output_canonical_mod_n {\n        return ERR_NON_CANONICAL_MOD;\n    }',
      '    if false && !output_canonical_mod_n {\n        return ERR_NON_CANONICAL_MOD;\n    }'),
     ('ipmul-drop-minus-i-cancel',
-     '    if under_coherent_control && !has_s_dag_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }',
-     '    if false && under_coherent_control && !has_s_dag_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }'),
+     '    if under_coherent_control && !has_s_fix_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }',
+     '    if false && under_coherent_control && !has_s_fix_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }'),
     ('ipmul-cost-drop-2x-prim',
      '    let two_prim: u128 = 2u128 * t_prim;',
      '    let two_prim: u128 = t_prim;'),
@@ -533,8 +535,8 @@ SYNTH_SEVEN_MUTANTS = [
      '    let live_q: u64 = base_q + catalyst_bits;',
      '    let live_q: u64 = base_q;'),
     ('seven-drop-minus-i-cancel',
-     '    if sub_site_controlled && !has_s_dag_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }',
-     '    if false && sub_site_controlled && !has_s_dag_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }'),
+     '    if sub_site_controlled && !has_s_fix_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }',
+     '    if false && sub_site_controlled && !has_s_fix_minus_i_cancel {\n        return ERR_GLOBAL_PHASE_MINUS_I;\n    }'),
     ('seven-role-allow-invalid-driver',
      '    if qft_role > QFT_ROLE_EXPONENT || aqft_driver > AQFT_DRIVER_ARITHMETIC_CT {\n        return ERR_ROLE_OR_DRIVER_INVALID;\n    }',
      '    if qft_role > QFT_ROLE_EXPONENT {\n        return ERR_ROLE_OR_DRIVER_INVALID;\n    }'),

@@ -152,6 +152,7 @@ dependencies = [
  "forshor-consumer-ctrl-modmul",
  "forshor-consumer-qft-readout",
  "forshor-cost",
+ "forshor-provider-adder-takahashi-dirty",
  "forshor-provider-f2-phase-trace",
  "forshor-provider-lookup-anf",
  "forshor-provider-merged-window",
@@ -207,6 +208,7 @@ name = "forshor-components"
 version = "0.1.0"
 dependencies = [
  "forshor-schema",
+ "guard",
  "num-bigint",
  "serde",
  "serde_json",
@@ -303,6 +305,17 @@ name = "forshor-kernel-windowed"
 version = "0.1.0"
 dependencies = [
  "vstd",
+]
+
+[[package]]
+name = "forshor-provider-adder-takahashi-dirty"
+version = "0.1.0"
+dependencies = [
+ "dirty_adder",
+ "forshor-components",
+ "forshor-schema",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -3156,7 +3156,7 @@ fn apply_design_wide_leaf(
                 }
                 let r = nat(&part["rotations"])?;
                 if !r.is_zero() {
-                    total_sites += r;
+                    total_sites += &r;
                     target_indices.push(idx);
                     let role = part["role"].as_str().unwrap_or("");
                     let req = roles.get(role).unwrap_or(&Value::Null);
@@ -3196,10 +3196,23 @@ fn apply_design_wide_leaf(
                 let old_b = nat(&part["base_T"])?;
                 let add_t = &r * t_per_site;
                 let add_u = &unit_r * t_per_site;
-                part["base_T"] = json!((&old_b + &add_t).to_string());
+                // A controlled product bill included 4 * r T for leaf-level controlled rotations;
+                // the load-free kickback replaces those rotations with its own kick ANDs (at 0 T
+                // extra for the exact global phase / S fixup), so subtract that 4 * r surcharge.
+                let ctrl_sub_tot = if part["reference"]["controlled"] == true {
+                    take_nat(&r * 4u32, &old_b)?
+                } else {
+                    Nat::zero()
+                };
+                let ctrl_sub_unit = if part["reference"]["controlled"] == true {
+                    take_nat(&unit_r * 4u32, &unit_b)?
+                } else {
+                    Nat::zero()
+                };
+                part["base_T"] = json!(((&old_b - ctrl_sub_tot) + &add_t).to_string());
                 part["rotations"] = json!("0");
                 part["per_call"] = json!({
-                    "base_T": (unit_b + add_u).to_string(),
+                    "base_T": ((unit_b - ctrl_sub_unit) + add_u).to_string(),
                     "rotations": "0"
                 });
                 let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);

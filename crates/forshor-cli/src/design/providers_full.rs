@@ -12,6 +12,7 @@
 //! construction, so each refuses a controlled context.
 
 use forshor_components::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
+use forshor_provider_adder_takahashi_dirty::TakahashiDirtyAdder;
 use forshor_schema::design_tree::Node;
 use forshor_schema::rational::Rational;
 use forshor_schema::Refusal;
@@ -52,6 +53,7 @@ pub fn registry() -> Registry {
         Box::new(Held { id: FULL_REGISTERS, resident: true }),
         Box::new(Held { id: FULL_WORKSPACE, resident: false }),
         Box::new(Held { id: FULL_IQFT_WORKSPACE, resident: false }),
+        Box::new(TakahashiDirtyAdder::default()),
     ];
     providers.extend(LEGACY.iter().map(|(_, id)| Box::new(Legacy(id)) as Box<dyn NodeCostProvider>));
     for p in providers {

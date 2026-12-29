@@ -62,5 +62,33 @@ def controls() -> list[tuple[str, bytes, str]]:
         ("NEG-ptp-squarer-circuit", _product("ptp", {"ptp_squarer_a2z": True}), "a2z_not_phase_triple_product"),
         ("NEG-ptp-squarer-circuit-with-sliced-add",
          _product("ptp", {"ptp_squarer_a2z": True, "sliced_add": True}), "a2z_not_phase_triple_product"),
+        ("NEG-pp-ctrl-hwp-measured",
+         _product("pp", {"controlled": True}, leaf=hwp_measured), "measure_under_control"),
+        ("NEG-ptp-ctrl-hwp-measured",
+         _product("ptp", {"controlled": True}, leaf=hwp_measured), "measure_under_control"),
+        ("NEG-pp-ctrl-load-free-stale-rng",
+         _product("pp", {"controlled": True}, leaf=stale), "seed_not_fresh"),
+        ("NEG-ptp-ctrl-load-free-stale-rng",
+         _product("ptp", {"controlled": True}, leaf=stale), "seed_not_fresh"),
+        ("NEG-pp-takahashi-dirty-missing-variant",
+         _product("pp", {"adder": "takahashi_dirty"}), "invalid adder"),
+        ("NEG-full-windowed-anf-exhaustive-truth-table",
+         {"board": "full", "request": json.loads(PP_REQUEST), "submitted": {"submitted_modexp": {
+             "schema": "forshor.windowed/v1", "n": 2048, "runs": [[14, 27], [143, 26]],
+             "lookup": {"kind": "anf", "family": {"kind": "exhaustive_truth_table", "target_table_sha256": "a" * 64}},
+             "sites": {"u1": {"source": "pinned", "id": "ptp_signed_grow"},
+                       "u2": {"source": "pinned", "id": "pp_signed_grow"},
+                       "u5": {"source": "pinned", "id": "ptp_signed_grow"}},
+             "readout": "semiclassical", "synthesis": "ross_selinger"
+         }}}, "anf_n_dependent"),
+        ("NEG-full-windowed-anf-selective-skip",
+         {"board": "full", "request": json.loads(PP_REQUEST), "submitted": {"submitted_modexp": {
+             "schema": "forshor.windowed/v1", "n": 2048, "runs": [[14, 27], [143, 26]],
+             "lookup": {"kind": "anf", "family": {"kind": "selective_skip"}},
+             "sites": {"u1": {"source": "pinned", "id": "ptp_signed_grow"},
+                       "u2": {"source": "pinned", "id": "pp_signed_grow"},
+                       "u5": {"source": "pinned", "id": "ptp_signed_grow"}},
+             "readout": "semiclassical", "synthesis": "ross_selinger"
+         }}}, "anf_n_dependent"),
     ]
     return [(cid, _canon(copy.deepcopy(obj)), code) for cid, obj, code in rows]

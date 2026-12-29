@@ -75,7 +75,8 @@ members = [
     "crates/components/forshor-consumer-qft-readout",
     "crates/components/forshor-consumer-ctrl-modmul",
     "crates/forshor-cost",
-    # Layer-2 phase, trace, lookup, modexp & arithmetic providers (9)
+    # Layer-2 phase, trace, lookup, modexp & arithmetic providers (10)
+    "providers/forshor-provider-adder-takahashi-dirty",
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
     "providers/forshor-provider-f2-phase-trace",

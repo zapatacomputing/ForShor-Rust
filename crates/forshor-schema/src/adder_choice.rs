@@ -70,7 +70,7 @@ impl AdderChoice {
         }
     }
 
-    /// Decode a request object: `adder` (and `variant`), or the archived
+    /// Decode a request object: `adder` (and `dirty_target_toffoli` or `variant`), or the archived
     /// `"gidney": true|false` flag when no `adder` is given.
     pub fn from_request(obj: &Map<String, Value>) -> Result<Self, Refusal> {
         match obj.get("adder") {
@@ -79,7 +79,13 @@ impl AdderChoice {
                 Some(Value::Bool(b)) => Ok(Self::from_bool(*b)),
                 Some(_) => Err(rule("adder_unavailable", "gidney must be a boolean. fix: use adder".into())),
             },
-            Some(Value::String(s)) => Self::parse(Some(s), obj.get("variant").and_then(Value::as_str)),
+            Some(Value::String(s)) => {
+                let var = obj
+                    .get("dirty_target_toffoli")
+                    .or_else(|| obj.get("variant"))
+                    .and_then(Value::as_str);
+                Self::parse(Some(s), var)
+            }
             Some(_) => Err(rule("adder_unavailable", "adder must be a string. fix: use cuccaro, gidney or takahashi_dirty".into())),
         }
     }

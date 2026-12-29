@@ -125,6 +125,7 @@ MODULAR_CORE_CRATES = [
 ]
 
 MODULAR_PROVIDER_CRATES = [
+    ('forshor-provider-adder-takahashi-dirty', 'providers/forshor-provider-adder-takahashi-dirty', 'forshor_provider_adder_takahashi_dirty'),
     ('forshor-provider-phase-baseline', 'providers/forshor-provider-phase-baseline', 'forshor_provider_phase_baseline'),
     ('forshor-provider-phase-ext', 'providers/forshor-provider-phase-ext', 'forshor_provider_phase_ext'),
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),

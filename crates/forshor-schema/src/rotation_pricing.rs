@@ -1506,6 +1506,7 @@ impl SeededSitePrice {
                 RotationMode::Direct => "direct",
                 RotationMode::Fallback => "fallback",
                 RotationMode::Mixed => "mixed",
+                RotationMode::FrozenWords => "frozen_words",
             },
             "table_eps": rat_str(&self.table_eps),
             "mean_T": rat_str(&self.mean.mean_T),

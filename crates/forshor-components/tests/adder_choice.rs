@@ -16,6 +16,8 @@ impl AdderSlot for Stub {
             op_kind: QuantumOpKind::CuccaroAdd,
             toffoli_and_per_add: w,
             ancilla_qubits: 1,
+            borrowed_dirty_qubits: 0,
+            toffoli_variant: None,
             rotations_per_add: 0,
             rot_t_per_rot: 0,
         })

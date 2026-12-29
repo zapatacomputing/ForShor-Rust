@@ -16,6 +16,7 @@
 //! controlled context rather than derive one from its body.
 
 use forshor_components::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
+use forshor_provider_adder_takahashi_dirty::TakahashiDirtyAdder;
 use forshor_schema::design_tree::Node;
 use forshor_schema::rational::Rational;
 use forshor_schema::{Refusal, RefusalClass};
@@ -55,6 +56,7 @@ pub fn registry() -> Registry {
         Box::new(Adder),
         Box::new(Negate),
         Box::new(Operands),
+        Box::new(TakahashiDirtyAdder::default()),
     ];
     for p in providers {
         reg.register(p).expect("each product provider is registered once");
