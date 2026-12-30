@@ -133,7 +133,7 @@
       "ref_parser_accepted": false,
       "ref_parser_error": "E:parse-integer-too-large",
       "rust_accepted": false,
-      "rust_error": "invalid_or_duplicate_json"
+      "rust_error": "invalid_u64_field"
     },
     {
       "agree": true,
@@ -326,6 +326,15 @@
     },
     {
       "agree": true,
+      "id": "ROT-mixed-rounding-p10-boundary",
+      "kind": "adverse_ingress",
+      "ref_parser_accepted": false,
+      "ref_parser_error": "E:mixed-rounding-eps",
+      "rust_accepted": false,
+      "rust_error": "E:mixed-rounding-eps"
+    },
+    {
+      "agree": true,
       "id": "ROT-mixed-rounding-s5-promo",
       "kind": "adverse_ingress",
       "ref_parser_accepted": false,
@@ -505,7 +514,7 @@
       "rust_error": "E:parse-unknown-field"
     }
   ],
-  "binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e",
+  "binary_sha256": "bfbf9cb23b65e3d990411a4fef005dbd4539521d1fa87756c80fc73297f85b6f",
   "cache_rows": [
     {
       "agree": true,
@@ -550,7 +559,7 @@
       "expected_code": "seed_not_fresh",
       "id": "NEG-compose-stale-rng-mixed-rounding",
       "kind": "negative_control",
-      "request_sha256": "6a018fc9e8a1e45401a8af49a1f1f517da4f21a796869799918721671cb58727",
+      "request_sha256": "1644b0ee99cca63ef6f6830c31fecebc9cdddefe7705e7a319858372758c3b93",
       "rust_accepted": false,
       "rust_error": "seed_not_fresh"
     },
@@ -586,7 +595,7 @@
       "expected_code": "measure_under_control",
       "id": "NEG-compose-measured-uncompute-under-control",
       "kind": "negative_control",
-      "request_sha256": "b771a65cd2d6a562ae5a83fba43a83faa6c17af056df14fb63c5c405facd4551",
+      "request_sha256": "69dd66a7707ace19232780d1837f7d9f7ea0d80b32eca6949dbf39c6bc6477ae",
       "rust_accepted": false,
       "rust_error": "measure_under_control"
     },
@@ -595,16 +604,16 @@
       "expected_code": "measure_under_control",
       "id": "NEG-compose-measured-uncompute-hrs-comparator",
       "kind": "negative_control",
-      "request_sha256": "7528c1960281e8a11aee8e260121e5a83da3e4b9a8e03e4daacb47c5f95e1421",
+      "request_sha256": "0de290bc2bb634f4aca4e846649a7a679fdb1c28b738cd7ae72ed5873fbf618a",
       "rust_accepted": false,
       "rust_error": "measure_under_control"
     },
     {
       "agree": true,
       "expected_code": "shave_options",
-      "id": "NEG-pp-shave-with-sliced-add",
+      "id": "NEG-pp-shave-exact-widths-false",
       "kind": "negative_control",
-      "request_sha256": "fc787616e37a58e7b1f14c0905172afbaf65881a9eca21c9c4079302385d4cd0",
+      "request_sha256": "aedac1ccd0263880fb42492d013b36e2357692c931c014797a540477243dc8e7",
       "rust_accepted": false,
       "rust_error": "shave_options"
     },
@@ -652,15 +661,78 @@
       "request_sha256": "be4c939bfbe539cde06ab475d6e8bdcd4bbb90269cb849ddcaaa1430679cc30f",
       "rust_accepted": false,
       "rust_error": "a2z_not_phase_triple_product"
+    },
+    {
+      "agree": true,
+      "expected_code": "measure_under_control",
+      "id": "NEG-pp-ctrl-hwp-measured",
+      "kind": "negative_control",
+      "request_sha256": "354f298fc0ed30c754193e177e3b0244c50a19952f3e7c76d4ba8d9117bc91df",
+      "rust_accepted": false,
+      "rust_error": "measure_under_control"
+    },
+    {
+      "agree": true,
+      "expected_code": "measure_under_control",
+      "id": "NEG-ptp-ctrl-hwp-measured",
+      "kind": "negative_control",
+      "request_sha256": "b48a91efc0a820e6b7896ad5eeca3195ec3b0eb899560ed59157f13f36c4fcbd",
+      "rust_accepted": false,
+      "rust_error": "measure_under_control"
+    },
+    {
+      "agree": true,
+      "expected_code": "seed_not_fresh",
+      "id": "NEG-pp-ctrl-load-free-stale-rng",
+      "kind": "negative_control",
+      "request_sha256": "ef39f5d62a6dfec722c496b3ea6430e33ebe3ecaf7a61221e214e1f90d82ebc4",
+      "rust_accepted": false,
+      "rust_error": "seed_not_fresh"
+    },
+    {
+      "agree": true,
+      "expected_code": "seed_not_fresh",
+      "id": "NEG-ptp-ctrl-load-free-stale-rng",
+      "kind": "negative_control",
+      "request_sha256": "f179f3d0e6d5d2409109ebb21e41144d2d299da252a9912e29955afb6a3a2be3",
+      "rust_accepted": false,
+      "rust_error": "seed_not_fresh"
+    },
+    {
+      "agree": true,
+      "expected_code": "toffoli_variant_required",
+      "id": "NEG-pp-takahashi-dirty-missing-variant",
+      "kind": "negative_control",
+      "request_sha256": "6549a35f642c9e2e1e9087a9548f8259c91d6d2790682f4f8de4cc0c8eef7153",
+      "rust_accepted": false,
+      "rust_error": "toffoli_variant_required"
+    },
+    {
+      "agree": true,
+      "expected_code": "anf_n_dependent",
+      "id": "NEG-full-windowed-anf-exhaustive-truth-table",
+      "kind": "negative_control",
+      "request_sha256": "ed33c69d2b6a23148ebde81fd2d915537b8561b4dcf048b0e0715df75984fb0e",
+      "rust_accepted": false,
+      "rust_error": "anf_n_dependent"
+    },
+    {
+      "agree": true,
+      "expected_code": "anf_n_dependent",
+      "id": "NEG-full-windowed-anf-selective-skip",
+      "kind": "negative_control",
+      "request_sha256": "12523fbbb45262906bfb056fe1e028b4fd2f9a7d94ec3ea1b6bdd85b102dcb6c",
+      "rust_accepted": false,
+      "rust_error": "anf_n_dependent"
     }
   ],
   "parity_summary": {
-    "adverse_cases": 59,
+    "adverse_cases": 60,
     "agreement_pct": 100.0,
     "disagreements": 0,
-    "negative_control_cases": 13,
+    "negative_control_cases": 20,
     "positive_cases": 20,
-    "total_cases": 92
+    "total_cases": 100
   },
   "positive_rows": [
     {
@@ -700,7 +772,7 @@
       "id": "POS-compose",
       "kind": "positive",
       "ref_parser_accepted": true,
-      "request_sha256": "133988208b687f10339c31079afcfb7c4aff7a24a165ede570a5ee34dd3e83e4",
+      "request_sha256": "001d138bfceaa4077b9d40ad344dbde74cad08fb8b272d4835d270939e02c461",
       "rust_accepted": true
     },
     {
@@ -730,7 +802,7 @@
       "id": "POS-substitute",
       "kind": "positive",
       "ref_parser_accepted": true,
-      "request_sha256": "1573170c4e1fdf16b61785be71c3bb2585ec32e464d85431123abea4a6ac84a3",
+      "request_sha256": "da5821154e41864c580150f79e6cf4052129c85262e6d2aa6c4a135d60803619",
       "rust_accepted": true
     },
     {
@@ -868,10 +940,10 @@
   "sdk_fixtures": {
     "c_compiler_warnings": 0,
     "c_eq_rust_eq_python_byte_identical": true,
-    "canonical_requests_sha256": "90af39249d916aff2f4bff178183dcb86abf473d6a84ae4e48aaf6e399baf37a",
+    "canonical_requests_sha256": "109a2f98129da0b1452700108ac00e9fdefdbfb6617a6440a0bf5d7e91d60ad2",
     "count": 17,
     "invoke_outputs_byte_identical": true,
-    "invoke_outputs_sha256": "d4a82ad1bf4fd0b8ec9967cba7a0432a37015305efeeee53eac4a984618e8a74",
+    "invoke_outputs_sha256": "7f488f2f3aa1900e76117ffc530fd1bfe3d15acb222411159476113049c87007",
     "names": [
       "full",
       "pp",

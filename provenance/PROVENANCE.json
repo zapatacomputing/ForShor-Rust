@@ -3,17 +3,17 @@
   "repo": "https://github.com/zapatacomputing/ForShor-Rust",
   "homepage": "https://forshor.ai",
   "license": "Apache-2.0",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "legacy_epoch_link": {
     "upstream_repo": "https://github.com/VerifiedQC/ForShor",
     "epoch_id": "ab1f8887b1b50e56",
     "submissions_archive": "https://github.com/zapatacomputing/forshor-submissions"
   },
   "workspace": {
-    "total_crates": 65,
-    "product_kernel_legacy_crates": 55,
+    "total_crates": 93,
+    "product_kernel_legacy_crates": 83,
     "build_graph_fixture_crates": 10,
-    "internal_edges": 175,
+    "internal_edges": 272,
     "acyclic_violations": 0,
     "sibling_provider_edges": 0,
     "source_escapes": 0,
@@ -47,19 +47,47 @@
       "--no-cheating",
       "--compile"
     ],
-    "crates_verified": 16,
-    "total_checks": 639,
+    "crates_verified": 34,
+    "total_checks": 1374,
     "total_errors": 0,
-    "mutants_rejected": 158,
-    "mutants_total": 158,
+    "mutants_rejected": 399,
+    "mutants_total": 399,
     "mutant_kill_rate_pct": 100.0,
     "crates": {
-      "borrow_primitive": {
-        "path": "crates/kernel/borrow_primitive/src/lib.rs",
-        "sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
-        "verus_checks": 13,
+      "adder_split": {
+        "path": "crates/kernel/adder_split/src/lib.rs",
+        "sha256": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f",
+        "verus_checks": 9,
         "mutants_killed": 5,
         "s5_aeneas_extracted": true
+      },
+      "b2u_kick": {
+        "path": "crates/kernel/b2u_kick/src/lib.rs",
+        "sha256": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231",
+        "verus_checks": 5,
+        "mutants_killed": 5,
+        "s5_aeneas_extracted": true
+      },
+      "b3_atlas": {
+        "path": "crates/kernel/b3_atlas/src/lib.rs",
+        "sha256": "938ab29687b7aa49bb9b6318948bcb36f1858138b4a96931ddc4489f0b3cabfb",
+        "verus_checks": 39,
+        "mutants_killed": 4,
+        "s5_aeneas_extracted": false
+      },
+      "borrow_primitive": {
+        "path": "crates/kernel/borrow_primitive/src/lib.rs",
+        "sha256": "3f85b34fd8d6375afcb1acab9f9824dfb6e825400313cc989d91479cab4cab18",
+        "verus_checks": 13,
+        "mutants_killed": 6,
+        "s5_aeneas_extracted": true
+      },
+      "census_budget": {
+        "path": "crates/kernel/census_budget/src/lib.rs",
+        "sha256": "6f1bc5359e873ae055e2f7f4bbb9d27e38e5e809733fba0e87dba5329524d904",
+        "verus_checks": 20,
+        "mutants_killed": 3,
+        "s5_aeneas_extracted": false
       },
       "column_check": {
         "path": "crates/kernel/column_check/src/lib.rs",
@@ -67,6 +95,27 @@
         "verus_checks": 18,
         "mutants_killed": 1,
         "s5_aeneas_extracted": true
+      },
+      "design_decode": {
+        "path": "crates/kernel/design_decode/src/lib.rs",
+        "sha256": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306",
+        "verus_checks": 17,
+        "mutants_killed": 5,
+        "s5_aeneas_extracted": true
+      },
+      "design_fold": {
+        "path": "crates/kernel/design_fold/src/lib.rs",
+        "sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba",
+        "verus_checks": 62,
+        "mutants_killed": 22,
+        "s5_aeneas_extracted": false
+      },
+      "dirty_adder": {
+        "path": "crates/kernel/dirty_adder/src/lib.rs",
+        "sha256": "8420198ae1ebb22df654e4eb6c5cc07c0567c06279cd8c0798795db6677a43f8",
+        "verus_checks": 15,
+        "mutants_killed": 9,
+        "s5_aeneas_extracted": false
       },
       "dispatch": {
         "path": "crates/kernel/dispatch/src/lib.rs",
@@ -82,12 +131,54 @@
         "mutants_killed": 2,
         "s5_aeneas_extracted": true
       },
+      "exact_ledger": {
+        "path": "crates/kernel/exact_ledger/src/lib.rs",
+        "sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+        "verus_checks": 75,
+        "mutants_killed": 7,
+        "s5_aeneas_extracted": true
+      },
+      "expander_check": {
+        "path": "crates/kernel/expander_check/src/lib.rs",
+        "sha256": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d",
+        "verus_checks": 30,
+        "mutants_killed": 5,
+        "s5_aeneas_extracted": true
+      },
       "f2_phase_verus": {
         "path": "crates/kernel/f2_phase_verus/src/lib.rs",
         "sha256": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
         "verus_checks": 26,
         "mutants_killed": 7,
         "s5_aeneas_extracted": true
+      },
+      "forshor-kernel-anf-window": {
+        "path": "crates/kernel/forshor-kernel-anf-window/src/lib.rs",
+        "sha256": "6bdd75ca56deb92ec211d5c5146c5e3192284c0db56af854e3fe4ba7e31a8f51",
+        "verus_checks": 44,
+        "mutants_killed": 17,
+        "s5_aeneas_extracted": false
+      },
+      "forshor-kernel-ip-modmul": {
+        "path": "crates/kernel/forshor-kernel-ip-modmul/src/lib.rs",
+        "sha256": "fc7dc23bc84331e0fddee6f26d3a64a46873aab847389acf224289145fd3183f",
+        "verus_checks": 54,
+        "mutants_killed": 17,
+        "s5_aeneas_extracted": false
+      },
+      "forshor-kernel-mb-linear-qft": {
+        "path": "crates/kernel/forshor-kernel-mb-linear-qft/src/lib.rs",
+        "sha256": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e",
+        "verus_checks": 116,
+        "mutants_killed": 21,
+        "s5_aeneas_extracted": true
+      },
+      "forshor-kernel-merged-window": {
+        "path": "crates/kernel/forshor-kernel-merged-window/src/lib.rs",
+        "sha256": "f43feecd0266d84d4215641bc982e6e1545884c6f5faa898a1b859b8f7a41df3",
+        "verus_checks": 67,
+        "mutants_killed": 29,
+        "s5_aeneas_extracted": false
       },
       "forshor-kernel-op-ir": {
         "path": "crates/kernel/forshor-kernel-op-ir/src/lib.rs",
@@ -96,12 +187,26 @@
         "mutants_killed": 8,
         "s5_aeneas_extracted": true
       },
+      "forshor-kernel-synth-seven": {
+        "path": "crates/kernel/forshor-kernel-synth-seven/src/lib.rs",
+        "sha256": "cbb501af792443423f2994e88a466730032942417416e0eedb33832f7dac8666",
+        "verus_checks": 79,
+        "mutants_killed": 18,
+        "s5_aeneas_extracted": false
+      },
       "forshor-kernel-toomcook-fast": {
         "path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
         "sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
         "verus_checks": 39,
         "mutants_killed": 8,
         "s5_aeneas_extracted": true
+      },
+      "forshor-kernel-windowed": {
+        "path": "crates/kernel/forshor-kernel-windowed/src/lib.rs",
+        "sha256": "f6d62d5481c42e9ef3557cb12d3743bfabb64aa016a5e892d844a9df739ad4e7",
+        "verus_checks": 33,
+        "mutants_killed": 12,
+        "s5_aeneas_extracted": false
       },
       "gadget_dag_core": {
         "path": "crates/kernel/gadget_dag_core/src/lib.rs",
@@ -112,16 +217,23 @@
       },
       "guard": {
         "path": "crates/kernel/guard/src/lib.rs",
-        "sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
-        "verus_checks": 69,
+        "sha256": "6e4992d56e231d502d628e7c3107d0b2fbdd3c0728859bad0ed4aec2f3ca72f4",
+        "verus_checks": 76,
+        "mutants_killed": 10,
+        "s5_aeneas_extracted": true
+      },
+      "hrs_signed_leaf": {
+        "path": "crates/kernel/hrs_signed_leaf/src/lib.rs",
+        "sha256": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c",
+        "verus_checks": 9,
         "mutants_killed": 5,
         "s5_aeneas_extracted": true
       },
       "method_rules": {
         "path": "crates/kernel/method_rules/src/lib.rs",
-        "sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
-        "verus_checks": 55,
-        "mutants_killed": 32,
+        "sha256": "ba3856574dc8f07cc1988b531cf4700dab7ae82ec29032678ca79e57e4f0a1d8",
+        "verus_checks": 57,
+        "mutants_killed": 42,
         "s5_aeneas_extracted": true
       },
       "native_guards": {
@@ -138,12 +250,26 @@
         "mutants_killed": 20,
         "s5_aeneas_extracted": true
       },
+      "pebble": {
+        "path": "crates/kernel/pebble/src/lib.rs",
+        "sha256": "c4615809201d2e2027bef266b8363feb200a078378d91f0d8d16fd6412f5599c",
+        "verus_checks": 31,
+        "mutants_killed": 7,
+        "s5_aeneas_extracted": false
+      },
       "product_kernel": {
         "path": "crates/kernel/product_kernel/src/lib.rs",
-        "sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
-        "verus_checks": 10,
-        "mutants_killed": 2,
+        "sha256": "a6f0075045c95fd835df199ac527e4ffeaac67d1e08aa03c0aa363089bad0af2",
+        "verus_checks": 11,
+        "mutants_killed": 4,
         "s5_aeneas_extracted": true
+      },
+      "quotient_width": {
+        "path": "crates/kernel/quotient_width/src/lib.rs",
+        "sha256": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5",
+        "verus_checks": 8,
+        "mutants_killed": 6,
+        "s5_aeneas_extracted": false
       },
       "rns_arith_s5_core": {
         "path": "crates/kernel/rns_arith_s5_core/src/lib.rs",
@@ -154,16 +280,16 @@
       },
       "tariffs": {
         "path": "crates/kernel/tariffs/src/lib.rs",
-        "sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
-        "verus_checks": 11,
-        "mutants_killed": 9,
+        "sha256": "b966fee9bc63c9dedf7b233aba93f8f8c8a045d80566be1540d242a5ef0bd230",
+        "verus_checks": 22,
+        "mutants_killed": 32,
         "s5_aeneas_extracted": true
       },
       "wide_check": {
         "path": "crates/kernel/wide_check/src/lib.rs",
-        "sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
-        "verus_checks": 62,
-        "mutants_killed": 1,
+        "sha256": "f19ef7e12f3616e354940158ef997045f1fbdf341cc3eaef7f404c3f8db3e834",
+        "verus_checks": 63,
+        "mutants_killed": 4,
         "s5_aeneas_extracted": true
       }
     }
@@ -372,7 +498,7 @@
       },
       "product_kernel": {
         "source_path": "crates/kernel/product_kernel/src/lib.rs",
-        "source_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739",
+        "source_sha256": "a6f0075045c95fd835df199ac527e4ffeaac67d1e08aa03c0aa363089bad0af2",
         "lean_bridge": "ProductKernelCore.lean + ProductKernelBridge.lean + Layer1WaveANonVacuity.lean",
         "core_lean_sha256": "52ab0ad6449c1ddba89b1e1d49a7e7c37d29858fd54cc0acc384660f3513dd48",
         "bridge_lean_sha256": {
@@ -388,10 +514,11 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "llbc_sha256": "8a88e8fde967f8b1ae971ea6840cf3120f32ee9be20f2472569456311592284d",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/product_kernel/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "SEALED_BYTE_PINNED"
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
+        "lean_proved_source_sha256": "e058073a356d68f6b47f8b38b492f81370d830eb956bd8381eb9657e55c0b739"
       },
       "dispatch": {
         "source_path": "crates/kernel/dispatch/src/lib.rs",
@@ -400,11 +527,11 @@
         "core_lean_sha256": "c6c58a97875f7422f33139d0677edb72e542b4c7f18b24c81744347879140411",
         "bridge_lean_sha256": {
           "DispatchBridge": "5d1253cd879489c3da737b300c9abed550c4b186b4a6858383502a7d4830363a",
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 9,
         "pub_fns_extracted_and_proved": "3/3",
         "charon_version": "0.1.343",
@@ -418,53 +545,53 @@
       },
       "tariffs": {
         "source_path": "crates/kernel/tariffs/src/lib.rs",
-        "source_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
+        "source_sha256": "b966fee9bc63c9dedf7b233aba93f8f8c8a045d80566be1540d242a5ef0bd230",
         "lean_bridge": "TariffsCore.lean + TariffsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "24c18b7a5efcb7387dea4b322f11b972dfdb7d3a2acb8386b4efaa3690bf90e3",
         "bridge_lean_sha256": {
           "TariffsBridge": "b815811858218f7cb77d3e74f468a9edf3cd15ab2cffec9a811164025ed37474",
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
-          "TariffsBorrowNonVacuity": "f96017060781c6e3bedbbe7e050693f09d581542ff0b8609af8f7290158b2dd3"
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3",
+          "TariffsBorrowNonVacuity": "7a10eac62361ffdd94bb6fd5659c9a3a0d33e59ea90cb15c90e92476d28502af"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 9,
         "pub_fns_extracted_and_proved": "3/3",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/tariffs/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68",
         "note": "v1.1.0 adds add_circuit, leaf_need, triple_leaf_need and the one-qubit negation table (negation, negation_ancilla) and makes leaf() partial. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new functions. The shipped source is re-extracted (double extraction byte-identical) into provenance/lean/extractions_shipped/, receipt shipped_reextract in provenance/lean/reports/EXTRACTION_RECEIPTS.json; its bridge is pending re-proof."
       },
       "borrow_primitive": {
         "source_path": "crates/kernel/borrow_primitive/src/lib.rs",
-        "source_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
+        "source_sha256": "3f85b34fd8d6375afcb1acab9f9824dfb6e825400313cc989d91479cab4cab18",
         "lean_bridge": "BorrowPrimCore.lean + BorrowPrimBridge.lean + Layer1WaveBNonVacuity.lean",
-        "core_lean_sha256": "76e65cf011e48af42ed735e7f5dd3b10ce1e8c3819b4d054d41b5af3b400fc9d",
+        "core_lean_sha256": "9cc232d19d565f23e0233d689fec2b85d87e8266031b3e7e239e783624131e96",
         "bridge_lean_sha256": {
-          "BorrowPrimBridge": "cd5f21820a18ee4ae17a783f982ce02a9b0fd4e24cb7e966971ba0b7010cf3c1",
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
-          "TariffsBorrowNonVacuity": "f96017060781c6e3bedbbe7e050693f09d581542ff0b8609af8f7290158b2dd3"
+          "BorrowPrimBridge": "94e8373127c8d459b80f9e00d4c50a2f2803d20d93c121cf1101d5564e0c218f",
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3",
+          "TariffsBorrowNonVacuity": "7a10eac62361ffdd94bb6fd5659c9a3a0d33e59ea90cb15c90e92476d28502af"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 11,
         "pub_fns_extracted_and_proved": "6/6",
         "charon_version": "0.1.343",
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "extracted_from": "public 00b50d8 (tag v1.0.0) crates/kernel/borrow_primitive/src/**",
         "reextraction_note": "Re-extracted and re-proved on 2026-12-23 directly from this repository's own source at 00b50d8; Lean 4 v4.36.0, -DwarningAsError=true, axioms {propext, Classical.choice, Quot.sound}, 0 sorry.",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5",
         "note": "v1.1.0 adds term_adders (the adder law: Cuccaro or Gidney units per add) and its spec adder_units. The Lean extraction and proofs listed here cover the source with hash lean_proved_source_sha256; the shipped source (source_sha256) is verified by Verus --no-cheating, including mutants of the new function. The shipped source is re-extracted (double extraction byte-identical) into provenance/lean/extractions_shipped/, receipt shipped_reextract in provenance/lean/reports/EXTRACTION_RECEIPTS.json; its bridge is pending re-proof."
       },
@@ -474,12 +601,12 @@
         "lean_bridge": "NativeGuardsCore.lean + NativeGuardsBridge.lean + Layer1WaveBNonVacuity.lean",
         "core_lean_sha256": "a424a99406b4007c39f58e200eb115de521a703d2992fd93811b64a751cd9bf1",
         "bridge_lean_sha256": {
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2",
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3",
           "NativeGuardsBridge": "c46608699b704b5773b030c3e5e755dedeb6cfd20585e7a99a2307557a208272"
         },
         "sfcheck_module": "SFCheck_PubWaveB_408c8aae",
-        "sfcheck_lean_sha256": "408c8aae24922620d40ea406bfbb81a24055347f88ecdd090f8f9973a7e2c9c0",
-        "sfcheck_log_sha256": "e85731995b8e4239c86eee53fb29aa0bf4dd140b5ba0fb25caca1bccb88756b4",
+        "sfcheck_lean_sha256": "1221c5081ed24269e7258d34e33c9af6e5bdee9ec7dec4b7d3cbe34dfb5c2a55",
+        "sfcheck_log_sha256": "7d8c0ed7b717f40f44f1099134828827281e29d2b1487a6f2870f52f463fd9e3",
         "public_theorems": 20,
         "pub_fns_extracted_and_proved": "15/15",
         "charon_version": "0.1.343",
@@ -493,7 +620,7 @@
       },
       "guard": {
         "source_path": "crates/kernel/guard/src/lib.rs",
-        "source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "source_sha256": "6e4992d56e231d502d628e7c3107d0b2fbdd3c0728859bad0ed4aec2f3ca72f4",
         "core_lean": "provenance/lean/extractions_shipped/GuardCore.lean",
         "core_lean_sha256": "a64225fd0acce74aa1de7c10c1bb4ff2fceda677fb81672ade181c32426bc1b9",
         "llbc_sha256": "c89bb5cd5b05d6033b751f60623f4222845d03b0f218c5bf2d85a608dc58262d",
@@ -501,20 +628,20 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "8/18 (plus 6 private helpers)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
         "note": "Shipped guard (8 .rs files, incl. units.rs updated for gidney and tariffs::{negation_ancilla, add_circuit}) is re-extracted into provenance/lean/extractions_shipped/GuardCore.lean (embeds the shipped tariffs::{negation, negation_ancilla, add_circuit}); its bridge re-proof is pending.",
         "lean_bridge": "GuardCore.lean + GuardBridge.lean + Layer1WaveBNonVacuity.lean",
         "bridge_lean_sha256": {
           "GuardBridge": "00079ea87d4ecd1004af5810518207af2e1bbfbe3148ac114e91a5d8e6044114",
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3"
         }
       },
       "wide_check": {
         "source_path": "crates/kernel/wide_check/src/lib.rs",
-        "source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "source_sha256": "f19ef7e12f3616e354940158ef997045f1fbdf341cc3eaef7f404c3f8db3e834",
         "core_lean": "provenance/lean/extractions_shipped/WideCheckCore.lean",
         "core_lean_sha256": "ccb7e8b9f6ca2a09da27840f4ad8da5fd57fe057c2494202658be8d1ea28a71a",
         "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
@@ -522,9 +649,9 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "8/9 (8 pure radix-256 / row-validity functions)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
         "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/WideCheckCore.lean (body byte-identical to provenance/lean/sources/WideCheckCore.lean); SFCheck_PubWideCheck_<h8> replay pending.",
         "lean_bridge": "WideCheckCore.lean + WideCheckBridge.lean + Layer1WaveANonVacuity.lean",
@@ -535,7 +662,7 @@
       },
       "method_rules": {
         "source_path": "crates/kernel/method_rules/src/lib.rs",
-        "source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "source_sha256": "ba3856574dc8f07cc1988b531cf4700dab7ae82ec29032678ca79e57e4f0a1d8",
         "core_lean": "provenance/lean/extractions_shipped/MethodRulesCore.lean",
         "core_lean_sha256": "d8ba921b26eef5de5c26a74c392d465e49a0090c9257aa1e2b9e089c342f85f9",
         "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
@@ -543,9 +670,9 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "28/31 (plus private aggregate)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
         "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/MethodRulesCore.lean (body byte-identical to provenance/lean/sources/MethodRulesCore.lean); SFCheck_PubMethodRules_<h8> replay pending.",
         "lean_bridge": "MethodRulesCore.lean + MethodRulesBridge.lean + Layer1WaveANonVacuity.lean",
@@ -556,7 +683,7 @@
       }
     },
     "extraction_source": "this repository, commit 00b50d852edf5a149d532b51f4f3c8e993349d9f (tag v1.0.0)",
-    "byte_pinned_to_shipped_source": 16,
+    "byte_pinned_to_shipped_source": 10,
     "lean_evidence": "provenance/lean/",
     "applied_patch": "provenance/lean/PUBLIC_PROVENANCE_PATCH_13.json",
     "staged_extractions": {
@@ -667,7 +794,7 @@
       },
       "guard": {
         "source_path": "crates/kernel/guard/src/lib.rs",
-        "source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+        "source_sha256": "6e4992d56e231d502d628e7c3107d0b2fbdd3c0728859bad0ed4aec2f3ca72f4",
         "core_lean": "provenance/lean/extractions_shipped/GuardCore.lean",
         "core_lean_sha256": "a64225fd0acce74aa1de7c10c1bb4ff2fceda677fb81672ade181c32426bc1b9",
         "llbc_sha256": "c89bb5cd5b05d6033b751f60623f4222845d03b0f218c5bf2d85a608dc58262d",
@@ -675,20 +802,20 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "8/18 (plus 6 private helpers)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
         "note": "Shipped guard (8 .rs files, incl. units.rs updated for gidney and tariffs::{negation_ancilla, add_circuit}) is re-extracted into provenance/lean/extractions_shipped/GuardCore.lean (embeds the shipped tariffs::{negation, negation_ancilla, add_circuit}); its bridge re-proof is pending.",
         "lean_bridge": "GuardCore.lean + GuardBridge.lean + Layer1WaveBNonVacuity.lean",
         "bridge_lean_sha256": {
           "GuardBridge": "00079ea87d4ecd1004af5810518207af2e1bbfbe3148ac114e91a5d8e6044114",
-          "Layer1WaveBNonVacuity": "70305d8db706edddfed49bccdbb367710e4c5054e5170aa565a1c46e0336eaa2"
+          "Layer1WaveBNonVacuity": "5a3b2cb733ac135e163e91038e1f0158a40d44df61b76700e8c977660a86dfc3"
         }
       },
       "wide_check": {
         "source_path": "crates/kernel/wide_check/src/lib.rs",
-        "source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
+        "source_sha256": "f19ef7e12f3616e354940158ef997045f1fbdf341cc3eaef7f404c3f8db3e834",
         "core_lean": "provenance/lean/extractions_shipped/WideCheckCore.lean",
         "core_lean_sha256": "ccb7e8b9f6ca2a09da27840f4ad8da5fd57fe057c2494202658be8d1ea28a71a",
         "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
@@ -696,9 +823,9 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "8/9 (8 pure radix-256 / row-validity functions)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f",
         "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/WideCheckCore.lean (body byte-identical to provenance/lean/sources/WideCheckCore.lean); SFCheck_PubWideCheck_<h8> replay pending.",
         "lean_bridge": "WideCheckCore.lean + WideCheckBridge.lean + Layer1WaveANonVacuity.lean",
@@ -709,7 +836,7 @@
       },
       "method_rules": {
         "source_path": "crates/kernel/method_rules/src/lib.rs",
-        "source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
+        "source_sha256": "ba3856574dc8f07cc1988b531cf4700dab7ae82ec29032678ca79e57e4f0a1d8",
         "core_lean": "provenance/lean/extractions_shipped/MethodRulesCore.lean",
         "core_lean_sha256": "d8ba921b26eef5de5c26a74c392d465e49a0090c9257aa1e2b9e089c342f85f9",
         "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
@@ -717,9 +844,9 @@
         "aeneas_commit": "ab0f2177190919e93e9ad19ede397c239ab229eb",
         "pub_fns_extracted": "28/31 (plus private aggregate)",
         "double_extraction_byte_identical": true,
-        "llbc_embedded_src_matches_shipped": true,
+        "llbc_embedded_src_matches_shipped": false,
         "receipt": "provenance/lean/reports/EXTRACTION_RECEIPTS.json#shipped_reextract",
-        "status": "SEALED_BYTE_PINNED",
+        "status": "VERUS_VERIFIED_LEAN_PROVED_ON_PRIOR_SOURCE",
         "lean_proved_source_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f",
         "note": "Extracted from the shipped source into provenance/lean/extractions_shipped/MethodRulesCore.lean (body byte-identical to provenance/lean/sources/MethodRulesCore.lean); SFCheck_PubMethodRules_<h8> replay pending.",
         "lean_bridge": "MethodRulesCore.lean + MethodRulesBridge.lean + Layer1WaveANonVacuity.lean",
@@ -736,72 +863,77 @@
       "aarch64-apple-darwin": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
-        "d1_sources_sha256": "81decefbf71b046e82bc6664b8e31bd357d9b08c754a0b4393ebc9dda465b6e9",
-        "release_binary_sha256": "f9135fb05fb8fdcf24825ef08f5812f9bb7c82a587699fafb98334d85aeb963d",
-        "cold_binary_sha256": "f9135fb05fb8fdcf24825ef08f5812f9bb7c82a587699fafb98334d85aeb963d",
-        "release_tarball_sha256": "46871c80aa01b9ee3cabbacb1b4b1196134a227e9ddac0ce99a0f0291d4f3479",
+        "edition": "493bc3d3744a218136ac94b2b35327c8267a2a6fe7073ea3ed0c38f7cd9e8e9c",
+        "d1_sources_sha256": "5c8dd0f911c4503de37a3da055a75f76e80037f59908754feb75f810ae2e776e",
+        "release_binary_sha256": "bfbf9cb23b65e3d990411a4fef005dbd4539521d1fa87756c80fc73297f85b6f",
+        "cold_binary_sha256": "bfbf9cb23b65e3d990411a4fef005dbd4539521d1fa87756c80fc73297f85b6f",
+        "release_tarball_sha256": "6f516fd9bc86fa5c6dda6281c3d6666b0d5db90d21e6808339f4a5b88e3862d8",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 13255408,
-        "release_tarball_bytes": 4642864
+        "release_binary_bytes": 16070720,
+        "release_tarball_bytes": 5572927
       },
       "x86_64-unknown-linux-gnu": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
-        "d1_sources_sha256": "81decefbf71b046e82bc6664b8e31bd357d9b08c754a0b4393ebc9dda465b6e9",
-        "release_binary_sha256": "757ea365c5e371869f4bf656120f88ef182691ddf9f9d5ea144de5ac46c05167",
-        "cold_binary_sha256": "757ea365c5e371869f4bf656120f88ef182691ddf9f9d5ea144de5ac46c05167",
-        "release_tarball_sha256": "69c0c7f2beb489bbb3880614475d697d1450777da8a70eec432dcbddfe9b16dd",
+        "edition": "493bc3d3744a218136ac94b2b35327c8267a2a6fe7073ea3ed0c38f7cd9e8e9c",
+        "d1_sources_sha256": "5c8dd0f911c4503de37a3da055a75f76e80037f59908754feb75f810ae2e776e",
+        "release_binary_sha256": "cc75dca306071392229a2708f11cfe1e10f67d6bf754bd9f72240e29fe2332df",
+        "cold_binary_sha256": "cc75dca306071392229a2708f11cfe1e10f67d6bf754bd9f72240e29fe2332df",
+        "release_tarball_sha256": "8e073f788ef63b5421cd7a0d1cc3dca042c0b91b332f24d2015302c7a1697a8f",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 15690544,
-        "release_tarball_bytes": 5230517
+        "release_binary_bytes": 19066472,
+        "release_tarball_bytes": 6266879
       }
     }
   },
   "verification_battery": {
-    "verus": "PASS (16/16 crates, 639 checks, 0 errors; 158/158 mutants rejected; identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu)",
+    "verus": "PASS (34/34 crates, 1374 checks, 0 errors; 399/399 mutants rejected; identical on aarch64-apple-darwin and x86_64-unknown-linux-gnu)",
     "compiler_warnings": "0",
-    "rust_unit_tests": "PASS (166 passed, 0 failed across 39 crates on both targets, forshor-cli 46/46 incl. compose::exact_ledger: the exact error ledger, strictly below delta / 2)",
+    "rust_unit_tests": "PASS (550 passed, 0 failed across 49 crates on both targets, forshor-cli 125/125 incl. compose::exact_ledger: the exact error ledger, strictly below delta / 2)",
     "boards_dual_run": "PASS (15/15 boards byte-identical across two runs on aarch64-apple-darwin and on x86_64-unknown-linux-gnu, and across the two targets; 6/6 S5 kernel pins; 100.0% SDK agreement)",
     "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under the Darwin sandbox-exec zero-Lean profile; active probes all denied)",
-    "sdk_4way_parity": "PASS (100.0%, 79/79 cases, C == Rust == Python == ref_parser.py)",
-    "qualtran_ir_record_check": "PASS (pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0, record against bill)",
-    "circuit_oracle": "PASS (oracle/tests, 716 checks: each priced component against its own gate-level circuit)",
+    "sdk_4way_parity": "PASS (100.0%, 100/100 cases, C == Rust == Python == ref_parser.py)",
+    "qualtran_ir_record_check": "PASS (qualtran_fit: 109/109 passed; pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0)",
+    "circuit_oracle": "PASS (oracle/tests: 1162/1162 passed, 0 failed; each priced component against its own gate-level circuit)",
     "rust_hygiene": "PASS (audit_rust_hygiene: 0 violations; no Verus escapes, stubs or unsafe; float-free verified kernels)"
   },
   "previous_release": {
-    "version": "1.0.3",
-    "verified_release_binaries": {
-      "aarch64-apple-darwin": {
-        "status": "verified",
-        "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "ae9352af4a3f44fdaa09196c050ee58f6959900b7811289ccc439b5bfdeb8b47",
-        "d1_sources_sha256": "2c5df404862c1f22733bcf364308c19f90310209a25a9576b827aac784679df3",
-        "release_binary_sha256": "7345552cd8a80a8332b498b6a57775d2c3a85bc559b64885b5aa198efe08c9c1",
-        "cold_binary_sha256": "7345552cd8a80a8332b498b6a57775d2c3a85bc559b64885b5aa198efe08c9c1",
-        "release_tarball_sha256": "cee78d5d82eb80cde9893fedf37b4e17073781ac181ea9193f24646df36d334d",
-        "release_eq_cold_bit_identical": true,
-        "compiler_warnings": 0,
-        "release_binary_bytes": 12963056,
-        "release_tarball_bytes": 4507969
-      },
-      "x86_64-unknown-linux-gnu": {
-        "status": "verified",
-        "profile": "ForShor-Rust/v1.0.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "ae9352af4a3f44fdaa09196c050ee58f6959900b7811289ccc439b5bfdeb8b47",
-        "d1_sources_sha256": "2c5df404862c1f22733bcf364308c19f90310209a25a9576b827aac784679df3",
-        "release_binary_sha256": "86bf83fe5d1788a4da27711e34c8d2dcc16b47968465039839555973ae394608",
-        "cold_binary_sha256": "86bf83fe5d1788a4da27711e34c8d2dcc16b47968465039839555973ae394608",
-        "release_tarball_sha256": "1892ff758e134b9fb3d7e94f02f5bb0a3452130f649eaf842685d8642db1533e",
-        "release_eq_cold_bit_identical": true,
-        "compiler_warnings": 0,
-        "release_binary_bytes": 15326960,
-        "release_tarball_bytes": 5075156
+    "version": "1.1.1",
+    "release_binaries": {
+      "status": "verified",
+      "targets": {
+        "aarch64-apple-darwin": {
+          "status": "verified",
+          "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
+          "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
+          "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
+          "release_binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e",
+          "cold_binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e",
+          "release_tarball_sha256": "7ec96f9c9511b37bf6df2ea52cf09feffcfb6a1ba9c8eb19c3887bf802523b4c",
+          "release_eq_cold_bit_identical": true,
+          "compiler_warnings": 0,
+          "forbid_unsafe_code": true,
+          "release_binary_bytes": 13371664,
+          "release_tarball_bytes": 4683618
+        },
+        "x86_64-unknown-linux-gnu": {
+          "status": "verified",
+          "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
+          "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
+          "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
+          "release_binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197",
+          "cold_binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197",
+          "release_tarball_sha256": "391a5f578707d7a6f4dd0fdbe57512164debbe190dab15b393059f845ee11838",
+          "release_eq_cold_bit_identical": true,
+          "compiler_warnings": 0,
+          "forbid_unsafe_code": true,
+          "release_binary_bytes": 15839192,
+          "release_tarball_bytes": 5282898
+        }
       }
     }
   }
