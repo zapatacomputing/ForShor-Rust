@@ -47,25 +47,27 @@ pub open spec fn work(ops: Seq<Vec<u32>>, w: int, scratch: bool, sliced: bool, g
     }
 }
 
-pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sliced: bool, gidney: bool)
-    -> (terms: Option<(u64,u64,u64)>)
+pub fn local_terms(ops: &[Vec<u32>], width: u32, triple: bool, scratch: bool, sliced: bool, gidney: bool,
+                   root: u64) -> (terms: Option<(u64,u64,u64)>)
+    requires root <= tariffs::ARITH_WIDTH_BOUND,
     ensures terms.is_some() ==> ({
         let (t,a,q) = work(ops@,width as int,scratch,sliced,gidney,ops@.len());
         let sides = if triple {3int} else {2int};
         &&& terms.unwrap().0 == sides*t
         &&& terms.unwrap().1 == sides*a
         &&& terms.unwrap().2 == q
+        &&& terms.unwrap().2 <= root+1
     }),
 {
-    if ops.len() > 65536 || width == 0 || width > 2048 { return None; }
+    if ops.len() > 65536 || width == 0 || width as u64 > root { return None; }
     let mut i = 0usize;
     let mut t = 0u64;
     let mut a = 0u64;
     let mut q = 0u64;
     while i < ops.len()
         invariant
-            i <= ops.len() <= 65536, 1 <= width <= 2048,
-            t <= 24576*i, a <= 4096*i, q <= 2049,
+            i <= ops.len() <= 65536, 1 <= width <= root, root <= tariffs::ARITH_WIDTH_BOUND,
+            t <= 786432*i, a <= 131072*i, q <= root + 1,
             (t as int,a as int,q as int) == work(ops@,width as int,scratch,sliced,gidney,i as nat),
         decreases ops.len()-i,
     {

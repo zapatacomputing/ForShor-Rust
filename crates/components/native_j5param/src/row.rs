@@ -1,9 +1,11 @@
 //! Adapted from 11B.5 borrow/src/row.rs. Signed twiddles can have unequal
 //! operands: use a common low width but keep each register's own top limb.
 use borrow_primitive::{residue, split, term, term_adders};
+use forshor_schema::PricedAdder;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 pub struct Band {
     pub threshold: u64,
@@ -64,18 +66,76 @@ impl Band {
         })
     }
 
-    pub fn rows(&self, x: u32, z: u32, gidney: bool) -> impl Iterator<Item = (Side, Side)> + '_ {
+    pub fn rows(&self, x: u32, z: u32, adder: PricedAdder) -> impl Iterator<Item = (Side, Side)> + '_ {
         let (low, _) = split(x.min(z), self.k);
         let prefix = (self.k - 1) * low;
         self.points.iter().map(move |point| {
-            let left = point.side(self.k, low, x - prefix, gidney);
+            let left = point.side(self.k, low, x - prefix, adder);
             let right = if x == z {
                 left
             } else {
-                point.side(self.k, low, z - prefix, gidney)
+                point.side(self.k, low, z - prefix, adder)
             };
             (left, right)
         })
+    }
+
+    /// Count distinct static phase-tap bits across all multi-limb rows of this band
+    /// on the `x` side (`tap_merge` / U-4 merging).
+    pub fn merged_static_bits(&self, x: u32, z: u32) -> u64 {
+        let ku = self.k as usize;
+        let (low, _) = split(x.min(z), self.k);
+        let top = x - (self.k - 1) * low;
+        let mut xl = vec![low; ku];
+        xl[ku - 1] = top;
+        let mut fx = vec![false; ku];
+        fx[ku - 1] = true;
+        let mut stat: BTreeSet<(usize, u32)> = BTreeSet::new();
+        for point in &self.points {
+            if point.magnitude.is_zero() {
+                continue;
+            }
+            let dest_top = point.reciprocal && !point.magnitude.is_one();
+            let d = if dest_top { ku - 1 } else { 0 };
+            let wd = xl[d];
+            let md = wd.saturating_sub(1);
+            if wd > 0 {
+                stat.insert((d, wd - 1));
+            }
+            let mut value = BigUint::one();
+            for exponent in 1..self.k {
+                value *= &point.magnitude;
+                let j = if dest_top {
+                    (self.k - 1 - exponent) as usize
+                } else {
+                    exponent as usize
+                };
+                let width = xl[j];
+                let signed = fx[j];
+                let mut m = value.clone();
+                let mut h = 0u32;
+                while !m.is_zero() {
+                    if m.bit(0) {
+                        let (active, suffix, _, _) = term(width, signed, md, h);
+                        if active < width {
+                            for bit in active..width {
+                                stat.insert((j, bit));
+                            }
+                        } else if suffix > 0 && width > 0 {
+                            stat.insert((j, width - 1));
+                        }
+                        if m.bit(1) {
+                            m += 1u32;
+                        } else {
+                            m -= 1u32;
+                        }
+                    }
+                    m >>= 1usize;
+                    h += 1;
+                }
+            }
+        }
+        stat.len() as u64
     }
 }
 
@@ -85,7 +145,7 @@ pub struct Side {
     pub signed: bool,
     borrowed: u32,
     masked: u32,
-    adders: u32,
+    pub adders: u32,
     pub tof: u64,
     pub ands: u64,
     /// Clean qubits the widest adder of this side holds while it runs.
@@ -94,7 +154,7 @@ pub struct Side {
 }
 
 impl Point {
-    fn side(&self, k: u32, low: u32, top: u32, gidney: bool) -> Side {
+    fn side(&self, k: u32, low: u32, top: u32, adder: PricedAdder) -> Side {
         // Integer rows have a unit at 0; reciprocals at k-1. For ±1 every
         // entry is a unit, so the first unsigned candidate is always 0.
         let dest_top = self.reciprocal && !self.magnitude.is_one();
@@ -117,7 +177,7 @@ impl Point {
             value *= &self.magnitude;
             let source_top = !dest_top && exponent == k - 1;
             let width = if source_top { top } else { low };
-            side.source(&value, width, source_top, gidney);
+            side.source(&value, width, source_top, adder);
         }
         side
     }
@@ -128,7 +188,7 @@ impl Side {
         self.borrowed + self.masked + self.adders
     }
 
-    fn source(&mut self, value: &BigUint, width: u32, signed: bool, gidney: bool) {
+    fn source(&mut self, value: &BigUint, width: u32, signed: bool, adder: PricedAdder) {
         // NAF of positive v: for an odd low digit choose -1 if the next
         // bit is set, else +1. For an even digit the carry is unchanged.
         // Any digit at shift >= md masks the whole limb, without an adder.
@@ -144,7 +204,7 @@ impl Side {
             if value.bit(u64::from(shift)) != carry {
                 carry = value.bit(u64::from(shift) + 1);
                 let (active, suffix, _, cnot) = term(width, signed, self.child, shift);
-                let (tof, ands, peak) = term_adders(active, gidney);
+                let (tof, ands, peak) = term_adders(active, adder.is_gidney());
                 mask = mask.max(suffix);
                 self.adders += u32::from(active != 0);
                 self.tof += tof;

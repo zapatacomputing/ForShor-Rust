@@ -195,7 +195,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     let mut total = Cost::default();
     // The template step holds its widest adder's ancillas (Gidney: e - 1).
     let mut measured = 3u64
-        .max(product::template_adders(n, scratch, census.engine.gidney).1)
+        .max(product::template_adders(n, scratch, census.engine.adder).1)
         .max(data_qft.peak)
         .max(work_qft.peak)
         .max(scratch_qft.peak);
@@ -242,7 +242,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     // Six one-qubit-scratch negations; all other own gates are Clifford.
     let own = 4
         * rounds
-        * (product::template_adders(n, scratch, census.engine.gidney).0 + 6 * negate(scratch));
+        * (product::template_adders(n, scratch, census.engine.adder).0 + 6 * negate(scratch));
     total.add(
         Cost {
             base: own,
@@ -334,7 +334,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
     let mut total = Cost::default();
     // The template step holds its widest adder's ancillas (Gidney: e - 1).
     let mut measured = 3u64
-        .max(product::template_adders(n, scratch, census.engine.gidney).1)
+        .max(product::template_adders(n, scratch, census.engine.adder).1)
         .max(data_qft.peak)
         .max(work_qft.peak)
         .max(scratch_qft.peak);
@@ -371,7 +371,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
     }
     let own = 4
         * rounds
-        * (product::template_adders(n, scratch, census.engine.gidney).0 + 6 * negate(scratch));
+        * (product::template_adders(n, scratch, census.engine.adder).0 + 6 * negate(scratch));
     total.add(Cost { base: own, rotations: 0 }, 1)?;
     parts.push(json!({"site":"own", "description":"the template's own arithmetic",
         "xw":null, "zw":null, "count":1, "base":own, "rotations":0, "expansion":null}));

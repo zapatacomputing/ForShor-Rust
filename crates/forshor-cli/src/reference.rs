@@ -14,7 +14,7 @@ fn natural(v: &Value) -> Result<Nat> {
         _ => return Err("reference_integer"),
     };
     if raw.is_empty()
-        || raw.len() > 1234
+        || raw.len() > forshor_schema::geometry::limits::decimal_digits as usize
         || raw.starts_with('0')
         || !raw.bytes().all(|b| b.is_ascii_digit())
     {

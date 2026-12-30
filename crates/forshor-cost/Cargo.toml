@@ -4,7 +4,14 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+trap-legacy-fold = []
+
 [dependencies]
+design_fold = { path = "../kernel/design_fold" }
+exact_ledger = { path = "../kernel/exact_ledger" }
+forshor-components = { path = "../forshor-components" }
 forshor-kernel-op-ir = { path = "../kernel/forshor-kernel-op-ir" }
 forshor-schema = { path = "../forshor-schema" }
 gadget_dag_core = { path = "../kernel/gadget_dag_core" }
@@ -12,5 +19,7 @@ num-bigint = "0.4"
 num-traits = "0.2"
 order_finding_s5 = { path = "../kernel/order_finding_s5" }
 rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
+tariffs = { path = "../kernel/tariffs" }

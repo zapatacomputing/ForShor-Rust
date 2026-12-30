@@ -1,0 +1,17 @@
+[package]
+name = "forshor-provider-mb-linear-qft"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+exact_ledger = { path = "../../crates/kernel/exact_ledger" }
+expander_check = { path = "../../crates/kernel/expander_check" }
+forshor-components = { path = "../../crates/forshor-components" }
+forshor-kernel-mb-linear-qft = { path = "../../crates/kernel/forshor-kernel-mb-linear-qft" }
+forshor-schema = { path = "../../crates/forshor-schema" }
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"

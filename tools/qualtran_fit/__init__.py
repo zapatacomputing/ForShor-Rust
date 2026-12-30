@@ -5,8 +5,21 @@ from .bloqs import (
     AsymmetricTwoCtrlModStepBloq,
     CuccaroPieceAdderBloq,
     GidneyPieceAdderBloq,
+    MAX_SUBROUTINE_WIDTH_BITS,
     ordered_soquet_trace_and_digests,
     toffoli_and_units,
+)
+from .design_tree_reader import (
+    Counts,
+    Delta,
+    DesignTreeError,
+    Widths,
+    bloq_for,
+    counts_for,
+    crosscheck,
+    load_schema,
+    t_per_rotation,
+    widths_for,
 )
 from .ir_compiler import (
     ALL_IR_PRIMITIVE_BLOQS,
@@ -25,6 +38,17 @@ from .ir_compiler import (
 
 __all__ = [
     "ALL_IR_PRIMITIVE_BLOQS",
+    "Counts",
+    "Delta",
+    "DesignTreeError",
+    "MAX_SUBROUTINE_WIDTH_BITS",
+    "Widths",
+    "bloq_for",
+    "counts_for",
+    "crosscheck",
+    "load_schema",
+    "t_per_rotation",
+    "widths_for",
     "AsymmetricTwoCtrlModStepBloq",
     "CIRCUIT_IR_SCHEMA",
     "CircuitIrValidationError",

@@ -13,13 +13,17 @@ path = "src/main.rs"
 
 [features]
 default = []
+# Every legacy composition loop a priced path has left behind panics on entry.
+trap-legacy-fold = ["forshor_product/trap-legacy-fold", "forshor-cost/trap-legacy-fold"]
 trap-forbidden-paths = [
     "forshor-components/trap-forbidden-paths",
     "forshor-provider-phase-baseline/trap-forbidden-paths",
     "forshor-provider-phase-ext/trap-forbidden-paths",
 ]
+panic_trap = ["forshor_product/panic_trap"]
 
 [dependencies]
+design_decode = { path = "../kernel/design_decode" }
 num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -28,12 +32,16 @@ sha2 = "0.10"
 forshor-schema = { path = "../forshor-schema" }
 forshor_product = { path = "../product/forshor_product" }
 guard = { path = "../kernel/guard" }
+dirty_adder = { path = "../kernel/dirty_adder" }
 borrow_primitive = { path = "../kernel/borrow_primitive" }
 method_rules = { path = "../kernel/method_rules" }
 tariffs = { path = "../kernel/tariffs" }
 exact_budget = { path = "../kernel/exact_budget" }
+census_budget = { path = "../kernel/census_budget" }
 native_guards = { path = "../kernel/native_guards" }
 order_finding_s5 = { path = "../kernel/order_finding_s5" }
+b3_atlas = { path = "../kernel/b3_atlas" }
+pebble = { path = "../kernel/pebble" }
 gadget_dag_core = { path = "../kernel/gadget_dag_core" }
 rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
 f2_phase_verus = { path = "../kernel/f2_phase_verus" }
@@ -69,5 +77,14 @@ forshor-consumer-ctrl-modmul = { path = "../components/forshor-consumer-ctrl-mod
 forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-phase-baseline" }
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
+forshor-provider-mb-linear-qft = { path = "../../providers/forshor-provider-mb-linear-qft" }
+forshor-provider-multiplier-reference = { path = "../../providers/forshor-provider-multiplier-reference" }
+forshor-provider-multiplier-split = { path = "../../providers/forshor-provider-multiplier-split" }
+forshor-provider-multiplier-quotient = { path = "../../providers/forshor-provider-multiplier-quotient" }
 forshor-cost = { path = "../forshor-cost" }
+forshor-provider-adder-takahashi-dirty = { path = "../../providers/forshor-provider-adder-takahashi-dirty" }
+forshor-provider-merged-window = { path = "../../providers/forshor-provider-merged-window" }
+forshor-provider-lookup-anf = { path = "../../providers/forshor-provider-lookup-anf" }
+forshor-provider-pinned-site = { path = "../../providers/forshor-provider-pinned-site" }
+forshor-provider-windowed-modexp = { path = "../../providers/forshor-provider-windowed-modexp" }
 forshor-receipt = { path = "../forshor-receipt" }

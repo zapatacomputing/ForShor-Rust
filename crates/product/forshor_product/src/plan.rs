@@ -98,7 +98,11 @@ fn add_site(site: Site, ids: &mut BTreeMap<Site, usize>, queue: &mut Vec<Site>) 
     })
 }
 
-fn summarize(req: &Request, graph: Vec<Node>) -> Outcome<Plan> {
+pub(crate) fn board_q(triple: bool, root: u32) -> u64 {
+    (if triple { 3u64 } else { 2 }) * u64::from(root)
+}
+
+fn summarize(req: &Request, graph: Vec<Node>, root: u32, census: bool) -> Outcome<Plan> {
     // Each edge shrinks, so this is a topological order even across shared calls.
     let mut order: Vec<_> = (0..graph.len()).collect();
     order.sort_unstable_by_key(|&i| std::cmp::Reverse(graph[i].width));
@@ -121,12 +125,16 @@ fn summarize(req: &Request, graph: Vec<Node>) -> Outcome<Plan> {
         let wire = serde_json::to_vec(req).map_err(|_| Error::Disagreement)?;
         let request: Value = serde_json::from_slice(&wire).map_err(|_| Error::Disagreement)?;
         let mut bill = borrow_cost::price(&request).map_err(|_| Error::Disagreement)?;
-        check_borrow(&graph, &order, &bill, req.triple())?;
+        check_borrow(&graph, &order, &bill, req.triple(), root)?;
         bill["basis"] = json!("legacy_internal_borrow");
         bill["T_label"] = bill["T_kind"].clone();
         bill
+    } else if census {
+        price(req, &graph, &order, &grouped, root)?
     } else {
-        price(req, &graph, &order, &grouped)?
+        // A design the design pricer prices: only the labels of its bill are
+        // structural; its counts and widths are filled in by that pricer.
+        json!({"basis":"legacy_single_product", "delta":0.01, "Q_label":"live_circuit_peak", "adder": req.adder})
     };
     let nodes = grouped
         .into_iter()
@@ -156,7 +164,7 @@ fn natural(value: &Value) -> Outcome<BigUint> {
         .ok_or(Error::Disagreement)
 }
 
-fn check_borrow(graph: &[Node], order: &[usize], bill: &Value, triple: bool) -> Outcome<()> {
+fn check_borrow(graph: &[Node], order: &[usize], bill: &Value, triple: bool, root: u32) -> Outcome<()> {
     let primitives = &bill["primitive_census"];
     let counts = &bill["counts"];
     let leaves = natural(&bill["leaf_calls"])?;
@@ -190,7 +198,7 @@ fn check_borrow(graph: &[Node], order: &[usize], bill: &Value, triple: bool) -> 
     let units = |a: &Value, b: &Value| -> Outcome<Vec<u32>> {
         Ok((natural(a)? + natural(b)?).to_u32_digits())
     };
-    let board_q = if triple { 6144u64 } else { 4096 };
+    let board_q = board_q(triple, root);
     let adder_peak = bill["adder_peak"].as_u64().ok_or(Error::Disagreement)?;
     if counts["cnot"] != counts["clifford"]
         || bill["Q"].as_u64() != board_q.checked_add(adder_peak)
@@ -240,6 +248,7 @@ fn price(
     graph: &[Node],
     order: &[usize],
     groups: &BTreeMap<(u32, i32, u32), BigUint>,
+    root: u32,
 ) -> Outcome<Value> {
     let sides: u64 = if req.triple() { 3 } else { 2 };
     let mut toffoli = BigUint::zero();
@@ -262,7 +271,7 @@ fn price(
         let mut tof = 0u64;
         let mut add = 0u64;
         let mut extra = 0u64;
-        let gidney = req.adder.gidney();
+        let gidney = req.adder.is_gidney();
         for op in &req.bands[band as usize].ops {
             match op[0] {
                 2 => {
@@ -288,6 +297,7 @@ fn price(
             req.scratch_negation,
             req.sliced_add,
             gidney,
+            u64::from(root),
         )
         .ok_or(Error::Disagreement)?;
         if terms != (sides * tof, sides * add, extra) {
@@ -328,14 +338,14 @@ fn price(
         } else {
             let w = node.width;
             peak[i] = if req.triple() {
-                tariffs::triple_leaf_need(w, w, w)
+                tariffs::triple_leaf_need(w, w, w, false)
             } else {
                 tariffs::leaf_need(w, w, false)
             };
         }
     }
     let tail = 0u64;
-    let live = sides * 2048 + peak[0] + tail;
+    let live = sides * u64::from(root) + peak[0] + tail;
     let base = (&toffoli + &ands) * 4u32;
     let fit = base.to_f64().zip(rotations.to_f64()).and_then(|(t, r)| {
         let cost = if r == 0.0 {
@@ -353,8 +363,8 @@ fn price(
     )
 }
 
-fn check_chain(tables: &[Rc<Table>], thresholds: &[u64], canonical: bool) -> Outcome<()> {
-    let mut width = 2048u32;
+fn check_chain(tables: &[Rc<Table>], thresholds: &[u64], canonical: bool, root: u32) -> Outcome<()> {
+    let mut width = root;
     while let Some(i) = dispatch::select(thresholds, width.into()) {
         let table = &tables[i];
         let child = if canonical {
@@ -370,21 +380,23 @@ fn check_chain(tables: &[Rc<Table>], thresholds: &[u64], canonical: bool) -> Out
     Ok(())
 }
 
-pub fn build(
+pub fn plan_for(
     req: &Request,
     tables: &[Rc<Table>],
     thresholds: &[u64],
     evidence: &[guard::InputBand],
+    root: u32,
+    census: bool,
 ) -> Outcome<Plan> {
     if req.shave() && req.single_tree().is_none() {
-        if dispatch::select(thresholds, 2048).is_none() {
+        if dispatch::select(thresholds, u64::from(root)).is_none() {
             return Err(Error::Refused("uncovered_shave"));
         }
         if req.triple() || tables.iter().any(|t| t.general) {
-            check_chain(tables, thresholds, false)?;
+            check_chain(tables, thresholds, false, root)?;
         }
         if !req.triple() {
-            check_chain(tables, thresholds, true)?;
+            check_chain(tables, thresholds, true, root)?;
         }
     }
     let tree = req.single_tree().unwrap_or_default();
@@ -396,8 +408,8 @@ pub fn build(
             Route::Explicit(pos)
         }
     };
-    let root = Site {
-        width: 2048,
+    let root_site = Site {
+        width: root,
         signed: true,
         route: if tree.is_empty() {
             Route::Bands
@@ -405,8 +417,8 @@ pub fn build(
             route_at(0)
         },
     };
-    let mut queue = vec![root];
-    let mut ids = BTreeMap::from([(root, 0)]);
+    let mut queue = vec![root_site];
+    let mut ids = BTreeMap::from([(root_site, 0)]);
     let mut graph = Vec::new();
     let mut memo = BTreeMap::new();
     let mut edge_count = 0usize;
@@ -528,8 +540,9 @@ pub fn build(
         &ends,
         &children,
         &parents,
+        u64::from(root),
     ) {
         return Err(Error::Disagreement);
     }
-    summarize(req, graph)
+    summarize(req, graph, root, census)
 }

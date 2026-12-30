@@ -5,28 +5,54 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
+pub mod adder_choice;
+pub mod anf_lookup;
+pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
+pub mod cost;
+pub mod design_tree;
 pub mod envelope;
+pub mod expander_cert;
+pub mod geometry;
 pub mod ingress;
+pub mod ip_modmul;
+pub mod mb_linear_qft;
+pub mod merged_window;
+pub mod pebble;
+pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod sampler;
+pub mod subroutine_ir;
 pub mod subroutine_ty;
 pub mod toffoli;
+pub mod windowed;
 
+pub use adder_choice::{AdderChoice, PricedAdder};
+pub use anf_lookup::*;
+pub use budget::{BudgetRule, ErrorUnit, PrimitiveAtlas, Weight};
+pub use expander_cert::*;
+pub use ip_modmul::*;
+pub use mb_linear_qft::*;
+pub use merged_window::*;
+pub use rational::Rational;
 pub use circuit_ir::{
     compute_circuit_ir_sha256, CircuitIr, QuantumOpIr, QuantumOpKind, CIRCUIT_IR_SCHEMA,
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, RotationGate, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
-    SymExpr, WireBinding, COMP_PLAN_SCHEMA,
+    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, RotationGate,
+    SymCostSpec, SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,
-    GadgetDagRequest, GadgetNodeSpec, GadgetOp, ProvenanceTag, Refusal, RefusalClass, WireRole,
+    GadgetDagRequest, GadgetNodeSpec, GadgetOp, ProvenanceTag, Refusal, RefusalClass, RefusalObject, VerdictClass, WireRole,
     WireSpec, ENVELOPE_V2_SCHEMA, GADGET_DAG_SCHEMA, PROFILE_V2,
+};
+pub use geometry::{
+    GeometryError, OrderFindingGeometry, MAX_EXPONENT_BITS, MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_N,
+    MAX_RATIONAL_CHARS, MAX_ROOT_WIDTH, MAX_SHIFT_BITS, MIN_N, PRIMARY_N,
 };
 pub use ingress::{
     check_schema_version_value, pre_scan_json_object,
@@ -43,17 +69,19 @@ pub use rns_types::{
     RNS_MODEXP_SCHEMA,
 };
 pub use rotation_pricing::{
-    ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
-    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
-    constructive_bound_t_per_rot, price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
-    RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
-    APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
+    ceil_log2_inv, certified_pp_bundle_lower_bound_milli, constructive_bound_t_per_rot, log2_upper,
+    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table, pi_upper,
+    price_mixed_site, price_rotations, price_rotations_seeded, price_rotations_sited,
+    rounding_bound_per_site, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle,
+    BigRat, RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
+    SeededSitePrice, APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
 };
 pub use sampler::{
     draw_bits_for, klmpp_mixed_row, klmpp_mixed_rows, lookup_draw_bits, lookup_klmpp_mixed,
     parse_klmpp_mixed_table, try_draw_bits_for, KlmppMixedRow, SamplerDecl, SamplerKind,
-    KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
+    SeedPolicy, KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
 };
+pub use subroutine_ir::*;
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,
     MetricBasis, MetricBasisVec, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy,
@@ -68,8 +96,18 @@ pub const MAX_REGISTERS: usize = 64;
 pub const MAX_TOTAL_ROUNDS: u64 = 1 << 20;
 pub const MAX_CATALYTIC_ROUNDS: u64 = 65_536;
 
+/// How an order-finding run ends after its last controlled multiplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tail {
+    Split,
+    Feedback,
+    // A separate unconditional-word circuit uses the existing exponent bits.
+    External,
+}
+
 /// Participant-selectable readout topology over `d >= 1` exponent registers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "readout", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadoutTopology {
     /// Coherent tensor-product readout: `⊗_j IQFT_{m_j}`, `M` active exponent wires, `0` feedback.
     Coherent,
@@ -385,8 +423,9 @@ pub struct GeneratorSchedule {
 impl GeneratorSchedule {
     pub fn new(modulus: BigUint, terms: Vec<GeneratorTerm>) -> Result<Self, String> {
         let bits = modulus.bits();
-        if !(2..=8192).contains(&bits) || !modulus.bit(0) {
-            return Err("modulus must be odd, greater than 2, and at most 8192 bits".into());
+        let max_bits = crate::geometry::limits::MAX_MODULUS_BITS;
+        if !(2..=max_bits).contains(&bits) || !modulus.bit(0) {
+            return Err(format!("modulus must be odd, greater than 2, and at most {max_bits} bits"));
         }
         if terms.is_empty() || terms.len() > MAX_REGISTERS {
             return Err("invalid_bases".into());
@@ -498,3 +537,8 @@ pub fn parse_bases(modulus: BigUint, value: &Value) -> Result<GeneratorSchedule,
     }
     GeneratorSchedule::new(modulus, terms)
 }
+
+pub use design_tree::{
+    Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA, MAX_FOLD_DEPTH, MAX_TREE_NODES,
+    MODULE_SLOTS, OVERLAY_FORMS, OVERLAY_SCOPES,
+};

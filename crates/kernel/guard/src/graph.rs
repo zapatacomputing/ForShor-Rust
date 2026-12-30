@@ -75,9 +75,9 @@ fn selected(n:&Node,ks:&[u8],ts:&[u64],tree:&[u32],shave:bool) -> (ok:bool)
 }
 
 pub open spec fn local(g: Seq<Node>, i: int, ks: Seq<u8>, ts: Seq<u64>,
-                       tree: Seq<u32>, triple: bool, shave: bool) -> bool {
+                       tree: Seq<u32>, triple: bool, shave: bool, root: u64) -> bool {
     let n = g[i];
-    &&& 1 <= n.width <= 2048
+    &&& 1 <= n.width <= root
     &&& decision(n,ks,ts,tree,shave)
     &&& n.targets.len()==n.children.len()
     &&& forall |j:int| 0 <= j < n.children.len() ==> target(g,#[trigger] n.children[j],n.targets[j])
@@ -98,14 +98,14 @@ pub open spec fn local(g: Seq<Node>, i: int, ks: Seq<u8>, ts: Seq<u64>,
     }
 }
 
-fn node_valid(g: &[Node], i: usize, ks: &[u8], ts: &[u64], tree: &[u32], triple: bool, shave: bool)
-    -> (ok: bool)
+fn node_valid(g: &[Node], i: usize, ks: &[u8], ts: &[u64], tree: &[u32], triple: bool, shave: bool,
+              root: u64) -> (ok: bool)
     requires i < g.len(), ks.len() == ts.len(),
-    ensures ok ==> local(g@,i as int,ks@,ts@,tree@,triple,shave),
+    ensures ok ==> local(g@,i as int,ks@,ts@,tree@,triple,shave,root),
 {
     let n = &g[i];
     if !selected(n,ks,ts,tree,shave) || n.children.len()!=n.targets.len() {return false;}
-    if n.width == 0 || n.width > 2048 { return false; }
+    if n.width == 0 || n.width as u64 > root { return false; }
     if let Some(offset) = n.offset {
         if offset >= tree.len() { return false; }
     }
@@ -171,19 +171,21 @@ pub fn rooted(g: &[Node], parents:&[(usize,usize)]) -> (ok: bool)
     true
 }
 
-pub fn graph_valid(g: &[Node], ks: &[u8], ts: &[u64], tree: &[u32], triple: bool, shave: bool)
-    -> (ok: bool)
-    ensures ok ==> (g.len() > 0 && g[0].width == 2048 && g[0].signed && ks.len() == ts.len()
-        && forall |i:int| 0 <= i < g.len() ==> #[trigger] local(g@,i,ks@,ts@,tree@,triple,shave)),
+// The root is the request's register width; nodes never exceed it.
+pub fn graph_valid(g: &[Node], ks: &[u8], ts: &[u64], tree: &[u32], triple: bool, shave: bool,
+                   root: u64) -> (ok: bool)
+    requires root <= tariffs::ARITH_WIDTH_BOUND,
+    ensures ok ==> (g.len() > 0 && g[0].width == root && g[0].signed && ks.len() == ts.len()
+        && forall |i:int| 0 <= i < g.len() ==> #[trigger] local(g@,i,ks@,ts@,tree@,triple,shave,root)),
 {
-    if g.len()==0 || g[0].width != 2048 || !g[0].signed || ks.len()!=ts.len() { return false; }
+    if g.len()==0 || g[0].width as u64 != root || !g[0].signed || ks.len()!=ts.len() { return false; }
     let mut i = 0usize;
     while i < g.len()
         invariant i <= g.len(), ks.len()==ts.len(),
-            forall |j:int| 0 <= j < i ==> #[trigger] local(g@,j,ks@,ts@,tree@,triple,shave),
+            forall |j:int| 0 <= j < i ==> #[trigger] local(g@,j,ks@,ts@,tree@,triple,shave,root),
         decreases g.len()-i,
     {
-        if !node_valid(g,i,ks,ts,tree,triple,shave) { return false; }
+        if !node_valid(g,i,ks,ts,tree,triple,shave,root) { return false; }
         i += 1;
     }
     true

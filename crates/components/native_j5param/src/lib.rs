@@ -17,6 +17,7 @@
 pub mod row;
 pub mod walk;
 
+use forshor_schema::PricedAdder;
 use serde_json::{json, Value};
 use walk::{Counts, Walk};
 
@@ -52,7 +53,24 @@ fn checked_walk(request: &Value) -> Result<Walk> {
         .as_array()
         .filter(|b| (1..=4096).contains(&b.len()) && b.iter().all(Value::is_object))
         .ok_or("expected 1..=4096 named bands")?;
-    let bytes = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+    let tap_merge = match (request.get("tap_merge"), request.get("u4_merge")) {
+        (Some(a), Some(b)) => {
+            let av = a.as_bool().ok_or("tap_merge")?;
+            let bv = b.as_bool().ok_or("u4_merge")?;
+            if av != bv {
+                return Err("conflicting_tap_merge".into());
+            }
+            av
+        }
+        (Some(a), None) | (None, Some(a)) => a.as_bool().ok_or("tap_merge")?,
+        (None, None) => false,
+    };
+    let mut b15_req = request.clone();
+    if let Some(obj) = b15_req.as_object_mut() {
+        obj.remove("tap_merge");
+        obj.remove("u4_merge");
+    }
+    let bytes = serde_json::to_vec(&b15_req).map_err(|e| e.to_string())?;
     let evidence = forshor_product::Session::default().check(&bytes);
     if evidence["ok"] != true || evidence["state"] != "structural" {
         let reason = evidence["reason"].as_str().unwrap_or("missing structural evidence");
@@ -61,12 +79,8 @@ fn checked_walk(request: &Value) -> Result<Walk> {
     if evidence["table_evidence"] != "verified_matrix_and_columns" {
         return Err("B1.5 matrix and column evidence required".into());
     }
-    let gidney = match request.get("adder").map(Value::as_str) {
-        None | Some(Some("cuccaro")) => false,
-        Some(Some("gidney")) => true,
-        _ => return Err("adder".into()),
-    };
-    Ok(Walk::new(bands)?.with_gidney(gidney))
+    let adder = PricedAdder::priced(request.get("adder")).ok_or("adder")?;
+    Ok(Walk::new(bands)?.with_adder(adder).with_tap_merge(tap_merge))
 }
 
 /// A single signed rectangular product, not the unsigned macro-site strip.
@@ -113,10 +127,10 @@ fn layout(n: u32, work: u32, scratch: u32, rounds: u32, reserves: [u32; 4]) -> V
 /// The template's own arithmetic: one (n+1)-bit and four scratch-width adds
 /// by the request's adder (Cuccaro 2e-3 Toffoli by default, Gidney e-1 ANDs),
 /// and six negations.
-fn shell(n: u32, scratch: u32, rounds: u32, gidney: bool) -> u64 {
+fn shell(n: u32, scratch: u32, rounds: u32, adder: PricedAdder) -> u64 {
     let s = u64::from(scratch);
     let negate = forshor_product::negation_toffoli(s);
-    let add = |e: u64| if gidney { e - 1 } else { 2 * e - 3 };
+    let add = |e: u64| if adder.is_gidney() { e - 1 } else { 2 * e - 3 };
     let adders = add(u64::from(n) + 1) + 4 * add(s);
     4 * u64::from(rounds) * (adders + 6 * negate)
 }
@@ -124,12 +138,9 @@ fn shell(n: u32, scratch: u32, rounds: u32, gidney: bool) -> u64 {
 /// The template step's peak: Cuccaro's adds fit under `unit + max(2, negation)`;
 /// Gidney's widest add holds `e - 1` clean carries (n for the data add, s - 1
 /// for the scratch adds) while it runs.
-fn own_peak(n: u32, scratch: u32, request: &Value) -> u32 {
-    if request["adder"] == "gidney" {
-        3.max(n).max(scratch - 1)
-    } else {
-        3
-    }
+fn own_peak(n: u32, scratch: u32, request: &Value) -> Result<u32> {
+    let adder = PricedAdder::priced(request.get("adder")).ok_or("adder")?;
+    Ok(if adder.is_gidney() { 3.max(n).max(scratch - 1) } else { 3 })
 }
 
 /// Each product or Fourier phase also holds the widest Gidney adder of the
@@ -202,7 +213,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
             "base": base, "rotations": rotations
         }));
     }
-    let own = shell(n, scratch, rounds, request["adder"] == "gidney");
+    let own = shell(n, scratch, rounds, PricedAdder::priced(request.get("adder")).ok_or("adder")?);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let mut coherent = body;
     coherent.include(iqft, 1)?;
@@ -213,7 +224,7 @@ pub fn derive(request: &Value, n: u64, work: u64, rounds: u64) -> Result<Value> 
     let peaks = phase_peaks(
         [0, qft_extra(work), qft_extra(n + 1), 0, 1 + 2, qft_extra(scratch), 0, 0],
         adder,
-        own_peak(n, scratch, request),
+        own_peak(n, scratch, request)?,
     );
     let measured = *peaks.iter().max().unwrap();
     let iqft_extra = qft_extra(rounds);
@@ -287,7 +298,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
         let (base, rotations) = part.charge()?;
         parts.push(json!({"site": site, "xw": x, "zw": z, "count": count, "base": base, "rotations": rotations}));
     }
-    let own = shell(n, scratch, rounds, request["adder"] == "gidney");
+    let own = shell(n, scratch, rounds, PricedAdder::priced(request.get("adder")).ok_or("adder")?);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
 
     let mut iqft_total = Counts::default();
@@ -314,7 +325,7 @@ pub fn derive_multi(request: &Value, n: u64, work: u64, exponents: &[u64]) -> Re
     let peaks = phase_peaks(
         [0, qft_extra(work), qft_extra(n + 1), 0, 1 + 2, qft_extra(scratch), 0, 0],
         adder,
-        own_peak(n, scratch, request),
+        own_peak(n, scratch, request)?,
     );
     let measured = *peaks.iter().max().unwrap();
     let coherent_extra = measured.max(iqft_peak);

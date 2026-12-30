@@ -1,5 +1,6 @@
 //! The #397 product leaf, table arithmetic, and two distinct workspace recurrences.
 use crate::census_table::{Result, Table};
+use forshor_schema::PricedAdder;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
@@ -30,17 +31,11 @@ fn accumulate(total: u64, unit: u64, count: u64) -> Result<u64> {
 }
 
 /// One in-place Toom addition of effective width `e` as one circuit, the same
-/// law as Verus `tariffs::add_circuit`: Cuccaro 2004 (2e-3 Toffoli, 1 clean
-/// ancilla, the default) or Gidney 2018 (e-1 ANDs, e-1 clean ancillas).
-/// Returns (Toffoli-class units, ancillas).
-pub fn add_circuit(e: u64, gidney: bool) -> (u64, u64) {
-    if e < 2 {
-        (0, 0)
-    } else if gidney {
-        (e - 1, e - 1)
-    } else {
-        (2 * e - 3, 1)
-    }
+/// law as Verus `tariffs::add_circuit` and `adder_split::adder_circuit`: Cuccaro
+/// 2004 (2e-3 Toffoli, 1 clean ancilla, the default) or Gidney 2018 (e-1 ANDs,
+/// e-1 clean ancillas). Returns (Toffoli-class units, ancillas).
+pub fn add_circuit(e: u64, adder: PricedAdder) -> (u64, u64) {
+    adder_split::adder_circuit(e, adder.is_gidney())
 }
 
 /// Ancillas of the priced product leaf beyond its operands, the same law as
@@ -49,9 +44,9 @@ pub fn product_need(x: u64, z: u64) -> u64 {
     x + z + 2 * x.max(z)
 }
 
-/// Ancillas of the signed shell (`tariffs::leaf_need(.., signed)`).
+/// Ancillas of the signed shell (`hrs_signed_leaf::hrs_signed_leaf_rect`).
 pub fn signed_need(x: u64, z: u64) -> u64 {
-    (x + 3 * z).min(z + 3 * x) + 1
+    hrs_signed_leaf::hrs_signed_leaf_rect(x as u32, z as u32).1
 }
 
 /// Toffoli of one oneQubit negation: complement, then Gidney's 2015 increment
@@ -99,14 +94,16 @@ impl Summary {
         };
         // #397 signed_product_leaf: replace the two sign corrections. Control
         // is on the rotations, so it changes neither of these differences.
+        let (_, signed_p, signed_sav) = hrs_signed_leaf::hrs_signed_leaf_rect(x as u32, z as u32);
+        let prod_p = product_need(x, z);
         Self {
             cost,
-            signed_saving: 16 * (x + z) - 8 * x.max(z) - 16,
+            signed_saving: signed_sav,
             // Each leaf holds what its own circuit holds; signed_workspace is
             // the signed tree's excess over the product tree (set in `finish`).
-            peak: product_need(x, z),
-            signed_peak: signed_need(x, z),
-            signed_workspace: signed_need(x, z).saturating_sub(product_need(x, z)),
+            peak: prod_p,
+            signed_peak: signed_p,
+            signed_workspace: signed_p.saturating_sub(prod_p),
             ..Self::default()
         }
     }
@@ -172,7 +169,7 @@ impl Route {
 #[derive(Default)]
 pub struct Engine {
     /// Price Toom additions as Gidney adders (else Cuccaro, the default).
-    pub gidney: bool,
+    pub adder: PricedAdder,
     bands: HashMap<(u64, u64), Summary>,
     qfts: HashMap<u64, Summary>,
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
@@ -181,16 +178,12 @@ pub struct Engine {
 impl Engine {
     /// The engine for a product request: its `adder` field picks the circuit.
     pub fn for_request(request: &serde_json::Value) -> std::result::Result<Self, &'static str> {
-        match request.get("adder").map(|v| v.as_str()) {
-            None | Some(Some("cuccaro")) => Ok(Self::with_adder(false)),
-            Some(Some("gidney")) => Ok(Self::with_adder(true)),
-            _ => Err("adder"),
-        }
+        PricedAdder::priced(request.get("adder")).map(Self::with_adder).ok_or("adder")
     }
 
-    pub fn with_adder(gidney: bool) -> Self {
+    pub fn with_adder(adder: PricedAdder) -> Self {
         Self {
-            gidney,
+            adder,
             ..Self::default()
         }
     }
@@ -250,7 +243,7 @@ impl Engine {
         }
 
         let mut out = Summary::default();
-        let (add_units, add_anc) = add_circuit(w, self.gidney);
+        let (add_units, add_anc) = add_circuit(w, self.adder);
         out.cost.base = 8 * (table.adds * add_units + table.negates * negate(w));
         // Own operations run one at a time under the growth bits.
         let own = (if table.adds > 0 { add_anc } else { 0 })

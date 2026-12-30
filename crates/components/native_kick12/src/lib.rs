@@ -8,7 +8,8 @@ mod screen;
 mod table;
 mod weight;
 
-use grow::{check_time, Call};
+use census_budget::Budget;
+use grow::{charge, Call};
 use num_bigint::BigUint;
 use num_traits::One;
 use screen::{Counts, Test};
@@ -57,10 +58,16 @@ impl Geometry {
         let work = integer(&p["reference"]["zw"])?
             .checked_sub(1).ok_or("work width")?;
         let rounds = integer(&p["count"])?;
-        if !(2..=2048).contains(&n) || work <= n || work > 16384 || !(1..=1 << 20).contains(&rounds) {
+        if !(2..=u64::from(forshor_schema::geometry::MAX_N)).contains(&n) || work <= n || work > forshor_schema::geometry::limits::MAX_SCRATCH_WIDTH || !(1..=1 << 20).contains(&rounds) {
             return Err("unsupported kick geometry".into());
         }
         Ok(Self { n, work, rounds })
+    }
+
+    /// The widest register of a step's product.
+    fn width(&self, step: u8) -> u64 {
+        let (n, w) = (self.n, self.work);
+        if step == 4 { n + w + 4 } else { w + 1 }
     }
 
     // Replay the selected expansion, never the merely proposed square.
@@ -110,7 +117,7 @@ impl Geometry {
             }
             _ => return Err("unsupported placement".into()),
         };
-        if sx + sz > 16384 || sub["xw"] != sx || sub["zw"] != sz || sub["count"] != copies {
+        if sx + sz > forshor_schema::geometry::limits::MAX_LEAF_WIDTH || sub["xw"] != sx || sub["zw"] != sz || sub["count"] != copies {
             return Err("selected expansion dimensions".into());
         }
         for key in ["base_T", "rotations"] {
@@ -231,7 +238,7 @@ pub fn apply(
         let (m, b) = instance::bind(ledger, geometry.n, needs_base)?;
         (m, b, None)
     };
-    if needs_base && geometry.rounds > 16384 {
+    if needs_base && geometry.rounds > forshor_schema::geometry::limits::MAX_SHIFT {
         return Err("controlled round limit".into());
     }
     let mut steps = json!({});
@@ -251,8 +258,15 @@ pub fn apply(
         let controlled = call.scale.is_none();
         let scale = call.scale;
         let shifts = call.shifts.clone();
-        let leaves = grow::enumerate(request, call, &modulus)?;
+        // The census of this step: the sites of one call, screened at every
+        // round multiplier (one for an uncontrolled product), at the step's
+        // widest register.
+        let rounds = if controlled { geometry.rounds } else { 1 };
+        let cap = census_budget::census_cap(call.sites, rounds, geometry.width(step)).unwrap_or(u128::MAX);
+        let (leaves, mut budget) = grow::enumerate(request, call, &modulus, Budget::new(cap))?;
         let rows = if controlled {
+            // One round multiplier each, then one leaf screened at one round.
+            charge(&mut budget, u128::from(rounds))?;
             let multipliers = if let Some(sched) = &multi_schedule {
                 instance::multipliers_schedule(sched, step)?
             } else {
@@ -260,8 +274,10 @@ pub fn apply(
                     base.as_ref().ok_or("missing base")?, &modulus, step, geometry.rounds as usize,
                 )?
             };
+            charge(&mut budget, leaves.len() as u128 * multipliers.len() as u128)?;
             screen::accumulate(&leaves, &multipliers, &modulus, &test)?
         } else {
+            charge(&mut budget, leaves.len() as u128)?;
             screen::accumulate(&leaves, &[BigUint::one()], &BigUint::one(), &test)?
         };
         let (terms, mut evidence) = replace(part, &rows, controlled)?;

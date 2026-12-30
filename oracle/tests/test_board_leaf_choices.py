@@ -156,7 +156,7 @@ def test_full_shave_b3_states_its_sites_against_the_atlas():
     reply = _full(dict(_module(), kick_form="b3"))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
     sites = int(reply["kick_sites"])
-    assert sites > reply["atlas_max_sites"] == 1_125_000_000
+    assert sites > reply["atlas_max_sites"] == 2_249_999_999
     assert int(reply["required_ppb"]) == -(-sites // 225)
 
 
@@ -166,10 +166,12 @@ def test_adaptive_b3_primitive_is_the_b3_kick_walk():
     leaf = _priced(_run({"board": "pp", "request": _module(), "submitted": prim}))
     kick = _priced(_run({"board": "pp", "request": dict(_module(), kick_form="b3")}))
     assert (leaf["Q"], leaf["T"]) == (kick["Q"], kick["T"])
-    # On the full board the primitive kicks no scope: the run is the plain walk.
+    # On the full board the primitive kicks the ancilla-free run under the finest fitting atlas.
     full = _priced(_full(_module(), prim))
     plain = _priced(_full(_module()))
-    assert (full["Q"], full["T"]) == (plain["Q"], plain["T"])
+    assert full["Q"] == plain["Q"]
+    assert full["atlas"]["id"] == "2^-45"
+    assert full["kick_sites"] == 177_510_263_246
 
 
 def test_full_shave_b2_primitive_kicks_every_walk_rotation():
@@ -262,3 +264,85 @@ def test_gradient_only_members_are_the_same_under_both_adders(route):
     _, cu = _hybrid(route, None)
     _, gi = _hybrid(route, "gidney")
     assert (cu["per_call_base"], cu["workspace"]) == (gi["per_call_base"], gi["workspace"])
+
+
+# ----------------------------------------------------------------- PTP signed_product leaf
+
+STARTER_PTP_BAND = {
+    "k": 4, "threshold": 520,
+    "points": [[False, 0], [False, 1], [False, -1], [True, 0], [True, 2],
+               [True, -2], [False, 2], [False, -2], [False, -4], [False, 4]],
+    "ops": [[3, 2, 0, 0, 0], [3, 1, 3, 0, 0], [3, 1, 2, 0, 0], [2, 2], [0, 2, 1],
+            [3, 2, 1, 0, 0], [2, 2], [4, 0], [4, 1], [4, 2], [4, 3], [2, 2],
+            [3, 2, 1, 0, 0], [3, 2, 3, 1, 2], [3, 2, 3, 0, 0], [3, 1, 0, 0, 1],
+            [3, 1, 0, 0, 0], [0, 1, 1], [3, 1, 2, 0, 0], [0, 2, 1], [3, 2, 3, 0, 1],
+            [3, 2, 3, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [2, 2],
+            [3, 2, 1, 0, 0], [1, 2, 2], [3, 1, 2, 0, 2], [3, 1, 2, 0, 1], [0, 2, 2],
+            [3, 2, 0, 1, 4], [3, 2, 0, 0, 0], [3, 1, 3, 0, 4], [3, 1, 3, 1, 0],
+            [1, 1, 1], [3, 1, 0, 1, 4], [3, 1, 0, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0],
+            [4, 1], [4, 2], [0, 2, 1], [3, 2, 1, 0, 2], [3, 2, 1, 0, 1], [1, 2, 3],
+            [0, 1, 1], [3, 1, 2, 1, 2], [3, 1, 2, 0, 0], [0, 1, 2], [3, 1, 0, 0, 1],
+            [3, 1, 0, 0, 0], [3, 2, 3, 0, 3], [3, 2, 3, 0, 2], [0, 2, 2],
+            [3, 2, 0, 1, 2], [3, 2, 0, 0, 0], [3, 1, 3, 0, 5], [3, 1, 3, 0, 4],
+            [2, 1], [4, 1], [4, 2], [2, 1], [3, 1, 2, 0, 0], [1, 1, 3],
+            [3, 2, 1, 1, 2], [3, 2, 0, 1, 0], [1, 2, 4], [3, 1, 3, 1, 4]],
+}
+
+
+def _starter_ptp():
+    return {
+        "mode": "PhaseTripleProduct",
+        "exact_widths": True,
+        "scratch_negation": False,
+        "overflow": "grow",
+        "bands": [copy.deepcopy(STARTER_PTP_BAND)],
+    }
+
+
+def test_ptp_signed_product_leaf_prices():
+    plain = _priced(_run({"board": "ptp", "request": _starter_ptp()}))
+    signed = _priced(_run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {"submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA}},
+    }))
+    a = signed["attribution"]
+    # 100 leaves of width 138: each signed shell saves 56*w - 32 = 7696 T and 2*w - 1 = 275 Q.
+    assert a["shapes"] == {"138": 100}
+    assert a["shell_saving_T"] == 100 * (56 * 138 - 32)
+    assert signed["Q"] == plain["Q"] - (9 * 138 - (7 * 138 + 1))
+    assert abs((plain["T"] - signed["T"]) - a["shell_saving_T"]) < 1e-6
+
+
+def test_ptp_signed_with_aqft_driver_refused():
+    reply = _run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {
+            "submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA},
+            "submitted_aqft_driver": {
+                "schema": "forshor.aqft-driver/v1",
+                "exponent": {"driver": "arithmetic_ct", "t": 16},
+            },
+        },
+    })
+    assert reply["ok"] is False
+
+
+def test_ptp_signed_with_catalytic_step_refused():
+    reply = _run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {
+            "submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA},
+            "submitted_full_run": {
+                "schema": "forshor.full-run-selection/v1",
+                "design": {
+                    "schema": "forshor.design-local/v1",
+                    "qft": {},
+                    "phase_product": {"step2": {"backend": "catalytic", "max_error": "1e-6"}},
+                },
+            },
+        },
+    })
+    assert reply["ok"] is False

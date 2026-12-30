@@ -8,12 +8,17 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+tariffs = { path = "../../kernel/tariffs" }
 num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
+b2u_kick = { path = "../../kernel/b2u_kick" }
+hrs_signed_leaf = { path = "../../kernel/hrs_signed_leaf" }
 forshor_product = { path = "../../product/forshor_product" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
 native_synthesis = { path = "../native_synthesis" }
 legacy_shared = { path = "../legacy_shared" }
+b3_atlas = { path = "../../kernel/b3_atlas" }
+forshor-schema = { path = "../../forshor-schema" }

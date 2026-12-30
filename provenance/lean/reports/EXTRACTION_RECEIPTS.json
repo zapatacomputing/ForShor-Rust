@@ -1,4 +1,883 @@
 {
+  "adder_split_extract": {
+    "byte_identical": {
+      "adder_split": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core": {
+      "header": "one line `-- Extracted from ... with SHA-256 <src sha>` then the Aeneas bytes",
+      "path": "provenance/lean/extractions_shipped/AdderSplitCore.lean",
+      "sha256": "19e232e771e6890ad8128ba6989ddf52f6036e3773575f4feaa7e0cf5658685c"
+    },
+    "crates": [
+      "adder_split"
+    ],
+    "first": {
+      "crates": {
+        "adder_split": {
+          "aeneas_file": "AdderSplit.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f",
+            "src/tests.rs": "98111525a3cc4fb7b816189d4a7105685ec1988cf95f84f3b7c9e37ac32d58b6"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=adder_split::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "adder_split",
+            "adder_split_pair",
+            "adder_circuit",
+            "sliced_tariff",
+            "sliced_saving"
+          ],
+          "definitions_count": 5,
+          "lean_lines": 123,
+          "lean_name": "AdderSplitCore.lean",
+          "lean_sha256": "8af4dd6fed0080c00e9074b4941e96e1c12254567a1b4abad02fd99b282692c1",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "7ecbbc0f62ab9da5a036155591b5b425025a28f4b3066acbd672993efe748ffa",
+          "namespace": "adder_split",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "adder_split",
+            "adder_split_pair",
+            "adder_circuit",
+            "sliced_tariff",
+            "sliced_saving"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f"
+        }
+      }
+    },
+    "note": "Charon 0.1.343, Aeneas ab0f2177190919e93e9ad19ede397c239ab229eb; roots = every executable pub fn; run1 and run2 byte-identical (LLBC, Lean, staged sources).",
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "adder_split": {
+          "aeneas_file": "AdderSplit.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f",
+            "src/tests.rs": "98111525a3cc4fb7b816189d4a7105685ec1988cf95f84f3b7c9e37ac32d58b6"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=adder_split::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "adder_split",
+            "adder_split_pair",
+            "adder_circuit",
+            "sliced_tariff",
+            "sliced_saving"
+          ],
+          "definitions_count": 5,
+          "lean_lines": 123,
+          "lean_name": "AdderSplitCore.lean",
+          "lean_sha256": "8af4dd6fed0080c00e9074b4941e96e1c12254567a1b4abad02fd99b282692c1",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "7ecbbc0f62ab9da5a036155591b5b425025a28f4b3066acbd672993efe748ffa",
+          "namespace": "adder_split",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "adder_split",
+            "adder_split_pair",
+            "adder_circuit",
+            "sliced_tariff",
+            "sliced_saving"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8e30a4145e9c56d6eb8fd563d2f1af53dc173d9ac1c98b67a9e7b7122ba9ca7f"
+        }
+      }
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "variant": "wave_a_b_verbatim"
+  },
+  "b2u_kick_extract": {
+    "byte_identical": {
+      "b2u_kick": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core": {
+      "header": "one line `-- Extracted from ... with SHA-256 <src sha>` then the Aeneas bytes",
+      "path": "provenance/lean/extractions_shipped/B2uKickCore.lean",
+      "sha256": "9c36ca5cc8e89772fcd004e7ad989a57f4a930d6f9a6d6fce7de41405ba25398"
+    },
+    "crates": [
+      "b2u_kick"
+    ],
+    "first": {
+      "crates": {
+        "b2u_kick": {
+          "aeneas_file": "B2uKick.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231",
+            "src/tests.rs": "c52e45817ac289ae74df9b16809e1c67e4d916c7ddb9dd63d488c249c0711452"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=b2u_kick::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "b2u_kick",
+            "b2u_resident",
+            "b2r_site_t",
+            "cma_step_ands"
+          ],
+          "definitions_count": 4,
+          "lean_lines": 82,
+          "lean_name": "B2uKickCore.lean",
+          "lean_sha256": "1a8aaf169d5df4d215abe2823931b7f9114cb3019683cb815da6bc5f93449350",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "32603e11ecb65ab4a94795ce92b142d2c6079c3078846bde5e070c419ac7a87b",
+          "namespace": "b2u_kick",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "b2u_kick",
+            "b2u_resident",
+            "b2r_site_t",
+            "cma_step_ands"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231"
+        }
+      }
+    },
+    "note": "Charon 0.1.343, Aeneas ab0f2177190919e93e9ad19ede397c239ab229eb; roots = every executable pub fn; run1 and run2 byte-identical (LLBC, Lean, staged sources).",
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "b2u_kick": {
+          "aeneas_file": "B2uKick.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231",
+            "src/tests.rs": "c52e45817ac289ae74df9b16809e1c67e4d916c7ddb9dd63d488c249c0711452"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=b2u_kick::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "b2u_kick",
+            "b2u_resident",
+            "b2r_site_t",
+            "cma_step_ands"
+          ],
+          "definitions_count": 4,
+          "lean_lines": 82,
+          "lean_name": "B2uKickCore.lean",
+          "lean_sha256": "1a8aaf169d5df4d215abe2823931b7f9114cb3019683cb815da6bc5f93449350",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "32603e11ecb65ab4a94795ce92b142d2c6079c3078846bde5e070c419ac7a87b",
+          "namespace": "b2u_kick",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "b2u_kick",
+            "b2u_resident",
+            "b2r_site_t",
+            "cma_step_ands"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "31226dca6d62ef7c835d1357b86cc07d721b2e84a55912ae7a23d91a7cbe1231"
+        }
+      }
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "variant": "wave_a_b_verbatim"
+  },
+  "design_decode_extract": {
+    "byte_identical": {
+      "design_decode": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "design_decode"
+    ],
+    "elapsed_seconds": 34.98,
+    "first": {
+      "crates": {
+        "design_decode": {
+          "aeneas_file": "DesignDecode.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306",
+            "src/tests.rs": "ea7299dd98711e032cacbabc3dee14f6e8518372fe53424bfbc5ab83ae51bae4"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_decode::{core::clone::Clone for design_decode::NodeFlags}",
+            "--exclude=design_decode::{core::clone::Clone for design_decode::DecFrame}",
+            "--start-from=design_decode::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "is_measured_overlay_form",
+            "check_header",
+            "well_formed_slice_loop.body",
+            "well_formed_slice_loop",
+            "well_formed_slice",
+            "well_formed_with_nodes",
+            "well_formed"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 340,
+          "lean_name": "DesignDecodeCore.lean",
+          "lean_sha256": "09171bb0270888abbf8819e3d5fbdb43b6955bf021d13baab800f2ff1f8c87d4",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "7a4430f1a9a9ec075bed91ef7523c91016ec77456e1466b17d71991d5727edf8",
+          "namespace": "design_decode",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "check_header",
+            "well_formed_slice",
+            "well_formed_with_nodes",
+            "well_formed"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306"
+        }
+      },
+      "utc": "2026-12-29T05:06:26.980279+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "design_decode": {
+          "aeneas_file": "DesignDecode.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306",
+            "src/tests.rs": "ea7299dd98711e032cacbabc3dee14f6e8518372fe53424bfbc5ab83ae51bae4"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_decode::{core::clone::Clone for design_decode::NodeFlags}",
+            "--exclude=design_decode::{core::clone::Clone for design_decode::DecFrame}",
+            "--start-from=design_decode::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "is_measured_overlay_form",
+            "check_header",
+            "well_formed_slice_loop.body",
+            "well_formed_slice_loop",
+            "well_formed_slice",
+            "well_formed_with_nodes",
+            "well_formed"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 340,
+          "lean_name": "DesignDecodeCore.lean",
+          "lean_sha256": "09171bb0270888abbf8819e3d5fbdb43b6955bf021d13baab800f2ff1f8c87d4",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "7a4430f1a9a9ec075bed91ef7523c91016ec77456e1466b17d71991d5727edf8",
+          "namespace": "design_decode",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "check_header",
+            "well_formed_slice",
+            "well_formed_with_nodes",
+            "well_formed"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "ec8fadfcfd34999f9cd4b48df8471c31b7fd8a3e17607ca0b38270b846d05306"
+        }
+      },
+      "utc": "2026-12-29T05:06:44.393341+00:00"
+    }
+  },
+  "exact_ledger_extract": {
+    "byte_identical": {
+      "exact_ledger": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core": {
+      "header": "one line `-- Extracted from ... with SHA-256 <src sha>` then the Aeneas bytes",
+      "path": "provenance/lean/sources/ExactLedgerCore.lean",
+      "sha256": "b1441d671215c0d1874cda0d90d8d0b96232922af25639938e480f387d6e3b68"
+    },
+    "crates": [
+      "exact_ledger"
+    ],
+    "first": {
+      "crates": {
+        "exact_ledger": {
+          "aeneas_file": "ExactLedger.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+            "src/tests.rs": "bb06ce6b81578e1862a004b45728d18f9c6d20233e50ca2a62b5f47c51ef0274"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=exact_ledger::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "checked_loop.body",
+            "checked_loop",
+            "checked",
+            "below_loop.body",
+            "below_loop",
+            "below",
+            "pool_digits",
+            "accept",
+            "add60_loop.body",
+            "add60_loop",
+            "add60",
+            "halve_loop.body",
+            "halve_loop",
+            "halve",
+            "half_ceil60",
+            "weighs_half",
+            "copy60",
+            "weighted_total_loop.body",
+            "weighted_total_loop",
+            "weighted_total",
+            "first_nonzero_below_60_loop.body",
+            "first_nonzero_below_60_loop",
+            "first_nonzero_below_60",
+            "round_up_2neg128_loop0.body",
+            "round_up_2neg128_loop0",
+            "round_up_2neg128_loop1.body",
+            "round_up_2neg128_loop1",
+            "round_up_2neg128_loop2.body",
+            "round_up_2neg128_loop2",
+            "round_up_2neg128"
+          ],
+          "definitions_count": 30,
+          "lean_lines": 471,
+          "lean_name": "ExactLedgerCore.lean",
+          "lean_sha256": "9818bf44e3b0d84d5f34c7fe72c82775cec63dbeb7dc5bd61b06ad28e7eae567",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "f644b4c2a123ba843364ac67f3a7b52c9ff4fd6f194111f7f85fb7dd501cb3a4",
+          "namespace": "exact_ledger",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "checked",
+            "below",
+            "accept",
+            "pool_digits",
+            "weighted_total",
+            "round_up_2neg128"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+        }
+      }
+    },
+    "note": "Charon 0.1.343, Aeneas ab0f2177190919e93e9ad19ede397c239ab229eb; roots = every executable pub fn; run1 and run2 byte-identical (LLBC, Lean, staged sources).",
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "exact_ledger": {
+          "aeneas_file": "ExactLedger.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461",
+            "src/tests.rs": "bb06ce6b81578e1862a004b45728d18f9c6d20233e50ca2a62b5f47c51ef0274"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=exact_ledger::<6 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "checked_loop.body",
+            "checked_loop",
+            "checked",
+            "below_loop.body",
+            "below_loop",
+            "below",
+            "pool_digits",
+            "accept",
+            "add60_loop.body",
+            "add60_loop",
+            "add60",
+            "halve_loop.body",
+            "halve_loop",
+            "halve",
+            "half_ceil60",
+            "weighs_half",
+            "copy60",
+            "weighted_total_loop.body",
+            "weighted_total_loop",
+            "weighted_total",
+            "first_nonzero_below_60_loop.body",
+            "first_nonzero_below_60_loop",
+            "first_nonzero_below_60",
+            "round_up_2neg128_loop0.body",
+            "round_up_2neg128_loop0",
+            "round_up_2neg128_loop1.body",
+            "round_up_2neg128_loop1",
+            "round_up_2neg128_loop2.body",
+            "round_up_2neg128_loop2",
+            "round_up_2neg128"
+          ],
+          "definitions_count": 30,
+          "lean_lines": 471,
+          "lean_name": "ExactLedgerCore.lean",
+          "lean_sha256": "9818bf44e3b0d84d5f34c7fe72c82775cec63dbeb7dc5bd61b06ad28e7eae567",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "f644b4c2a123ba843364ac67f3a7b52c9ff4fd6f194111f7f85fb7dd501cb3a4",
+          "namespace": "exact_ledger",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "checked",
+            "below",
+            "accept",
+            "pool_digits",
+            "weighted_total",
+            "round_up_2neg128"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c9183e45046c412ca9d6a246844c0def30a6c03e86ac82092149fff630dd5461"
+        }
+      }
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "src_commit": "b1bb63c",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "wave_a_b_verbatim"
+  },
+  "expander_check_extract": {
+    "byte_identical": {
+      "expander_check": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "expander_check"
+    ],
+    "elapsed_seconds": 38.22,
+    "first": {
+      "crates": {
+        "expander_check": {
+          "aeneas_file": "ExpanderCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d",
+            "src/tests.rs": "bd3003e5c857d502245d9d0cfdeb30ef7f735d960dee50bfca08962bc30b9b57"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=expander_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "check_expansion_bound",
+            "row_hits_subset_loop.body",
+            "row_hits_subset_loop",
+            "row_hits_subset",
+            "count_neighbors_loop.body",
+            "count_neighbors_loop",
+            "count_neighbors",
+            "column_degree_loop.body",
+            "column_degree_loop",
+            "column_degree",
+            "check_column_degrees_loop.body",
+            "check_column_degrees_loop",
+            "check_column_degrees",
+            "find_comb_pivot_loop.body",
+            "find_comb_pivot_loop",
+            "find_comb_pivot",
+            "verify_expander_with_steps_loop.body",
+            "verify_expander_with_steps_loop",
+            "verify_expander_with_steps",
+            "verify_expander"
+          ],
+          "definitions_count": 20,
+          "lean_lines": 433,
+          "lean_name": "ExpanderCheckCore.lean",
+          "lean_sha256": "0ccd68956cf90a9353bf26c53b6b9fe2b734a31c356a9d819e0219c2da9d2d6f",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "34f1a213a4350c9efd8f1b4f1429072dd70480dc5b07aa7d23fed568fed19784",
+          "namespace": "expander_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "check_expansion_bound",
+            "row_hits_subset",
+            "count_neighbors",
+            "column_degree",
+            "check_column_degrees",
+            "find_comb_pivot",
+            "verify_expander_with_steps",
+            "verify_expander"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d"
+        }
+      },
+      "utc": "2026-12-29T05:30:37.875783+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "expander_check": {
+          "aeneas_file": "ExpanderCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d",
+            "src/tests.rs": "bd3003e5c857d502245d9d0cfdeb30ef7f735d960dee50bfca08962bc30b9b57"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=expander_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "check_expansion_bound",
+            "row_hits_subset_loop.body",
+            "row_hits_subset_loop",
+            "row_hits_subset",
+            "count_neighbors_loop.body",
+            "count_neighbors_loop",
+            "count_neighbors",
+            "column_degree_loop.body",
+            "column_degree_loop",
+            "column_degree",
+            "check_column_degrees_loop.body",
+            "check_column_degrees_loop",
+            "check_column_degrees",
+            "find_comb_pivot_loop.body",
+            "find_comb_pivot_loop",
+            "find_comb_pivot",
+            "verify_expander_with_steps_loop.body",
+            "verify_expander_with_steps_loop",
+            "verify_expander_with_steps",
+            "verify_expander"
+          ],
+          "definitions_count": 20,
+          "lean_lines": 433,
+          "lean_name": "ExpanderCheckCore.lean",
+          "lean_sha256": "0ccd68956cf90a9353bf26c53b6b9fe2b734a31c356a9d819e0219c2da9d2d6f",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "34f1a213a4350c9efd8f1b4f1429072dd70480dc5b07aa7d23fed568fed19784",
+          "namespace": "expander_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "check_expansion_bound",
+            "row_hits_subset",
+            "count_neighbors",
+            "column_degree",
+            "check_column_degrees",
+            "find_comb_pivot",
+            "verify_expander_with_steps",
+            "verify_expander"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "126e374a79b203226b94a78a9bdeb395b3aff2c3d48a69dd80c6cdc8289b0a7d"
+        }
+      },
+      "utc": "2026-12-29T05:30:57.213015+00:00"
+    }
+  },
+  "forshor-kernel-mb-linear-qft_extract": {
+    "byte_identical": {
+      "forshor-kernel-mb-linear-qft": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "forshor-kernel-mb-linear-qft"
+    ],
+    "elapsed_seconds": 47.88,
+    "first": {
+      "crates": {
+        "forshor-kernel-mb-linear-qft": {
+          "aeneas_file": "ForshorKernelMbLinearQft.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=forshor_kernel_mb_linear_qft::<9 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "pos_sub_u64",
+            "pos_sub_u128",
+            "checked_add_u128",
+            "checked_mul_u128",
+            "ceil_div_u128",
+            "ceil_div_pow2_u128",
+            "adder_tof_u128",
+            "adder_cnot_u128",
+            "mb_qft_geometry_checked",
+            "mb_qft_lemma42_transition_ok",
+            "mb_qft_q_live_checked",
+            "mb_qft_gate_counts_checked",
+            "mb_qft_t_total_certified_checked",
+            "mb_qft_error_bound_and_tvd_checked",
+            "mb_qft_round_expected_t_once",
+            "mb_qft_assurance_ceiling_ok",
+            "mb_qft_admissibility_check"
+          ],
+          "definitions_count": 17,
+          "lean_lines": 1173,
+          "lean_name": "MbQftCore.lean",
+          "lean_sha256": "3ca05f54cb2f05c3ab43d43bed92d1c0cbd1895e8237613749ad4f7009f30a3b",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "966c8db39a94f6310a1a15ccce2b04a4f945bd2d511000703be4fb4a4d632de7",
+          "namespace": "forshor_kernel_mb_linear_qft",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "mb_qft_geometry_checked",
+            "mb_qft_lemma42_transition_ok",
+            "mb_qft_q_live_checked",
+            "mb_qft_gate_counts_checked",
+            "mb_qft_t_total_certified_checked",
+            "mb_qft_error_bound_and_tvd_checked",
+            "mb_qft_round_expected_t_once",
+            "mb_qft_assurance_ceiling_ok",
+            "mb_qft_admissibility_check"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+        }
+      },
+      "utc": "2026-12-29T05:19:37.794437+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "forshor-kernel-mb-linear-qft": {
+          "aeneas_file": "ForshorKernelMbLinearQft.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--start-from=forshor_kernel_mb_linear_qft::<9 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "pos_sub_u64",
+            "pos_sub_u128",
+            "checked_add_u128",
+            "checked_mul_u128",
+            "ceil_div_u128",
+            "ceil_div_pow2_u128",
+            "adder_tof_u128",
+            "adder_cnot_u128",
+            "mb_qft_geometry_checked",
+            "mb_qft_lemma42_transition_ok",
+            "mb_qft_q_live_checked",
+            "mb_qft_gate_counts_checked",
+            "mb_qft_t_total_certified_checked",
+            "mb_qft_error_bound_and_tvd_checked",
+            "mb_qft_round_expected_t_once",
+            "mb_qft_assurance_ceiling_ok",
+            "mb_qft_admissibility_check"
+          ],
+          "definitions_count": 17,
+          "lean_lines": 1173,
+          "lean_name": "MbQftCore.lean",
+          "lean_sha256": "3ca05f54cb2f05c3ab43d43bed92d1c0cbd1895e8237613749ad4f7009f30a3b",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "966c8db39a94f6310a1a15ccce2b04a4f945bd2d511000703be4fb4a4d632de7",
+          "namespace": "forshor_kernel_mb_linear_qft",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "mb_qft_geometry_checked",
+            "mb_qft_lemma42_transition_ok",
+            "mb_qft_q_live_checked",
+            "mb_qft_gate_counts_checked",
+            "mb_qft_t_total_certified_checked",
+            "mb_qft_error_bound_and_tvd_checked",
+            "mb_qft_round_expected_t_once",
+            "mb_qft_assurance_ceiling_ok",
+            "mb_qft_admissibility_check"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "124fb20a5f3a109e6305dafe2c40eb8cc3016ea7957cdae8dfccef3518113d7e"
+        }
+      },
+      "utc": "2026-12-29T05:20:01.821631+00:00"
+    }
+  },
+  "hrs_signed_leaf_extract": {
+    "byte_identical": {
+      "hrs_signed_leaf": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core": {
+      "header": "one line `-- Extracted from ... with SHA-256 <src sha>` then the Aeneas bytes",
+      "path": "provenance/lean/extractions_shipped/HrsSignedLeafCore.lean",
+      "sha256": "b777220d71396ee00232888db49c561956aff13c24dbb98837a5cdd1584b4e24"
+    },
+    "crates": [
+      "hrs_signed_leaf"
+    ],
+    "first": {
+      "crates": {
+        "hrs_signed_leaf": {
+          "aeneas_file": "HrsSignedLeaf.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c",
+            "src/tests.rs": "3e35b73d9a26fe4c4b3b8c51be0de937ab88b8d5891880296fe423dfb6cd3d95"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=hrs_signed_leaf::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "hrs_signed_leaf",
+            "hrs_signed_leaf_rect",
+            "cma_rows",
+            "cma_leaf_qubits"
+          ],
+          "definitions_count": 4,
+          "lean_lines": 120,
+          "lean_name": "HrsSignedLeafCore.lean",
+          "lean_sha256": "dd8c5b89d1d81fb43b23c053610097d1fd6922d0434a0dd27a701d05b66ef408",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "ec4f7677360b6379f657cc6dc32c8797bbd4cd0dfa8c8c4cfd9f771e6c760e50",
+          "namespace": "hrs_signed_leaf",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "hrs_signed_leaf",
+            "hrs_signed_leaf_rect",
+            "cma_rows",
+            "cma_leaf_qubits"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c"
+        }
+      }
+    },
+    "note": "Charon 0.1.343, Aeneas ab0f2177190919e93e9ad19ede397c239ab229eb; roots = every executable pub fn; run1 and run2 byte-identical (LLBC, Lean, staged sources).",
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "hrs_signed_leaf": {
+          "aeneas_file": "HrsSignedLeaf.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c",
+            "src/tests.rs": "3e35b73d9a26fe4c4b3b8c51be0de937ab88b8d5891880296fe423dfb6cd3d95"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=hrs_signed_leaf::<4 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "hrs_signed_leaf",
+            "hrs_signed_leaf_rect",
+            "cma_rows",
+            "cma_leaf_qubits"
+          ],
+          "definitions_count": 4,
+          "lean_lines": 120,
+          "lean_name": "HrsSignedLeafCore.lean",
+          "lean_sha256": "dd8c5b89d1d81fb43b23c053610097d1fd6922d0434a0dd27a701d05b66ef408",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "ec4f7677360b6379f657cc6dc32c8797bbd4cd0dfa8c8c4cfd9f771e6c760e50",
+          "namespace": "hrs_signed_leaf",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "hrs_signed_leaf",
+            "hrs_signed_leaf_rect",
+            "cma_rows",
+            "cma_leaf_qubits"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "21874291d8c1f35ca6bfc964cfb311abe0280780589dc3209ef0531a487b6a5c"
+        }
+      }
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "variant": "wave_a_b_verbatim"
+  },
   "pub_ab": {
     "byte_identical": {
       "borrow_primitive": {
@@ -721,7 +1600,7 @@
       },
       "utc": "2026-12-23T23:12:22.254843+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
@@ -1266,10 +2145,244 @@
       },
       "utc": "2026-12-23T23:15:18.528583+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
+  },
+  "pub_design_fold": {
+    "byte_identical": {
+      "design_fold": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "design_fold"
+    ],
+    "elapsed_seconds": 43.93,
+    "first": {
+      "crates": {
+        "design_fold": {
+          "aeneas_file": "DesignFold.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_fold::{impl core::clone::Clone for design_fold::Frame}",
+            "--start-from=design_fold::<2 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "zero_val",
+            "read_header",
+            "leaf_val",
+            "combine_exec",
+            "finish_exec",
+            "core_loop.body",
+            "core_loop",
+            "core",
+            "fold",
+            "occurrences_loop.body",
+            "occurrences_loop",
+            "occurrences"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 508,
+          "lean_name": "DesignFoldCore.lean",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
+          "namespace": "design_fold",
+          "recipe": "design_fold_opt",
+          "roots": [
+            "fold",
+            "occurrences"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+        }
+      },
+      "utc": "2026-12-28T04:51:51.899937+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "design_fold": {
+          "aeneas_file": "DesignFold.lean",
+          "all_rs_sha256": {
+            "src/grammar.rs": "b2a615d9bd9c959d6a2fb4d0dd99226a1a6c354e19fef55bfd2d8082798e4759",
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--consts=values",
+            "--exclude=design_fold::{impl core::clone::Clone for design_fold::Frame}",
+            "--start-from=design_fold::<2 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "zero_val",
+            "read_header",
+            "leaf_val",
+            "combine_exec",
+            "finish_exec",
+            "core_loop.body",
+            "core_loop",
+            "core",
+            "fold",
+            "occurrences_loop.body",
+            "occurrences_loop",
+            "occurrences"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 508,
+          "lean_name": "DesignFoldCore.lean",
+          "lean_sha256": "c0a2120014bedb08a390aaf78cd62a9ace06342cd490fb68de74a72947203daa",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "724edb5b2d7af0544ef2b8190002bb65dd97e7e2d3ea003ed9775cac6b09928c",
+          "namespace": "design_fold",
+          "recipe": "design_fold_opt",
+          "roots": [
+            "fold",
+            "occurrences"
+          ],
+          "rustflags_passes": false,
+          "src_sha256": "7a4196980f6731eb2100655e599c8eafc97eef0003510ea1d0b548514d1d1aba"
+        }
+      },
+      "utc": "2026-12-28T04:52:13.529592+00:00"
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "src_commit": "0b7fa01ba361fd0f5436623e0cd64d9a2c681a8f",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "design_fold_opt"
+  },
+  "pub_quotient_width": {
+    "byte_identical": {
+      "quotient_width": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "crates": [
+      "quotient_width"
+    ],
+    "elapsed_seconds": 12.0,
+    "first": {
+      "crates": {
+        "quotient_width": {
+          "aeneas_file": "QuotientWidth.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=quotient_width::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "index_width_loop.body",
+            "index_width_loop",
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 192,
+          "lean_name": "QuotientCensusCore.lean",
+          "lean_sha256": "9bc9fd19ead0d24c122b15bb2e64725318be4cd74ed39a2927c383ec91da1434",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8c0d6506a79ee9c5798edaa88fce55231d5f2777a538495a6ad940878fae46e3",
+          "namespace": "quotient_width",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+        }
+      },
+      "utc": "2026-12-29T08:11:05.877323+00:00"
+    },
+    "passed": true,
+    "repeat": {
+      "crates": {
+        "quotient_width": {
+          "aeneas_file": "QuotientWidth.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=quotient_width::<5 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "index_width_loop.body",
+            "index_width_loop",
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 192,
+          "lean_name": "QuotientCensusCore.lean",
+          "lean_sha256": "9bc9fd19ead0d24c122b15bb2e64725318be4cd74ed39a2927c383ec91da1434",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8c0d6506a79ee9c5798edaa88fce55231d5f2777a538495a6ad940878fae46e3",
+          "namespace": "quotient_width",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "index_width",
+            "quotient_clean_peak",
+            "quotient_live_width",
+            "split_half_widths",
+            "split_live_width"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "d5aa81690dbc3340d6d3b71f22327a33aba71e9246349761e9b343325c21aba5"
+        }
+      },
+      "utc": "2026-12-29T08:11:22.062966+00:00"
+    },
+    "schema": "forshor.aeneas-public-reextract/v1",
+    "src_commit": "<head>",
+    "src_tree": "<forshor-rust-checkout>",
+    "variant": "wave_a_b_verbatim"
   },
   "pub_sealed": {
     "byte_identical": {
@@ -2118,9 +3231,794 @@
       },
       "utc": "2026-12-23T23:12:10.916835+00:00"
     },
-    "schema": "forshor2.aeneas-public-reextract/v1",
+    "schema": "forshor.aeneas-public-reextract/v1",
     "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
     "src_tree": "<forshor-rust-checkout>",
     "variant": "calibrated"
+  },
+  "shipped_reextract": {
+    "byte_identical": {
+      "borrow_primitive": {
+        "lean": true,
+        "llbc": true
+      },
+      "guard": {
+        "lean": true,
+        "llbc": true
+      },
+      "method_rules": {
+        "lean": true,
+        "llbc": true
+      },
+      "tariffs": {
+        "lean": true,
+        "llbc": true
+      },
+      "wide_check": {
+        "lean": true,
+        "llbc": true
+      }
+    },
+    "committed_core_header": "The extractions are committed in provenance/lean/extractions_shipped/. Line 1 of each is '-- Extracted from <source_path> with SHA-256 <src_sha256>'; the remaining bytes are the Aeneas output, whose SHA-256 is lean_sha256.",
+    "crates": [
+      "tariffs",
+      "borrow_primitive",
+      "guard",
+      "wide_check",
+      "method_rules"
+    ],
+    "elapsed_seconds": {
+      "borrow_primitive": 52.39,
+      "guard": 42.64,
+      "method_rules": 34.42,
+      "tariffs": 51.83,
+      "wide_check": 40.07
+    },
+    "first": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 150,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "ed8a9a76d7b28bb23aa2053aaa57b6b8b4fc7a3f35ea4ea220611412cf3ab6d2",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
+          "namespace": "borrow_primitive",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+        },
+        "guard": {
+          "aeneas_file": "Guard.lean",
+          "all_rs_sha256": {
+            "src/accept.rs": "f034c3ed2bce7beeb6464ba09d87ef8014ee07fc13e047b2f9cfc2d8132fdb73",
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "bcab5683026c28e55235a01e26614cdaa34e014e5cc1d9f3546866e13cab7399"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=tariffs::_",
+            "--include=core::option::_",
+            "--start-from=guard::<14 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+            "tariffs.negation",
+            "tariffs.negation_ancilla",
+            "tariffs.add_circuit",
+            "cache.same_ops_loop.body",
+            "cache.same_ops_loop",
+            "cache.same_ops",
+            "cache.same_points_loop.body",
+            "cache.same_points_loop",
+            "cache.same_points",
+            "decimal.extend_loop.body",
+            "decimal.extend_loop",
+            "decimal.extend",
+            "decimal.threshold_loop0.body",
+            "decimal.threshold_loop0",
+            "decimal.threshold_loop1.body",
+            "decimal.threshold_loop1",
+            "decimal.threshold",
+            "graph.rooted_loop.body",
+            "graph.rooted_loop",
+            "graph.rooted",
+            "layout.check_segment_loop.body",
+            "layout.check_segment_loop",
+            "layout.check_segment",
+            "compatible",
+            "identical_loop.body",
+            "identical_loop",
+            "identical",
+            "seal_loop0_loop0.body",
+            "seal_loop0_loop0",
+            "seal_loop0.body",
+            "seal_loop0",
+            "seal",
+            "sum.add_loop.body",
+            "sum.add_loop",
+            "sum.add",
+            "sum.equal_nat_loop.body",
+            "sum.equal_nat_loop",
+            "sum.equal_nat",
+            "units.working_width_loop.body",
+            "units.working_width_loop",
+            "units.working_width",
+            "units.local_terms_loop.body",
+            "units.local_terms_loop",
+            "units.local_terms",
+            "units.check_peak_loop.body",
+            "units.check_peak_loop",
+            "units.check_peak"
+          ],
+          "definitions_count": 48,
+          "lean_lines": 1044,
+          "lean_name": "GuardCore.lean",
+          "lean_sha256": "40cddb15093b6e0e2d30ab91b5e13575c267197496c21de154fc576672ebae3c",
+          "llbc_embedded_files_sha256": {
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "bcab5683026c28e55235a01e26614cdaa34e014e5cc1d9f3546866e13cab7399"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "c89bb5cd5b059c9320903df43809ac508e6110360a372df31bf6fc38a41a40af",
+          "namespace": "guard_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "compatible",
+            "identical",
+            "seal",
+            "decimal::threshold",
+            "units::working_width",
+            "units::local_terms",
+            "units::check_peak",
+            "graph::rooted",
+            "decimal::extend",
+            "sum::add",
+            "sum::equal_nat",
+            "layout::check_segment",
+            "cache::same_ops",
+            "cache::same_points"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8"
+        },
+        "method_rules": {
+          "aeneas_file": "MethodRules.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=method_rules::<28 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same_loop.body",
+            "same_loop",
+            "same",
+            "parent_ok",
+            "ceiling_loop.body",
+            "ceiling_loop",
+            "ceiling",
+            "aggregate_loop.body",
+            "aggregate_loop",
+            "aggregate",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi_loop.body",
+            "feedback_rotations_multi_loop",
+            "feedback_rotations_multi"
+          ],
+          "definitions_count": 39,
+          "lean_lines": 946,
+          "lean_name": "MethodRulesCore.lean",
+          "lean_sha256": "40e42417f9dff919f7061e73967209b6a6d909ff33f47d4b648974441261b7ab",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
+          "namespace": "method_rules",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same",
+            "parent_ok",
+            "ceiling",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 174,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "21bc601189d1c4d329718bdcbcee5a9272318034b5685b549dc2944d3a557b49",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
+          "namespace": "tariffs",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+        },
+        "wide_check": {
+          "aeneas_file": "WideCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=wide_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor_loop.body",
+            "factor_loop",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row_loop.body",
+            "initial_row_loop",
+            "initial_row"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 179,
+          "lean_name": "WideCheckCore.lean",
+          "lean_sha256": "75f5b92d3f88ee188de484ad90681315dfc113028403f0cd24320742c7894d35",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
+          "namespace": "wide_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+        }
+      },
+      "utc": {
+        "borrow_primitive": "2026-12-28T04:44:37.239187+00:00",
+        "guard": "2026-12-29T04:12:33.219650+00:00",
+        "method_rules": "2026-12-29T04:13:55.928540+00:00",
+        "tariffs": "2026-12-28T04:43:45.063396+00:00",
+        "wide_check": "2026-12-29T04:13:15.856245+00:00"
+      }
+    },
+    "passed": true,
+    "recipe_calibration": {
+      "crates": {
+        "borrow_primitive": {
+          "lean_sha256": "af6dbf8c931c0473a094a2c3284835eb6e20bec23c25bcc3c4f6eed637de982e",
+          "llbc_sha256": "357ec777945ac655cb0f7cbd32457eae98c70ab6a62735f38a85a55a8d942c3f",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "src_sha256": "49ce3a5a9411a79f195716943f811d708fa8fd40ced33dfe37efc3f9382cd11f"
+        },
+        "tariffs": {
+          "lean_sha256": "c719b14cece3af30e18481f98132028bdf47bdfcbaabd59ce9ceae9905786888",
+          "llbc_sha256": "808fcaada352184ca93c9e5991cd97342ccccd24c37f2351906461ad9504b45c",
+          "roots": [
+            "leaf",
+            "negation",
+            "adder"
+          ],
+          "src_sha256": "1fa26340745e68c3183c803cd3dfd69d26b53ee96fd277dbb1d0ed30b0b8047f"
+        }
+      },
+      "matches_pub_ab": {
+        "borrow_primitive": true,
+        "tariffs": true
+      },
+      "note": "The same driver and flags, with the earlier root lists, reproduce the earlier extraction byte for byte from the earlier source.",
+      "src_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f"
+    },
+    "recipe_note": "Same Charon/Aeneas flags as the pub_ab receipt for these crates; roots = every executable pub fn of the shipped source.",
+    "repeat": {
+      "crates": {
+        "borrow_primitive": {
+          "aeneas_file": "BorrowPrimitive.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=borrow_primitive::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 150,
+          "lean_name": "BorrowPrimCore.lean",
+          "lean_sha256": "ed8a9a76d7b28bb23aa2053aaa57b6b8b4fc7a3f35ea4ea220611412cf3ab6d2",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4ed4d9618610004bfea3412050c37d19ca20ffba2f904550f7a2f4c5cc7f7bfc",
+          "namespace": "borrow_primitive",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "split",
+            "residue",
+            "term",
+            "term_adders",
+            "taps",
+            "compensation",
+            "triple_grid"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5"
+        },
+        "guard": {
+          "aeneas_file": "Guard.lean",
+          "all_rs_sha256": {
+            "src/accept.rs": "f034c3ed2bce7beeb6464ba09d87ef8014ee07fc13e047b2f9cfc2d8132fdb73",
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "bcab5683026c28e55235a01e26614cdaa34e014e5cc1d9f3546866e13cab7399"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=tariffs::_",
+            "--include=core::option::_",
+            "--start-from=guard::<14 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
+            "tariffs.negation",
+            "tariffs.negation_ancilla",
+            "tariffs.add_circuit",
+            "cache.same_ops_loop.body",
+            "cache.same_ops_loop",
+            "cache.same_ops",
+            "cache.same_points_loop.body",
+            "cache.same_points_loop",
+            "cache.same_points",
+            "decimal.extend_loop.body",
+            "decimal.extend_loop",
+            "decimal.extend",
+            "decimal.threshold_loop0.body",
+            "decimal.threshold_loop0",
+            "decimal.threshold_loop1.body",
+            "decimal.threshold_loop1",
+            "decimal.threshold",
+            "graph.rooted_loop.body",
+            "graph.rooted_loop",
+            "graph.rooted",
+            "layout.check_segment_loop.body",
+            "layout.check_segment_loop",
+            "layout.check_segment",
+            "compatible",
+            "identical_loop.body",
+            "identical_loop",
+            "identical",
+            "seal_loop0_loop0.body",
+            "seal_loop0_loop0",
+            "seal_loop0.body",
+            "seal_loop0",
+            "seal",
+            "sum.add_loop.body",
+            "sum.add_loop",
+            "sum.add",
+            "sum.equal_nat_loop.body",
+            "sum.equal_nat_loop",
+            "sum.equal_nat",
+            "units.working_width_loop.body",
+            "units.working_width_loop",
+            "units.working_width",
+            "units.local_terms_loop.body",
+            "units.local_terms_loop",
+            "units.local_terms",
+            "units.check_peak_loop.body",
+            "units.check_peak_loop",
+            "units.check_peak"
+          ],
+          "definitions_count": 48,
+          "lean_lines": 1044,
+          "lean_name": "GuardCore.lean",
+          "lean_sha256": "40cddb15093b6e0e2d30ab91b5e13575c267197496c21de154fc576672ebae3c",
+          "llbc_embedded_files_sha256": {
+            "src/cache.rs": "362d0ee03eadeb89183cc70ad35cb2e423d57d1a028c09f866b2c6480951b0bc",
+            "src/decimal.rs": "3314a3dcf8b041153d2fe293739d5255569dec02df892fc7c13c650b08f32137",
+            "src/graph.rs": "ab64a4c0f89e2d2678a4bc3968ceb08bf6258dbf15c903e66ba8c069b954bc66",
+            "src/layout.rs": "85e850acf1c2fe87a0114d584b633b23145bcc23e5e4c56be84f320b0d3366b5",
+            "src/lib.rs": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8",
+            "src/sum.rs": "515635200ad527a902567c362dc61deafe2ee5ff062c56f1017a27c178eb4f7d",
+            "src/units.rs": "bcab5683026c28e55235a01e26614cdaa34e014e5cc1d9f3546866e13cab7399"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "c89bb5cd5b059c9320903df43809ac508e6110360a372df31bf6fc38a41a40af",
+          "namespace": "guard_core",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "compatible",
+            "identical",
+            "seal",
+            "decimal::threshold",
+            "units::working_width",
+            "units::local_terms",
+            "units::check_peak",
+            "graph::rooted",
+            "decimal::extend",
+            "sum::add",
+            "sum::equal_nat",
+            "layout::check_segment",
+            "cache::same_ops",
+            "cache::same_points"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "0b1523e39103e80b5fb68c713df56e48d61b129288a0b9bbd5b0e279714290c8"
+        },
+        "method_rules": {
+          "aeneas_file": "MethodRules.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--include=core::option::_",
+            "--start-from=method_rules::<28 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
+            "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same_loop.body",
+            "same_loop",
+            "same",
+            "parent_ok",
+            "ceiling_loop.body",
+            "ceiling_loop",
+            "ceiling",
+            "aggregate_loop.body",
+            "aggregate_loop",
+            "aggregate",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi_loop.body",
+            "feedback_rotations_multi_loop",
+            "feedback_rotations_multi"
+          ],
+          "definitions_count": 39,
+          "lean_lines": 946,
+          "lean_name": "MethodRulesCore.lean",
+          "lean_sha256": "40e42417f9dff919f7061e73967209b6a6d909ff33f47d4b648974441261b7ab",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "b5d9b56774467707396c0284813658bbedbb736cbaf97d75a81ad6a2e27e127f",
+          "namespace": "method_rules",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "board_ok",
+            "resolve",
+            "twiddle",
+            "readout_ok",
+            "exponent_owner",
+            "live_width",
+            "active",
+            "family_ok",
+            "kick_ok",
+            "power_index",
+            "controlled_extra",
+            "proper_divisor",
+            "factor_event",
+            "add_mass",
+            "tap_budget",
+            "grid_factor",
+            "kick_charge",
+            "merge_gradient",
+            "hybrid_ok",
+            "same",
+            "parent_ok",
+            "ceiling",
+            "replace",
+            "peak",
+            "assemble",
+            "board_ok_v2",
+            "live_width_multi",
+            "feedback_rotations_multi"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "387df94d03222fe1fc520ed1501edcee2fff2ba5d01c92f6c8a8c4b56f8f458f"
+        },
+        "tariffs": {
+          "aeneas_file": "Tariffs.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=tariffs::<7 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "definitions_count": 7,
+          "lean_lines": 174,
+          "lean_name": "TariffsCore.lean",
+          "lean_sha256": "21bc601189d1c4d329718bdcbcee5a9272318034b5685b549dc2944d3a557b49",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "4aff4d14df2bd55dfee7eeeeafb2f1b15b5cd3357f097cf8469279c07538a931",
+          "namespace": "tariffs",
+          "recipe": "pub_ab_flags:all_pub_fns",
+          "roots": [
+            "leaf",
+            "negation",
+            "negation_ancilla",
+            "adder",
+            "add_circuit",
+            "leaf_need",
+            "triple_leaf_need"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "c59f8d777cf70ba9c0119c147a908c0fb1053f25f3e635f237d1c07072cf0b68"
+        },
+        "wide_check": {
+          "aeneas_file": "WideCheck.lean",
+          "all_rs_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "banned_tokens": [],
+          "charon_cmd_flags": [
+            "--preset=aeneas",
+            "--mir=optimized",
+            "--start-from=wide_check::<8 roots>"
+          ],
+          "charon_version": "0.1.343",
+          "definitions": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor_loop.body",
+            "factor_loop",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row_loop.body",
+            "initial_row_loop",
+            "initial_row"
+          ],
+          "definitions_count": 12,
+          "lean_lines": 179,
+          "lean_name": "WideCheckCore.lean",
+          "lean_sha256": "75f5b92d3f88ee188de484ad90681315dfc113028403f0cd24320742c7894d35",
+          "llbc_embedded_files_sha256": {
+            "src/lib.rs": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+          },
+          "llbc_embedded_src_matches_source": true,
+          "llbc_sha256": "8d9a6eef985234a4ab404e7675c5d2253a4201e33cda4d8d406f2c9c050eaa67",
+          "namespace": "wide_check",
+          "recipe": "wave_a_b_verbatim",
+          "roots": [
+            "append",
+            "read",
+            "split",
+            "product",
+            "factor",
+            "unit",
+            "valid",
+            "initial_row"
+          ],
+          "rustflags_passes": true,
+          "src_sha256": "5bea7baf1ceed3e33f5283c4d7ebf7659b0d1009576db33d417aedaa4882947f"
+        }
+      },
+      "utc": {
+        "borrow_primitive": "2026-12-28T04:45:06.043554+00:00",
+        "guard": "2026-12-29T04:12:53.408963+00:00",
+        "method_rules": "2026-12-29T04:14:13.121347+00:00",
+        "tariffs": "2026-12-28T04:44:09.878908+00:00",
+        "wide_check": "2026-12-29T04:13:38.191070+00:00"
+      }
+    },
+    "schema": "forshor-rust.aeneas-reextract/v1",
+    "src_commit": "91d3531a7c9ef162b8a32e5b7bd721e9b4c7cab8",
+    "variant": "pub_ab_flags:all_pub_fns"
   }
 }

@@ -1,0 +1,586 @@
+[
+  {
+    "id": "base",
+    "request_delta": {},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_circuits_leaves.py::test_product_leaf_attains_the_priced_t_exactly",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "tree",
+    "request_delta": {"tree": "$DEFAULT_TREE"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_ptp_tree_split_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave",
+    "request_delta": {"overflow": "shave"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_circuits_shave.py::test_shave_term",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+tree",
+    "request_delta": {"overflow": "shave", "tree": "$DEFAULT_TREE"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_ptp_shave_tree_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "sliced",
+    "request_delta": {"sliced_add": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_component_probe.py::test_sliced_and_subtract_adder_component",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "scratch",
+    "request_delta": {"scratch_negation": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_component_probe.py::test_scratch_negation_component",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "sliced+scratch",
+    "request_delta": {"sliced_add": true, "scratch_negation": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_sliced_scratch_prices_both_boards",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "gidney",
+    "request_delta": {"adder": "gidney"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_component_probe.py::test_adder_component",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+gidney",
+    "request_delta": {"overflow": "shave", "adder": "gidney"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_shave_gidney_oracle_matches_binary",
+    "lean": "node_sound_shave_gidney",
+    "justified_asymmetry": null
+  },
+  {
+    "id": "controlled",
+    "request_delta": {"controlled": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_controlled_on_pp_and_ptp_accepted",
+    "lean": "node_sound_ppLeafCtrl,node_sound_ptp_ctrl",
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:rotations/fallback",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "rotations",
+        "method": "fallback"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_circuits_leaves.py::test_product_leaf_attains_the_priced_t_exactly",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:uniform",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "uniform"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_run_delta_sizing.py::test_uniform_leaf_without_pinned_words_is_a_whole_count",
+    "lean": "node_sound_ptp_leaf_uniform",
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:signed_product",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "signed_product"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_leaf_choices.py::test_ptp_signed_product_leaf_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:cma",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "cma",
+        "max_error": "1e-3"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_cma_width_and_run_delta.py::test_ptp_cma_leaf_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:hwp",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "hwp",
+        "r_cap": 8,
+        "measured_uncompute": false
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_component_probe.py::test_hwp_leaf_component",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf:load_free_leaf_p",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "load_free_leaf_p",
+        "catalyst_bits": 32,
+        "mixed_rounding": false,
+        "fresh_rng": true
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_load_free_leaf_circuit.py::test_load_free_board_prices_the_ruled_site_law",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "prim:catalytic-b2",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_primitive": {
+        "schema": "forshor.primitive-selection/v1",
+        "scope": "$BOARD",
+        "backend": "catalytic-b2"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_run_delta_sizing.py::test_uniform_leaf_without_pinned_words_is_a_whole_count",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "prim:adaptive-b3",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_primitive": {
+        "schema": "forshor.primitive-selection/v1",
+        "scope": "$BOARD",
+        "backend": "adaptive-b3"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_leaf_choices.py::test_adaptive_b3_primitive_is_the_b3_kick_walk",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+leaf:signed_product",
+    "request_delta": {"overflow": "shave"},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "signed_product"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_shave_signed_leaf_is_not_a_noop",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+leaf:cma",
+    "request_delta": {"overflow": "shave"},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "cma",
+        "max_error": "1e-3"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_cma_width_and_run_delta.py::test_shave_ptp_cma_prices_as_b2r",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+leaf:uniform",
+    "request_delta": {"overflow": "shave"},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "uniform"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_run_delta_sizing.py::test_uniform_leaf_on_a_shave_walk_is_its_b2u_kick",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave+prim:catalytic-b2",
+    "request_delta": {"overflow": "shave"},
+    "submitted_delta": {
+      "submitted_primitive": {
+        "schema": "forshor.primitive-selection/v1",
+        "scope": "$BOARD",
+        "backend": "catalytic-b2"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_run_delta_sizing.py::test_uniform_leaf_on_a_shave_walk_is_its_b2u_kick",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "sliced+leaf:uniform",
+    "request_delta": {"sliced_add": true},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "uniform"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_run_delta_sizing.py::test_sliced_adder_beside_a_pool_dividing_leaf",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "sliced+tree",
+    "request_delta": {"sliced_add": true, "tree": "$DEFAULT_TREE"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_options.py::test_ptp_tree_split_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "tree+leaf:signed_product",
+    "request_delta": {"tree": "$DEFAULT_TREE"},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "signed_product"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_board_leaf_choices.py::test_ptp_signed_product_leaf_prices",
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "pp_modmul_score",
+    "request_delta": {"pp_modmul_score": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "refused", "code": "pp_modmul_requires_pp"}
+    },
+    "oracle": "oracle/tests/test_circuits_leaves.py::test_product_leaf_attains_the_priced_t_exactly",
+    "lean": null,
+    "justified_asymmetry": "pp_modmul_requires_pp"
+  },
+  {
+    "id": "ptp_squarer_a2z",
+    "request_delta": {"ptp_squarer_a2z": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "refused", "code": "a2z_not_phase_triple_product"},
+      "ptp": {"verdict": "refused", "code": "a2z_not_phase_triple_product"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave_tree.over_borrow",
+    "request_delta": {"overflow": "shave", "$BAND0_THRESHOLD": 5000},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "refused", "code": "uncovered_shave"},
+      "ptp": {"verdict": "refused", "code": "uncovered_shave"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "leaf.load_free.seed_not_fresh",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "load_free_leaf_p",
+        "catalyst_bits": 32,
+        "mixed_rounding": true,
+        "fresh_rng": false
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "seed_not_fresh"},
+      "ptp": {"verdict": "refused", "code": "seed_not_fresh"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "ctrl.measure_under_control",
+    "request_delta": {"controlled": true},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "hwp",
+        "r_cap": 8,
+        "measured_uncompute": true
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "measure_under_control"},
+      "ptp": {"verdict": "refused", "code": "measure_under_control"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "tree.bad_arity",
+    "request_delta": {"tree": [2, 0, 6, 0, 1, 1, 1, 1, 1]},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "refused", "code": "tree"},
+      "ptp": {"verdict": "refused", "code": "tree"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "shave_tree.tap_merge",
+    "request_delta": {"overflow": "grow", "tap_merge": true},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "refused", "code": "shave_node_options"},
+      "ptp": {"verdict": "refused", "code": "shave_node_options"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "ptp.signed.aqft_driver",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "signed_product"
+      },
+      "submitted_aqft_driver": {
+        "schema": "forshor.aqft-driver/v1",
+        "exponent": {"choice": "arithmeticCT", "t": 16}
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "full_only_fields"},
+      "ptp": {"verdict": "refused", "code": "full_only_fields"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "ptp.signed.catalytic_step",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "signed_product"
+      },
+      "submitted_full_run": {
+        "schema": "forshor.full-run-selection/v1",
+        "design": {
+          "schema": "forshor.design-local/v1",
+          "qft": {},
+          "phase_product": {
+            "step2": {"backend": "catalytic", "max_error": "1e-6"}
+          }
+        }
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "full_only_fields"},
+      "ptp": {"verdict": "refused", "code": "full_only_fields"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "cma.rest_without_cutoff",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "cma",
+        "max_error": "1e-3",
+        "rest": "fallback"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "cma_rest_without_cutoff"},
+      "ptp": {"verdict": "refused", "code": "cma_rest_without_cutoff"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "cma.max_leaf_bits_zero",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "cma",
+        "max_error": "1e-3",
+        "max_leaf_bits": 0
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "integer_range"},
+      "ptp": {"verdict": "refused", "code": "integer_range"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  },
+  {
+    "id": "cma.tiny_max_error",
+    "request_delta": {},
+    "submitted_delta": {
+      "submitted_phase_leaf": {
+        "schema": "forshor.phase-leaf/v1",
+        "form": "cma",
+        "max_error": "1e-300"
+      }
+    },
+    "expect": {
+      "pp": {"verdict": "refused", "code": "noncanonical_ceiling"},
+      "ptp": {"verdict": "refused", "code": "noncanonical_ceiling"}
+    },
+    "oracle": null,
+    "lean": null,
+    "justified_asymmetry": null
+  }
+]

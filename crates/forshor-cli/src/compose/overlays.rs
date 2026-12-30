@@ -19,7 +19,7 @@ use borrow_primitive::{residue as af_residue, split as af_split, term as af_term
 use forshor_components::{
     ControlMode, SubroutineDirection, SubroutineKind, SubroutineRefusal, SubroutineRequest,
 };
-use forshor_schema::GeneratorSchedule;
+use forshor_schema::{rounding_bound_per_site, GeneratorSchedule, SeedPolicy};
 use native_kick12::instance::{
     multipliers as kick_multipliers, multipliers_schedule as kick_multipliers_schedule,
 };
@@ -37,8 +37,6 @@ use std::f64::consts::PI;
 type LeafRow = (BigInt, Nat, u64, u64, u64);
 
 const BILLION: u64 = 1_000_000_000;
-const B3_ATLAS_SHA256: &str =
-    "30fd0481b413753e564c48fc57ca430820447d312929cf388bdf70450d258a41";
 const MAX_SHAVE_CP: u64 = 20_000_000;
 
 fn pi_up_num() -> Nat {
@@ -130,12 +128,16 @@ pub enum LeafSpec {
     },
     /// Merged / Load-Free `LoadFreeLeafP` replacing loaded `CtrlAddConstIntoCatalyst`
     /// with B1 `ConstKickback(b, k)` (saving `2*b - 1` transient ancillas; enforces `seed_not_fresh`
-    /// and honest `"MODEL"` cap when `mixed_rounding == true` without an explicit `rng_stream_id`).
+    /// and an honest `"MODEL"` cap when `mixed_rounding == true` with fresh draws; an
+    /// `rng_stream_id` alone is a label, not a committed transcript, and never earns `"BOUND"`).
+    /// `seed_policy` (default fresh per site and shot): a fixed seed prices the rounding at its
+    /// linear deterministic bound.
     LoadFreeLeafP {
         catalyst_bits: u64,
         mixed_rounding: bool,
         fresh_rng: bool,
         rng_stream_id: Option<String>,
+        seed_policy: SeedPolicy,
     },
 }
 
@@ -156,6 +158,7 @@ impl LeafSpec {
                 "mixed_rounding",
                 "fresh_rng",
                 "rng_stream_id",
+                "seed_policy",
             ],
         )
         .map_err(|_| "leaf_selector")?;
@@ -217,7 +220,7 @@ impl LeafSpec {
                     None => None,
                     Some(rv) => Some(
                         rv.as_u64()
-                            .filter(|&r| (1..=4096).contains(&r))
+                            .filter(|&r| (1..=forshor_schema::geometry::limits::R_CAP).contains(&r))
                             .ok_or("leaf_selector")?,
                     ),
                 };
@@ -239,6 +242,7 @@ impl LeafSpec {
                     "mixed_rounding",
                     "fresh_rng",
                     "rng_stream_id",
+                    "seed_policy",
                 ])?;
                 let catalyst_bits = obj
                     .get("catalyst_bits")
@@ -250,11 +254,19 @@ impl LeafSpec {
                     Some(Value::Bool(b)) => *b,
                     _ => return Err("leaf_selector"),
                 };
+                let seed_policy = match obj.get("seed_policy") {
+                    None => SeedPolicy::FreshPerSiteShot,
+                    Some(v) => SeedPolicy::from_json(v).map_err(|_| "leaf_selector")?,
+                };
                 let fresh_rng = match obj.get("fresh_rng") {
-                    None => !mixed_rounding,
+                    None => !mixed_rounding && seed_policy.is_fresh(),
                     Some(Value::Bool(b)) => *b,
                     _ => return Err("leaf_selector"),
                 };
+                // A fixed seed is not a fresh draw: declaring both is a contradiction.
+                if fresh_rng && !seed_policy.is_fresh() {
+                    return Err("leaf_selector");
+                }
                 let rng_stream_id = match obj.get("rng_stream_id") {
                     None => None,
                     Some(v) => {
@@ -268,7 +280,7 @@ impl LeafSpec {
                         Some(s.to_owned())
                     }
                 };
-                if mixed_rounding && !fresh_rng {
+                if mixed_rounding && !fresh_rng && seed_policy.is_fresh() {
                     return Err("seed_not_fresh");
                 }
                 Ok(Self::LoadFreeLeafP {
@@ -276,6 +288,7 @@ impl LeafSpec {
                     mixed_rounding,
                     fresh_rng,
                     rng_stream_id,
+                    seed_policy,
                 })
             }
             _ => Err("leaf_selector"),
@@ -310,13 +323,21 @@ impl LeafSpec {
                 mixed_rounding,
                 fresh_rng,
                 rng_stream_id,
-            } => json!({
-                "form": "load_free_leaf_p",
-                "catalyst_bits": catalyst_bits,
-                "mixed_rounding": mixed_rounding,
-                "fresh_rng": fresh_rng,
-                "rng_stream_id": rng_stream_id
-            }),
+                seed_policy,
+            } => {
+                let mut d = json!({
+                    "form": "load_free_leaf_p",
+                    "catalyst_bits": catalyst_bits,
+                    "mixed_rounding": mixed_rounding,
+                    "fresh_rng": fresh_rng,
+                    "rng_stream_id": rng_stream_id
+                });
+                // The default policy adds nothing, so default designs describe byte-identically.
+                if !seed_policy.is_fresh() {
+                    d["seed_policy"] = seed_policy.to_json();
+                }
+                d
+            }
         }
     }
 }
@@ -775,7 +796,7 @@ struct AfAngle {
 
 impl AfAngle {
     fn new(mut num: BigInt, mut den: Nat, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16_384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("kick_census_or_limit");
         }
         if num.is_zero() {
@@ -1612,15 +1633,30 @@ pub fn apply_kick_ext(
             Nat::one()
         };
 
+        // The census of this step: the sites of one call, screened at every
+        // round multiplier (one for an uncontrolled product), at the step's
+        // widest register. Each distinct tap or leaf is one operation to
+        // enumerate and one more at every round, paid before screening.
+        let rounds = mults.len() as u64;
+        let mut budget = census_budget::Budget::new(
+            census_budget::census_cap(unit_sites, rounds, x.max(z)).unwrap_or(u128::MAX),
+        );
+        let mut pay = |units: usize| -> Result<()> {
+            budget
+                .charge_product(units as u64, rounds + 1)
+                .map_err(|()| "census_budget_exceeded")
+        };
         let is_shave = req["overflow"] == "shave";
         let rows = if is_shave {
             let rot_per_tap = if controlled { 5u64 } else { 3u64 };
             let expected_taps = unit_sites / rot_per_tap;
             let taps = enumerate_shave_taps(req, x, z, scale, modulus, hrs, expected_taps)?;
+            pay(taps.len())?;
             screen_shave_taps_kick(&taps, &mults, &mod_n, controlled, cap, eps, rate)
         } else {
             let (leaves, already_signed, _) =
                 build_step_leaves(req, sx, sz, &shifts, scale, modulus)?;
+            pay(leaves.len())?;
             screen_leaves_kick(&leaves, &mults, &mod_n, cap, eps, rate, already_signed)
         };
 
@@ -2024,12 +2060,6 @@ fn b2_width(sites: &Nat, max_ppb: u64) -> Result<(u64, u64)> {
     Err("error_limit")
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
-}
-
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -2049,16 +2079,63 @@ fn cma_pareto(mut plans: Vec<CmaPlan>) -> Vec<CmaPlan> {
     front
 }
 
+/// One census row of the catalytic leaf: the operand widths of a leaf shape
+/// (two on a PhaseProduct leaf, three on a PhaseTripleProduct leaf) and how
+/// many of them the design calls. The full board carries pair leaves only, so
+/// its call site builds `pair` shapes; the three-operand bound is scaffolding
+/// pinned by the unit test `cma_shape_triple_bound`.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CmaShape {
+    pub widths: [u32; 3],
+    pub operands: u8,
+    pub count: u64,
+}
+
+impl CmaShape {
+    pub fn pair(lx: u64, lz: u64, count: u64) -> Result<Self> {
+        Ok(Self {
+            widths: [small32(lx)?, small32(lz)?, 0],
+            operands: 2,
+            count,
+        })
+    }
+
+    /// The product's bit width: every operand's bits.
+    fn bits(&self) -> u64 {
+        self.widths[..self.operands as usize]
+            .iter()
+            .map(|&w| u64::from(w))
+            .sum()
+    }
+
+    /// The exact shift bound on the product: each operand spends one bit on
+    /// its sign, so |P| <= 2^(bits - operands); `drop = operands - 2`.
+    fn drop(&self) -> u64 {
+        u64::from(self.operands) - 2
+    }
+}
+
+fn small32(v: u64) -> Result<u32> {
+    u32::try_from(v).map_err(|_| "leaf_selector")
+}
+
 fn optimize_cma_shapes(
-    shapes: &BTreeMap<(u64, u64), u64>,
+    shapes: &[CmaShape],
     per_shape: bool,
     claim_str: &str,
 ) -> Result<(CmaPlan, u64, Vec<u64>)> {
     let mut by_n: BTreeMap<u64, u64> = BTreeMap::new();
-    for (&(lx, lz), &count) in shapes {
-        *by_n.entry(lx + lz).or_insert(0) += count;
+    let mut drop_by_n: BTreeMap<u64, u64> = BTreeMap::new();
+    for shape in shapes {
+        *by_n.entry(shape.bits()).or_insert(0) += shape.count;
+        let drop = drop_by_n.entry(shape.bits()).or_insert(shape.drop());
+        if *drop != shape.drop() {
+            // One n, two operand counts: the bound would not be exact.
+            return Err("leaf_selector");
+        }
     }
     let max_n = *by_n.keys().next_back().ok_or("no_catalytic_shape")?;
+    let drop_of = |n: u64| -> u64 { drop_by_n.get(&n).copied().unwrap_or(0) };
     let shift = max_n + 66;
     let pi_n = pi_up_num();
     let pi_d = pi_up_den();
@@ -2069,7 +2146,7 @@ fn optimize_cma_shapes(
     let mut group_ns: Vec<u64> = Vec::new();
     if per_shape {
         for (&n, &count) in &by_n {
-            let w_shift = shift + n - 2;
+            let w_shift = shift + n - 2 - drop_of(n);
             groups.push((n, count, Nat::from(count) << (w_shift as usize)));
             group_ns.push(n);
         }
@@ -2077,7 +2154,7 @@ fn optimize_cma_shapes(
         let mut weighted = Nat::zero();
         let mut total_cnt = 0u64;
         for (&n, &count) in &by_n {
-            weighted += Nat::from(count) << ((shift + n - 2) as usize);
+            weighted += Nat::from(count) << ((shift + n - 2 - drop_of(n)) as usize);
             total_cnt = total_cnt
                 .checked_add(count)
                 .ok_or("catalyst_census_or_limit")?;
@@ -2094,7 +2171,7 @@ fn optimize_cma_shapes(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_group_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_group_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -2108,10 +2185,11 @@ fn optimize_cma_shapes(
         }];
         for &(n, count, ref weighted) in &groups {
             let mut next = Vec::new();
-            let lo_g = n.saturating_sub(2 + width);
+            let drop = drop_of(n);
+            let lo_g = n.saturating_sub(2 + drop + width);
             let mut min_u: Option<Nat> = None;
             let mut dominated_streak = 0u32;
-            for g in lo_g..=n + 63 {
+            for g in lo_g..=n + 63 - drop {
                 let units = (weighted >> (g as usize))
                     + (Nat::from(g.div_ceil(2).saturating_mul(count)) << (shift as usize));
                 if let Some(ref best_u) = min_u {
@@ -2128,7 +2206,7 @@ fn optimize_cma_shapes(
                 if units > cap {
                     continue;
                 }
-                let Some(ands) = cma_rows(width, g).checked_mul(count) else {
+                let Some(ands) = tariffs::cma_rows(width, g).checked_mul(count) else {
                     continue;
                 };
                 effort += front.len();
@@ -2680,8 +2758,12 @@ pub fn apply_primitive_and_leaf(
             if cat_shapes.is_empty() {
                 return Err("no_catalytic_shape");
             }
+            let census = cat_shapes
+                .iter()
+                .map(|(&(lx, lz), &count)| CmaShape::pair(lx, lz, count))
+                .collect::<Result<Vec<_>>>()?;
             let (plan, shift, group_ns) =
-                optimize_cma_shapes(&cat_shapes, cma_cutoff.is_some(), &cma_err)?;
+                optimize_cma_shapes(&census, cma_cutoff.is_some(), &cma_err)?;
             let w_bits = plan.width;
             max_cma_w = max_cma_w.max(w_bits);
             let guard_by_n: BTreeMap<u64, u64> = if cma_cutoff.is_some() {
@@ -2708,7 +2790,7 @@ pub fn apply_primitive_and_leaf(
                     for (&(lx, lz), &c) in &p_cat {
                         let g = guard_by_n[&(lx + lz)];
                         ands_call = ands_call
-                            .checked_add(cma_rows(w_bits, g) * c)
+                            .checked_add(tariffs::cma_rows(w_bits, g) * c)
                             .ok_or("catalyst_census_or_limit")?;
                         rem_rot_call += (lx + lz) * c;
                         if !already_signed {
@@ -3099,26 +3181,25 @@ fn apply_design_wide_leaf(
         mixed_rounding,
         fresh_rng,
         rng_stream_id,
+        seed_policy,
     }) = leaf
     {
-        if *mixed_rounding && !*fresh_rng {
+        if *mixed_rounding && !*fresh_rng && seed_policy.is_fresh() {
             return Err("seed_not_fresh");
         }
         let b = *catalyst_bits;
-        // Align conservative B1 ConstKickback T-cost for `mixed_rounding` to `4 * b`
-        // (matching `rotation_pricing.rs::MixedRoundingB1` and `native_synthesis::price_mixed_rounding_b1_exact`;
-        // deterministic rounding keeps `4 * (b - 2)` where bottom 2 bits are exact Clifford Z/S, and catalyst
-        // preparation `(b - 3)` rotations are charged separately in `load_free_prep`).
-        let kick_ands_per_site = if *mixed_rounding {
-            b
-        } else {
-            b.saturating_sub(2).max(1)
-        };
-        let t_per_site = 4 * kick_ands_per_site;
-        // Self-attested `fresh_rng: true` without an explicit `rng_stream_id` transcript
-        // commitment is honestly capped at `"MODEL"` (`"BOUND"` requires deterministic rounding
-        // or an explicit non-empty `rng_stream_id`).
-        let cost_basis = if *mixed_rounding && rng_stream_id.is_none() {
+        // Every leaf rotation becomes one site kick, priced by the one site law
+        // (`tariffs::load_free_site`); deterministic rounding keeps its bottom two
+        // bits Clifford. The catalyst's `b - 3` preparation rotations are charged
+        // separately in `load_free_prep`.
+        let (kick_ands_per_site, t_per_site, site_resident, site_transient) =
+            tariffs::load_free_site(u32::try_from(b).map_err(|_| "leaf_selector")?, *mixed_rounding)
+                .ok_or("leaf_selector")?;
+        // Self-attested fresh draws are honestly capped at `"MODEL"`. `"BOUND"` needs a
+        // deterministic rounding: `mixed_rounding: false`, or a fixed seed (priced at its linear
+        // deterministic bound below). An `rng_stream_id` is a label, not a committed transcript,
+        // and never upgrades the basis.
+        let cost_basis = if *mixed_rounding && !seed_policy.rounding_is_deterministic() {
             "MODEL"
         } else {
             "BOUND"
@@ -3127,6 +3208,7 @@ fn apply_design_wide_leaf(
         let mut total_sites = Nat::zero();
         let mut total_phase_t = Nat::zero();
         let mut target_indices = Vec::new();
+        let mut any_controlled_site = false;
         if let Some(parts) = ledger["parts"].as_array() {
             for (idx, part) in parts.iter().enumerate() {
                 if !design_wide_target(roles, part) {
@@ -3134,34 +3216,32 @@ fn apply_design_wide_leaf(
                 }
                 let r = nat(&part["rotations"])?;
                 if !r.is_zero() {
-                    total_sites += r;
+                    total_sites += &r;
                     target_indices.push(idx);
+                    let role = part["role"].as_str().unwrap_or("");
+                    let req = roles.get(role).unwrap_or(&Value::Null);
+                    any_controlled_site |= part["reference"]["controlled"] == true
+                        || collect_part_leaf_shapes(req, part, hrs_sites_owned)
+                            .map(|s| s.keys().any(|k| k.2))
+                            .unwrap_or(false);
                 }
             }
         }
-        // Exact integer rounding error bound (linear pi/2^b deterministic; quadratic 5/2^(2b) mixed)!
-        // The same bound in units of 10^-60, rounded up once.
+        // Exact integer rounding error bound per site, from the one rotation pricer: quadratic
+        // 5/2^(2b) for mixed rounding with fresh per-site draws, linear pi/2^b for deterministic
+        // rounding and for a fixed seed (sites reading one draw are correlated). Summed over the
+        // sites, in ppb and in units of 10^-60, each rounded up once.
+        let (site_num, site_den) = rounding_bound_per_site(seed_policy, *mixed_rounding, b);
         let rounding_units60 = if total_sites.is_zero() {
             Nat::zero()
-        } else if *mixed_rounding {
-            let den = Nat::one() << ((2 * b) as usize);
-            (&total_sites * 5u32 * units60_scale() + &den - 1u32) / &den
         } else {
-            let den = pi_up_den() << (b as usize);
-            (pi_up_num() * &total_sites * units60_scale() + &den - 1u32) / &den
+            (&site_num * &total_sites * units60_scale() + &site_den - 1u32) / &site_den
         };
         let rounding_ppb = if total_sites.is_zero() {
             0u64
-        } else if *mixed_rounding {
-            let num = &total_sites * 5u32 * BILLION;
-            let den = Nat::one() << ((2 * b) as usize);
-            loss_ppb((num + &den - 1u32) / &den)
         } else {
-            let pi_n = pi_up_num();
-            let pi_d = pi_up_den();
-            let num = &pi_n * &total_sites * BILLION;
-            let den = &pi_d << (b as usize);
-            loss_ppb((num + &den - 1u32) / &den)
+            let num = &site_num * &total_sites * BILLION;
+            loss_ppb((num + &site_den - 1u32) / &site_den)
         };
         // The rounding loss sits outside the rotation pool, beside the other
         // transform reservations: the run's whole ledger is checked against
@@ -3176,13 +3256,30 @@ fn apply_design_wide_leaf(
                 let old_b = nat(&part["base_T"])?;
                 let add_t = &r * t_per_site;
                 let add_u = &unit_r * t_per_site;
-                part["base_T"] = json!((&old_b + &add_t).to_string());
+                let role = part["role"].as_str().unwrap_or("");
+                let req = roles.get(role).unwrap_or(&Value::Null);
+                let is_shave = strip_leaf_overlay(req)["overflow"] == "shave";
+                // A controlled grow product bill included 4 * r T for leaf-level controlled rotations;
+                // the load-free kickback replaces those rotations with its own kick ANDs (at 0 T
+                // extra for the exact global phase / S fixup), so subtract that 4 * r surcharge.
+                // (An ancilla-free shave walk uses CP/CCP taps without leaf-level 4*r surcharge.)
+                let ctrl_sub_tot = if part["reference"]["controlled"] == true && !is_shave {
+                    take_nat(&r * 4u32, &old_b)?
+                } else {
+                    Nat::zero()
+                };
+                let ctrl_sub_unit = if part["reference"]["controlled"] == true && !is_shave {
+                    take_nat(&unit_r * 4u32, &unit_b)?
+                } else {
+                    Nat::zero()
+                };
+                part["base_T"] = json!(((&old_b - ctrl_sub_tot) + &add_t).to_string());
                 part["rotations"] = json!("0");
                 part["per_call"] = json!({
-                    "base_T": (unit_b + add_u).to_string(),
+                    "base_T": ((unit_b - ctrl_sub_unit) + add_u).to_string(),
                     "rotations": "0"
                 });
-                let p_extra = integer(&part["phase_extra"])? + b.saturating_sub(2);
+                let p_extra = integer(&part["phase_extra"])? + site_transient;
                 part["phase_extra"] = json!(p_extra);
                 *transient = (*transient).max(p_extra);
                 part["reference"]["leaf_method"] = json!("load_free_leaf_p");
@@ -3202,35 +3299,50 @@ fn apply_design_wide_leaf(
             }
         }
         if !total_sites.is_zero() {
-            *resident = resident.checked_add(b).ok_or("transform_workspace")?;
+            *resident = resident.checked_add(site_resident).ok_or("transform_workspace")?;
             commit_workspace(
                 ledger,
                 *transient,
                 *resident,
-                Some(("load_free_catalyst", b)),
+                Some(("load_free_catalyst", site_resident)),
                 "load_free_workspace",
             )?;
         }
-        return Ok((
-            Some(json!({
-                "kind": "load_free_leaf_p",
-                "schema": "forshor.load-free-leaf-p/v1",
-                "catalyst_bits": b,
-                "mixed_rounding": mixed_rounding,
-                "fresh_rng": fresh_rng,
-                "rng_stream_id": rng_stream_id,
-                "kick_ands_per_site": kick_ands_per_site,
-                "t_per_site": t_per_site,
-                "loaded_ancillas_eliminated": ancillas_eliminated,
-                "sites": total_sites.to_string(),
-                "phase_T": total_phase_t.to_string(),
-                "rounding_ppb_ceil": rounding_ppb,
-                "rounding_units60": rounding_units60.to_string(),
-                "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
-                "cost_basis": cost_basis
-            })),
-            rounding_ppb,
-        ));
+        let mut evidence = json!({
+            "kind": "load_free_leaf_p",
+            "schema": "forshor.load-free-leaf-p/v1",
+            "catalyst_bits": b,
+            "mixed_rounding": mixed_rounding,
+            "fresh_rng": fresh_rng,
+            "rng_stream_id": rng_stream_id,
+            "kick_ands_per_site": kick_ands_per_site,
+            "t_per_site": t_per_site,
+            "loaded_ancillas_eliminated": ancillas_eliminated,
+            "sites": total_sites.to_string(),
+            "phase_T": total_phase_t.to_string(),
+            "rounding_ppb_ceil": rounding_ppb,
+            "rounding_units60": rounding_units60.to_string(),
+            "preparation_owner": if total_sites.is_zero() { Value::Null } else { json!("load_free_prep") },
+            "cost_basis": cost_basis
+        });
+        // Controlled sites keep an exact global phase: the kickback is built from temporary
+        // ANDs that carry their terminal S, so no -i is left on the control. The key is
+        // reported only when at least one site is controlled. If a -i were ever proved, the
+        // fix would be S = diag(1, i) at 0 T and no Q, reported as `phase_fix` instead.
+        if any_controlled_site {
+            evidence["global_phase"] = json!("exact");
+        }
+        // The default policy adds no key, so default receipts stay byte-identical.
+        if let Some(c) = seed_policy.commitment_hex() {
+            evidence["seed_policy"] = json!(seed_policy.name());
+            evidence["seed_commitment"] = json!(c);
+            evidence["rounding_bound"] = json!(if *mixed_rounding {
+                "linear_deterministic"
+            } else {
+                "linear"
+            });
+        }
+        return Ok((Some(evidence), rounding_ppb));
     }
 
     // 3. Top-level primitive = adaptive-b3 (enforce strict atlas cap & pool cap)
@@ -3244,9 +3356,12 @@ fn apply_design_wide_leaf(
                 }
             }
         }
-        // siteAllowance = 1 / 225_000_000_000 -> ceil(sites / 225) ppb, outside the
-        // rotation pool like every transform reservation (checked with the whole ledger).
-        let allowance_ppb = loss_ppb((&total_sites + 224u64) / 225u64);
+        // The atlas's per-site allowance -> ceil(sites * 10^9 / allowance_den) ppb,
+        // outside the rotation pool like every transform reservation (checked with
+        // the whole ledger).
+        let atlas = &b3_atlas::ATLASES[0];
+        let allowance_den = Nat::from(atlas.allowance_den);
+        let allowance_ppb = loss_ppb((&total_sites * BILLION + &allowance_den - 1u32) / &allowance_den);
         if let Some(parts) = ledger["parts"].as_array_mut() {
             for part in parts.iter_mut() {
                 if !design_wide_target(roles, part) {
@@ -3260,8 +3375,8 @@ fn apply_design_wide_leaf(
                 let unit_r = nat(&part["per_call"]["rotations"])?;
                 let unit_b = nat(&part["per_call"]["base_T"])?;
                 let old_b = nat(&part["base_T"])?;
-                let phase_t = (&r * 114_001u64 + 99u64) / 100u64;
-                let unit_pt = (&unit_r * 114_001u64 + 99u64) / 100u64;
+                let phase_t = (&r * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
+                let unit_pt = (&unit_r * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let new_b = &old_b + &phase_t;
                 part["base_T"] = json!(new_b.to_string());
                 part["rotations"] = json!("0");
@@ -3283,17 +3398,20 @@ fn apply_design_wide_leaf(
                 "kind": "adaptive_b3",
                 "backend": "adaptive-b3",
                 "rule": "standalone-b3-certified-digits/v1",
-                "atlas_sha256": B3_ATLAS_SHA256,
+                "atlas_sha256": atlas.sha256,
                 "t_kind": "expected_adaptive",
-                "phase_expected_t_per_site": "114001/100",
+                "phase_expected_t_per_site": format!("{}/{}", atlas.t_num, atlas.t_den),
                 "sites": total_sites.to_string(),
                 "phase_expected_T": total_phase_t.to_string(),
                 "resident_catalyst": 0,
                 "site_allowance_ppb": allowance_ppb,
-                "site_allowance_units60": ((&total_sites * units60_scale() + 224_999_999_999u64) / 225_000_000_000u64).to_string(),
+                "error_unit": "half_diamond",
+                "site_allowance_units60": ((&total_sites * units60_scale() + (&allowance_den - 1u32)) / &allowance_den).to_string(),
                 "scope": "local adaptive B3 expectation; probe measures and resets (0 resident catalyst); not a worst-case ceiling"
             })),
-            allowance_ppb,
+            // What the sites take from the pool: their half-diamond bound at
+            // the active rule's weight, so the reservation matches the ledger.
+            super::exact_ledger::charged_ppb(allowance_ppb, forshor_schema::budget::ErrorUnit::HalfDiamond),
         ));
     }
     Ok((None, 0))
@@ -3513,5 +3631,139 @@ mod tests {
             take_nat(Nat::from(4u8), &Nat::from(3u8)),
             Err("overlay_census_exceeds_charge")
         );
+    }
+
+    // The three-operand census row: the same product width with one more
+    // operand has a product half as large (|P| <= 2^(bits - operands)), so
+    // its rounding never needs more rows; one width cannot carry two bounds.
+    #[test]
+    fn cma_shape_triple_bound() {
+        let pair = CmaShape::pair(69, 69, 100).unwrap();
+        let triple = CmaShape { widths: [46, 46, 46], operands: 3, count: 100 };
+        assert_eq!((pair.bits(), pair.drop()), (138, 0));
+        assert_eq!((triple.bits(), triple.drop()), (138, 1));
+        let (p, ..) = optimize_cma_shapes(&[pair], false, "1e-3").unwrap();
+        let (t, ..) = optimize_cma_shapes(&[triple], false, "1e-3").unwrap();
+        assert!(t.ands <= p.ands);
+        assert_eq!(optimize_cma_shapes(&[pair, triple], true, "1e-3").err(), Some("leaf_selector"));
+    }
+
+    const FIXED: &str = "abababababababababababababababababababababababababababababababab";
+
+    /// One uncontrolled product part with `rotations` leaf sites, priced through the same
+    /// overlay function every compose call uses.
+    fn price_leaf(leaf: &Value, rotations: u64) -> Result<(Value, u64, Value)> {
+        let spec = LeafSpec::parse(leaf)?;
+        let part = json!({
+            "role": "product", "count": 1, "base_T": "1000",
+            "rotations": rotations.to_string(),
+            "per_call": {"base_T": "1000", "rotations": rotations.to_string()},
+            "phase_extra": 10,
+            "reference": {"kernel": "standalone_product", "xw": 4, "zw": 4, "controlled": false}
+        });
+        let mut ledger = json!({
+            "registers": 0, "live_extra": 10, "Q_live": 10, "Q_disjoint": 10, "disjoint_extra": 10,
+            "disjoint_half_open": {"product": [0, 10]}, "parts": [part], "evidence": {}
+        });
+        let roles = json!({"product": {}});
+        let (ev, ppb) =
+            apply_primitive_and_leaf(&roles, &mut ledger, None, Some(&spec), 5_000_000, 0, 0, u64::MAX)?;
+        Ok((ev.ok_or("leaf_not_offered")?, ppb, ledger))
+    }
+
+    fn leaf(extra: Value) -> Value {
+        let mut l = json!({"form": "load_free_leaf_p", "catalyst_bits": 20, "mixed_rounding": true});
+        for (k, v) in extra.as_object().unwrap() {
+            l[k] = v.clone();
+        }
+        l
+    }
+
+    #[test]
+    fn default_seed_policy_is_fresh_and_byte_identical() {
+        // No seed_policy key and an explicit fresh policy give the same bytes everywhere.
+        for base in [json!({"fresh_rng": true}), json!({"mixed_rounding": false, "fresh_rng": true})] {
+            let plain = leaf(base.clone());
+            let mut explicit = plain.clone();
+            explicit["seed_policy"] = json!({"kind": "fresh_per_site_shot"});
+            let a = price_leaf(&plain, 2).unwrap();
+            let b = price_leaf(&explicit, 2).unwrap();
+            assert_eq!(serde_json::to_vec(&a.0).unwrap(), serde_json::to_vec(&b.0).unwrap());
+            assert_eq!(a.1, b.1);
+            assert_eq!(serde_json::to_vec(&a.2).unwrap(), serde_json::to_vec(&b.2).unwrap());
+            assert!(a.0.get("seed_policy").is_none());
+            assert_eq!(
+                LeafSpec::parse(&plain).unwrap().describe(),
+                LeafSpec::parse(&explicit).unwrap().describe()
+            );
+        }
+        // The fresh mixed item is the quadratic 2 * 5 / 2^40, rounded up once to 10^-60.
+        let (ev, _, _) = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        let den = Nat::one() << 40usize;
+        let want = (Nat::from(10u32) * units60_scale() + &den - 1u32) / &den;
+        assert_eq!(ev["rounding_units60"], json!(want.to_string()));
+    }
+
+    #[test]
+    fn shared_draw_prices_at_deterministic_bound() {
+        // Two load_free sites read one committed draw: the item is 2 * pi / 2^b (linear).
+        let fresh = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        let shared =
+            price_leaf(&leaf(json!({"seed_policy": {"kind": "fixed", "commitment": FIXED}})), 2).unwrap();
+        let den = pi_up_den() << 20usize;
+        let linear = (pi_up_num() * 2u32 * units60_scale() + &den - 1u32) / &den;
+        assert_eq!(shared.0["rounding_units60"], json!(linear.to_string()));
+        assert_ne!(shared.0["rounding_units60"], fresh.0["rounding_units60"]);
+        assert_eq!(shared.0["seed_policy"], "fixed");
+        assert_eq!(shared.0["seed_commitment"], FIXED);
+        assert_eq!(shared.0["rounding_bound"], "linear_deterministic");
+        // T is unchanged: same circuit, same sites, same parts.
+        assert_eq!(shared.0["phase_T"], fresh.0["phase_T"]);
+        assert_eq!(shared.0["t_per_site"], fresh.0["t_per_site"]);
+        assert_eq!(shared.2["parts"], fresh.2["parts"]);
+        // A fixed seed is deterministic, so its rounding is a bound.
+        assert_eq!(shared.0["cost_basis"], "BOUND");
+        // Under a fixed seed fresh_rng may be false (it is), but never true.
+        assert!(price_leaf(
+            &leaf(json!({"fresh_rng": false, "seed_policy": {"kind": "fixed", "commitment": FIXED}})),
+            2
+        )
+        .is_ok());
+        assert_eq!(
+            price_leaf(&leaf(json!({"fresh_rng": true, "seed_policy": {"kind": "fixed", "commitment": FIXED}})), 2)
+                .unwrap_err(),
+            "leaf_selector"
+        );
+        // Stale draws without a fixed seed stay refused.
+        assert_eq!(price_leaf(&leaf(json!({"fresh_rng": false})), 2).unwrap_err(), "seed_not_fresh");
+        // Malformed policies are selector errors.
+        for bad in [json!("fixed"), json!({"kind": "fixed"}), json!({"kind": "fixed", "commitment": "AB"}),
+                    json!({"kind": "fresh_per_site_shot", "commitment": FIXED}), json!({"kind": "lottery"})] {
+            assert_eq!(price_leaf(&leaf(json!({"seed_policy": bad})), 2).unwrap_err(), "leaf_selector");
+        }
+    }
+
+    #[test]
+    fn rng_stream_id_alone_stays_model() {
+        let (ev, _, _) =
+            price_leaf(&leaf(json!({"fresh_rng": true, "rng_stream_id": "sha256:fresh-stream-001"})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "MODEL");
+        assert_eq!(ev["rng_stream_id"], "sha256:fresh-stream-001");
+        let (ev, _, _) = price_leaf(&leaf(json!({"fresh_rng": true})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "MODEL");
+        let (ev, _, _) = price_leaf(&leaf(json!({"mixed_rounding": false, "fresh_rng": true})), 2).unwrap();
+        assert_eq!(ev["cost_basis"], "BOUND");
+    }
+
+    #[test]
+    fn far_threshold_16384_rounds_no_saturation() {
+        for rounds in [32_767u64, 32_768] {
+            let original_rotations = rounds * (16_384 + 16_683);
+            let eps = 0.005 / original_rotations as f64;
+            for cap in 4..=32 {
+                let far = far_threshold(eps, cap);
+                assert!(far.is_some_and(|v| v < (1u128 << 62)), "cap={cap} far={far:?}");
+            }
+        }
     }
 }

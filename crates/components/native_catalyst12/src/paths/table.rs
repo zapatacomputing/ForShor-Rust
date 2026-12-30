@@ -1,11 +1,11 @@
 //! 11E census exact-width interpreter. B1.5 verifies point rows and restoration.
-use super::{check_time, Result};
+use super::{charge, Result};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, Zero};
 use serde::Deserialize;
 use serde_json::Number;
 use std::collections::BTreeSet;
-use std::time::Instant;
+use census_budget::Budget;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +71,7 @@ pub struct Table {
 }
 
 impl Table {
-    fn compile(band: Band, start: Instant) -> Result<Self> {
+    fn compile(band: Band, budget: &mut Budget) -> Result<Self> {
         let k = band.k;
         if !(2..=64).contains(&k) || band.points.len() != 2 * k - 1 {
             return Err("unsupported PP radix or checkpoint count".into());
@@ -114,15 +114,15 @@ impl Table {
             });
         }
         for op in band.ops {
-            check_time(start)?;
+            charge(budget, 1)?;
             let dst = *op.get(1).filter(|&&i| i < k).ok_or("bad register")?;
             match op.as_slice() {
-                [0, _, shift] if *shift <= 4096 => {
+                [0, _, shift] if (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for c in &mut rows[dst] {
                         *c <<= *shift;
                     }
                 }
-                [1, _, shift] if *shift <= 4096 => {
+                [1, _, shift] if (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for c in &mut rows[dst] {
                         let reduced = &*c >> *shift;
                         if &reduced << *shift != *c {
@@ -136,7 +136,7 @@ impl Table {
                         *c = -&*c;
                     }
                 }
-                [3, _, src, sign, shift] if *src < k && *sign <= 1 && *shift <= 4096 => {
+                [3, _, src, sign, shift] if *src < k && *sign <= 1 && (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for j in 0..k {
                         let term = &rows[*src][j] << *shift;
                         if *sign == 1 {
@@ -152,7 +152,7 @@ impl Table {
                 }
                 _ => return Err("unsupported PP operation or shift".into()),
             }
-            if rows[dst].iter().any(|v| v.bits() > 8192) {
+            if rows[dst].iter().any(|v| v.bits() > 2 * forshor_schema::geometry::limits::MAX_SHIFT) {
                 return Err("coefficient exceeds 8192 bits".into());
             }
             states.insert(Envelope::new(&rows[dst]));
@@ -186,7 +186,7 @@ impl Table {
     }
 }
 
-pub fn compile(bands: Vec<Band>, start: Instant) -> Result<Vec<Table>> {
+pub fn compile(bands: Vec<Band>, budget: &mut Budget) -> Result<Vec<Table>> {
     if bands.is_empty()
         || bands.len() > 4096
         || bands.iter().map(|b| b.ops.len()).sum::<usize>() > 262_144
@@ -195,6 +195,6 @@ pub fn compile(bands: Vec<Band>, start: Instant) -> Result<Vec<Table>> {
     }
     bands
         .into_iter()
-        .map(|band| Table::compile(band, start))
+        .map(|band| Table::compile(band, budget))
         .collect()
 }

@@ -1,0 +1,17 @@
+{
+  "_": "counts executed by oracle/tests/test_binary_lookup.py; do not hand-edit",
+  "counts": {
+    "bilinear_12_6": 8166,
+    "bilinear_4_2": 22,
+    "bilinear_8_4": 494,
+    "packed_12_6": 114,
+    "packed_4_1": 8,
+    "packed_8_3": 52,
+    "rolling_12": 8166,
+    "rolling_4": 22,
+    "rolling_8": 494,
+    "rolling_m_and_12": 4083,
+    "rolling_m_and_4": 11,
+    "rolling_m_and_8": 247
+  }
+}

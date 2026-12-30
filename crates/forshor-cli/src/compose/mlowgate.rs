@@ -121,7 +121,7 @@ pub fn ff_angle_exact(j: u32, record: &[u8]) -> Result<(BigInt, BigUint)> {
     if j == 0 {
         return Ok((BigInt::zero(), BigUint::one()));
     }
-    if j > 16_384 {
+    if u64::from(j) > forshor_schema::geometry::limits::MAX_FF_J {
         return Err("mlowgate_ff_j_limit");
     }
     if record.len() < j as usize {
@@ -755,12 +755,12 @@ pub fn validate_mlowgate(doc: &Value) -> Result<ReadoutStructure> {
                     return Err("mlowgate_control_mismatch");
                 }
                 let j = bounded_nat(&nobj["j"])?;
+                let j_u32 = u32::try_from(j).map_err(|_| "mlowgate_ff_j_limit")?;
+                if u64::from(j_u32) > forshor_schema::geometry::limits::MAX_FF_J {
+                    return Err("mlowgate_ff_j_limit");
+                }
                 if j > measured.len() as u64 {
                     return Err("mlowgate_noncausal_ffphase");
-                }
-                let j_u32 = u32::try_from(j).map_err(|_| "mlowgate_ff_j_limit")?;
-                if j_u32 > 16_384 {
-                    return Err("mlowgate_ff_j_limit");
                 }
                 let sample_rec = vec![0u8; j_u32 as usize];
                 let _ = ff_angle_exact(j_u32, &sample_rec)?;
@@ -1087,5 +1087,12 @@ mod tests {
             validate_mlowgate(&bad_add).unwrap_err(),
             "mlowgate_duplicate_qubit"
         );
+    }
+
+    #[test]
+    fn ff_j_bounds() {
+        let rec = vec![0u8; 32_769];
+        assert!(ff_angle_exact(32_768, &rec).is_ok());
+        assert_eq!(ff_angle_exact(32_769, &rec).unwrap_err(), "mlowgate_ff_j_limit");
     }
 }

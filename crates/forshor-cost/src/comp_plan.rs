@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forshor_schema::rotation_pricing::{controlled_rotation, ControlledKind};
 use forshor_schema::{
-    price_rotations, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat, CoercionEdgeRecord,
+    price_rotations_sited, AncillaDiscipline, AssuranceCert, AssuranceGrade, BigRat, CoercionEdgeRecord,
     CompNode, CompPlanIR, CompPlanReport, ContextAlgebra, CostAlgebra, CostBasis, ExactRat,
     MetricBasis, PhaseVerifierKind, Refusal, RefusalClass, RegisterEncoding, RegisterPin,
     RotationPricingMode, SubroutineTy, SymCostSpec, SymExpr, WirePolarity, COMP_PLAN_SCHEMA,
@@ -1328,12 +1328,38 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     };
     let mut compiled = compile_node(&mut ctx, &ir.root, 0)?;
 
+    // Price the combinator tree through decode_comp_plan and design::price_census.
+    match crate::decode_comp_plan::price_comp_plan(ir) {
+        Ok((folded, _)) => {
+            compiled.ty.cost.and_pairs = folded.and_pairs;
+            compiled.ty.cost.toffoli_ccx = folded.toffoli_ccx;
+            compiled.ty.cost.rotations = folded.rotations;
+            compiled.ty.cost.clifford_1q = folded.clifford_1q;
+            compiled.ty.cost.clifford_2q = folded.clifford_2q;
+            compiled.ty.cost.meas_mx = folded.meas_mx;
+            compiled.ty.cost.live_q = folded.live_q;
+            compiled.ty.ancilla.clean_disjoint = folded.clean_disjoint;
+        }
+        Err(r) if r.class == RefusalClass::Limit => return Err(r),
+        Err(_) => legacy_comp_plan_fold(),
+    }
+
     // Price folded rotations using 100% float-free shared rotation_pricing!
-    let rot_price = price_rotations(
+    // A mixed-rounding rotation is one catalytic site kick against the catalyst,
+    // priced by the one site law: (ANDs, T, resident catalyst, transient carries).
+    // A catalyst width the law has no site for is refused by the mode's own checks.
+    let site = match ir.rotation_pricing {
+        RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => {
+            u32::try_from(catalyst_bits).ok().and_then(|b| tariffs::load_free_site(b, true))
+        }
+        _ => None,
+    };
+    let rot_price = price_rotations_sited(
         ir.rotation_pricing,
         compiled.ty.cost.rotations,
         &eps_num,
         &eps_den,
+        site.map(|(_, t, _, _)| t),
     )?;
     compiled.ty.cost.t_rot_num = rot_price.total_t_num.clone();
     compiled.ty.cost.t_rot_den = rot_price.total_t_den.clone();
@@ -1428,16 +1454,28 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     // Charge resident phase-gradient catalyst ancilla qubits into live_q, disjoint_q,
     // and ancilla.catalytic_resident whenever catalyst-backed rotation pricing prices > 0 rotations.
     if compiled.ty.cost.rotations > 0 {
-        let cat_ancilla_q: u64 = match ir.rotation_pricing {
-            RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => catalyst_bits,
-            _ => 0,
+        // The site kicks hold the catalyst wires for the whole plan and one site's
+        // carries while it runs; both sit on top of the plan's own peak.
+        let (cat_resident_q, site_transient_q) = match site {
+            Some((_, _, resident, transient)) => (resident, transient),
+            None => (0, 0),
         };
+        let cat_ancilla_q = cat_resident_q + site_transient_q;
+        if site_transient_q > 0 {
+            let anc = &mut compiled.ty.ancilla;
+            anc.clean_peak = anc.clean_peak.checked_add(site_transient_q).ok_or_else(|| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "clean_peak site overflow")
+            })?;
+            anc.clean_disjoint = anc.clean_disjoint.checked_add(site_transient_q).ok_or_else(|| {
+                Refusal::new("E:comp-plan-overflow", RefusalClass::Limit, "clean_disjoint site overflow")
+            })?;
+        }
         if cat_ancilla_q > 0 {
             compiled.ty.ancilla.catalytic_resident = compiled
                 .ty
                 .ancilla
                 .catalytic_resident
-                .checked_add(cat_ancilla_q)
+                .checked_add(cat_resident_q)
                 .ok_or_else(|| {
                     Refusal::new(
                         "E:comp-plan-overflow",
@@ -1598,6 +1636,11 @@ pub fn compile_comp_plan(ir: &CompPlanIR) -> Result<CompPlanReport, Refusal> {
     })
 }
 
+pub fn legacy_comp_plan_fold() {
+    #[cfg(feature = "trap-legacy-fold")]
+    panic!("LEGACY_FOLD_REACHED(forshor_cost): comp_plan::legacy_comp_plan_fold");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1719,7 +1762,7 @@ mod tests {
     #[test]
     fn comp_plan_composes_rotation_and_catalyst_prep_error_and_refuses_budget_exceeded() {
         // 100 rotations + (24 - 3) = 21 catalyst prep rotations = 121 total error rotations.
-        // At eps = 1/1000: 5 / 2^48 <= 1/1000 holds, total theta_op = 121/1000 < 1 -> accepted at S4!
+        // At eps = 1/1000: 5 / 2^48 < 1/1000 holds, total theta_op = 121/1000 < 1 -> accepted at S4!
         let ok_ir = make_plan(
             make_leaf("r1", 10, 100, None, false),
             RotationPricingMode::MixedRoundingB1 {
@@ -1960,5 +2003,12 @@ mod tests {
         let rep_nested = compile_comp_plan(&nested).expect("nested ctrl");
         assert_eq!(rep_nested.compiled_ty.cost.and_pairs, 11);
         assert_eq!(rep_nested.t_arith, 44);
+    }
+
+    #[cfg(feature = "trap-legacy-fold")]
+    #[test]
+    #[should_panic(expected = "LEGACY_FOLD_REACHED")]
+    fn comp_plan_legacy_fold_is_trapped() {
+        legacy_comp_plan_fold();
     }
 }

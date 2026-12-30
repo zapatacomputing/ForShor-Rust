@@ -2,7 +2,8 @@
 //! including joint composition with catalytic steps and arithmeticCT drivers.
 
 use crate::parse::CmaSpec;
-use crate::{int, is_product, Result, Run, DATA, ROUNDS, WORK};
+use crate::{int, is_product, Result, Run};
+use legacy_shared::dims::Dims;
 use legacy_shared::census_product::{Engine, Route};
 use legacy_shared::census_table as table;
 use legacy_shared::precision::Scale;
@@ -13,7 +14,6 @@ use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-const SIDE: u64 = WORK as u64 + 1;
 
 fn binary64(a: &BigUint, b: &BigUint, nearest: bool) -> Result<f64> {
     if a.is_zero() || a >= b {
@@ -150,9 +150,9 @@ pub fn last_b3_refusal() -> Option<String> {
 /// Settle `submitted_primitive = adaptive-b3` on a grow HRS-PP-hybrid run.
 ///
 /// The probe replaces every rotation catalytic B2 would kick (the same
-/// sites, `settle_b2`'s rule): expected T 114001/100 per site, rounded up once
+/// sites, `settle_b2`'s rule): the atlas's expected T per site, rounded up once
 /// over the census; one probe qubit measured and reset, live only while its
-/// site runs; and the atlas's certified loss, 1/225000000000 per site, claimed
+/// site runs; and the atlas's certified loss per site, claimed
 /// from the pool after the declared losses. No gradient of its own: a scaled
 /// route's catalyst is prepared from the pool as without the primitive.
 ///
@@ -163,6 +163,7 @@ pub(crate) fn settle_b3<'a>(
     options: &'a Selection<'a>,
     scale: &Scale,
     delta: Option<(u128, u128)>,
+    requested_atlas: native_synthesis::AtlasRequest,
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
@@ -198,19 +199,17 @@ pub(crate) fn settle_b3<'a>(
         return Err("hybrid B3 has no active product site");
     }
     let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
-    let den = BigUint::from(225_000_000_000u64);
-    let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+    let rule = forshor_schema::budget::BudgetRule::ACTIVE;
     let left = &pool - &claimed;
-    if allowance >= left {
-        let max_sites = &left * &den / &scale.unit;
-        let text = format!(
-            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-             (1/225000000000 each, total within delta/2); required_ppb={}",
-            sites.div_ceil(225)
-        );
-        LAST_B3.with(|c| *c.borrow_mut() = Some(text));
-        return Err("kick_b3_atlas");
-    }
+    let atlas = match native_synthesis::select_atlas_in(sites, &left, &scale.unit, &rule, requested_atlas) {
+        Ok(a) => a,
+        Err(refusal) => {
+            let text = refusal.refusal_text();
+            LAST_B3.with(|c| *c.borrow_mut() = Some(text));
+            return Err("kick_b3_atlas");
+        }
+    };
+    let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
     let avail = &left - &allowance;
     let b_res = run.catalyst;
     let global = options.global.unwrap_or("ross_selinger");
@@ -225,8 +224,7 @@ pub(crate) fn settle_b3<'a>(
     if rs_rotations > 0 && synth_units.is_zero() {
         return Err("hybrid synthesis pool exhausted");
     }
-    let phase_t = u64::try_from((u128::from(sites) * 114_001).div_ceil(100))
-        .map_err(|_| "hybrid count overflow")?;
+    let phase_t = native_synthesis::b3_phase_t(sites, atlas).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run.cost.base.checked_add(phase_t).ok_or("hybrid count overflow")?;
     run.cost.rot = rs_rotations;
 
@@ -301,6 +299,7 @@ pub(crate) fn settle_b3<'a>(
         "phase_units": (&step_units + &allowance).to_string(),
         "catalytic_step_units": step_units.to_string(),
         "b3_allowance": format!("{allowance}/{}", scale.unit),
+        "b3_error_unit": "half_diamond",
         "prep_units": prep.to_string(),
         "synthesis_units": synth_units.to_string(),
         "per_use_down": eps_down,
@@ -308,11 +307,13 @@ pub(crate) fn settle_b3<'a>(
     });
     let detail = json!({
         "method": "adaptive-b3",
+        "atlas": native_synthesis::atlas_descriptor_json(atlas),
         "sites": sites,
-        "per_site_expected_T": "114001/100",
+        "per_site_expected_T": native_synthesis::b3_per_site_t(atlas),
         "phase_T": phase_t,
         "probe_qubits": 1,
-        "site_allowance": "1/225000000000",
+        "site_allowance": native_synthesis::b3_site_allowance(atlas),
+        "error_unit": "half_diamond",
         "resident": b_res,
         "t_kind": "expected_adaptive"
     });
@@ -404,11 +405,9 @@ pub(crate) fn settle_b2<'a>(
     let b2 = (4u64..=256)
         .find(|b| need <= (&b2_share << (*b as usize)))
         .ok_or("hybrid synthesis pool exhausted")?;
-    let carries = b2 - 3;
-    let per_site_t = 4 * carries + 1;
-    let b2_phase_t = b2_sites
-        .checked_mul(per_site_t)
-        .ok_or("hybrid count overflow")?;
+    let (b2_phase_t_128, carries) = b2u_kick::b2u_kick(b2_sites, b2 as u32, true);
+    let per_site_t = b2u_kick::b2r_site_t(b2 as u32);
+    let b2_phase_t = u64::try_from(b2_phase_t_128).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run
         .cost
         .base
@@ -546,6 +545,7 @@ pub(crate) fn settle_b2<'a>(
 type Shapes = BTreeMap<(u64, u64), u64>;
 
 struct ShapeWalker {
+    d: Dims,
     tables: Vec<table::Table>,
     root: Route,
     cache: HashMap<(u64, u64), Shapes>,
@@ -556,7 +556,7 @@ struct ShapeWalker {
 }
 
 impl ShapeWalker {
-    fn new(request: &Value) -> Result<Self> {
+    fn new(request: &Value, d: &Dims) -> Result<Self> {
         let bands: Vec<table::Band> =
             serde_json::from_value(request["bands"].clone()).map_err(|_| "cma bands")?;
         let tables = table::compile(bands).map_err(|_| "cma bands")?;
@@ -573,28 +573,28 @@ impl ShapeWalker {
         };
         let mut engine = Engine::for_request(request).map_err(|_| "cma census")?;
         let data = engine
-            .qft(&tables, &root, DATA as u64 + 1)
+            .qft(&tables, &root, d.data + 1)
             .map_err(|_| "cma census")?;
         let wide = engine
-            .qft(&tables, &root, DATA as u64 + 2)
+            .qft(&tables, &root, d.data + 2)
             .map_err(|_| "cma census")?;
         let work = engine
-            .qft(&tables, &root, WORK as u64)
+            .qft(&tables, &root, d.work)
             .map_err(|_| "cma census")?;
         let square = engine
-            .product(&tables, &root, SIDE, SIDE)
+            .product(&tables, &root, d.side, d.side)
             .map_err(|_| "cma census")?;
         let load = engine
-            .product(&tables, &root, DATA as u64 + 1, SIDE)
+            .product(&tables, &root, d.data + 1, d.side)
             .map_err(|_| "cma census")?;
         let unload = engine
-            .product(&tables, &root, DATA as u64 + 2, SIDE)
+            .product(&tables, &root, d.data + 2, d.side)
             .map_err(|_| "cma census")?;
         let sub = engine
-            .product(&tables, &root, SIDE, DATA as u64 + 2)
+            .product(&tables, &root, d.side, d.data + 2)
             .map_err(|_| "cma census")?;
         let site3 = engine
-            .product(&tables, &root, 2, DATA as u64 + 2)
+            .product(&tables, &root, 2, d.data + 2)
             .map_err(|_| "cma census")?;
         let mut x_cap = 0u64;
         let mut z_cap = 0u64;
@@ -607,17 +607,18 @@ impl ShapeWalker {
             z_cap = z_cap.max(s.rz);
         }
         let check_fit = |x: u64, z: u64| {
-            let (dx, dz) = (SIDE - x, SIDE - z);
+            let (dx, dz) = (d.side - x, d.side - z);
             dx <= x_cap && square.rx <= x_cap - dx && dz <= z_cap && square.rz <= z_cap - dz
         };
         Ok(Self {
+            d: *d,
             tables,
             root,
             cache: HashMap::new(),
             widths: HashMap::new(),
-            fits_load: check_fit(DATA as u64 + 1, SIDE),
-            fits_unload: check_fit(DATA as u64 + 2, SIDE),
-            fits_sub: check_fit(SIDE, DATA as u64 + 2),
+            fits_load: check_fit(d.data + 1, d.side),
+            fits_unload: check_fit(d.data + 2, d.side),
+            fits_sub: check_fit(d.side, d.data + 2),
         })
     }
 
@@ -692,10 +693,10 @@ impl ShapeWalker {
     fn slot_shapes(&mut self, slot: &str, source: &Value) -> Result<(Shapes, bool)> {
         if let Some(t) = source.get("arithmeticCT").and_then(Value::as_u64) {
             let width = match slot {
-                "cmpWide" => DATA as u64 + 2,
-                "qft2" | "cmpCarry" | "cmpAccum" => DATA as u64 + 1,
-                "exponent" => ROUNDS,
-                _ => WORK as u64,
+                "cmpWide" => self.d.data + 2,
+                "qft2" | "cmpCarry" | "cmpAccum" => self.d.data + 1,
+                "exponent" => self.d.x,
+                _ => self.d.work,
             };
             return Ok((self.qft(width, t)?, false));
         }
@@ -703,43 +704,72 @@ impl ShapeWalker {
             return Ok((self.qft(w, w)?, false));
         }
         if source == "scaled_qft" {
-            return Ok((self.qft(WORK as u64, WORK as u64)?, false));
+            return Ok((self.qft(self.d.work, self.d.work)?, false));
         }
         match slot {
             "load" => {
                 let (x, z) = if self.fits_load {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (DATA as u64 + 1, SIDE)
+                    (self.d.data + 1, self.d.side)
                 };
                 Ok((self.product(x, z)?, true))
             }
             "unload" => {
                 let (x, z) = if self.fits_unload {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (DATA as u64 + 2, SIDE)
+                    (self.d.data + 2, self.d.side)
                 };
                 Ok((self.product(x, z)?, true))
             }
             "subtract" | "site4Low" => {
                 let (x, z) = if self.fits_sub {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (SIDE, DATA as u64 + 2)
+                    (self.d.side, self.d.data + 2)
                 };
                 Ok((self.product(x, z)?, false))
             }
-            "site3" => Ok((self.product(2, DATA as u64 + 2)?, false)),
+            "site3" => Ok((self.product(2, self.d.data + 2)?, false)),
             _ => Err("unknown CMA slot"),
         }
     }
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
+pub(crate) fn signed_leaf_items(request: &Value, d: &Dims, attribution: &[Value]) -> Result<Vec<Value>> {
+    let mut walker = ShapeWalker::new(request, d)?;
+    let mut total_shapes: Shapes = BTreeMap::new();
+    for charge in attribution {
+        if charge.get("signed_shell").is_none() {
+            continue;
+        }
+        let slot = charge["slot"].as_str().ok_or("slot")?;
+        let calls = int(&charge["calls"])?;
+        let source = &charge["source"];
+        let (shapes, _) = walker.slot_shapes(slot, source)?;
+        for (shape, cnt) in shapes {
+            *total_shapes.entry(shape).or_default() += cnt * calls;
+        }
+    }
+    Ok(total_shapes
+        .into_iter()
+        .map(|((lx, lz), count)| {
+            let shell_t = 16 * lx * lz;
+            let saving_t = 16 * (lx + lz) - 8 * lx.max(lz) - 16;
+            let pk = tariffs::leaf_need(lx as u32, lz as u32, true);
+            let plain_pk = tariffs::leaf_need(lx as u32, lz as u32, false);
+            json!({
+                "shape": [lx, lz],
+                "form": "signed_product",
+                "count": count,
+                "t_exact": format!("{shell_t}/1"),
+                "board_t": shell_t + saving_t,
+                "peak": pk,
+                "charge": pk.saturating_sub(plain_pk),
+            })
+        })
+        .collect())
 }
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
@@ -797,7 +827,7 @@ fn choose_cma(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -817,7 +847,7 @@ fn choose_cma(
                 if min_u.as_ref().is_some_and(|m| units >= *m) {
                     continue;
                 }
-                let ands = cma_rows(width, g)
+                let ands = tariffs::cma_rows(width, g)
                     .checked_mul(*cnt)
                     .ok_or("hybrid count overflow")?;
                 min_u = Some(units.clone());
@@ -925,6 +955,7 @@ fn choose_cma(
 /// (`delta`; `None`: 1e-2), not from 1e-2's and rescaled.
 pub(crate) fn settle_cma<'a>(
     request: &Value,
+    geo: &forshor_schema::geometry::OrderFindingGeometry,
     run: &mut Run,
     options: &'a Selection<'a>,
     cma: &CmaSpec<'a>,
@@ -939,7 +970,7 @@ pub(crate) fn settle_cma<'a>(
         return Err("hybrid synthesis pool exhausted");
     }
 
-    let mut walker = ShapeWalker::new(request)?;
+    let mut walker = ShapeWalker::new(request, &Dims::new(geo))?;
     struct GroupInfo {
         idx: usize,
         slot: &'static str,
@@ -1037,7 +1068,10 @@ pub(crate) fn settle_cma<'a>(
         let shell_saving: u64 = g
             .cat
             .iter()
-            .map(|(&(lx, lz), &m)| 8 * (2 * (lx + lz) - 2 - lx.max(lz)) * m * g.calls)
+            .map(|(&(lx, lz), &m)| {
+                let (_, _, sav) = hrs_signed_leaf::hrs_signed_leaf_rect(lx as u32, lz as u32);
+                sav * m * g.calls
+            })
             .sum();
         let row_t = plan.ands.checked_mul(4).ok_or("hybrid count overflow")?;
         let removed: u64 = g
@@ -1049,9 +1083,7 @@ pub(crate) fn settle_cma<'a>(
             .cat
             .keys()
             .map(|&(lx, lz)| {
-                let n = lx + lz;
-                let q = if g.controlled { n } else { 0 };
-                n + (2 * lz + 1).max(q + plan.width - 2)
+                hrs_signed_leaf::cma_leaf_qubits(lx as u32, lz as u32, plan.width as u32, g.controlled)
             })
             .max()
             .unwrap_or(0);

@@ -7,7 +7,6 @@ mod extended;
 pub mod fourier;
 pub mod mlowgate;
 pub(crate) mod overlays;
-mod quotient_census;
 mod refinement;
 pub mod standalone_leaf;
 pub mod substitute;
@@ -140,6 +139,18 @@ fn checked_roles(
             };
             if sign_all {
                 signing[id] = json!(sign_module(&mut req));
+            }
+            if req.is_object() {
+                let cfg =
+                    native_borrow::parse_node_cfg(&req).map_err(|_| "invalid_or_unsupported_kernel")?;
+                let honoured = native_borrow::NodeCfg {
+                    tap_merge: req["overflow"] == "shave" && cfg.tap_merge,
+                    adder: cfg.adder,
+                    ..native_borrow::NodeCfg::default()
+                };
+                if cfg != honoured {
+                    return Err("module_node_option_ignored");
+                }
             }
             extended::validate_module(&req)?;
             evidence[id] = json!({"kernel":contract::family(&req),"source":source,"program_sha256":digest(&bytes(&req)),
@@ -471,6 +482,9 @@ impl<'a> Program<'a> {
                 "limit_ppb":self.budget.limit,"within_limit":fits,
                 "scope":"additional synthesis and Fourier loss only; assumes residual site contracts and common reference, excludes algorithmic precision loss"}});
         output["error"]["exact"] = exact.evidence();
+        if let Some(rp) = settlement.rotation_price {
+            output["rotation_price"] = rp;
+        }
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -678,6 +692,9 @@ impl<'a> Program<'a> {
             }
         });
         output["error"]["exact"] = exact.evidence();
+        if let Some(rp) = settlement.rotation_price {
+            output["rotation_price"] = rp;
+        }
         if self.plan.get("contract_version").is_some() {
             if self.plan.get("preparations").is_some() {
                 output["error"]["checked_preparation_units"] = json!(prep_error.to_string());
@@ -853,6 +870,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
             "leaf",
             "provider",
             "disabled_providers",
+            "composeSpec",
         ],
     )?;
     if let Some(value) = msg.get("contract_version") {
@@ -949,9 +967,28 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                 value["order_finding_board"] = json!(input["n"] == 2048
                     && input["work"] == 2347
                     && input["rounds"] == 4096);
+                value["geometry_instance"] = json!(crate::geometry_cli::size_is_instance(input));
+                attach_ws2_compose_metadata(&mut value, &program, msg, sign_all)?;
                 results.push(value)
             }
             Ok((value, false)) => {
+                // The same ledger comparison refused it; when a fixed seed's deterministic
+                // rounding is in the ledger, the refusal names that bound.
+                if let Some(rounding) = fixed_seed_rounding(&value, msg.contains_key("pool_ppb")) {
+                    let ceiling = &value["additional_loss_ceiling_ppb"];
+                    let detail = fixed_seed_detail(ceiling, &rounding);
+                    let mut reply = if msg.contains_key("contract_version") {
+                        contract::decision("seed_not_fresh")
+                    } else {
+                        json!({"ok":false,"state":"refused","reason":"seed_not_fresh"})
+                    };
+                    reply["stage"] = json!("budget");
+                    reply["index"] = json!(index);
+                    reply["required_ppb"] = ceiling.clone();
+                    reply["plan_sha256"] = json!(id);
+                    reply["detail"] = json!(detail);
+                    return Ok(reply);
+                }
                 if msg.contains_key("contract_version") {
                     let mut reply = contract::decision("error_limit");
                     reply["stage"] = json!("budget");
@@ -974,8 +1011,10 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                     reply["plan_sha256"] = json!(id);
                     return Ok(reply);
                 }
+                // A spent census budget is a limit, as in the versioned reply.
+                let state = if reason == "census_budget_exceeded" { "resource_limit" } else { "refused" };
                 return Ok(
-                    json!({"ok":false,"state":"refused","stage":"composition","reason":reason,"index":index,"plan_sha256":id}),
+                    json!({"ok":false,"state":state,"stage":"composition","reason":reason,"index":index,"plan_sha256":id}),
                 );
             }
         }
@@ -988,12 +1027,251 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     )
 }
 
+/// Post-pricing checks and metadata for lifted compose options:
+/// - `node_options` when an ancilla-free module declares `tap_merge`/`u4_merge`;
+/// - `refinement` on the evaluation object for `split_step_compare`;
+/// - `composeSpec.ancillaFree` with typed census site kinds on lifted AF designs,
+///   and `ancilla_free_census_mismatch` verification when `composeSpec` is supplied
+///   or when an AF product site disagrees with its ledger.
+fn attach_ws2_compose_metadata(
+    value: &mut Value,
+    program: &Program,
+    msg: &Object,
+    sign_all: bool,
+) -> Result<()> {
+    let any_tap_merge = program
+        .roles
+        .as_object()
+        .is_some_and(|m| {
+            m.values().any(|v| {
+                v.get("tap_merge") == Some(&Value::Bool(true))
+                    || v.get("u4_merge") == Some(&Value::Bool(true))
+            })
+        });
+    let any_shave = program
+        .roles
+        .as_object()
+        .is_some_and(|m| m.values().any(|v| v.get("overflow").and_then(Value::as_str) == Some("shave")));
+    let is_split = program
+        .transforms
+        .multiplier()
+        .is_some_and(|m| !m.is_reference() && !m.is_quotient_stream());
+    let is_quotient = program
+        .transforms
+        .multiplier()
+        .is_some_and(extended::MultiplierSpec::is_quotient_stream);
+    let is_quotient_profile = program
+        .transforms
+        .multiplier()
+        .is_some_and(|m| m.is_quotient_stream() && m.profile != "quotient_stream");
+    let has_lifted_af_option = sign_all
+        || any_tap_merge
+        || msg.contains_key("comparator")
+        || msg.contains_key("transforms")
+        || is_quotient
+        || is_split
+        || msg.contains_key("composeSpec")
+        || program.roles.as_object().is_some_and(|m| {
+            m.values()
+                .any(|v| v.get("overflow") == Some(&json!("shave")) && v.get("leaf_method").is_some())
+        });
+
+    if is_split {
+        if let Some(refinement) = value["instances"]
+            .get(0)
+            .and_then(|inst| inst.get("refinement"))
+            .cloned()
+        {
+            value["refinement"] = refinement;
+        }
+    }
+
+    let mut first_af_sites: Option<Vec<Value>> = None;
+    if let Some(instances) = value["instances"].as_array_mut() {
+        for inst in instances.iter_mut() {
+            if any_tap_merge {
+                inst["node_options"] = json!({
+                    "tap_merge": true,
+                    "cnot_taps": false,
+                    "external_borrow": false,
+                    "kick_form": "none"
+                });
+            }
+            if any_shave {
+                let parts = inst["ledger"]["parts"]
+                    .as_array()
+                    .ok_or("ancilla_free_census_mismatch")?;
+                let mut sum_base = Nat::zero();
+                let mut sum_rot = Nat::zero();
+                let mut af_sites = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let role = part["role"].as_str().ok_or("ancilla_free_census_mismatch")?;
+                    let count = part["count"].as_u64().ok_or("ancilla_free_census_mismatch")?;
+                    let bt: Nat = part["base_T"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let rt: Nat = part["rotations"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let pbt: Nat = part["per_call"]["base_T"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    let prt: Nat = part["per_call"]["rotations"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("ancilla_free_census_mismatch")?;
+                    if &pbt * count != bt || &prt * count != rt {
+                        return Err("ancilla_free_census_mismatch");
+                    }
+                    sum_base += &bt;
+                    sum_rot += &rt;
+                    let r = &part["reference"];
+                    let kernel = r["kernel"].as_str().unwrap_or("");
+                    if matches!(role, "step1" | "step2" | "step4" | "step5")
+                        && program.roles[role]["overflow"] == "shave"
+                    {
+                        if !matches!(kernel, "internal_borrow" | "hrs_p4ab") {
+                            return Err("ancilla_free_census_mismatch");
+                        }
+                    }
+                    let kind = if r["leaf_method"] == "signed" {
+                        "signed_shell"
+                    } else if kernel == "quotient_stream_w1" {
+                        if is_quotient_profile {
+                            "quotient_profile"
+                        } else {
+                            "quotient_stream_w1"
+                        }
+                    } else if kernel == "quotient_stream_eliminated" {
+                        "quotient_stream_eliminated"
+                    } else if msg.contains_key("comparator")
+                        && matches!(role, "scratch" | "own" | "step4")
+                    {
+                        "hrs_pp"
+                    } else if r["overlay"] == "catalytic"
+                        || role == "catalyst"
+                        || kernel == "phase_gradient_prep"
+                    {
+                        "catalytic_part"
+                    } else if r["overlay"] == "selective_kick" || role == "preparation" {
+                        "kick_b2r"
+                    } else {
+                        "internal_borrow"
+                    };
+                    af_sites.push(json!({
+                        "role": role,
+                        "kind": kind,
+                        "count": count,
+                        "base_T": part["base_T"],
+                        "rotations": part["rotations"],
+                        "per_call": part["per_call"]
+                    }));
+                }
+                let expected_base: Nat = inst["charges"]["base_T"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("ancilla_free_census_mismatch")?;
+                let expected_rot: Nat = inst["charges"]["rotations"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or("ancilla_free_census_mismatch")?;
+                if sum_base != expected_base || sum_rot != expected_rot {
+                    return Err("ancilla_free_census_mismatch");
+                }
+                if let Some(declared_af) = msg.get("composeSpec").and_then(|cs| cs.get("ancillaFree")) {
+                    let Some(arr) = declared_af.as_array() else {
+                        return Err("ancilla_free_census_mismatch");
+                    };
+                    if arr.len() != af_sites.len() {
+                        return Err("ancilla_free_census_mismatch");
+                    }
+                    for (got, want) in af_sites.iter().zip(arr.iter()) {
+                        if got["role"] != want["role"]
+                            || got["kind"] != want["kind"]
+                            || got["base_T"] != want["base_T"]
+                            || got["rotations"] != want["rotations"]
+                        {
+                            return Err("ancilla_free_census_mismatch");
+                        }
+                    }
+                }
+                if first_af_sites.is_none() {
+                    first_af_sites = Some(af_sites);
+                }
+            }
+        }
+    }
+    if has_lifted_af_option {
+        if let Some(af_sites) = first_af_sites {
+            value["composeSpec"] = json!({"ancillaFree": af_sites});
+        }
+    }
+    Ok(())
+}
+
 /// The participant-facing refusal sentence; `required_ppb=<n>` is machine-readable.
 fn budget_detail(ceiling: &Value) -> String {
     format!(
         "The design's additional-loss ledger (rotation pool, Fourier and catalytic reservations, \
          preparations and IQFT) totals {ceiling} ppb, not strictly below delta/2; lower pool_ppb or a \
          max_error so the ledger fits (required_ppb={ceiling})."
+    )
+}
+
+/// The rounding evidence of a fixed-seed mixed-rounding leaf in `value`'s instances, when that
+/// seed is what keeps the ledger from fitting: with the leaf's fresh-draw (quadratic) item in
+/// place of its deterministic one, the same exact comparison would accept the instance's total.
+/// When the design declared no `pool_ppb` the rotation pool is re-fitted (down to 1 ppb), so it
+/// is counted at that floor.
+fn fixed_seed_rounding(value: &Value, pool_declared: bool) -> Option<Value> {
+    let units = |v: &Value| v.as_str().and_then(|s| s.parse::<Nat>().ok());
+    value["instances"].as_array()?.iter().find_map(|inst| {
+        let ev = &inst["contracts"]["transform_evidence"]["primitive_leaf"];
+        if ev["seed_policy"] != "fixed" || ev["mixed_rounding"] != true {
+            return None;
+        }
+        let exact = &inst["error"]["exact"];
+        let mut total = Nat::zero();
+        for item in exact["items"].as_array()? {
+            total += units(&item["units"])?;
+        }
+        let det = units(&ev["rounding_units60"])?;
+        if !pool_declared {
+            let pool = exact["items"]
+                .as_array()?
+                .iter()
+                .find(|i| i["item"] == "rotation_pool")
+                .and_then(|i| units(&i["units"]))
+                .unwrap_or_default();
+            total = (pool <= total).then(|| &total - &pool)? + exact_ledger::from_ppb(1);
+        }
+        let sites = units(&ev["sites"])?;
+        let b = ev["catalyst_bits"].as_u64()?;
+        let (n, d) = forshor_schema::rounding_bound_per_site(
+            &forshor_schema::SeedPolicy::FreshPerSiteShot,
+            true,
+            b,
+        );
+        let fresh = (n * sites * Nat::from(10u32).pow(60) + &d - 1u32) / &d;
+        let with_fresh = (det <= total).then(|| &total - &det)? + fresh;
+        exact_ledger::strictly_below_half_delta(&with_fresh).then(|| ev.clone())
+    })
+}
+
+/// The participant-facing refusal sentence for a fixed seed whose deterministic total misses
+/// the pool; `required_ppb=<n>` is machine-readable.
+fn fixed_seed_detail(ceiling: &Value, leaf: &Value) -> String {
+    format!(
+        "A fixed seed is priced at its deterministic bound: the leaf's rounding over {} sites is \
+         {} x 10^-60 ({} ppb, linear pi/2^b per site), and the additional-loss ledger totals \
+         {ceiling} ppb, not strictly below the pool delta/2 = {HALF_DELTA_PPB} ppb. Use fresh \
+         per-site draws or more catalyst bits (required_ppb={ceiling}).",
+        leaf["sites"].as_str().unwrap_or("?"),
+        leaf["rounding_units60"].as_str().unwrap_or("?"),
+        leaf["rounding_ppb_ceil"],
     )
 }
 
@@ -1083,7 +1361,7 @@ mod slot3_tests {
             let parts = out["evaluations"][0]["instances"][0]["ledger"]["parts"].as_array().unwrap().clone();
             assert!(parts.iter().all(|p| p["role"] != "step4"), "a quotient stream has no Step-4 product pair");
             let own = parts.iter().find(|p| p["role"] == "own").unwrap();
-            let c = quotient_census::round(n, w).unwrap();
+            let c = native_assembly::quotient_census::round(n, w).unwrap();
             assert_eq!(own["per_call"]["base_T"], json!(c.t.to_string()));
             assert_eq!(own["phase_extra"], json!(c.clean_peak));
             assert_eq!(own["reference"]["kernel"], "quotient_stream_w1");
@@ -1163,6 +1441,101 @@ mod slot3_tests {
         );
     }
 
+    fn hwp_request(comparator: Option<&str>, measured: bool, readout: &str) -> Value {
+        let mut req = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "hwp", "r_cap": 8, "measured_uncompute": measured},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": readout,
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        if let Some(kind) = comparator {
+            req["comparator"] = json!({"kind": kind});
+        }
+        req
+    }
+
+    #[test]
+    fn hwp_measured_controlled_subsite_in_uncontrolled_part_refused() {
+        // The HRS comparator folds scratch sub-sites whose evidence carries `controlled = true` into an
+        // uncontrolled part; a measured uncompute on them is measurement under coherent control.
+        let mut session = forshor_product::Session::default();
+        let out = evaluate(&hwp_request(Some("hrs"), true, "semiclassical"), &mut session).expect("refusal envelope");
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["reason"], "measure_under_control");
+    }
+
+    /// The same hwp leaf and sites as the refused measured request, with `measured_uncompute = false` (the
+    /// coherent uncompute), under the semiclassical readout: it prices, and the whole reply equals v1.1.0's apart
+    /// from `edition` and the additive `detail` / `refusal_object`. v1.1.0 never prices a measured hwp leaf, so
+    /// there is no measured price to compare. Set `FORSHOR_V110_BIN` to the v1.1.0 binary; without it the test
+    /// is skipped.
+    #[test]
+    fn hwp_unmeasured_same_site_semiclassical_priced_as_v110() {
+        let Some(bin) = std::env::var_os("FORSHOR_V110_BIN") else {
+            eprintln!("skipped: set FORSHOR_V110_BIN to the v1.1.0 forshor binary");
+            return;
+        };
+        let mut session = forshor_product::Session::default();
+        let req = hwp_request(Some("hrs"), false, "semiclassical");
+        let mut now = evaluate(&req, &mut session).expect("priced");
+        assert_eq!(now["ok"], true);
+        let mut child = std::process::Command::new(&bin)
+            .arg("--clean")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn v1.1.0");
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), req.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let mut old: Value = serde_json::from_slice(&out.stdout).expect("v1.1.0 reply");
+        assert_eq!(old["ok"], true);
+        for v in [&mut now, &mut old] {
+            let o = v.as_object_mut().unwrap();
+            for k in ["edition", "detail", "refusal_object"] {
+                o.remove(k);
+            }
+        }
+        assert_eq!(serde_json::to_string(&now).unwrap(), serde_json::to_string(&old).unwrap());
+    }
+
+    #[test]
+    fn load_free_ctrl_phase_fix_is_s_zero_t() {
+        // The load-free kickback site, built with its measured temporary ANDs, leaves an
+        // exact global phase under control (independent statevector check in
+        // tools/qualtran_fit/test_load_free_phase.py, b = 4..8): the receipt says so, carries
+        // no phase fix, and the fix gate if one were ever proved is S = diag(1, i) at 0 T.
+        let mut session = forshor_product::Session::default();
+        for leaf in [
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true}),
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "fresh_rng": true,
+                   "rng_stream_id": "sha256:fresh-stream-001"}),
+            json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": false, "fresh_rng": true}),
+        ] {
+            let req = json!({
+                "board": "compose",
+                "contract_version": 1,
+                "leaf": leaf,
+                "modules": {"m": "leaf"},
+                "use": {"default": "m"},
+                "readout": "semiclassical",
+                "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+            });
+            let out = evaluate(&req, &mut session).expect("load_free_leaf_p");
+            assert_eq!(out["ok"], true, "{out}");
+            let ev = &out["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+            // the compose design's modular steps are controlled, so the key is reported
+            assert_eq!(ev["global_phase"], "exact");
+            assert!(ev.get("phase_fix").is_none(), "no -i proved, so no phase fix: {ev}");
+            // 0 extra T: the phase charge is exactly sites x t_per_site.
+            let sites: u128 = ev["sites"].as_str().unwrap().parse().unwrap();
+            let per: u128 = ev["t_per_site"].as_u64().unwrap().into();
+            assert_eq!(ev["phase_T"].as_str().unwrap().parse::<u128>().unwrap(), sites * per);
+        }
+    }
+
     #[test]
     fn hwp_and_load_free_leaf_p_positive_and_negative_controls() {
         let mut session = forshor_product::Session::default();
@@ -1222,9 +1595,10 @@ mod slot3_tests {
         assert_eq!(lf_ev["loaded_ancillas_eliminated"], 63);
         assert_eq!(lf_ev["preparation_owner"], "load_free_prep");
         assert_eq!(lf_ev["t_per_site"], 128);
+        assert_eq!(lf_ev["t_per_site"], tariffs::load_free_site(32, true).unwrap().1);
         assert_eq!(lf_ev["cost_basis"], "MODEL");
 
-        // With explicit non-empty rng_stream_id transcript commitment -> earns honest BOUND.
+        // An rng_stream_id alone is not a committed transcript: the basis stays MODEL.
         let lf_bound = json!({
             "board": "compose",
             "contract_version": 1,
@@ -1237,8 +1611,53 @@ mod slot3_tests {
         let out_lf_b = evaluate(&lf_bound, &mut session).expect("load_free_leaf_p bound");
         assert_eq!(out_lf_b["ok"], true);
         let lf_ev_b = &out_lf_b["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
-        assert_eq!(lf_ev_b["cost_basis"], "BOUND");
+        assert_eq!(lf_ev_b["cost_basis"], "MODEL");
         assert_eq!(lf_ev_b["rng_stream_id"], "sha256:fresh-stream-001");
+
+        // A fixed seed is priced at its deterministic bound and earns BOUND.
+        let fixed_seed = json!({"kind": "fixed", "commitment": "ab".repeat(32)});
+        let lf_fixed = json!({
+            "board": "compose",
+            "contract_version": 1,
+            "leaf": {"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true, "seed_policy": fixed_seed},
+            "modules": {"m": "leaf"},
+            "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+        });
+        let out_fixed = evaluate(&lf_fixed, &mut session).expect("fixed seed");
+        assert_eq!(out_fixed["ok"], true);
+        let fixed_ev = &out_fixed["evaluations"][0]["instances"][0]["contracts"]["transform_evidence"]["primitive_leaf"];
+        assert_eq!(fixed_ev["cost_basis"], "BOUND");
+        assert_eq!(fixed_ev["seed_policy"], "fixed");
+
+        // fixed_seed_over_pool_refused: at b = 12 the fresh quadratic item fits delta/2 and the
+        // deterministic one does not; the ledger's own comparison refuses it as seed_not_fresh.
+        let at_b = |b: u64, policy: Option<Value>| {
+            let mut l = json!({"form": "load_free_leaf_p", "catalyst_bits": b, "mixed_rounding": true});
+            match policy {
+                Some(p) => l["seed_policy"] = p,
+                None => l["fresh_rng"] = json!(true),
+            }
+            json!({"board": "compose", "contract_version": 1, "leaf": l, "modules": {"m": "leaf"},
+                   "use": {"default": "m"}, "readout": "semiclassical",
+                   "sizes": [{"n": 16, "work": 24, "rounds": 8}]})
+        };
+        assert_eq!(evaluate(&at_b(12, None), &mut session).expect("fresh b=12")["ok"], true);
+        let over = evaluate(&at_b(12, Some(fixed_seed.clone())), &mut session).expect("refusal envelope");
+        assert_eq!(over["ok"], false);
+        assert_eq!(over["reason"], "seed_not_fresh");
+        assert_eq!(over["stage"], "budget");
+        let detail = over["detail"].as_str().unwrap();
+        assert!(detail.contains("deterministic"), "{detail}");
+        assert!(detail.contains("5000000 ppb"), "{detail}");
+        // A refusal the seed did not cause keeps its own reason: a declared pool of delta/2 is
+        // over with fresh draws too.
+        let mut whole_pool = at_b(32, Some(fixed_seed.clone()));
+        whole_pool["pool_ppb"] = json!(5_000_000);
+        let other = evaluate(&whole_pool, &mut session).expect("refusal envelope");
+        assert_eq!(other["ok"], false);
+        assert_eq!(other["reason"], "error_limit");
 
         // Hwp with measured_uncompute=true on HRS comparator (folded scratch with controlled sub-sites) MUST refuse.
         let hwp_hrs_bad = json!({

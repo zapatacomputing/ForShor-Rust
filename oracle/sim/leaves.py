@@ -130,6 +130,20 @@ def build_signed_leaf(wx, wz, adder="gidney", controlled=False):
     z = C.alloc(wz)
     ctrl = C.alloc(1)[0] if controlled else None
     C.inputs_done()
+    signed_shell(C, x, z, adder=adder, ctrl=ctrl)
+    return C, x, z, ctrl
+
+
+def signed_shell(C, x, z, adder="gidney", ctrl=None):
+    """Apply the ``signed_product`` shell to two registers that are already live.
+
+    The same circuit `build_signed_leaf` wraps: rows ``AND(x_i, z)`` added into a
+    sliding ``(wz+1)``-bit window with sign extension, the top (sign) row subtracted,
+    one rotation per product bit, then the whole compute inverted.  Used both as a
+    standalone leaf and as the child of an ancilla-free (shave) node
+    (`sim.shave.signed_leaf_node`), so one construction serves both.
+    """
+    wx, wz = len(x), len(z)
     p = C.alloc(wx + wz)
     start = C.mark()
     for i in range(wx):
@@ -149,7 +163,52 @@ def build_signed_leaf(wx, wz, adder="gidney", controlled=False):
     _rotations(C, p, ctrl)
     C.extend(inverse(compute))
     C.free(p)
-    return C, x, z, ctrl
+
+
+def build_signed_triple_leaf(wx, wy, wz, adder="gidney", controlled=False):
+    """PTP ``signed_product`` shell exp(i phi x y z): p1 = x*y (signed shell),
+    held while p2 = p1*z (signed shell) runs, rotations on p2."""
+    C = Circ()
+    x = C.alloc(wx)
+    y = C.alloc(wy)
+    z = C.alloc(wz)
+    ctrl = C.alloc(1)[0] if controlled else None
+    C.inputs_done()
+    wxy = wx + wy
+    p1 = C.alloc(wxy)
+    start = C.mark()
+    if wy <= wx:
+        _signed_mul_into(C, x, y, p1, adder=adder)
+    else:
+        _signed_mul_into(C, y, x, p1, adder=adder)
+    p2 = C.alloc(wxy + wz)
+    if wz <= wxy:
+        _signed_mul_into(C, p1, z, p2, adder=adder)
+    else:
+        _signed_mul_into(C, z, p1, p2, adder=adder)
+    compute = C.block(start)
+    _rotations(C, p2, ctrl, width=max(wxy + wz - 2, 1))
+    C.extend(inverse(compute))
+    C.free(p1)
+    return C, x, y, z, ctrl
+
+
+def _signed_mul_into(C, x, z, p, adder="gidney"):
+    """Add two's-complement ``x * z`` into freshly allocated ``(len(x)+len(z))``-bit ``p``."""
+    wx, wz = len(x), len(z)
+    for i in range(wx):
+        t = C.alloc(wz + 1)
+        for j in range(wz):
+            C.and_(x[i], z[j], t[j])
+        C.cx(t[wz - 1], t[wz])
+        if i > 0:
+            C.cx(p[i + wz - 1], p[i + wz])
+        win = p[i:i + wz + 1]
+        add_into(C, t, win, adder, subtract=(i == wx - 1))
+        C.cx(t[wz - 1], t[wz])
+        for j in range(wz):
+            C.andi(x[i], z[j], t[j])
+        C.free(t)
 
 
 def build_triple_leaf(wx, wy, wz, adder="gidney", controlled=False):
@@ -293,6 +352,31 @@ def priced_triple_leaf(wx, wy, wz):
     return {"toffoli": tof, "and": ands, "rotations": rot, "T": 4 * (tof + ands)}
 
 
+def signed_shell_need(wx, wz):
+    """Clean qubits the ``signed_product`` shell holds while it runs, measured
+    from its circuit (:func:`build_signed_leaf`): ``wx + 3*wz + 1`` with the rows
+    over ``x``.  The product is symmetric, so a walk runs the rows over whichever
+    register gives the smaller peak."""
+    return min(build_signed_leaf(a, b)[0].counts()["ancilla_peak"]
+               for a, b in ((wx, wz), (wz, wx)))
+
+
 def priced_signed_leaf(wx, wz):
     """The signed_product shell price: 16*wx*wz T, wx+wz rotations."""
     return {"toffoli": 4 * wx * wz, "and": 0, "rotations": wx + wz, "T": 16 * wx * wz}
+
+
+def signed_triple_shell_need(wx, wy, wz):
+    """Clean qubits the 3-operand ``signed_product`` shell holds while it runs,
+    measured from its circuit (:func:`build_signed_triple_leaf`):
+    ``(wx + wy) + signed_shell_need(wx + wy, wz)``."""
+    return build_signed_triple_leaf(wx, wy, wz)[0].counts()["ancilla_peak"]
+
+
+def priced_signed_triple_leaf(wx, wy, wz):
+    """The 3-operand signed_product shell price: 16*(wx*wy + (wx+wy)*wz) T,
+    max(wx+wy+wz-2, 1) rotations."""
+    wxy = wx + wy
+    tof = 4 * (wx * wy + wxy * wz)
+    rot = max(wxy + wz - 2, 1)
+    return {"toffoli": tof, "and": 0, "rotations": rot, "T": 4 * tof}

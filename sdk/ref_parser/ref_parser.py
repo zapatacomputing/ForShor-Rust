@@ -230,8 +230,8 @@ def _validate_rotation_pricing(
             raise ParseError("E:mixed-rounding-catalyst", f"mixed_rounding_b1 catalyst_bits={cb} outside 4..=64")
         if not _is_int(pb) or pb < 2 or pb > cb:
             raise ParseError("E:mixed-rounding-precision", f"mixed_rounding_b1 precision_bits={pb} outside 2..={cb}")
-        if eps_den * 5 > (eps_num << (2 * pb)):
-            raise ParseError("E:mixed-rounding-eps", f"mixed_rounding_b1 precision_bits={pb} violates 5/2^(2p) <= eps")
+        if eps_den * 5 >= (eps_num << (2 * pb)):
+            raise ParseError("E:mixed-rounding-eps", f"mixed_rounding_b1 precision_bits={pb} violates 5/2^(2p) < eps")
         if has_rots and claimed_rank > 4:
             raise ParseError("E:assurance-promotion", "mixed_rounding_b1 capped at S4/BOUND")
     elif rp_mode == "per_turn_exact_angle":
@@ -331,6 +331,14 @@ def validate_request_bytes(raw: bytes) -> RefVerdict:
                     raise ParseError("E:parse-unknown-field", "archive_override: head must be sole field and string")
             elif "request" not in checked and not (board == "full" and "phaseProductEntry" in checked):
                 raise ParseError("E:parse-unknown-field", f"missing_product on board {board!r}")
+            req_obj = checked.get("request")
+            if isinstance(req_obj, dict) and req_obj.get("adder") == "takahashi_dirty":
+                var = req_obj.get("dirty_target_toffoli") or req_obj.get("variant")
+                if var not in ("clean_helper_4t", "ancilla_free_7t"):
+                    raise ParseError(
+                        "toffoli_variant_required",
+                        "takahashi_dirty requires dirty_target_toffoli in {clean_helper_4t, ancilla_free_7t}",
+                    )
         if board == "qft":
             if sum(1 for k in ("width", "rounds", "widths") if k in checked) != 1:
                 raise ParseError("E:parse-unknown-field", "qft requires exactly one of width/rounds/widths")

@@ -12,3 +12,4 @@ product_kernel = { path = "../product_kernel" }
 dispatch = { path = "../dispatch" }
 tariffs = { path = "../tariffs" }
 wide_check = { path = "../wide_check" }
+vstd = "=0.0.0-2026-12-13-1030"

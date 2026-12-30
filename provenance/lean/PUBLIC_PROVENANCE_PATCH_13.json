@@ -5,7 +5,7 @@
   "base_commit": "00b50d852edf5a149d532b51f4f3c8e993349d9f",
   "base_tag": "v1.0.0",
   "generated": "2026-12-23",
-  "applied": false,
+  "applied": true,
   "note": "Staged only; NOT applied. (a) re-points the 6 sealed entries' sfcheck/lean fields at checks re-extracted and re-proved from this repository's own public source at 00b50d8, and (b) adds the 7 Wave A/B kernels. method_rules, wide_check and guard are deliberately NOT flipped: they are partial and owned by separate workstreams. Apply with any RFC 6902 tool.",
   "evidence": {
     "wave_reports": [

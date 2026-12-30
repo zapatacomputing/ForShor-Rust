@@ -8,11 +8,18 @@ pub mod borrow_row;
 pub mod census_product;
 pub mod census_table;
 pub mod classify;
+pub mod dims;
 pub mod precision;
 pub mod scaled_member;
 pub mod selection;
 pub mod synthesis_data;
 pub mod unsigned;
+
+// Tests of the direct bound and rotation price (compiled by the verified build's unit-test mode).
+#[cfg(test)]
+extern crate self as legacy_shared;
+#[cfg(test)]
+mod direct_ext_tests;
 
 pub type HybridResult<T, E = &'static str> = std::result::Result<T, E>;
 

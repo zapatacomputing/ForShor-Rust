@@ -415,7 +415,9 @@ run on every operand value for small `(lx, lz)` with the phase and clean ancilla
 checked.  A measured site (`measured_uncompute: true`) undoes each AND by measurement:
 `ANDs` gates, 4 T per AND.  A coherent site cannot measure and undoes each AND with a
 Toffoli: `2·ANDs` gates, 8 T per AND at the board's 4 T per Toffoli.  The binary bills
-both exactly that (`test_circuits_hwp.py`, against the component probe).
+both exactly that (`test_circuits_hwp.py`, against the component probe), and the
+measured site's rule row `leaf.hwp.measured_uncompute` has class `wait`: priced, not
+ranked until the measured kick leaf is proved in Lean.
 
 ---
 
@@ -424,7 +426,7 @@ both exactly that (`test_circuits_hwp.py`, against the component probe).
 | component | circuit and charge |
 |---|---|
 | `shave` / grid leaf (3·wx·wz rotations, no register) | no product register exists in that circuit; formula-consistent, not re-simulated |
-| `cma` | charges product register `n` + shift `n+W−2`; formula-consistent, not simulated |
+| `cma` | the signed shell into the product register, then rows against the shared `W`-qubit gradient instead of rotations (`sim/cma.py`): row `(j, d)` adds `d·⌊P·2^(j−G)⌋` into `cat[max(j−G,0)..W)` with a Gidney ripple adder whose top wire is the gradient's `|−⟩`, so its last carry is a `CZ` and the row costs `max(L−2,0)` ANDs at `L = W − max(j−G,0)`. The non-adjacent form of the turn bounds the worst case by `tariffs::cma_rows(W, G)`, checked against the maximum over **every** turn at small `(W, G)`. The two- and three-operand leaves (equal widths `w = 1..3`, pairs, rectangles `(2,3,4)` and `(4,2,3)`, and a gradient with `W − 2 > 2·wz + 1`) are built and run on every basis state of the operands and of the gradient's lower `W − 1` wires, at a worst-case turn: operands restored, nothing leaked, the gradient advanced by exactly the rows' value (so the gradient *state* is restored and the phase is the leaf's), T `4·(signed shell ANDs) + 4·cma_rows(W,G)` and workspace `tariffs::cma_leaf_need = (product registers) + max(2·wz+1, W−2)` beside the disjoint gradient — all measured; a leaf above `max_leaf_bits` is the board's own triple leaf and keeps its `triple_need` (9w, the Gidney circuit's measured peak), in `tests/test_cma_width_and_run_delta.py` |
 | `uniform`, catalytic-B2 | gradient width grows with δ; not simulated (needs the synthesis tables). On a grow tree it kicks every signed-product leaf rotation. On an ancilla-free walk it is that walk's `kick_form: b2u` (ForShor `KickForm.formOf .catalyticB2 = formOf .rossSelinger .uniform = .b2u`): on the PhaseProduct walk the plain walk spends three rotations on each controlled phase (`3·CP`), the kick form the same phases with one kick per pair parity and one per qubit's merged phase (`CP + LIN`); on the PhaseTripleProduct walk see the kick-form row below. Merging rotations on a wire is exact, so the two emissions are the same diagonal unitary; checked phase by phase on every basis state in `tests/test_circuits_kick_form.py` |
 | ancilla-free kick forms (`b2u`, `b2r`) | catalyst sized at the run's δ: rounding `π·sites/2^W ≤ δ/4`, preparation rotations sharing δ/4 (`1/400` each at δ = 1e-2) |
 | catalytic phase step on the ancilla-free full run | that step's products become AF-B2r register kicks at its `max_leaf_bits` (automatic threshold when absent) on the run's one gradient; every other part keeps the run's form (plain, or B2u read on the B2r gradient), so exactly that step's rotations leave the synthesis count. The step's ceiling bounds the gradient's rounding claim, and the claim, the preparation and the surviving rotations close at δ/2 |
@@ -435,7 +437,7 @@ both exactly that (`test_circuits_hwp.py`, against the component probe).
 | `split_step_compare`'s final compare | `4(split_hi+2)` T on the template's `own` row; its `split_hi+1` Gidney ANDs fall under the board's `Q_live`, the maximum over rows (n = 16: 19 against 41) |
 | `mlowgate` AddScaled | the adder law's Cuccaro circuit: `2e−3` Toffoli, 1 scratch qubit (`e = W − s` when sliced) |
 | template Step 3/4 adders (`own`) | the adder law on the template's `(n+1)`-bit add and four scratch-width adds: Cuccaro by default (`(2(n+1)−3) + 4(2s−3)` Toffoli, peak 3), Gidney when the modules ask (`n + 4(s−1)` ANDs, peak `s−1`); plus six scratch-width `oneQubit` negations |
-| `load_free_leaf_p` | `b−2` Toffoli per kick (the literature figure); the probe charges the product leaf's ancillas plus the live b-bit gradient, and the rounding pool is charged |
+| `load_free_leaf_p` | the product leaf with one site kick per product bit, charged by the package statement for the leaf form: `b` ANDs and `4b` T per site with mixed rounding, `b−2` ANDs and `4(b−2)` T with deterministic rounding (the bottom two bits are Clifford), `b` catalyst wires resident, `b−2` carries transient; the probe charges deterministic rounding. Evidence: the site kick built gate by gate in `sim/loadfree.py` from ForShor `AF.Kick.siteKickOps` measures `b−3` ANDs, `4(b−3)+2` T, `b−3` catalyst wires and `b−3` carries per site, exhaustive at `b = 4..7` on every constant, control and catalyst value and on whole PP and PTP leaves (`tests/test_load_free_leaf_circuit.py`); the charge bounds it, and the measured law is a candidate until a Lean theorem proves the built circuit's exact counts. The rounding pool is charged |
 
 ---
 
@@ -456,4 +458,4 @@ string names the construction, so a reader can tell which Pareto point was chose
 | signed leaf | `signed-shell/gidney` |
 | triple leaf | `ptp-leaf/gidney` |
 | Hamming-weight phasing | `hwp/gidney2018-kivlichan2020` |
-| load-free leaf | `load-free-leaf/b1-constkickback` |
+| load-free leaf | `load-free-leaf/site-kick` |

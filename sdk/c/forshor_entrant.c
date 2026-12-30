@@ -100,7 +100,7 @@ static void fx_compose(JsonBuf *j) {
     jb_kv_raw(j, &f, "modules", "{\"m\":\"leaf\"}");
     jb_kv_str(j, &f, "readout", "semiclassical");
     jb_kv_str(j, &f, "schema_version", "forshor/v1");
-    jb_kv_raw(j, &f, "sizes", "[{\"exponents\":[10,6],\"n\":8,\"work\":12}]");
+    jb_kv_raw(j, &f, "sizes", "[{\"exponents\":[10,6],\"n\":128,\"work\":427}]");
     jb_kv_raw(j, &f, "use", "{\"default\":\"m\"}");
     jb_raw(j, "}");
 }
@@ -127,7 +127,7 @@ static void fx_comp_plan_f2(JsonBuf *j) {
 
 static void fx_substitute(JsonBuf *j) {
     int f = 1; jb_raw(j, "{");
-    jb_kv_raw(j, &f, "before", "{\"board\":\"compose\",\"contract_version\":1,\"modules\":{\"m\":\"leaf\"},\"readout\":\"semiclassical\",\"sizes\":[{\"n\":8,\"rounds\":16,\"work\":12}],\"use\":{\"default\":\"m\"}}");
+    jb_kv_raw(j, &f, "before", "{\"board\":\"compose\",\"contract_version\":1,\"modules\":{\"m\":\"leaf\"},\"readout\":\"semiclassical\",\"sizes\":[{\"n\":128,\"rounds\":16,\"work\":427}],\"use\":{\"default\":\"m\"}}");
     jb_kv_str(j, &f, "board", "substitute");
     jb_kv_u64(j, &f, "contract_version", 1);
     jb_kv_str(j, &f, "name", "alt");

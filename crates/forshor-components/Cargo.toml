@@ -10,6 +10,8 @@ trap-forbidden-paths = []
 
 [dependencies]
 forshor-schema = { path = "../forshor-schema" }
+guard = { path = "../kernel/guard" }
+num-bigint = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"

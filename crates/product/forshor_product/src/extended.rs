@@ -8,6 +8,8 @@
 use crate::table::{Budget, Table};
 use crate::wire::{AfNodeCfg, KickForm, Mode, NamedForest, Overflow, OverflowSpec, Request, SlicePolicy, TreeInput};
 use crate::{digest, Error, Outcome};
+use forshor_schema::budget::{BudgetRule, ErrorUnit};
+use forshor_schema::PricedAdder;
 use guard::Node;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -346,23 +348,34 @@ fn log2_upper_int_rat(x: &BigUint, bits: usize) -> (BigUint, BigUint) {
     (total_num, two_bits)
 }
 
+/// 100% float-free exact rational Ross-Selinger T per rotation at `eps = 1 / inv_eps`:
+/// `max(1, (123/40) * log2_upper(inv_eps, 24) + 43/50)` as `(num, den)`. The one
+/// per-rotation law of this board: the totals below and every caller that prices a
+/// single rotation site use it, so a rotation is never priced twice over.
+pub fn rs_t_per_rotation(inv_eps: &BigUint) -> (BigUint, BigUint) {
+    let (lg_num, lg_den) = log2_upper_int_rat(inv_eps, 24);
+    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
+    let per_num = lg_num * 615u32 + &lg_den * 172u32;
+    let per_den = lg_den * 200u32;
+    if per_num < per_den {
+        (BigUint::one(), BigUint::one())
+    } else {
+        (per_num, per_den)
+    }
+}
+
 /// 100% float-free exact rational Ross-Selinger total T-count `(t_num, t_den, t_ceil)`
 /// at standard board pool `eps = 1 / (200 * rotations)`:
 /// `T = base + rotations * max(1, (123/40) * log2_upper(200 * rotations, 24) + 43/50)`.
-fn exact_rs_total_t_rat(base: &BigUint, rotations: &BigUint) -> (BigUint, BigUint, BigUint) {
+pub(crate) fn exact_rs_total_t_rat(
+    base: &BigUint,
+    rotations: &BigUint,
+) -> (BigUint, BigUint, BigUint) {
     if rotations.is_zero() {
         return (base.clone(), BigUint::one(), base.clone());
     }
     let inv_eps = rotations * 200u32;
-    let (lg_num, lg_den) = log2_upper_int_rat(&inv_eps, 24);
-    // (123/40) * (lg_num / lg_den) + (43/50) = (615 * lg_num + 172 * lg_den) / (200 * lg_den)
-    let per_num = lg_num * 615u32 + &lg_den * 172u32;
-    let per_den = lg_den * 200u32;
-    let (eff_num, eff_den) = if per_num < per_den {
-        (BigUint::one(), BigUint::one())
-    } else {
-        (per_num, per_den)
-    };
+    let (eff_num, eff_den) = rs_t_per_rotation(&inv_eps);
     let tot_num = base * &eff_den + rotations * &eff_num;
     let tot_ceil = (&tot_num + &eff_den - BigUint::one()) / &eff_den;
     (tot_num, eff_den, tot_ceil)
@@ -390,30 +403,40 @@ pub fn leaf_tariff_rect(widths: &[u32], triple: bool) -> (u64, u64, u64) {
 /// Ancillas the leaf's own circuit holds beyond its operands (`tariffs::leaf_need`).
 pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
     if triple {
-        tariffs::triple_leaf_need(widths[0], widths[1], widths[2])
+        tariffs::triple_leaf_need(widths[0], widths[1], widths[2], false)
     } else {
         tariffs::leaf_need(widths[0], widths[1], false)
     }
 }
 
-fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidney: bool) -> (u64, u64, u64) {
+fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, adder: PricedAdder) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
-    let mut extra = 0u64;
+    let mut carry_peak = 0u64;
+    let mut negated = false;
     for op in ops {
         match op[0] {
             2 => {
                 tof += tariffs::negation(w, scratch_neg);
-                extra = extra.max(if scratch_neg { u64::from(w) + 1 } else { 1 });
+                negated = true;
             }
             3 => {
-                let (units, anc) = tariffs::add_circuit(w, op[4], sliced, gidney);
+                let (units, anc) = tariffs::add_circuit(w, op[4], sliced, adder.is_gidney());
                 ands += units;
-                extra = extra.max(anc);
+                carry_peak = carry_peak.max(anc);
             }
             _ => (),
         }
     }
+    // Side ops run one after another, so the add's carries are never live
+    // while the scratch negation holds its register.
+    let extra = if negated && scratch_neg {
+        tariffs::sliced_scratch_peak(w, carry_peak, false)
+    } else if negated {
+        carry_peak.max(1)
+    } else {
+        carry_peak
+    };
     (tof, ands, extra)
 }
 
@@ -456,6 +479,136 @@ fn check_dag_conservation(graph: &[ExtNode], order: &[usize], units: &[u64], exp
     Ok(())
 }
 
+/// The census price of a grow design: Toffoli, AND, rotation and leaf counts
+/// summed over its call graph with their conservation checks, the live peak
+/// over its paths, and the control charges. Only the boards the design pricer
+/// does not price yet still take it.
+fn grow_census(
+    req: &Request,
+    graph: &[ExtNode],
+    order: &[usize],
+    root_widths: &[u32],
+    control_wires: u32,
+    triple: bool,
+) -> Outcome<serde_json::Map<String, Value>> {
+    // Exact node costs & conservation checks.
+    let mut toffoli = BigUint::zero();
+    let mut ands = BigUint::zero();
+    let mut rotations = BigUint::zero();
+    let mut leaves = BigUint::zero();
+    let mut node_tof = vec![0u64; graph.len()];
+    let mut node_and = vec![0u64; graph.len()];
+    let mut node_rot = vec![0u64; graph.len()];
+    let mut node_leaf = vec![0u64; graph.len()];
+    let mut node_scratch = vec![0u64; graph.len()];
+
+    // Recompute occurrence weights for cost accumulation.
+    let mut occ = vec![BigUint::zero(); graph.len()];
+    occ[0] = BigUint::one();
+    for &i in order {
+        let count = occ[i].clone();
+        for &c in &graph[i].children {
+            occ[c] += &count;
+        }
+        if let Some(band) = graph[i].band {
+            let mut t_sum = 0u64;
+            let mut a_sum = 0u64;
+            let mut s_max = 0u64;
+            for &cw in &graph[i].common {
+                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
+                t_sum += t;
+                a_sum += a;
+                s_max = s_max.max(ex);
+            }
+            node_tof[i] = t_sum;
+            node_and[i] = a_sum;
+            node_scratch[i] = s_max;
+            toffoli += &count * t_sum;
+            ands += &count * a_sum;
+        } else {
+            let (t, a, r) = leaf_tariff_rect(&graph[i].widths, triple);
+            node_tof[i] = t;
+            node_and[i] = a;
+            node_rot[i] = r;
+            node_leaf[i] = 1;
+            toffoli += &count * t;
+            ands += &count * a;
+            rotations += &count * r;
+            leaves += &count;
+        }
+    }
+    check_dag_conservation(graph, order, &node_tof, &toffoli)?;
+    check_dag_conservation(graph, order, &node_and, &ands)?;
+    check_dag_conservation(graph, order, &node_rot, &rotations)?;
+    check_dag_conservation(graph, order, &node_leaf, &leaves)?;
+
+    // Live workspace peak across DAG paths.
+    let mut peak = vec![0u64; graph.len()];
+    let mut max_scratch = 0u64;
+    for &i in order.iter().rev() {
+        if let Some(band) = graph[i].band {
+            let k = u64::from(req.bands[band].k);
+            let growth: u64 = graph[i]
+                .common
+                .iter()
+                .zip(&graph[i].widths)
+                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
+                .sum();
+            let kids = graph[i]
+                .children
+                .iter()
+                .map(|&j| peak[j])
+                .max()
+                .unwrap_or(0);
+            let own = node_scratch[i];
+            max_scratch = max_scratch.max(node_scratch[i]);
+            peak[i] = growth + kids.max(own);
+        } else {
+            peak[i] = leaf_need_rect(&graph[i].widths, triple);
+        }
+    }
+    if root_widths.windows(2).all(|w| w[0] == w[1])
+        && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH
+    {
+        reconcile_equal_root_dag(req, graph, order, &node_scratch, &peak)?;
+    }
+    let _ = max_scratch;
+    let tail = 0u64;
+    let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
+
+    // Control / masking charges.
+    let ctrl_extra_q: u64;
+    if control_wires > 0 {
+        let reduce_ands = u64::from(control_wires.saturating_sub(1));
+        if req.masked {
+            let min_root = u64::from(root_widths.iter().copied().min().unwrap_or(0));
+            ands += BigUint::from(reduce_ands + min_root);
+            ctrl_extra_q = u64::from(control_wires) + reduce_ands + min_root;
+        } else {
+            // Leaf-controlled: +1 AND per product-bit rotation + multi-control reduction ANDs.
+            ands += &rotations + BigUint::from(reduce_ands);
+            ctrl_extra_q = u64::from(control_wires) + reduce_ands + 1;
+        }
+    } else {
+        ctrl_extra_q = 0;
+    }
+
+    let live = base_regs + peak[0] + tail + ctrl_extra_q;
+    let base = (&toffoli + &ands) * 4u32;
+    let (fit, label) = fit_cost(&base, &rotations);
+
+    let mut fields = serde_json::Map::new();
+    fields.insert("T_label".into(), json!(label));
+    fields.insert("T".into(), json!(fit));
+    fields.insert("Q".into(), json!(live));
+    fields.insert("base_T".into(), json!(base.to_string()));
+    fields.insert("leaves".into(), json!(leaves.to_string()));
+    fields.insert("toffoli".into(), json!(toffoli.to_string()));
+    fields.insert("and".into(), json!(ands.to_string()));
+    fields.insert("rotations".into(), json!(rotations.to_string()));
+    Ok(fields)
+}
+
 fn build_grow_extended(
     req: &Request,
     tables: &[Rc<Table>],
@@ -463,6 +616,7 @@ fn build_grow_extended(
     tree_tokens: Option<&[u32]>,
     root_widths: &[u32],
     control_wires: u32,
+    census: bool,
 ) -> Outcome<Value> {
     let triple = req.triple();
     let sides = if triple { 3usize } else { 2usize };
@@ -593,106 +747,15 @@ fn build_grow_extended(
     }
     check_dag_conservation(&graph, &order, &vec![1u64; graph.len()], &calls)?;
 
-    // Exact node costs & conservation checks.
-    let mut toffoli = BigUint::zero();
-    let mut ands = BigUint::zero();
-    let mut rotations = BigUint::zero();
-    let mut leaves = BigUint::zero();
-    let mut node_tof = vec![0u64; graph.len()];
-    let mut node_and = vec![0u64; graph.len()];
-    let mut node_rot = vec![0u64; graph.len()];
-    let mut node_leaf = vec![0u64; graph.len()];
-    let mut node_scratch = vec![0u64; graph.len()];
-
-    // Recompute occurrence weights for cost accumulation.
-    let mut occ = vec![BigUint::zero(); graph.len()];
-    occ[0] = BigUint::one();
-    for &i in &order {
-        let count = occ[i].clone();
-        for &c in &graph[i].children {
-            occ[c] += &count;
-        }
-        if let Some(band) = graph[i].band {
-            let mut t_sum = 0u64;
-            let mut a_sum = 0u64;
-            let mut s_max = 0u64;
-            for &cw in &graph[i].common {
-                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
-                t_sum += t;
-                a_sum += a;
-                s_max = s_max.max(ex);
-            }
-            node_tof[i] = t_sum;
-            node_and[i] = a_sum;
-            node_scratch[i] = s_max;
-            toffoli += &count * t_sum;
-            ands += &count * a_sum;
-        } else {
-            let (t, a, r) = leaf_tariff_rect(&graph[i].widths, triple);
-            node_tof[i] = t;
-            node_and[i] = a;
-            node_rot[i] = r;
-            node_leaf[i] = 1;
-            toffoli += &count * t;
-            ands += &count * a;
-            rotations += &count * r;
-            leaves += &count;
-        }
-    }
-    check_dag_conservation(&graph, &order, &node_tof, &toffoli)?;
-    check_dag_conservation(&graph, &order, &node_and, &ands)?;
-    check_dag_conservation(&graph, &order, &node_rot, &rotations)?;
-    check_dag_conservation(&graph, &order, &node_leaf, &leaves)?;
-
-    // Live workspace peak across DAG paths.
-    let mut peak = vec![0u64; graph.len()];
-    let mut max_scratch = 0u64;
-    for &i in order.iter().rev() {
-        if let Some(band) = graph[i].band {
-            let k = u64::from(req.bands[band].k);
-            let growth: u64 = graph[i]
-                .common
-                .iter()
-                .zip(&graph[i].widths)
-                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
-                .sum();
-            let kids = graph[i]
-                .children
-                .iter()
-                .map(|&j| peak[j])
-                .max()
-                .unwrap_or(0);
-            let own = node_scratch[i];
-            max_scratch = max_scratch.max(node_scratch[i]);
-            peak[i] = growth + kids.max(own);
-        } else {
-            peak[i] = leaf_need_rect(&graph[i].widths, triple);
-        }
-    }
-    let _ = max_scratch;
-    let tail = 0u64;
-    let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
-
-    // Control / masking charges.
-    let ctrl_extra_q: u64;
-    if control_wires > 0 {
-        let reduce_ands = u64::from(control_wires.saturating_sub(1));
-        if req.masked {
-            let min_root = u64::from(root_widths.iter().copied().min().unwrap_or(0));
-            ands += BigUint::from(reduce_ands + min_root);
-            ctrl_extra_q = u64::from(control_wires) + reduce_ands + min_root;
-        } else {
-            // Leaf-controlled: +1 AND per product-bit rotation + multi-control reduction ANDs.
-            ands += &rotations + BigUint::from(reduce_ands);
-            ctrl_extra_q = u64::from(control_wires) + reduce_ands + 1;
-        }
+    // A design the design pricer prices carries only the labels of its bill;
+    // its counts and widths are filled in by that pricer.
+    let priced = if census {
+        Some(grow_census(req, &graph, &order, root_widths, control_wires, triple)?)
+    } else if control_wires > 0 {
+        return Err(Error::Disagreement);
     } else {
-        ctrl_extra_q = 0;
-    }
-
-    let live = base_regs + peak[0] + tail + ctrl_extra_q;
-    let base = (&toffoli + &ands) * 4u32;
-    let (fit, label) = fit_cost(&base, &rotations);
+        None
+    };
 
     let equal_root = root_widths.windows(2).all(|w| w[0] == w[1]);
     let graph_json: Vec<Value> = graph
@@ -728,8 +791,7 @@ fn build_grow_extended(
         .map(|((w, band, common), count)| (w, band, common, big_to_json(&count)))
         .collect();
 
-    // Independent guard::reconciles + guard::check_peak check when equal-width!
-    if equal_root && root_widths[0] <= 2048 {
+    if equal_root && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH {
         let g_nodes: Vec<Node> = graph
             .iter()
             .map(|n| Node {
@@ -758,7 +820,7 @@ fn build_grow_extended(
         }
     }
 
-    let resources = json!({
+    let mut resources = json!({
         "basis": if !req.exact_widths {
             "legacy_single_product_scan"
         } else if triple && has_tree {
@@ -774,16 +836,11 @@ fn build_grow_extended(
         "control_wires": control_wires,
         "masked": req.masked,
         "delta": 0.01,
-        "T_label": label,
-        "T": fit,
-        "Q_label": "live_formula",
-        "Q": live,
-        "base_T": base.to_string(),
-        "leaves": leaves.to_string(),
-        "toffoli": toffoli.to_string(),
-        "and": ands.to_string(),
-        "rotations": rotations.to_string()
+        "Q_label": "live_formula"
     });
+    if let (Some(fields), Value::Object(doc)) = (priced, &mut resources) {
+        doc.extend(fields);
+    }
 
     Ok(json!({
         "nodes": nodes_json,
@@ -791,6 +848,58 @@ fn build_grow_extended(
         "calls": calls.to_string(),
         "resources": resources
     }))
+}
+
+fn reconcile_equal_root_dag(
+    req: &Request,
+    graph: &[ExtNode],
+    order: &[usize],
+    node_scratch: &[u64],
+    peak: &[u64],
+) -> Outcome<()> {
+    for &i in order.iter().rev() {
+        if let Some(band) = graph[i].band {
+            let k = u64::from(req.bands[band].k);
+            let growth: u64 = graph[i]
+                .common
+                .iter()
+                .zip(&graph[i].widths)
+                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
+                .sum();
+            let child_peaks: Vec<u64> = graph[i].children.iter().map(|&j| peak[j]).collect();
+            let own = node_scratch[i];
+            if !guard::check_peak(growth, own, &child_peaks, peak[i]) {
+                return Err(Error::Disagreement);
+            }
+        }
+    }
+    let g_nodes: Vec<Node> = graph
+        .iter()
+        .map(|n| Node {
+            width: n.widths[0],
+            signed: true,
+            offset: n.offset,
+            band: n.band,
+            common: n.common[0],
+            children: n.children.iter().copied().map(Some).collect(),
+            proposal: n.band.map(|b| (b, n.common[0])),
+            targets: n.children.iter().map(|&c| (graph[c].widths[0], true)).collect(),
+        })
+        .collect();
+    let units = vec![1u64; g_nodes.len()];
+    let mut sub_vals = vec![BigUint::zero(); g_nodes.len()];
+    for &i in order.iter().rev() {
+        let mut s = BigUint::one();
+        for &j in &graph[i].children {
+            s += &sub_vals[j];
+        }
+        sub_vals[i] = s;
+    }
+    let digits: Vec<Vec<u32>> = sub_vals.iter().map(BigUint::to_u32_digits).collect();
+    if !guard::reconciles(&g_nodes, &units, &digits) {
+        return Err(Error::Disagreement);
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -1020,7 +1129,7 @@ struct SideEval {
 
 /// Exact per-side internal-borrow accounting (`side(wl, fl, d, terms, borrow, want_static=true)`).
 /// Each term's adder pair follows the adder law (`borrow_cost::term_adders`).
-fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, gidney: bool) -> SideEval {
+fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: PricedAdder) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();
@@ -1049,7 +1158,7 @@ fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], externa
             }
             nadd += 1;
             let a64 = u64::from(a);
-            let (t, n, q) = borrow_cost::term_adders(a, gidney);
+            let (t, n, q) = borrow_cost::term_adders(a, adder.is_gidney());
             tof += t;
             ands += n;
             peak = peak.max(q);
@@ -1329,7 +1438,7 @@ impl<'a> PpShaveMemo<'a> {
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &fx);
-                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.gidney);
+                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.adder);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..zl[j] {
@@ -1392,7 +1501,7 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dx, tx) = shave_plan(r, fx);
-        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
         let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
         c.tof += sx.tof;
         c.ands += sx.ands;
@@ -1425,7 +1534,7 @@ impl<'a> PpShaveMemo<'a> {
             }
         }
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof += sz.tof;
         c.ands += sz.ands;
         c.adder_peak = c.adder_peak.max(sz.peak);
@@ -1460,7 +1569,7 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof += sz.tof;
         c.ands += sz.ands;
         c.adder_peak = c.adder_peak.max(sz.peak);
@@ -1490,10 +1599,8 @@ impl<'a> PpShaveMemo<'a> {
 
 /// Each adaptive-B3 kick site is certified to 1/B3_SITE_ALLOWANCE_DEN, and a
 /// run's sites share delta/2 (the union bound is the only certified bound).
-pub const B3_SITE_ALLOWANCE_DEN: u64 = 225_000_000_000;
-/// Expected T of one adaptive-B3 kick site: 114001/100.
-const B3_SITE_T_NUM: u64 = 114_001;
-const B3_SITE_T_DEN: u64 = 100;
+/// The figure is the standalone atlas descriptor's (`b3_atlas::ATLASES[0]`).
+pub const B3_SITE_ALLOWANCE_DEN: u64 = b3_atlas::ATLASES[0].allowance_den as u64;
 
 thread_local! {
     static REFUSAL_FACTS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
@@ -1510,10 +1617,28 @@ fn delta_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
     (BigUint::from(n), BigUint::from(d))
 }
 
-/// The most adaptive-B3 sites whose certified losses fit delta/2:
-/// floor(B3_SITE_ALLOWANCE_DEN * delta / 2) (1_125_000_000 at delta = 1e-2).
+/// The B2r rounding claim as `(num, den)`; defaults to `delta / 4`.
+fn claim_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
+    if let Some((n, d)) = cfg.claim {
+        (BigUint::from(n), BigUint::from(d))
+    } else {
+        let (dn, dd) = delta_of(cfg);
+        (dn, dd * 4u32)
+    }
+}
+
+/// The most adaptive-B3 sites whose certified losses, weighted by the active
+/// budget rule, stay strictly below delta/2: `sites / B3_SITE_ALLOWANCE_DEN`
+/// times the half-diamond weight is below delta/2 (2_249_999_999 at
+/// delta = 1e-2, where the weight is one half).
 pub fn b3_max_sites(delta_num: &BigUint, delta_den: &BigUint) -> BigUint {
-    BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num / (delta_den * 2u32)
+    let w = BudgetRule::ACTIVE.weight(ErrorUnit::HalfDiamond);
+    let num = BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num * w.den;
+    let den = delta_den * 2u32 * w.num;
+    if num.is_zero() {
+        return BigUint::zero();
+    }
+    (&num + &den - 1u32) / &den - 1u32
 }
 
 fn kick_b2_width(sites: &BigUint, cfg: AfNodeCfg) -> Outcome<u64> {
@@ -1539,25 +1664,9 @@ fn kick_prep_rate(slots: u64, cfg: AfNodeCfg) -> f64 {
     (3.075 * ((slots as f64) / share).log2() + 0.86).max(1.0)
 }
 
-/// Exact AF-B2r gadget functions (`site_T`, `ands_star`, `G_of`, `units_star`, `mstar_for`).
+/// Exact AF-B2r gadget functions (`site_T`, `tariffs::cma_rows`, `G_of`, `units_star`, `mstar_for`).
 fn site_t(w: u64) -> u64 {
     4 * w.saturating_sub(3) + 1
-}
-
-fn kick_tail(v: i64) -> u64 {
-    if v <= 0 {
-        return 0;
-    }
-    let vu = v as u64;
-    let t = (vu + 1) / 2;
-    t * vu - t * (t - 1)
-}
-
-fn ands_star(w: u64, g_big: u64) -> u64 {
-    if w < 3 {
-        return 0;
-    }
-    (g_big / 2 + 1) * (w - 2) + kick_tail(w as i64 - 4 + (g_big % 2) as i64)
 }
 
 fn g_of(m: u32, signed: bool, g: u64) -> u64 {
@@ -1567,7 +1676,7 @@ fn g_of(m: u32, signed: bool, g: u64) -> u64 {
 }
 
 fn reg_t(m: u32, signed: bool, w: u64, g: u64) -> u64 {
-    4 * ands_star(w, g_of(m, signed, g))
+    4 * tariffs::cma_rows(w, g_of(m, signed, g))
 }
 
 fn mstar_for(w: u64, g: u64) -> u32 {
@@ -1763,12 +1872,14 @@ fn finalize_shave_receipt(
                 )
             }
             KickForm::B3 => {
-                // Each site's certified loss is 1/225_000_000_000; the sites'
+                // Each site's certified loss is the atlas descriptor's; the sites'
                 // union bound must fit delta/2.
                 let (dn, dd) = delta_of(cfg);
                 let max_sites = b3_max_sites(&dn, &dd);
                 if total_sites > max_sites {
-                    let required_ppb = (&total_sites + 224u32) / 225u32;
+                    let required_ppb = (&total_sites * 1_000_000_000u64
+                        + (b3_atlas::ATLASES[0].allowance_den - 1))
+                        / b3_atlas::ATLASES[0].allowance_den;
                     REFUSAL_FACTS.with(|cell| {
                         *cell.borrow_mut() = Some(json!({
                             "kick_sites": big_to_json(&total_sites),
@@ -1778,8 +1889,9 @@ fn finalize_shave_receipt(
                     });
                     return Err(Error::Refused("kick_b3_atlas"));
                 }
-                // Expected T = base_T + SITE * 114001/100, rounded up once.
-                let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
+                // Expected T = base_T + SITE * (the atlas's per-site T), rounded up once.
+                let atlas = &b3_atlas::ATLASES[0];
+                let phase_t = (&total_sites * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
                 let q = base_q + borrow_q + ctrl_q + (transient_q + 1).max(adder_q);
                 (
@@ -1789,9 +1901,11 @@ fn finalize_shave_receipt(
                     json!({
                         "form": "b3", "sites": big_to_json(&total_sites),
                         "kick_ands": big_to_json(&kick_ands), "transient": transient_q,
-                        "per_site_expected_T": 1140.01, "per_site_expected_T_exact": "114001/100", "phase_T": big_to_json(&phase_t),
+                        "per_site_expected_T": atlas.t_num as f64 / atlas.t_den as f64,
+                        "per_site_expected_T_exact": format!("{}/{}", atlas.t_num, atlas.t_den), "phase_T": big_to_json(&phase_t),
                         "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
-                        "site_allowance": "1/225000000000"
+                        "error_unit": "half_diamond",
+                        "site_allowance": format!("1/{}", atlas.allowance_den)
                     }),
                 )
             }
@@ -1965,10 +2079,11 @@ fn build_shave_extended(
         };
         let (b2r_choice, primary, slices) = match cfg.kick_form {
             KickForm::B2r(declared) => {
+                let (cn, cd) = claim_of(cfg);
                 let (ch, p, s, _) = choose_b2r(
                     declared,
-                    &delta_of(cfg).0,
-                    &(delta_of(cfg).1 * 4u32),
+                    &cn,
+                    &cd,
                     |ms| {
                         eval_pp_once(AfNodeCfg {
                             kick_form: KickForm::B2r(ms),
@@ -2174,11 +2289,11 @@ fn build_shave_extended(
                     continue;
                 }
                 let (dx, tx) = shave_plan(&r, &gx);
-                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.gidney);
+                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.adder);
                 let (dy, ty) = shave_plan(&r, &gy);
-                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.gidney);
+                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.adder);
                 let (dz, tz) = shave_plan(&r, &gz);
-                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.gidney);
+                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.adder);
 
                 primary.tof += &calls * (sx.tof + sy.tof + sz.tof);
                 primary.ands += &calls * (sx.ands + sy.ands + sz.ands);
@@ -2269,10 +2384,11 @@ fn build_shave_extended(
 
     let (b2r_choice, primary, slices, extra) = match cfg.kick_form {
         KickForm::B2r(declared) => {
+            let (cn, cd) = claim_of(cfg);
             let (ch, p, s, ex) = choose_b2r(
                 declared,
-                &delta_of(cfg).0,
-                &(delta_of(cfg).1 * 4u32),
+                &cn,
+                &cd,
                 |ms| {
                     eval_ptp_once(AfNodeCfg {
                         kick_form: KickForm::B2r(ms),
@@ -2464,11 +2580,9 @@ fn eval_mixed_overflow(
             }
         };
 
-        // PP Shave AF.opPlan bound fallback: non-narrowing child is a leaf.
-        if !triple && mode == Overflow::Shave && bound.is_some_and(|b| max_w >= b) {
-            eval_leaf(&mut agg, Overflow::Shave, &widths, 0);
-            memo.insert(key, agg.clone());
-            return Ok(agg);
+        // Shave child must narrow (covers both PP and PTP).
+        if mode == Overflow::Shave && bound.is_some_and(|b| max_w >= b) {
+            return Err(Error::Limit("nonshrinking_shave_child"));
         }
 
         let child_route_for = |p_idx: usize, cur_route: MixedRoute, exp_pos: Option<usize>| -> MixedRoute {
@@ -2528,7 +2642,7 @@ fn eval_mixed_overflow(
             }
             let mut own_scratch = 0u64;
             for &cw in &commons {
-                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
+                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
                 agg.toffoli += t;
                 agg.ands += a;
                 own_scratch = own_scratch.max(ex);
@@ -2604,7 +2718,7 @@ fn eval_mixed_overflow(
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &flag_vecs[0]);
-                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.gidney);
+                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.adder);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..limb_vecs[1][j] {
@@ -2646,7 +2760,7 @@ fn eval_mixed_overflow(
                     } else {
                         cs
                     };
-                    let next_bound = if !triple { Some(max_w) } else { None };
+                    let next_bound = Some(max_w);
                     let sub = visit(
                         req, tables, shave_bands, thresholds, toks, tree_children, preorder_ids,
                         modes, by_node, cfg, slice_memo, memo, cw, next_signed, next_route,
@@ -2669,7 +2783,7 @@ fn eval_mixed_overflow(
             let mut nadds = Vec::with_capacity(widths.len());
             for s in 0..widths.len() {
                 let (d, t) = shave_plan(&r, &flag_vecs[s]);
-                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.gidney);
+                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.adder);
                 local.tof += ev.tof;
                 local.ands += ev.ands;
                 local.adder_peak = local.adder_peak.max(ev.peak);
@@ -2710,7 +2824,7 @@ fn eval_mixed_overflow(
                 } else {
                     vec![false, false, false]
                 };
-                let next_bound = if !triple { Some(max_w) } else { None };
+                let next_bound = Some(max_w);
                 let sub = visit(
                     req, tables, shave_bands, thresholds, toks, tree_children, preorder_ids,
                     modes, by_node, cfg, slice_memo, memo, mds, next_signed, next_route,
@@ -2861,7 +2975,7 @@ fn extract_forest(req: &Request) -> Outcome<Option<Vec<(String, Vec<u32>)>>> {
     Ok(None)
 }
 
-fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
+fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
     if sp.mode.is_some_and(|m| m != Mode::PhaseProduct) {
         return Err(Error::Refused("slice_policy_mode"));
     }
@@ -2888,12 +3002,8 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
         if !(2..=max_k).contains(&band.k) {
             return Err(Error::Refused("radix"));
         }
-        let n = guard::threshold(raw.as_bytes()).ok_or(Error::Refused("threshold"))?;
-        keys.push(if n > 2048 {
-            2048 + (sp.bands.len() - i) as u64
-        } else {
-            n
-        });
+        let n = guard::threshold(raw.as_bytes(), root).ok_or(Error::Refused("threshold"))?;
+        keys.push(crate::band_key(n, root, (sp.bands.len() - i) as u64));
         radices.push(band.k);
     }
     if !dispatch::descending(&keys) {
@@ -2930,12 +3040,12 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
     Ok((shave_bands, sp.tree.clone().unwrap_or_default(), name, dig))
 }
 
-fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
+pub(crate) fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
     let expected_len = if req.triple() { 3 } else { 2 };
     match &req.widths {
-        None => Ok(vec![2048; expected_len]),
+        None => Ok(vec![forshor_schema::geometry::PRIMARY_N; expected_len]),
         Some(ws) => {
-            if ws.len() != expected_len || ws.iter().any(|&w| w == 0 || w > 65_536) {
+            if ws.len() != expected_len || ws.iter().any(|&w| w == 0 || u64::from(w) > forshor_schema::geometry::MAX_ROOT_WIDTH) {
                 return Err(Error::Refused("widths"));
             }
             Ok(ws.clone())
@@ -3042,7 +3152,7 @@ pub fn evaluate_single_plan(
 ) -> Outcome<Value> {
     match &req.overflow {
         OverflowSpec::Uniform(Overflow::Grow) => {
-            build_grow_extended(req, tables, thresholds, tree_tokens, root_widths, control_wires)
+            build_grow_extended(req, tables, thresholds, tree_tokens, root_widths, control_wires, true)
         }
         OverflowSpec::Uniform(Overflow::Shave) => build_shave_extended(
             req,
@@ -3067,23 +3177,53 @@ pub fn evaluate_single_plan(
     }
 }
 
-pub fn evaluate(
+/// An extended design up to its digest: the plan document, the reply without
+/// the plan's fields and `plan_sha256`, the request's normalized bytes and the
+/// inverse-certificate flags. Without `census` the plan's bill holds only its
+/// labels, for the design pricer to complete (`finish_parts` then digests it).
+pub struct ExtendedParts {
+    pub plan_doc: Value,
+    pub reply: Value,
+    pub normalized: Vec<u8>,
+    pub inv_cert_proofs: Option<Value>,
+}
+
+pub fn finish_parts(parts: ExtendedParts) -> Outcome<Value> {
+    let ExtendedParts { plan_doc, mut reply, normalized, inv_cert_proofs } = parts;
+    let mut hasher = Sha256::new();
+    hasher.update(crate::PROFILE.as_bytes());
+    hasher.update([0]);
+    hasher.update(&normalized);
+    hasher.update([0]);
+    serde_json::to_writer(&mut hasher, &plan_doc).map_err(|_| Error::Limit("plan_encoding"))?;
+    reply["plan_sha256"] = Value::String(format!("{:x}", hasher.finalize()));
+    if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, plan_doc) {
+        doc.extend(fields);
+        if let Some(proofs) = inv_cert_proofs {
+            doc.insert("inv_cert_proofs".to_owned(), proofs);
+        }
+    } else {
+        return Err(Error::Disagreement);
+    }
+    Ok(reply)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_parts(
     req: &Request,
     tables: &[Rc<Table>],
     thresholds: &[u64],
     built: usize,
     total: &Budget,
     delta: Option<(u128, u128)>,
-) -> Outcome<Value> {
+    census: bool,
+) -> Outcome<ExtendedParts> {
     if req.pp_modmul_score && req.triple() {
         return Err(Error::Refused("pp_modmul_requires_pp"));
     }
     // An `A^2 * Z` squarer is not a PhaseTripleProduct circuit; it is never priced.
     if req.ptp_squarer_a2z {
         return Err(Error::Refused(crate::A2Z_REFUSAL));
-    }
-    if req.scratch_negation && req.sliced_add {
-        return Err(Error::Refused("sliced_options"));
     }
     let any_shave = match &req.overflow {
         OverflowSpec::Uniform(Overflow::Shave) => true,
@@ -3095,7 +3235,17 @@ pub fn evaluate(
         OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Grow),
         OverflowSpec::Uniform(Overflow::Shave) => false,
     };
-    if any_shave && (req.scratch_negation || req.sliced_add || !req.exact_widths) {
+    let all_shave = match &req.overflow {
+        OverflowSpec::Uniform(Overflow::Shave) => true,
+        OverflowSpec::PerNode(modes) => modes.iter().all(|&m| m == Overflow::Shave),
+        OverflowSpec::Uniform(Overflow::Grow) => false,
+    };
+    // A scanned-width walk is a different circuit from the exact-width shave
+    // walk. Sliced adds and scratch negation belong to growing nodes; on a
+    // walk with no growing node they arrive already dropped (one spelling).
+    if any_shave && !req.exact_widths
+        || all_shave && (req.scratch_negation || req.sliced_add)
+    {
         return Err(Error::Refused("shave_options"));
     }
     let mut cfg = req.resolve_af_cfg().map_err(Error::Refused)?;
@@ -3112,7 +3262,10 @@ pub fn evaluate(
     let control_wires = req.control_wires().map_err(Error::Refused)?;
     let root_widths = resolve_widths(req)?;
     let slice_owned = match &req.slice_policy {
-        Some(sp) => Some(validate_slice_policy(sp)?),
+        Some(sp) => Some(validate_slice_policy(
+            sp,
+            root_widths.iter().copied().max().map_or(0, u64::from),
+        )?),
         None => None,
     };
     let slice_ref = slice_owned
@@ -3123,6 +3276,9 @@ pub fn evaluate(
     let forest = extract_forest(req)?;
 
     let plan_doc = if let Some(members_spec) = forest {
+        if !census {
+            return Err(Error::Disagreement);
+        }
         let mut members_out = Vec::with_capacity(members_spec.len());
         let mut agg_calls = BigUint::zero();
         let mut agg_base = BigUint::zero();
@@ -3223,18 +3379,31 @@ pub fn evaluate(
                 return Err(Error::Refused("tree"));
             }
         }
-        let mut single_doc = evaluate_single_plan(
-            req,
-            tables,
-            thresholds,
-            single_tree,
-            &root_widths,
-            control_wires,
-            cfg,
-            slice_ref,
-        )?;
+        let mut single_doc = if census {
+            evaluate_single_plan(
+                req,
+                tables,
+                thresholds,
+                single_tree,
+                &root_widths,
+                control_wires,
+                cfg,
+                slice_ref,
+            )?
+        } else {
+            // Only an uncontrolled grow design without a forest, slice policy
+            // or multiplier score comes here (`crate::fold_gap`).
+            if !matches!(req.overflow, OverflowSpec::Uniform(Overflow::Grow)) || req.pp_modmul_score {
+                return Err(Error::Disagreement);
+            }
+            build_grow_extended(req, tables, thresholds, single_tree, &root_widths, control_wires, false)?
+        };
         if req.pp_modmul_score {
-            let n_bits = root_widths.iter().copied().max().unwrap_or(2048);
+            let n_bits = root_widths
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(forshor_schema::geometry::PRIMARY_N);
             let mm = compute_pp_modmul_score(req, tables, thresholds, single_tree, n_bits, cfg)?;
             single_doc["resources"]["pp_modmul_score"] = mm;
         }
@@ -3242,12 +3411,6 @@ pub fn evaluate(
     };
 
     let normalized = serde_json::to_vec(req).map_err(|_| Error::Limit("request_encoding"))?;
-    let mut hasher = Sha256::new();
-    hasher.update(crate::PROFILE.as_bytes());
-    hasher.update([0]);
-    hasher.update(&normalized);
-    hasher.update([0]);
-    serde_json::to_writer(&mut hasher, &plan_doc).map_err(|_| Error::Limit("plan_encoding"))?;
 
     let table_ids: Vec<_> = tables.iter().map(|t| &t.tag).collect();
     let general: Vec<_> = tables.iter().map(|t| t.general).collect();
@@ -3274,7 +3437,11 @@ pub fn evaluate(
         "width_rule": if req.exact_widths { "exact" } else { "scan" },
         "scratch_negation": req.scratch_negation,
         "sliced_add": req.sliced_add,
-        "width": root_widths.iter().copied().max().unwrap_or(2048),
+        "width": root_widths
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(forshor_schema::geometry::PRIMARY_N),
         "widths": root_widths,
         "tables": table_ids,
         "general_points": general,
@@ -3282,7 +3449,6 @@ pub fn evaluate(
         "table_evidence": if certificates.iter().all(|v| *v) { "verified_matrix_and_columns" } else { "verified_matrix" },
         "matrix_proofs": tables.len(),
         "design_sha256": digest(&normalized),
-        "plan_sha256": format!("{:x}", hasher.finalize()),
         "metrics": {
             "tables_built": built,
             "tables_reused": tables.len() - built,
@@ -3290,14 +3456,128 @@ pub fn evaluate(
             "bigint_cells": total.wide
         }
     });
-    if let (Value::Object(doc), Value::Object(fields)) = (&mut reply, plan_doc) {
-        doc.extend(fields);
-        if req.has_any_inv_cert() {
-            let inv_proofs: Vec<_> = tables.iter().map(|t| t.inv_cert_verified).collect();
-            doc.insert("inv_cert_proofs".to_owned(), json!(inv_proofs));
-        }
-    } else {
-        return Err(Error::Disagreement);
+    if root_widths.windows(2).all(|w| w[0] == w[1])
+        && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH
+    {
+        reply["guard_reconciled"] = json!(true);
     }
-    Ok(reply)
+    let inv_cert_proofs = req
+        .has_any_inv_cert()
+        .then(|| json!(tables.iter().map(|t| t.inv_cert_verified).collect::<Vec<_>>()));
+    Ok(ExtendedParts { plan_doc, reply, normalized, inv_cert_proofs })
+}
+
+#[cfg(test)]
+mod joint_workspace_tests {
+    use super::*;
+
+    // Peaks measured by running a sliced Gidney add (shift 1) and a scratch
+    // negation in one circuit (oracle/tests/test_circuits_sliced_scratch.py).
+    const SEQUENTIAL: [(u32, u64); 5] = [(2, 3), (3, 4), (4, 5), (5, 6), (6, 7)];
+    const LIVE_TOGETHER: [(u32, u64); 4] = [(3, 5), (4, 7), (5, 9), (6, 11)];
+
+    #[test]
+    fn sliced_scratch_joint_peak_matches_oracle_table() {
+        let ops = vec![vec![3, 0, 1, 1, 1], vec![2, 1]];
+        for (w, want) in SEQUENTIAL {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, false), want, "kernel w={w}");
+            let (_, _, extra) = side_ops_cost(&ops, w, true, true, PricedAdder::Gidney);
+            assert_eq!(extra, want, "side_ops_cost w={w}");
+        }
+        for (w, want) in LIVE_TOGETHER {
+            let (_, carries) = tariffs::add_circuit(w, 1, true, true);
+            assert_eq!(tariffs::sliced_scratch_peak(w, carries, true), want, "kernel w={w}");
+        }
+    }
+
+    #[test]
+    fn sequential_law_reproduces_the_legacy_max() {
+        // Every existing row: scratch negation after (or before) an add never holds both.
+        for w in 2..200u32 {
+            for shift in [0u32, 1, 5] {
+                for (sliced, gidney) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let (_, c) = tariffs::add_circuit(w, shift, sliced, gidney);
+                    assert_eq!(tariffs::sliced_scratch_peak(w, c, false), c.max(u64::from(w) + 1));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+
+    fn sample_pp_band() -> Value {
+        json!({
+            "threshold": 14,
+            "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [
+                [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                [3, 0, 1, 1, 0]
+            ]
+        })
+    }
+
+    #[test]
+    fn guard_reconcile_runs_above_2048() {
+        let mut s = Session::default();
+        let req = json!({
+            "mode": "PhaseProduct",
+            "bands": [sample_pp_band()],
+            "widths": [4096, 4096]
+        });
+        let r = s.check(&serde_json::to_vec(&req).unwrap());
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["guard_reconciled"], true, "{r}");
+    }
+
+    #[test]
+    fn guard_reconcile_detects_peak_mismatch_at_8192() {
+        let req_val = json!({
+            "mode": "PhaseProduct",
+            "bands": [sample_pp_band()],
+            "widths": [8192, 8192]
+        });
+        let req_bytes = serde_json::to_vec(&req_val).unwrap();
+        let req: Request = serde_json::from_slice(&req_bytes).unwrap();
+        let nodes = vec![
+            ExtNode {
+                widths: vec![8192, 8192],
+                offset: None,
+                band: Some(0),
+                common: vec![4096, 4096],
+                children: vec![1, 1, 1],
+            },
+            ExtNode {
+                widths: vec![4096, 4096],
+                offset: None,
+                band: None,
+                common: vec![0, 0],
+                children: vec![],
+            },
+        ];
+        let order = vec![0, 1];
+        let node_scratch = vec![2, 0];
+        let valid_peak = vec![4096, 4096];
+        assert!(reconcile_equal_root_dag(&req, &nodes, &order, &node_scratch, &valid_peak).is_ok());
+        let mut corrupted_peak = valid_peak;
+        corrupted_peak[0] += 1;
+        assert!(matches!(
+            reconcile_equal_root_dag(&req, &nodes, &order, &node_scratch, &corrupted_peak),
+            Err(Error::Disagreement)
+        ));
+    }
+
+    #[test]
+    fn plan_board_q_scales_with_n() {
+        assert_eq!(crate::plan::board_q(false, 4096), 8192);
+        assert_eq!(crate::plan::board_q(true, 4096), 12288);
+        assert_eq!(crate::plan::board_q(false, 2048), 4096);
+        assert_eq!(crate::plan::board_q(true, 2048), 6144);
+    }
 }

@@ -82,14 +82,22 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
         return Err("exclusive_primitive_leaf");
     }
     if let Some(v) = obj.get("submitted_primitive") {
-        let p = object(v, &["schema", "backend", "scope"])?;
+        let p = object(v, &["schema", "backend", "scope", "atlas"])?;
         version(p, "forshor.primitive-selection/v1")?;
         if tag(p, "scope", "")? != if triple { "ptp" } else { "pp" } {
             return Err("primitive_scope");
         }
         return match tag(p, "backend", "")? {
-            "catalytic-b2" => Ok(9),
-            "adaptive-b3" => Ok(10),
+            "catalytic-b2" if !p.contains_key("atlas") => Ok(9),
+            "adaptive-b3" => {
+                if !matches!(
+                    tag(p, "atlas", "auto")?,
+                    "auto" | "standalone" | "2^-40" | "2^-41" | "2^-45"
+                ) {
+                    return Err("primitive_scope");
+                }
+                Ok(10)
+            }
             _ => Err("primitive_scope"),
         };
     }
@@ -111,11 +119,11 @@ fn leaf(obj: &Object, triple: bool, fixed: bool, budget: &mut Budget) -> Result<
             object(v, &["schema", "form"])?;
             Ok(9)
         }
-        "signed_product" if !triple => {
+        "signed_product" => {
             object(v, &["schema", "form"])?;
             Ok(7)
         }
-        "cma" if !triple => {
+        "cma" => {
             object(v, &["schema", "form", "max_error", "max_leaf_bits", "rest"])?;
             if p.contains_key("max_leaf_bits") {
                 number(p, "max_leaf_bits", 1)?;
@@ -238,8 +246,11 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
     }
     let triple = product["mode"] == "PhaseTripleProduct";
     let tree = product["tree"] == true;
-    let scratch = product["scratch_negation"] == true;
-    let sliced = product["sliced_add"] == true;
+    let (scratch, sliced) = method_rules::canonical_shave_fields(
+        shave,
+        product["scratch_negation"] == true,
+        product["sliced_add"] == true,
+    );
     if !method_rules::board_ok(board, triple, tree, scratch, sliced, shave) {
         return Err("board_product_mismatch");
     }
@@ -534,10 +545,10 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
         if leaf == 8 || ((1..=4).contains(&leaf) && (!measured || constructed)) {
             admission_limits.push("legacy:leaf_aqft");
         }
-        if matches!(leaf, 9 | 10) && (!measured || constructed) {
+        if leaf == 9 && (!measured || constructed) {
             admission_limits.push("legacy:driver_primitive_exclusive");
         }
-        if matches!(leaf, 9 | 10) && has_method {
+        if leaf == 9 && has_method {
             admission_limits.push("legacy:driver_primitive_synthesis");
         }
     }

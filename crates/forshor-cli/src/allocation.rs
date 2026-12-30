@@ -145,7 +145,7 @@ pub fn settle(b: &Value) -> Result<Value> {
                 if name == "step1" || name == "step5" {
                     let n = integer(&window["widest_leaf"][0])?;
                     let z = integer(&window["widest_leaf"][1])?;
-                    if !(1..=16384).contains(&n)
+                    if !(1..=forshor_schema::geometry::limits::MAX_LEAF_WIDTH).contains(&n)
                         || z == 0
                         || z > n
                         || !(1..=32).contains(&resident)

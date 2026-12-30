@@ -23,7 +23,16 @@ for p in (str(TOOLS), str(WS)):
 import submit_design_spec as sds  # noqa: E402
 from qualtran_fit import ir_compiler as ic  # noqa: E402
 
-BINARY_OVERRIDE: Path | None = None
+def _default_binary() -> Path | None:
+    for var in ("FORSHOR_BIN", "FORSHOR_TEST_BINARY"):
+        val = os.environ.get(var, "").strip()
+        if val and Path(val).is_file():
+            return Path(val).resolve()
+    cand = WS / "target/release/forshor"
+    return cand.resolve() if cand.is_file() else None
+
+
+BINARY_OVERRIDE: Path | None = _default_binary()
 
 
 def _load_board_jobs() -> dict[str, dict]:
@@ -55,7 +64,7 @@ def _load_board_jobs() -> dict[str, dict]:
         "use": {"default": "base"},
         "readout": "semiclassical",
         "power_order": "descending",
-        "sizes": [{"n": 16, "work": 17, "rounds": 31}],
+        "sizes": [{"n": 128, "work": 427, "rounds": 255}],
     }
     return jobs
 

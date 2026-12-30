@@ -1,0 +1,1 @@
+{"detail":"n must be between 128 and 16384 bits: 128 ≤ n ≤ 16384. Declare a bit size n with 128 ≤ n ≤ 16384.","edition":"<EDITION>","input_sha256":"e5cb993d23b2841ec6208c2cf210fc2a88bf8b869d19c0cf4be68a031c59a988","ok":false,"profile":"ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2","reason":"width_out_of_range","stage":"methods","state":"refused"}

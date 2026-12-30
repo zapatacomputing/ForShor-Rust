@@ -6,6 +6,9 @@ holds ``2 * ANDs`` Toffoli-cost gates (8 T per AND at the board's 4 T per Toffol
 a measured site undoes each AND by measurement (0 T), ``ANDs`` gates (4 T per AND).
 """
 
+import json
+import subprocess
+
 import pytest
 
 from sim.binary import component, require_component
@@ -55,9 +58,15 @@ def test_hwp_coherent_site_pays_uncompute(price, lx, lz, r_cap):
 
 
 @pytest.mark.parametrize("lx,lz,r_cap", SITES)
-def test_hwp_measured_site_stays_compute_only(price, lx, lz, r_cap):
-    """A measured site stays at 4 T per AND."""
+def test_hwp_measured_site_stays_compute_only(price, fsbin, lx, lz, r_cap):
+    """A measured site stays at 4 T per AND; its rule row waits for ranking."""
     got = _site(price, lx, lz, r_cap, measured=True)
     sim = check_hwp_site(lx, lz, r_cap, coherent=False)
     assert got["T"] == sim["T"] == 4 * site_ands(lx, lz, r_cap), (got, sim)
     assert got["rotations"] == sim["rotations"], (got, sim)
+    rows = json.loads(subprocess.run([str(fsbin), "rules", "--json"], capture_output=True,
+                                     check=True, timeout=60).stdout)["rules"]
+    row = {r["id"]: r for r in rows}["leaf.hwp.measured_uncompute"]
+    assert row["class"] == "wait" and row["rankable"] is False, row
+    assert "binary" not in row["applies_to"], row
+    assert "Lean" in row["message"], row

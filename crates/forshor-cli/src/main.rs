@@ -1,21 +1,31 @@
 //! ForShor-Rust offline verified CLI (`https://github.com/zapatacomputing/ForShor-Rust`).
-//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 16 Verus `--no-cheating` crates,
+//! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 17 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 mod accounting;
 mod allocation;
+mod b3_atlases;
 mod certify;
 mod component;
 mod compose;
+mod design;
 mod envelope_v2;
+mod geometry_cli;
+mod hosted_rules;
 mod json;
 mod methods;
 mod modular_boards;
+mod pebbling;
+mod program_digest;
 mod reference;
 mod refine;
+mod refusal_object;
+mod rules_table;
 mod size;
 mod subroutine_cli;
 mod transforms;
+mod windowed_board;
 
 use crate::json::{object, tag, Result};
 use serde_json::{json, Value};
@@ -29,7 +39,7 @@ static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
 const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
 const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
-    None => "1.1.1",
+    None => "1.2.0",
 };
 const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
@@ -92,6 +102,8 @@ struct Session {
     fs_cache: Option<forshor_receipt::Fs5DagCache>,
     catalog_overlay: BTreeMap<String, Value>,
     edition: String,
+    /// `--hosted-rules`: also apply the rows hosted intake applies and the raw binary does not.
+    hosted_rules: bool,
 }
 
 fn compute_edition() -> String {
@@ -113,7 +125,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 16,
+        "verus_crates": 34,
     })
 }
 
@@ -215,14 +227,22 @@ fn product_options(submitted: &Value) -> Value {
 }
 
 fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
-    {
-        let o = input.as_object_mut().ok_or("request_object")?;
-        o.entry("exact_widths").or_insert(json!(true));
-        o.entry("scratch_negation").or_insert(json!(false));
-        o.entry("overflow").or_insert(json!("grow"));
-        if o.get("sliced_add") == Some(&Value::Bool(false)) {
-            o.remove("sliced_add");
+    let o = input.as_object_mut().ok_or("request_object")?;
+    if o.get("adder") == Some(&Value::String("takahashi_dirty".into())) {
+        let var = o
+            .get("dirty_target_toffoli")
+            .or_else(|| o.get("variant"))
+            .and_then(Value::as_str);
+        if !matches!(var, Some("clean_helper_4t" | "ancilla_free_7t")) {
+            return Err("toffoli_variant_required");
         }
+    }
+    o.entry("exact_widths").or_insert(json!(true));
+    o.entry("scratch_negation").or_insert(json!(false));
+    o.entry("overflow").or_insert(json!("grow"));
+    canonical_shave_fields(o);
+    if o.get("sliced_add") == Some(&Value::Bool(false)) {
+        o.remove("sliced_add");
     }
     Ok(input)
 }
@@ -233,12 +253,57 @@ fn normalized_request(mut input: Value) -> Result<Value> {
     Ok(input)
 }
 
-fn set_identity(row: &Value) -> Result<Value> {
+/// One spelling per circuit: a walk that shaves every node drops
+/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`)
+/// and a tree that spells the band walk (`method_rules::canonical_shave_tree`).
+/// Returns the fields it dropped, in a fixed order.
+fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'static str> {
+    let all_shave = match o.get("overflow") {
+        Some(Value::String(mode)) => mode == "shave",
+        Some(Value::Array(modes)) => !modes.is_empty() && modes.iter().all(|m| m == "shave"),
+        _ => false,
+    };
+    let scratch = o.get("scratch_negation") == Some(&Value::Bool(true));
+    let sliced = o.get("sliced_add") == Some(&Value::Bool(true));
+    let (keep_scratch, keep_sliced) = method_rules::canonical_shave_fields(all_shave, scratch, sliced);
+    let mut dropped = Vec::new();
+    if sliced && !keep_sliced {
+        o.remove("sliced_add");
+        dropped.push("sliced_add");
+    }
+    if scratch && !keep_scratch {
+        o.insert("scratch_negation".into(), json!(false));
+        dropped.push("scratch_negation");
+    }
+    if all_shave && o.contains_key("tree") {
+        let spells = serde_json::to_vec(&Value::Object(o.clone()))
+            .is_ok_and(|raw| forshor_product::tree_spells_band_walk(&raw));
+        if !method_rules::canonical_shave_tree(all_shave, spells) {
+            o.remove("tree");
+            dropped.push("tree");
+        }
+    }
+    dropped
+}
+
+/// The fields `normalized_request` drops from a submitted request.
+fn canonicalised_fields(raw: Option<&Value>) -> Vec<&'static str> {
+    match raw.and_then(Value::as_object) {
+        Some(o) => canonical_shave_fields(&mut o.clone()),
+        None => Vec::new(),
+    }
+}
+
+fn row_request(row: &Value) -> Value {
     let mut product = row["request"].clone();
     if row["methods"]["adder"] == "sliced" {
         product["sliced_add"] = json!(true);
     }
-    normalized_request(product)
+    product
+}
+
+fn set_identity(row: &Value) -> Result<Value> {
+    normalized_request(row_request(row))
 }
 
 fn lookup_by_id(overlay: &BTreeMap<String, Value>, id: &str) -> Result<Value> {
@@ -432,13 +497,12 @@ fn arithmetic_ct_cost(width: u64, t: u64) -> Result<(u64, u64, u64)> {
 fn qft_ct_cost_and_tail(
     width: u64,
     p: u64,
-) -> (u64, u64, num_bigint::BigUint, num_bigint::BigUint, u128) {
+) -> (u64, u64, num_bigint::BigUint, num_bigint::BigUint) {
     use num_bigint::BigUint;
     use num_traits::{One, Zero};
     let mut nodes = std::collections::BTreeMap::from([(width, 1u64)]);
     let (mut base, mut rots) = (0u64, 0u64);
     let mut tail_num = BigUint::zero();
-    let mut trunc_sides = 0u128;
     let max_w = width as usize;
     while let Some((n, copies)) = nodes.pop_last() {
         if n < 2 {
@@ -456,77 +520,27 @@ fn qft_ct_cost_and_tail(
         rots = rots.saturating_add(
             copies.saturating_mul(pairs.saturating_sub(1).saturating_sub(second)),
         );
-        let side_trunc = u128::from(left > p) + u128::from(right > p);
-        if side_trunc > 0 {
-            trunc_sides = trunc_sides.saturating_add((copies as u128).saturating_mul(side_trunc));
-        }
-        if max_w <= 4096 {
-            let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
-            let omitted = ones(left as usize) * ones(right as usize)
-                - ((ones(u as usize) * ones(v as usize)) << ((n - u - v) as usize));
-            tail_num += (omitted << (max_w - n as usize)) * copies;
-        }
+        let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
+        let omitted = ones(left as usize) * ones(right as usize)
+            - ((ones(u as usize) * ones(v as usize)) << ((n - u - v) as usize));
+        tail_num += (omitted << (max_w - n as usize)) * copies;
     }
-    let tail_den = if max_w <= 4096 {
-        BigUint::from(7u32) << max_w
-    } else {
-        BigUint::one()
-    };
-    (base, rots, tail_num * 44u32, tail_den, trunc_sides)
+    let tail_den = BigUint::from(7u32) << max_w;
+    (base, rots, tail_num * 44u32, tail_den)
 }
 
-/// Add a sound exact rational upper bound on the omitted AQFT band tail
-/// `44 * calls * ((dropped - 1) * 2^dropped + 1) / (7 * 2^w)` for `w > 4096`
-/// without materializing `2^w`.
-/// Since `dropped = w - depth >= 1`, `2 <= 2^dropped`, so
-/// `((dropped - 1) * 2^dropped + 1) / 2^w <= (2 * dropped - 1) / 2^(depth + 1)`.
-fn add_large_width_band_tail_upper(
-    acc_n: &mut num_bigint::BigUint,
-    acc_d: &mut num_bigint::BigUint,
-    calls: u64,
+/// The exact omitted AQFT band tail
+/// `44 * calls * ((dropped - 1) * 2^dropped + 1) / (7 * 2^w)`, unreduced, as
+/// `(numerator, denominator)`. One branch for every width.
+fn aqft_tail_exact(
+    calls: &num_bigint::BigUint,
     dropped: u64,
-    depth: u64,
-) {
+    w: u64,
+) -> (num_bigint::BigUint, num_bigint::BigUint) {
     use num_bigint::BigUint;
-    use num_traits::One;
-    if depth <= 4144 {
-        let coeff = (2u128)
-            .saturating_mul(dropped as u128)
-            .saturating_sub(1);
-        let num = BigUint::from(coeff) * BigUint::from(44u32) * BigUint::from(calls);
-        let den = BigUint::from(7u32) << ((depth + 1) as usize);
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    } else {
-        // calls <= 10^6 < 2^20, 2*dropped - 1 < 2^21, 44 < 2^6 => num < 2^47,
-        // so num / (7 * 2^(depth + 1)) < 2^47 / (7 * 2^4146) < 1 / 2^4096.
-        let num = BigUint::one();
-        let den = BigUint::one() << 4096;
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    }
-}
-
-/// Add a sound exact rational upper bound on the omitted Cooley-Tukey tail for `w > 4096`.
-fn add_large_width_ct_tail_upper(
-    acc_n: &mut num_bigint::BigUint,
-    acc_d: &mut num_bigint::BigUint,
-    calls: u64,
-    trunc_sides: u128,
-    p: u64,
-) {
-    use num_bigint::BigUint;
-    use num_traits::One;
-    if trunc_sides == 0 {
-        return;
-    }
-    if p <= 4144 {
-        let num = BigUint::from(trunc_sides) * BigUint::from(44u32) * BigUint::from(calls);
-        let den = BigUint::from(7u32) << (p as usize);
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    } else {
-        let num = BigUint::one();
-        let den = BigUint::one() << 4096;
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    }
+    let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32) * calls;
+    let den = BigUint::from(7u32) << (w as usize);
+    (num, den)
 }
 
 fn gcd_big_cli(mut a: num_bigint::BigUint, mut b: num_bigint::BigUint) -> num_bigint::BigUint {
@@ -726,7 +740,6 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
     let mut tail_den_acc = BigUint::one();
     let mut tail_upper_num = BigUint::zero();
     let mut tail_upper_den = BigUint::one();
-    let mut symbolic_tails: Vec<String> = Vec::new();
     let mut truncated = false;
 
     for &w in &widths {
@@ -756,22 +769,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if depth < w {
                     truncated = true;
                     let dropped = w - depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 let (b, r) = qft_band_cost(w, depth.saturating_sub(1));
                 total_base += BigUint::from(b) * calls;
@@ -794,22 +794,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if m_depth < w {
                     truncated = true;
                     let dropped = w - m_depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            m_depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 let (b, r) = qft_band_cost(w, m_depth.saturating_sub(1));
                 total_base += BigUint::from(b) * calls;
@@ -821,23 +808,12 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if t_param == 0 || t_param > w {
                     return Err("driver_parameter");
                 }
-                let (b, r, tn, td, trunc_sides) = qft_ct_cost_and_tail(w, t_param);
+                let (b, r, tn, td) = qft_ct_cost_and_tail(w, t_param);
                 if t_param < w.div_ceil(2) {
                     truncated = true;
-                    if w <= 4096 {
-                        let scaled_tn = tn * calls;
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &scaled_tn, &td);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &scaled_tn, &td);
-                    } else {
-                        symbolic_tails.push(format!("ct_tail(w={w},t={t_param})*{calls}"));
-                        add_large_width_ct_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            trunc_sides,
-                            t_param,
-                        );
-                    }
+                    let scaled_tn = tn * calls;
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &scaled_tn, &td);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &scaled_tn, &td);
                 }
                 let (b, r, ws) = if driver == "arithmeticCT" {
                     arithmetic_ct_cost(w, t_param)?
@@ -866,22 +842,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if m_depth < w {
                     truncated = true;
                     let dropped = w - m_depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            m_depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 total_base += BigUint::from(b) * calls;
                 max_catalyst = max_catalyst.max(m_depth);
@@ -901,22 +864,16 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
     if target_opt == Some("exact") && truncated {
         return Err("qft_target_conflict");
     }
-    // Always enforce max_error across all widths (including width > 4096).
+    // max_error is enforced against the exact tail at every width.
     if let Some(ref me) = max_error_opt {
         if &tail_upper_num * &me.den > &me.num * &tail_upper_den {
             return Err("transform_ceiling");
         }
     }
-    let tail_err_str = if symbolic_tails.is_empty() {
-        if tail_num_acc.is_zero() {
-            "0".to_string()
-        } else {
-            format!("{tail_num_acc}/{tail_den_acc}")
-        }
-    } else if tail_num_acc.is_zero() {
-        format!("<= {}", symbolic_tails.join(" + "))
+    let tail_err_str = if tail_num_acc.is_zero() {
+        "0".to_string()
     } else {
-        format!("<= {tail_num_acc}/{tail_den_acc} + {}", symbolic_tails.join(" + "))
+        format!("{tail_num_acc}/{tail_den_acc}")
     };
 
     let synth_ancilla = u64::from(matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero());
@@ -967,8 +924,8 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
             let eps_down = transforms::lower(&half_n, &eps_den)?;
             let rate = native_synthesis::preparation_rate(half_n.clone(), eps_den, eps_down, synth)
                 .map_err(|e| {
-                    if e == "R:synthesis-table: finer than direct grid" {
-                        "direct_precision_unavailable"
+                    if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                        "direct_below_floor"
                     } else {
                         "synthesis_method"
                     }
@@ -1022,7 +979,43 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         Value::Null
     };
 
-    Ok(json!({
+    // The receipt records `rotation_price` for every direct rotation finer than 2^-56 (both LIVE_TABLE and BOUND),
+    // and for every rotation below the live table or the measured panel (marked BOUND and unranked, class `wait`).
+    // Rows inside the <= 56-bit table or the panel carry no such record (byte-identical replies).
+    let (rot_price_info, eps_den_for_rot) =
+        if matches!(synth, "direct" | "fallback" | "mixed_fallback") && !total_rots.is_zero() {
+            let eps_den = &half_d * &total_rots;
+            let priced = match synth {
+                "direct" => native_synthesis::direct_rotation_price(
+                    &half_n,
+                    &eps_den,
+                    native_synthesis::RotationBasis::V111Live,
+                ),
+                "fallback" => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Fallback,
+                    &half_n,
+                    &eps_den,
+                ),
+                _ => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Mixed,
+                    &half_n,
+                    &eps_den,
+                ),
+            };
+            let info = match priced {
+                Ok(p) if !p.rankable => Some((Some(p), true)),
+                Ok(p) if synth == "direct" && native_synthesis::is_finer_than_56_bits(&half_n, &eps_den) => {
+                    Some((Some(p), false))
+                }
+                // Past the 1e-60 floor a fallback or mixed site is still below the panel: unranked, no direct bound to name.
+                Err(native_synthesis::DirectRefusal::BelowFloor) if synth != "direct" => Some((None, true)),
+                _ => None,
+            };
+            (info, eps_den)
+        } else {
+            (None, BigUint::one())
+        };
+    let mut reply = json!({
         "ok": true,
         "board": "qft",
         "stage": "qft",
@@ -1060,7 +1053,37 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if let Some((price, unranked_wait)) = rot_price_info {
+        let sampled_sha = digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+        reply["rotation_price"] = match price {
+            Some(price) => native_synthesis::rotation_price_receipt_json(
+                &price,
+                &half_n,
+                &eps_den_for_rot,
+                &sampled_sha,
+            ),
+            None => {
+                let eps = forshor_schema::Rational::new(half_n.clone(), eps_den_for_rot.clone())
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|_| format!("{half_n}/{eps_den_for_rot}"));
+                json!({
+                    "basis": "BOUND",
+                    "t_per_rotation": Value::Null,
+                    "k": Value::Null,
+                    "eps": eps,
+                })
+            }
+        };
+        if unranked_wait {
+            reply["rankable"] = json!(false);
+            reply["ranking"] = json!({
+                "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+            });
+        }
+    }
+    Ok(reply)
 }
 
 /// Standalone comparator pricing board (`scratch` vs `hrs` / `HRS-PP-hybrid`).
@@ -1194,32 +1217,22 @@ fn evaluate_comparator_board(
     };
 
     let parts = ledger["parts"].as_array().ok_or("missing_parts")?;
-    let mut comp_base = BigUint::zero();
-    let mut comp_rots = BigUint::zero();
-    let mut total_base = BigUint::zero();
-    let mut total_rots = BigUint::zero();
-    let mut comp_parts = Vec::new();
-    for p in parts {
-        let role = p["role"].as_str().unwrap_or("");
-        let b = p["base_T"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["base_T"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        let r = p["rotations"]
-            .as_str()
-            .and_then(|s| s.parse::<BigUint>().ok())
-            .or_else(|| p["rotations"].as_u64().map(BigUint::from))
-            .unwrap_or_else(BigUint::zero);
-        total_base += &b;
-        total_rots += &r;
-        if matches!(role, "scratch" | "step4" | "own") {
-            comp_base += &b;
-            comp_rots += &r;
-            comp_parts.push(p.clone());
+    let in_comp = |p: &Value| matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own");
+    let comp_parts: Vec<Value> = parts.iter().filter(|p| in_comp(p)).cloned().collect();
+    // The run's and the comparator's own base T and rotations are one design
+    // pass each; a figure past the pass's limits keeps the ledger sums.
+    let all_parts: Vec<&Value> = parts.iter().collect();
+    let comp_refs: Vec<&Value> = comp_parts.iter().collect();
+    let (comp_base, comp_rots, total_base, total_rots) = match (
+        design::price_full::part_totals(&comp_refs),
+        design::price_full::part_totals(&all_parts),
+    ) {
+        (Ok((cb, cr)), Ok((tb, tr))) => (cb, cr, tb, tr),
+        (Err(e), _) | (_, Err(e)) if !design::price_full::ledger_may_answer(&e) => {
+            return Err(design::price_full::price_refusal(&e));
         }
-    }
-
+        _ => legacy_part_sums(parts),
+    };
     let (half_n, half_d) = delta.half_delta();
     // Deduct exact HRS omission ceiling (`error_ppb_ceil / 10^9`) from `delta / 2`,
     // refusing fail-closed if cuts exhaust the rotation error pool!
@@ -1285,15 +1298,19 @@ fn evaluate_comparator_board(
     } else {
         let eps_den = &avail_d * &total_rots;
         let eps_down = transforms::lower(&avail_n, &eps_den)?;
-        let rate = native_synthesis::preparation_rate(avail_n, eps_den, eps_down, synth).map_err(
-            |e| {
-                if e == "R:synthesis-table: finer than direct grid" {
-                    "direct_precision_unavailable"
-                } else {
-                    "synthesis_method"
-                }
-            },
-        )?;
+        let rate = native_synthesis::preparation_rate(
+            avail_n.clone(),
+            eps_den.clone(),
+            eps_down,
+            synth,
+        )
+        .map_err(|e| {
+            if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                "direct_below_floor"
+            } else {
+                "synthesis_method"
+            }
+        })?;
         let cf = comp_base.to_string().parse::<f64>().unwrap_or(0.0)
             + comp_rots.to_string().parse::<f64>().unwrap_or(0.0) * rate;
         let tf = total_base.to_string().parse::<f64>().unwrap_or(0.0)
@@ -1314,7 +1331,7 @@ fn evaluate_comparator_board(
     let live_q = ledger["Q_live"].as_u64().unwrap_or(0) + synth_anc;
     let disj_q = ledger["Q_disjoint"].as_u64().unwrap_or(live_q) + synth_anc;
 
-    Ok(json!({
+    let mut reply = json!({
         "ok": true,
         "board": "comparator",
         "stage": "comparator",
@@ -1348,7 +1365,34 @@ fn evaluate_comparator_board(
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if synth == "direct" && !total_rots.is_zero() {
+        let eps_den = &avail_d * &total_rots;
+        if native_synthesis::is_finer_than_56_bits(&avail_n, &eps_den) {
+            if let Ok(price) = native_synthesis::direct_rotation_price(
+                &avail_n,
+                &eps_den,
+                native_synthesis::RotationBasis::V111Live,
+            ) {
+                let sampled_sha =
+                    digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+                reply["rotation_price"] = native_synthesis::rotation_price_receipt_json(
+                    &price,
+                    &avail_n,
+                    &eps_den,
+                    &sampled_sha,
+                );
+                if !price.rankable {
+                    reply["rankable"] = json!(false);
+                    reply["ranking"] = json!({
+                        "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                        "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                    });
+                }
+            }
+        }
+    }
+    Ok(reply)
 }
 
 fn parse_u128_field(v: &Value) -> Option<u128> {
@@ -1466,7 +1510,7 @@ fn build_bill_circuit_ir(
                 .and_then(|w| w.get("xW").or_else(|| w.get("n")))
                 .and_then(parse_u64_field)
         })
-        .unwrap_or(2048);
+        .unwrap_or(u64::from(forshor_schema::geometry::PRIMARY_N));
     let (rate_num, rate_den) = bill_rate_pair(bill, base_t, rotations)
         .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(bill, rotations));
     let ir_base = ir_base_t(bill, base_t, rotations);
@@ -1966,6 +2010,7 @@ impl Session {
             fs_cache: active_fs,
             catalog_overlay,
             edition,
+            hosted_rules: false,
         }
     }
 
@@ -1973,6 +2018,7 @@ impl Session {
         if requests_a2z_squarer(data) {
             return Err(forshor_product::A2Z_REFUSAL);
         }
+        geometry_cli::check_range(data)?;
         if data["board"] == "capabilities_v2" {
             object(data, &["board"])?;
             return Ok(modular_boards::capabilities_v2_inventory());
@@ -1992,6 +2038,7 @@ impl Session {
             }
             Some("word") => return compose::fourier::word(data),
             Some("reference") => return reference::evaluate(data),
+            Some("geometry") => return geometry_cli::evaluate_request(data),
             Some("iqft") => return compose::fourier::standalone(data),
             Some("compose") if data.get("contract_version").is_none() => {
                 let mut reply = compose::evaluate(data, &mut self.product)?;
@@ -2016,19 +2063,22 @@ impl Session {
         if !matches!(data["board"].as_str(), Some("pp" | "ptp" | "full")) {
             return Err("board");
         }
-        let msg = object(
-            data,
-            &[
-                "board",
-                "head",
-                "request",
-                "submitted",
-                "phaseProductEntry",
-                "experiment",
-                "power_order",
-                "delta",
-            ],
-        )?;
+        // The run's size is priced on the full board only; the product boards score the 2048-bit
+        // operands of their own requests, so a `sizes` there is an unknown field.
+        let mut accepted = vec![
+            "board",
+            "head",
+            "request",
+            "submitted",
+            "phaseProductEntry",
+            "experiment",
+            "power_order",
+            "delta",
+        ];
+        if data["board"] == "full" {
+            accepted.push("sizes");
+        }
+        let msg = object(data, &accepted)?;
         let board = tag(msg, "board", "")?;
         let kind = match board {
             "pp" => 0,
@@ -2038,6 +2088,21 @@ impl Session {
         };
         let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
         let historical = msg.contains_key("head");
+        // The full board's windowed modular exponentiation is an option on this board,
+        // not a board of its own: the design carries its own schedule, lookup, sites and
+        // readout, so it is decoded into the typed design tree and priced by the one
+        // design pricer, and never reaches the composition below.
+        if kind == 2 {
+            if let Some(modexp) = msg
+                .get("submitted")
+                .and_then(|s| windowed_board::submitted_modexp(s))
+            {
+                if historical {
+                    return Ok(windowed_board::historical_refusal());
+                }
+                return Ok(windowed_board::evaluate(modexp, &delta, msg));
+            }
+        }
         if kind != 2 && msg.contains_key("power_order") {
             return Err("full_only_fields");
         }
@@ -2073,25 +2138,17 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
-        let norm_req = |v: Value| {
-            if kind == 2 {
-                normalized_request_fields_only(v)
-            } else {
-                normalized_request(v)
-            }
-        };
-        let set_id_req = |r: &Value| {
-            let mut product = r["request"].clone();
-            if r["methods"]["adder"] == "sliced" {
-                product["sliced_add"] = json!(true);
-            }
-            norm_req(product)
-        };
-        let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_id_req(r)?,
-            (_, Some(v), _) => norm_req(v.clone())?,
-            (_, _, Some(p)) => set_id_req(p)?,
+        let submitted_request = match (record, msg.get("request"), parent) {
+            (Some(r), _, _) => row_request(r),
+            (_, Some(v), _) => v.clone(),
+            (_, _, Some(p)) => row_request(p),
             _ => return Err("missing_product"),
+        };
+        let canonicalised = canonicalised_fields(Some(&submitted_request));
+        let request = if kind == 2 {
+            normalized_request_fields_only(submitted_request)?
+        } else {
+            normalized_request(submitted_request)?
         };
         let mut choices = match record {
             Some(r) if kind == 2 => r["submitted"].clone(),
@@ -2147,56 +2204,61 @@ impl Session {
             return Err("no_archived_board");
         }
         // A primitive on an ancilla-free (shave) walk is a kick form over the
-        // walk's scopes (ForShor `AF.KickLower.KScopes.ofDecl`):
-        //  * on a product board adaptive B3 is the walk's B3 kick at every
-        //    tap site;
-        //  * on the full board adaptive B3 is a product-board primitive and
-        //    kicks no scope (`ofDecl false`): the run is the plain
-        //    ancilla-free lowering, with the design's own step and family
-        //    forms;
-        //  * catalytic B2 is the B2u kick form everywhere an ancilla-free walk
-        //    carries it (`formOf .catalyticB2 = formOf .rossSelinger .uniform`):
-        //    on the PhaseProduct and PhaseTripleProduct boards the walk's own
-        //    B2u kick (`PTPKick.ptpKick` on the latter), on the full board's
-        //    hybrid comparator its `kick_form`, on J5 the uniform leaf's walk.
-        //    It is the plain walk's tap phases with the three rotations of each
-        //    pair merged into one kick per pair and one per wire: the same
-        //    phase function, fewer sites.
+        // walk's scopes (`native_borrow::kscopes_of_decl`, mirroring ForShor
+        // `AF.KickLower.KScopes.ofDecl`): adaptive B3 kicks every unowned tap
+        // site in B3 on every board; catalytic B2 (and the `uniform` leaf) kicks
+        // in B2u.
         let mut request = request;
-        let b3_scope = if kind == 1 { "ptp" } else { "pp" };
-        let shave_primitive = |backend: &str| {
-            !historical
-                && request["overflow"] == "shave"
-                && choices["submitted_primitive"]["backend"] == backend
-                && choices["submitted_primitive"]["scope"] == b3_scope
-        };
-        let b3_kick = shave_primitive("adaptive-b3") && kind != 2;
-        let b3_unkicked = shave_primitive("adaptive-b3") && kind == 2;
-        let b2_hybrid_kick = shave_primitive("catalytic-b2")
-            && kind == 2
-            && choices["submitted_comparator"] == "HRS-PP-hybrid";
-        let b2_j5_kick = shave_primitive("catalytic-b2") && kind == 2 && !b2_hybrid_kick;
-        // The same declaration in its leaf spelling (`PhaseLeaf.effectivePrimitive .uniform
-        // = .catalyticB2`): one submission, one circuit.
-        let uniform_leaf = !historical
+        let b3_board = native_borrow::Board::from_kind(kind);
+        let b3_scope = b3_board.expected_scope();
+        let prim_backend = if !historical
             && request["overflow"] == "shave"
-            && choices["submitted_phase_leaf"]
-                == json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"});
-        let b2_product_kick = kind != 2 && (shave_primitive("catalytic-b2") || uniform_leaf);
-        if b3_kick || b2_hybrid_kick || b2_product_kick {
+            && choices.get("submitted_phase_leaf").is_none()
+            && choices["submitted_primitive"]["schema"] == "forshor.primitive-selection/v1"
+            && choices["submitted_primitive"]["scope"] == b3_scope
+            && choices["submitted_primitive"].as_object().is_some_and(|o| {
+                o.keys().all(|k| {
+                    matches!(k.as_str(), "schema" | "scope" | "backend")
+                        || (k == "atlas" && choices["submitted_primitive"]["backend"] == "adaptive-b3")
+                })
+            })
+            && choices["submitted_primitive"].get("atlas").is_none_or(|a| {
+                matches!(a.as_str(), Some("auto" | "standalone" | "2^-40" | "2^-41" | "2^-45"))
+            })
+        {
+            choices["submitted_primitive"]["backend"].as_str().unwrap_or("")
+        } else {
+            ""
+        };
+        let shave_kick = if !historical && request["overflow"] == "shave" {
+            native_borrow::kscopes_of_decl(
+                b3_board,
+                prim_backend,
+                choices.get("submitted_phase_leaf"),
+                choices["submitted_comparator"].as_str(),
+            )
+        } else {
+            native_borrow::ShaveKick::None
+        };
+        if matches!(
+            shave_kick,
+            native_borrow::ShaveKick::B3
+                | native_borrow::ShaveKick::B2uProduct
+                | native_borrow::ShaveKick::B2uHybrid
+        ) {
             if request.get("kick_form").is_some() {
                 return Err("phase_leaf_beside_kick_form");
             }
-            request["kick_form"] = json!(if b3_kick { "b3" } else { "b2u" });
+            request["kick_form"] = json!(if shave_kick == native_borrow::ShaveKick::B3 { "b3" } else { "b2u" });
         }
         let declared_primitive = choices["submitted_primitive"].clone();
-        if b3_kick || b3_unkicked || b2_hybrid_kick || b2_j5_kick || b2_product_kick {
+        if shave_kick != native_borrow::ShaveKick::None {
             if let Some(map) = choices.as_object_mut() {
                 map.remove("submitted_primitive");
-                if b2_product_kick {
+                if shave_kick == native_borrow::ShaveKick::B2uProduct {
                     map.remove("submitted_phase_leaf");
                 }
-                if b2_j5_kick {
+                if shave_kick == native_borrow::ShaveKick::B2uJ5 {
                     map.insert(
                         "submitted_phase_leaf".into(),
                         json!({"schema": "forshor.phase-leaf/v1", "form": "uniform"}),
@@ -2205,11 +2267,40 @@ impl Session {
             }
         }
         let request_data = bytes(&request);
-        // Kick forms size their catalyst and B3 sites against the run's delta.
-        let mut product = if delta.is_default_one_percent() {
-            self.product.check(&request_data)
+        let full_sized_n = if kind == 2 {
+            accounting::sizes_geometry(msg.get("sizes"))
+                .ok()
+                .map(|g| g.n)
+                .filter(|&n| n != forshor_schema::geometry::PRIMARY_N)
         } else {
-            self.product.check_at(&request_data, &delta.num, &delta.den)
+            None
+        };
+        let product_data = if let Some(n) = full_sized_n.filter(|_| {
+            request.get("widths").is_none() && request.get("operand_widths").is_none()
+        }) {
+            let mut sized_req = request.clone();
+            sized_req["widths"] = json!([n, n]);
+            bytes(&sized_req)
+        } else {
+            request_data.clone()
+        };
+        // Kick forms size their catalyst and B3 sites against the run's delta.
+        let mut product = if kind == 0 || kind == 1 {
+            // The PhaseProduct and PhaseTripleProduct boards price through the one design pricer.
+            let budget = forshor_schema::rational::Rational::new(delta.num.clone(), delta.den.clone())
+                .map_err(|_| "rational_zero_denominator")?;
+            let (reply, _) = design::price_pp::product_reply(
+                &mut self.product,
+                &request,
+                &request_data,
+                &budget,
+                delta.is_default_one_percent(),
+            )?;
+            reply
+        } else if delta.is_default_one_percent() {
+            self.product.check(&product_data)
+        } else {
+            self.product.check_at(&product_data, &delta.num, &delta.den)
         };
         if product["reason"] == "kick_b3_atlas" {
             if let Some(facts) = forshor_product::take_refusal_facts() {
@@ -2226,7 +2317,7 @@ impl Session {
         if kind == 2 && product["reason"] == "kick_b3_atlas" && request.get("kick_form").is_some() {
             let facts = json::take_refusal_facts("kick_b3_atlas");
             let one = num_bigint::BigUint::from(1u8);
-            let part = self.product.check_at(&request_data, &one, &one);
+            let part = self.product.check_at(&product_data, &one, &one);
             forshor_product::take_refusal_facts();
             if part["ok"] == true || part["reason"] == "uncovered_shave" {
                 product_b3_refusal = Some((product, facts));
@@ -2248,6 +2339,11 @@ impl Session {
         if structural_only {
             let mut projection = request.clone();
             projection["overflow"] = json!("grow");
+            if let Some(n) = full_sized_n.filter(|_| {
+                projection.get("widths").is_none() && projection.get("operand_widths").is_none()
+            }) {
+                projection["widths"] = json!([n, n]);
+            }
             product = self.product.check(&bytes(&projection));
         }
         if product["ok"] != true {
@@ -2275,13 +2371,16 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4096, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(accounting::sizes_geometry(msg.get("sizes"))?.x_w as u32, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
                     .ok_or("limits")?
                     .push(json!("G1:coherent_descending_experiment"));
             }
+        }
+        if !canonicalised.is_empty() {
+            plan["canonicalised"] = json!(canonicalised);
         }
         if structural_only {
             plan["admission_limits"]
@@ -2290,7 +2389,7 @@ impl Session {
                 .push(json!("B1.5:uncovered_shave_at_2048"));
         }
         if kind == 2 && !historical {
-            transforms::check_driver(&choices, &plan)?;
+            transforms::check_driver(&choices, &plan, &accounting::sizes_geometry(msg.get("sizes"))?)?;
         }
         let full_selected = kind == 2
             && (choices["submitted_readout"] == "semiclassical"
@@ -2303,6 +2402,9 @@ impl Session {
         }
 
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
+        if let Some(sizes) = msg.get("sizes") {
+            binding["sizes"] = sizes.clone();
+        }
         let product_evidence = json!({"design":product["design_sha256"],"plan":product["plan_sha256"],
             "validation":if structural_only {"tables_only_grow_projection"}else{"bound_request"},
             "validated_sha256":product["raw_sha256"],"requested_sha256":digest(&request_data),
@@ -2313,15 +2415,22 @@ impl Session {
         let (state, mut bill) = if let Some(archived) = price {
             ("archived_reference", archived.clone())
         } else {
+            let mut calc_binding = binding.clone();
+            if kind == 2 && shave_kick == native_borrow::ShaveKick::B3 {
+                calc_binding["request"]["b3_atlas"] = declared_primitive
+                    .get("atlas")
+                    .cloned()
+                    .unwrap_or_else(|| json!("auto"));
+            }
             let priced = accounting::calculate_with_delta(
-                &binding,
+                &calc_binding,
                 &product,
                 &plan,
                 &mut self.census,
                 &delta,
             );
             if let Some((refused, facts)) = product_b3_refusal.take() {
-                if priced != Err("kick_b3_atlas") {
+                if priced.is_err() && priced != Err("kick_b3_atlas") {
                     json::take_refusal_facts("kick_b3_atlas");
                     if let Some(facts) = facts {
                         json::record_refusal_facts("kick_b3_atlas", facts);
@@ -2338,11 +2447,16 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
-                Err(reason @ ("kick_b3_atlas" | "phase_leaf_beside_kick_form"
-                    | "j5_hybrid_kick_form")) => return Err(reason),
-                Err(reason @ ("component_timeout" | "component_worker_error")) => {
+                Err("direct_below_floor") => return Err("direct_below_floor"),
+                // Two engines disagreeing on one circuit is a fault, not an unpriced choice.
+                Err(UNPRICED_RESULT) => return Err(UNPRICED_RESULT),
+                Err(reason @ ("kick_b3_atlas" | "R:leaf-no-site" | "phase_leaf_beside_kick_form"
+                    | "j5_hybrid_kick_form" | "measure_under_control" | "seed_not_fresh"
+                    | "a2z_not_phase_triple_product")) => return Err(reason),
+                Err(reason @ ("component_timeout" | "census_budget_exceeded" | "component_worker_error")) => {
                     return Err(reason)
                 }
+                Err(reason @ ("width_pending" | "width_compute_pending")) => return Err(reason),
                 Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
                     eprintln!("forshor: pricing refused: {cause}");
                     false
@@ -2360,26 +2474,51 @@ impl Session {
             }
         };
         if bill.is_object() {
-            let realized = if b3_kick {
-                Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
-            } else if b2_product_kick && !declared_primitive.is_null() {
-                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
-            } else if b3_unkicked {
-                Some("no site of the full run: on the full board adaptive B3 kicks no scope of the \
-                      ancilla-free run (a PhaseProduct-board primitive), so the run is the plain \
-                      ancilla-free lowering with the design's own step and family forms")
-            } else if b2_hybrid_kick {
-                Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
-            } else if b2_j5_kick {
-                Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
-            } else {
-                None
+            let realized = match shave_kick {
+                native_borrow::ShaveKick::B3 if kind == 2 => {
+                    Some("adaptive B3 kick at every tap site of the ancilla-free run")
+                }
+                native_borrow::ShaveKick::B3 => {
+                    Some("adaptive B3 kick at every tap site of the ancilla-free walk (kick_form b3)")
+                }
+                native_borrow::ShaveKick::B2uProduct if !declared_primitive.is_null() => {
+                    Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
+                }
+                native_borrow::ShaveKick::B2uHybrid => {
+                    Some("B2u kick at every tap site of the ancilla-free HRS-PP-hybrid (kick_form b2u)")
+                }
+                native_borrow::ShaveKick::B2uJ5 => {
+                    Some("B2u kick at every tap site of the ancilla-free walk (the uniform leaf's form)")
+                }
+                _ => None,
             };
             if let Some(text) = realized {
                 let mut record = json!({"backend": declared_primitive["backend"],
                     "scope": b3_scope, "realized_as": text});
-                if b3_unkicked {
-                    record["kick_sites"] = json!(0);
+                if shave_kick == native_borrow::ShaveKick::B3 {
+                    let ks = bill["kick"]
+                        .get("kick_sites")
+                        .or_else(|| bill["kick"].get("sites"))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let pt = bill["kick"].get("phase_T").cloned().unwrap_or(Value::Null);
+                    let at = bill["kick"]
+                        .get("atlas")
+                        .cloned()
+                        .unwrap_or_else(|| native_synthesis::atlas_descriptor_json(native_synthesis::b3_standalone()));
+                    record["kick_sites"] = ks.clone();
+                    record["sites"] = ks.clone();
+                    record["phase_T"] = pt.clone();
+                    record["atlas"] = at.clone();
+                    record["error_unit"] = json!("half_diamond");
+                    record["budget_rule"] = json!(forshor_schema::BudgetRule::ACTIVE.id());
+                    if kind == 2 {
+                        bill["kick_sites"] = ks;
+                        bill["phase_T"] = pt;
+                        bill["atlas"] = at;
+                        bill["error_unit"] = json!("half_diamond");
+                        bill["budget_rule"] = json!(forshor_schema::BudgetRule::ACTIVE.id());
+                    }
                 }
                 bill["primitive"] = record;
             }
@@ -2420,11 +2559,7 @@ impl Session {
             };
             match settled {
                 Ok(checked) => bill["allocation"] = checked,
-                Err(reason) => {
-                    return Ok(
-                        json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason}),
-                    )
-                }
+                Err(reason) => return Ok(allocation_refusal(reason)),
             }
         }
         // Both schedules visit exactly the same set of labelled powers. The
@@ -2436,9 +2571,24 @@ impl Session {
             binding["delta"] = d_val.clone();
         }
         let method_digest = digest(&bytes(&binding));
+        let rot_receipt = if !historical {
+            accounting::direct_rotation_receipt_for_bill(&bill, &binding, &delta)
+        } else {
+            None
+        };
         let mut out = json!({"ok":true,"stage":"resolved","state":state,"board":board,
             "binding_sha256":method_digest,"product":product_evidence,"resolved":plan,"bill":bill,
             "parent":parent_id,"experiment":experiment,"hosted_verdict":false,"qualified":false});
+        if let Some((rp, unranked_wait)) = rot_receipt {
+            out["rotation_price"] = rp;
+            if unranked_wait {
+                out["rankable"] = json!(false);
+                out["ranking"] = json!({
+                    "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                    "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                });
+            }
+        }
         // The binary prices any operand width; the product boards score only
         // 2048-bit operands (A8). A publisher ranks a result only when true.
         if matches!(board, "pp" | "ptp") {
@@ -2448,6 +2598,19 @@ impl Session {
                     a.len() == if board == "ptp" { 3 } else { 2 } && a.iter().all(|v| v == 2048)
                 })
             }));
+            out["geometry_instance"] = json!(geometry_cli::widths_are_instance(widths));
+            if product["guard_reconciled"] == true || widths.is_none() {
+                out["guard_reconciled"] = json!(true);
+            }
+        }
+        if board == "full" {
+            if let Some(sizes) = msg.get("sizes") {
+                out["order_finding_board"] = json!(sizes
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .is_some_and(|s| s["n"] == 2048));
+                out["geometry_instance"] = json!(true);
+            }
         }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
@@ -2494,6 +2657,8 @@ impl Session {
             Ok(mut v) => {
                 if let Err(refusal) = json::validate_and_strip_schema_version(&mut v) {
                     refusal
+                } else if let Some(code) = self.hosted_rules.then(|| hosted_rules::refusal(&v)).flatten() {
+                    json!({"ok":false,"stage":"methods","state":"refused","reason":code})
                 } else if v["board"] == "cache_stats" {
                     match object(&v, &["board"]) {
                         Ok(_) => self.receipt_cache.stats_json(),
@@ -2527,8 +2692,8 @@ impl Session {
                         _ => {
                             let mut reply = match self.plan(&v) {
                                 Ok(reply) => reply,
-                                Err("component_timeout") => {
-                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":"component_timeout"})
+                                Err(reason @ ("census_budget_exceeded" | "component_timeout")) => {
+                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":reason})
                                 }
                                 Err("component_worker_error") => {
                                     json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})
@@ -2566,69 +2731,138 @@ impl Session {
     }
 }
 
+/// The reply of a bill that fails its allocation settle. The settle checks the binary's own bill, so this is an
+/// execution error (envelope class STOP), whatever the code's default class in the rule table.
+fn allocation_refusal(reason: &str) -> Value {
+    json!({"ok":false,"stage":"allocation","state":"execution_error","reason":reason})
+}
+
 /// Refusal code: the selected phase leaf or primitive has no price on this board.
 const UNPRICED_LEAF: &str = "unpriced_leaf";
 /// Refusal code: the design produced no complete bill (Q, T and a circuit record).
 const UNPRICED_RESULT: &str = "unpriced_result";
 
-/// Participant-facing sentences for refusal codes, shown after "Rejected: ".
-const REFUSAL_DETAILS: &[(&str, &str)] = &[
-    (
-        forshor_product::A2Z_REFUSAL,
-        "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct; remove \"ptp_squarer_a2z\".",
-    ),
-    (
-        UNPRICED_LEAF,
-        "The selected phase leaf cannot be priced on this board, so there is no complete qubit and T count for this design; choose a leaf this board prices.",
-    ),
-    (
-        UNPRICED_RESULT,
-        "This design could not be given a complete qubit count, T count and circuit record, so it cannot be scored.",
-    ),
-    (
-        "kick_b3_atlas",
-        "Each adaptive B3 site is certified by the pinned B3 atlas to a loss of at most 1/225000000000, and a run's losses add up to at most delta/2, so a run may have at most 225000000000 x delta/2 B3 sites (atlas_max_sites; 1125000000 at delta = 1e-2). This design has more (kick_sites), so no circuit built from this atlas keeps its error within the budget: it would need delta/2 of at least required_ppb parts per billion. Choose a kick form or phase leaf whose error fits, or a larger delta.",
-    ),
-    (
-        "j5_hybrid_kick_form",
-        "Under a kick form (kick_form, or the uniform or cma phase leaf) every rotation of the HRS-PP-hybrid's Steps 1, 2, 4 and 5 is already a kick site on the run's shared catalyst, so a selective_kick on one of those steps has no rotation left to screen: the two declarations describe two different circuits for the same sites. Keep the kick form, or the selective kick without the kick form.",
-    ),
-    (
-        "phase_leaf_beside_kick_form",
-        "The selected phase leaf and the request's kick_form each choose how the ancilla-free walk's tap rotations are made, so together they name two different circuits; keep one of them.",
-    ),
-];
+/// The pinned atlases, other than the standalone one, that certify a loss small
+/// enough for `sites` sites when the standalone atlas allows `max_sites`.
+/// Each fits only if it surely does: the standalone bound scaled to its
+/// allowance, rounded down.
+fn b3_atlases_that_fit(sites: u64, max_sites: u64) -> Vec<String> {
+    let den0 = b3_atlas::ATLASES[0].allowance_den;
+    b3_atlas::ATLASES[1..]
+        .iter()
+        .filter(|a| u128::from(max_sites) * a.allowance_den / den0 >= u128::from(sites))
+        .map(|a| format!("atlas-{} fits", b3_atlases::atlas_id_str(a.id)))
+        .collect()
+}
 
+/// Format the actionable scope-move and atlas-selection guidance for `kick_b3_atlas`.
+fn format_b3_scope_fix(reply: &Value, sites: u64, max_sites: u64) -> Option<String> {
+    let scopes = reply.get("scopes")?.as_array()?;
+    if scopes.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(scopes.len());
+    for entry in scopes {
+        let scope = entry["scope"].as_str()?;
+        let cnt = entry["sites"].as_u64()?;
+        let rem = entry["removable_by"].as_str().unwrap_or("");
+        let how = match rem {
+            "qft_family_backend" => format!("qft.{scope}.backend = catalytic"),
+            "catalytic_step" => format!("phase_product.{scope}.backend = catalytic"),
+            "step_method" => format!("phase_product.{scope}.backend = ross_selinger"),
+            "semiclassical_readout" => "submitted_readout = semiclassical".to_string(),
+            _ => rem.to_string(),
+        };
+        parts.push(format!("{scope} ({cnt} sites, {how})"));
+    }
+    let atlas_part = if let Some(id) = reply.get("fits_with_atlas").and_then(Value::as_str) {
+        format!("select atlas {id}")
+    } else {
+        let fits = b3_atlases_that_fit(sites, max_sites);
+        if let Some(first) = fits.first() {
+            let id = first.strip_prefix("atlas-").and_then(|s| s.strip_suffix(" fits")).unwrap_or(first);
+            format!("select atlas {id}")
+        } else {
+            "no pinned atlas fits this site count at this delta".to_string()
+        }
+    };
+    Some(format!(
+        "Move the largest B3 scopes ({}) or {atlas_part}.",
+        parts.join("; ")
+    ))
+}
+
+/// Attach what a refusal reply carries beyond its reason: the typed facts behind it, the participant sentence
+/// (`detail`, when the check gave none) and the machine-readable `refusal_object`. Both texts come from the one
+/// rule table.
 fn attach_refusal_detail(reply: &mut Value) {
-    if reply["ok"] != false || reply.get("detail").is_some() {
+    if reply["ok"] != false {
         return;
     }
     let Some(reason) = reply["reason"].as_str().map(str::to_owned) else {
         return;
     };
     let reason = reason.as_str();
-    if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
-        for (key, value) in facts {
-            reply[key] = value;
+    let mut taken_facts: Option<Value> = None;
+    if reply.get("detail").is_none() {
+        if let Some(facts) = json::take_refusal_facts(reason).and_then(|f| f.as_object().cloned()) {
+            taken_facts = Some(Value::Object(facts.clone()));
+            for (key, value) in facts {
+                reply[key] = value;
+            }
+        }
+        if let Some(rule) = rules_table::find_rule(reason) {
+            reply["detail"] = json!(rules_table::rule_detail(rule));
+        }
+        // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
+        // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
+        if reason == "kick_b3_atlas" {
+            let figure = |key: &str| reply[key].as_u64();
+            if let (Some(sites), Some(max_sites), Some(required)) = (
+                figure("kick_sites"),
+                figure("atlas_max_sites"),
+                figure("required_ppb"),
+            ) {
+                let text = reply["detail"].as_str().unwrap_or_default();
+                let fits = b3_atlases_that_fit(sites, max_sites);
+                let fits = if fits.is_empty() {
+                    String::new()
+                } else {
+                    format!(" A pinned atlas with a smaller per-site loss can carry it: {}.", fits.join(", "))
+                };
+                let scope_fix = format_b3_scope_fix(reply, sites, max_sites)
+                    .map(|s| format!(" {s}"))
+                    .unwrap_or_default();
+                reply["detail"] = json!(format!(
+                    "{text} Under half-diamond weighting the bound on the B3 sum is 1/100 at delta = 1e-2. This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}.{fits}{scope_fix}"
+                ));
+            }
         }
     }
-    if let Some((_, text)) = REFUSAL_DETAILS.iter().find(|(code, _)| *code == reason) {
-        reply["detail"] = json!(text);
-    }
-    // The envelope keeps only the sentence, so the atlas refusal states its own figures in it, machine-readably: a
-    // caller reading the envelope can tell this design's sites and the atlas's bound apart without the bare reply.
-    if reason == "kick_b3_atlas" {
-        let figure = |key: &str| reply[key].as_u64();
-        if let (Some(sites), Some(max_sites), Some(required)) = (
-            figure("kick_sites"),
-            figure("atlas_max_sites"),
-            figure("required_ppb"),
-        ) {
-            let text = reply["detail"].as_str().unwrap_or_default();
-            reply["detail"] = json!(format!(
-                "{text} This design: kick_sites={sites}, atlas_max_sites={max_sites}, required_ppb={required}."
-            ));
+    // The class is the one the envelope gives this reply (from its `state` and reason), not the table's default.
+    let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of(
+        reply["state"].as_str().unwrap_or("refused"),
+        reason,
+    ));
+    if let Some(mut object) = refusal_object::try_refusal_object_in(reason, class) {
+        if reason == "kick_b3_atlas" {
+            if let (Some(sites), Some(max_sites)) = (reply["kick_sites"].as_u64(), reply["atlas_max_sites"].as_u64()) {
+                object.message = format!(
+                    "{} (kick_sites={sites}, atlas_max_sites={max_sites})",
+                    object.message
+                );
+                if let Some(scope_fix) = format_b3_scope_fix(reply, sites, max_sites) {
+                    object.fix = format!("{} {scope_fix}", object.fix);
+                }
+            }
         }
+        // Facts a check already attached to the object (for example the atlas scopes) are kept.
+        object.facts = reply["refusal_object"]
+            .get("facts")
+            .cloned()
+            .or(taken_facts)
+            .or(object.facts);
+        reply["refusal_object"] = serde_json::to_value(object).expect("refusal object serialize");
     }
 }
 
@@ -2882,6 +3116,73 @@ fn main() -> io::Result<()> {
         output.write_all(b"\n")?;
         return output.flush();
     }
+    if raw_args.first().map(String::as_str) == Some(b3_atlases::SUBCOMMAND) {
+        std::process::exit(b3_atlases::run(&raw_args[1..]));
+    }
+    if raw_args.first().map(String::as_str) == Some("design-tree") {
+        let mut dt_flags = Vec::new();
+        let mut dt_cat: Option<std::path::PathBuf> = None;
+        let mut i = 1usize;
+        while i < raw_args.len() {
+            if raw_args[i] == "--catalog" {
+                if dt_cat.is_some() || i + 1 >= raw_args.len() {
+                    eprintln!("usage: forshor design-tree [--json | --tokens | --route] [--catalog <path>] < request");
+                    std::process::exit(2);
+                }
+                dt_cat = Some(std::path::PathBuf::from(&raw_args[i + 1]));
+                i += 2;
+            } else {
+                dt_flags.push(raw_args[i].clone());
+                i += 1;
+            }
+        }
+        let Some(out) = design::parse_flags(&dt_flags) else {
+            eprintln!("usage: forshor design-tree [--json | --tokens | --route] [--catalog <path>] < request");
+            std::process::exit(2);
+        };
+        if let Some(ref cp) = dt_cat {
+            match load_catalog_overlay(cp) {
+                Ok((map, _)) => {
+                    let _ = DYNAMIC_CATALOG.set(map);
+                }
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let (doc, ok) = if raw.len() > LIMIT {
+            (design::oversize_doc(out), false)
+        } else {
+            design::run(out, &raw)
+        };
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &doc)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+    if raw_args.len() == 1 && raw_args[0] == "program-digest" {
+        let mut raw = Vec::new();
+        io::stdin().lock().take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
+        let reply = if raw.len() > LIMIT {
+            json!({"ok":false,"stage":"methods","state":"resource_limit","reason":"record_bytes"})
+        } else {
+            program_digest::run(&raw)
+        };
+        let mut output = io::stdout().lock();
+        serde_json::to_writer(&mut output, &reply)?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
+    if raw_args.len() == 2 && raw_args[0] == "rules" && raw_args[1] == "--json" {
+        let mut output = io::stdout().lock();
+        output.write_all(rules_table::rules_json(&compute_edition()).as_bytes())?;
+        output.write_all(b"\n")?;
+        return output.flush();
+    }
     if raw_args.iter().any(|a| a == "--legacy-compat") {
         if raw_args.len() == 1 {
             return run_legacy_compat_cli();
@@ -2902,6 +3203,7 @@ fn main() -> io::Result<()> {
     let mut cache_enabled = true;
     let mut clean_forced = false;
     let mut envelope_v2_mode = false;
+    let mut hosted_rules_mode = false;
     let mut cache_dir_path: Option<std::path::PathBuf> = None;
     let mut catalog_path: Option<std::path::PathBuf> = None;
     let mut remaining_args: Vec<std::ffi::OsString> = Vec::new();
@@ -2917,6 +3219,9 @@ fn main() -> io::Result<()> {
             if !clean_forced {
                 cache_enabled = true;
             }
+            arg_i += 1;
+        } else if a_os == "--hosted-rules" {
+            hosted_rules_mode = true;
             arg_i += 1;
         } else if a_os == "--envelope-v2" {
             envelope_v2_mode = true;
@@ -2977,11 +3282,9 @@ fn main() -> io::Result<()> {
             Some(dir) => match forshor_receipt::Fs5DagCache::open(&dir) {
                 Ok(c) => Some(c),
                 Err(r) => {
-                    let _ = writeln!(
-                        output,
-                        "{}",
-                        serde_json::to_string(&subroutine_cli::cache_refusal_json(&r)).unwrap()
-                    );
+                    let mut reply = subroutine_cli::cache_refusal_json(&r);
+                    attach_refusal_detail(&mut reply);
+                    let _ = writeln!(output, "{}", serde_json::to_string(&reply).unwrap());
                     let _ = output.flush();
                     std::process::exit(2);
                 }
@@ -2997,6 +3300,7 @@ fn main() -> io::Result<()> {
         catalog_overlay.clone(),
         overlay_sha.as_deref(),
     );
+    session.hosted_rules = hosted_rules_mode;
     if !remaining_args.is_empty() {
         let mut raw = Vec::new();
         input.take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
@@ -3028,6 +3332,7 @@ fn main() -> io::Result<()> {
                     "state": "resource_limit",
                     "reason": "E:parse-oversized",
                     "refusal": refusal,
+                    "refusal_object": refusal_object::refusal_object_in("E:parse-oversized", forshor_schema::VerdictClass::Limit),
                 }))
                 .unwrap()
             );
@@ -3083,7 +3388,8 @@ fn main() -> io::Result<()> {
     }
     while let Some((line, truncated)) = read_next_json_record(&mut input, LIMIT)? {
         let reply = if truncated {
-            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE})
+            json!({"ok":false,"state":"resource_limit","reason":"record_bytes","profile":PROFILE,
+                   "refusal_object":refusal_object::refusal_object_in("record_bytes", forshor_schema::VerdictClass::Limit)})
         } else {
             session.check(&line)
         };
@@ -3116,7 +3422,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 16);
+        assert_eq!(prov["verus_crates"], 34);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -3159,7 +3465,7 @@ mod review_regressions {
 
         // Compose emits Verus-checked circuit_ir!
         let comp_resp = sess.check(
-            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":16,"work":17,"rounds":31}]}"#,
+            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":128,"work":129,"rounds":31}]}"#,
         );
         assert_eq!(comp_resp["ok"], true, "{comp_resp}");
         assert_eq!(comp_resp["circuit_ir"]["schema_version"], "forshor.circuit_ir/v1");
@@ -3777,7 +4083,8 @@ mod review_regressions {
         assert_eq!(h2_cp_s2["assurance_grade"], "S2");
         assert_eq!(h2_cp_s2["max_assurance"], "S2");
 
-        // mixed_rounding_b1 catalyst charges catalyst_bits ancilla into live_q, disjoint_q, and catalytic_resident.
+        // mixed_rounding_b1 turns every rotation into one site kick: the site law's resident
+        // catalyst wires and its transient carries go into live_q, disjoint_q and the ancilla census.
         let h3_mr = sess.check(&bytes(&make_cp(
             forshor_schema::RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 24,
@@ -3788,9 +4095,30 @@ mod review_regressions {
             "1000000000000",
         )));
         assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
-        assert_eq!(h3_mr["report"]["compiled_ty"]["ancilla"]["catalytic_resident"], 24);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["live_q"], 40);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["disjoint_q"], 40);
+        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24, true).unwrap();
+        let cp = &h3_mr["report"]["compiled_ty"];
+        assert_eq!(cp["ancilla"]["catalytic_resident"], resident);
+        assert_eq!(cp["ancilla"]["clean_peak"], transient);
+        assert_eq!(cp["cost"]["live_q"], 16 + resident + transient);
+        assert_eq!(cp["cost"]["disjoint_q"], 16 + resident + transient);
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_num"], site_t.to_string());
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_den"], "1");
+
+        // The same site on the compose path (`load_free_leaf_p`, same 24-bit catalyst): the same
+        // T and ANDs per site, and the same resident + transient qubits on top of the product.
+        let lf_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let lf = sess.check(&bytes(&json!({
+            "board": "pp",
+            "request": set_identity(&lf_row).unwrap(),
+            "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p",
+                          "catalyst_bits": 24, "mixed_rounding": true, "fresh_rng": true}}
+        })));
+        assert_eq!(lf["ok"], true, "load_free compose: {lf}");
+        let lf_ev = &lf["bill"]["attribution"]["leaf"];
+        assert_eq!(lf_ev["t_per_site"], site_t);
+        assert_eq!(lf_ev["kick_ands_per_site"], site_ands);
+        let lf_extra = lf["bill"]["Q"].as_u64().unwrap() - lf["bill"]["attribution"]["product"]["Q"].as_u64().unwrap();
+        assert_eq!(lf_extra, cp["cost"]["live_q"].as_u64().unwrap() - 16);
 
         // --catalog rejects builtin head shadowing, duplicate keys, and $serde_json::private::*.
         let builtin_id = "67ce04c6c1f78e299902904a8f2642865d9b3c22";
@@ -4095,6 +4423,19 @@ mod review_regressions {
     }
 
     #[test]
+    fn aqft_tail_exact_matches_closed_form_at_every_width() {
+        use num_bigint::BigUint;
+        // dropped = 1: 44 * calls / (7 * 2^w); dropped = 3: 44 * calls * 17 / (7 * 2^w).
+        for w in [8u64, 4096, 4097, 16384] {
+            let (n, d) = aqft_tail_exact(&BigUint::from(3u32), 1, w);
+            assert_eq!(n, BigUint::from(132u32));
+            assert_eq!(d, BigUint::from(7u32) << (w as usize));
+            let (n, _) = aqft_tail_exact(&BigUint::from(2u32), 3, w);
+            assert_eq!(n, BigUint::from(44u32 * 2 * 17));
+        }
+    }
+
+    #[test]
     fn max_bands_lifted_to_4096_accepts_300_refuses_4097() {
         let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
         // Valid k = 2 Karatsuba band template replicated across 300 strictly descending thresholds!
@@ -4269,7 +4610,7 @@ mod review_regressions {
             "modules": {"m": "leaf"},
             "use": {"default": "m"},
             "readout": "semiclassical",
-            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+            "sizes": [{"n": 128, "work": 152, "rounds": 8}]
         });
         let r_cma = sess.check(&bytes(&cma_w_gt_64));
         assert_eq!(r_cma["ok"], true, "CMA W > 64 failed: {r_cma}");
@@ -4338,7 +4679,7 @@ mod scoring_rules {
 
     fn compose(module: Value, contract: bool) -> Value {
         let mut c = json!({"board": "compose", "modules": {"m": module}, "use": {"default": "m"},
-                           "readout": "coherent", "sizes": [{"n": 16, "work": 24, "rounds": 8}]});
+                           "readout": "coherent", "sizes": [{"n": 128, "work": 152, "rounds": 8}]});
         if contract {
             c["contract_version"] = json!(1);
         }
@@ -4347,6 +4688,51 @@ mod scoring_rules {
 
     fn pp_module(cert: bool) -> Value {
         json!({"mode": "PhaseProduct", "overflow": "grow", "bands": [pp_band(cert)]})
+    }
+
+    /// A bill that fails its allocation settle is refused as an execution error, and its refusal object carries
+    /// the class the envelope gives it (fault), not the rule table's default.
+    #[test]
+    fn allocation_stop_refusal_object_follows_the_envelope_class() {
+        let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+        let request: Value = serde_json::from_str(r#"{"bands":[{"k":3,"ops":[[3,1,2,0,0],[3,1,0,0,0],[4,0],[4,1],[4,2],[2,1],[3,1,0,0,0],[3,1,2,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[4,0],[4,1],[2,1],[3,1,2,0,1],[0,0,1],[3,0,1,0,0],[3,1,0,0,0],[3,1,2,0,1],[1,1,1]],"points":[[false,0],[false,1],[true,0],[false,-1],[false,-2]],"threshold":81}],"exact_widths":true,"mode":"PhaseProduct","overflow":"grow","scratch_negation":false}"#).unwrap();
+        let priced = sess.check(&bytes(&json!({"board": "full", "request": request, "submitted": {}})));
+        assert_eq!(priced["ok"], true, "{priced}");
+        let mut bill = priced["bill"].clone();
+        allocation::settle(&bill).expect("the priced bill settles");
+        bill["Q"] = json!(bill["Q"].as_u64().unwrap() + 1);
+        let reason = allocation::settle(&bill).unwrap_err();
+        assert_eq!(reason, "workspace_mismatch");
+        let mut reply = allocation_refusal(reason);
+        attach_refusal_detail(&mut reply);
+        let env = envelope_v2::wrap_value_v2(&reply, "full", "edition", "sha");
+        assert_eq!(env["refusal"]["class"], "STOP", "{env}");
+        assert_eq!(reply["refusal_object"]["class"], "fault", "{reply}");
+        assert_eq!(env["refusal_object"], reply["refusal_object"]);
+        // The same code on a reply in another state carries that state's class.
+        let mut refused = json!({"ok": false, "state": "refused", "reason": reason});
+        attach_refusal_detail(&mut refused);
+        assert_eq!(refused["refusal_object"]["class"], "rule");
+        let mut limited = json!({"ok": false, "state": "resource_limit", "reason": reason});
+        attach_refusal_detail(&mut limited);
+        assert_eq!(limited["refusal_object"]["class"], "limit");
+    }
+
+    /// Rebuilding the refusal object keeps the facts a check attached to it, and sets the reply's class.
+    #[test]
+    fn attach_refusal_detail_keeps_existing_facts() {
+        let facts = json!({"scopes": [{"step": "step1", "sites": 3}]});
+        let mut reply = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas",
+            "refusal_object": refusal_object::refusal_object_with("kick_b3_atlas", facts.clone())});
+        reply["refusal_object"]["class"] = json!("fault");
+        attach_refusal_detail(&mut reply);
+        assert_eq!(reply["refusal_object"]["facts"], facts, "{reply}");
+        assert_eq!(reply["refusal_object"]["class"], "rule", "{reply}");
+        assert_eq!(reply["refusal_object"]["code"], "kick_b3_atlas");
+        // Without facts the object carries none.
+        let mut bare = json!({"ok": false, "state": "refused", "reason": "kick_b3_atlas"});
+        attach_refusal_detail(&mut bare);
+        assert!(bare["refusal_object"].get("facts").is_none(), "{bare}");
     }
 
     fn assert_rejected(reply: &Value, code: &str) {
@@ -4589,8 +4975,12 @@ mod scoring_rules {
         let bill = &lf["bill"];
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
+        // The standalone product is uncontrolled: no controlled site, so no global-phase key.
+        assert!(ev.get("global_phase").is_none(), "{ev}");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
-        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
+        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32, false).unwrap();
+        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
+        assert_eq!(ev["t_per_site"], site_t);
         assert_eq!(n(&ev["sites"]), rot0);
         assert_eq!(bill["error_budget"]["reserved_before_rotations"],
                    json!(format!("{}/1000000000", ev["rounding_ppb_ceil"].as_u64().unwrap())));
@@ -4792,5 +5182,40 @@ mod scoring_rules {
                 );
             }
         }
+    }
+}
+
+/// The comparator board's ledger sums, for a figure the design pass does not
+/// take. Panics under `trap-legacy-fold`.
+fn legacy_part_sums(
+    parts: &[Value],
+) -> (num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint, num_bigint::BigUint) {
+    #[cfg(feature = "trap-legacy-fold")]
+    {
+        let _ = parts;
+        panic!("LEGACY_FOLD_REACHED(forshor_cli): comparator part sums");
+    }
+    #[cfg(not(feature = "trap-legacy-fold"))]
+    {
+        use num_bigint::BigUint;
+        use num_traits::Zero;
+        let figure = |v: &Value| {
+            v.as_str()
+                .and_then(|s| s.parse::<BigUint>().ok())
+                .or_else(|| v.as_u64().map(BigUint::from))
+                .unwrap_or_else(BigUint::zero)
+        };
+        let (mut comp_base, mut comp_rots) = (BigUint::zero(), BigUint::zero());
+        let (mut total_base, mut total_rots) = (BigUint::zero(), BigUint::zero());
+        for p in parts {
+            let (b, r) = (figure(&p["base_T"]), figure(&p["rotations"]));
+            total_base += &b;
+            total_rots += &r;
+            if matches!(p["role"].as_str().unwrap_or(""), "scratch" | "step4" | "own") {
+                comp_base += &b;
+                comp_rots += &r;
+            }
+        }
+        (comp_base, comp_rots, total_base, total_rots)
     }
 }

@@ -12,11 +12,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use forshor_schema::windowed::SiteRef;
 use forshor_schema::{
     AncillaDiscipline, AssuranceCert, AssuranceGrade, CompPlanIR, ContextAlgebra, CostAlgebra,
     CostBasis, ErrorChannel, ErrorScope, ExactRat, ExponentSpec, MetricBasis, MetricBasisVec,
     Refusal, RegisterEncoding, RegisterPin, RegisterSig, RotationPriceResult, RotationPricingMode,
-    SubroutineCert, SubroutineTy, SymbolicResourceReport, WirePolarity,
+    ReadoutTopology, SubroutineCert, SubroutineTy, SymbolicResourceReport, WirePolarity,
 };
 
 pub const SUBROUTINE_CERT_SCHEMA: &str = "forshor.subroutine_cert/v1";
@@ -194,6 +195,98 @@ pub enum QromLookupVariant {
     BilinearAnf,
     PackedZeroTail,
     SelectSwap,
+    /// One table whose address is the concatenation of disjoint bit slices taken from
+    /// several registers, redefined once per window step (see `MergedWindowPlan`).
+    MergedWindow,
+    /// The table evaluated as a Boolean polynomial: a DAG of AND nodes of degree at most
+    /// `degree` over the address bits, XORed into the output lanes.
+    AnfMonomial { degree: u8 },
+}
+
+/// The refusal wording every provider that reads a `TableFamily` shares, so one concept
+/// has one message and one fix wherever it is refused. Providers import these from this
+/// layer; they never import each other.
+pub const ANF_N_DEPENDENT_CODE: &str = "anf_n_dependent";
+pub const ANF_N_DEPENDENT_MESSAGE: &str =
+    "the cost of this table family follows the table contents, so it depends on the modulus, and an order-finding board prices no such table";
+/// The fix text that names the families whose price does not depend on the modulus.
+pub const N_INDEPENDENT_FAMILY_FIX: &str =
+    "use one of the N-independent families: rolling_anf | bilinear_anf | packed_zero_tail | select_swap | unary_shared";
+
+/// The same, for the digest a participant-supplied truth table carries.
+pub const TABLE_DIGEST_CODE: &str = "table_digest_malformed";
+pub const TABLE_DIGEST_MESSAGE: &str = "target_table_sha256 is not 64 lowercase hex characters";
+pub const TABLE_DIGEST_FIX: &str =
+    "send the table's SHA-256 as 64 lowercase hex characters, or leave the field out";
+
+/// True when `digest` is exactly 64 lowercase hex characters. The digest is never priced;
+/// it is only read well enough for a refusal to be honest about it.
+pub fn table_digest_well_formed(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The family a lookup table belongs to.
+///
+/// `n_independent()` is the property the order-finding boards depend on: the AND count of
+/// the circuit is fixed by the window geometry alone, so the price is the same for every
+/// modulus. A family whose cost depends on the table contents (hence on the modulus) is
+/// never priced on an N-agnostic board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableFamily {
+    UnaryShared,
+    SelectSwap,
+    /// A table read by skipping a known-constant prefix of the address: which prefixes
+    /// are skippable follows the table contents, so the cost depends on the modulus.
+    SelectiveSkip,
+    RollingAnf,
+    BilinearAnf,
+    PackedZeroTail,
+    /// The table is given as its full truth table (a participant `target_table_sha256`):
+    /// the cost follows the contents, so it depends on the modulus.
+    ExhaustiveTruthTable,
+    /// Counts asserted by an external model that this binary cannot check.
+    UnverifiedExternalModel,
+}
+
+impl TableFamily {
+    /// True when the circuit, and therefore the price, is fixed by the window geometry
+    /// alone and never by the modulus.
+    pub fn n_independent(&self) -> bool {
+        matches!(
+            self,
+            Self::UnaryShared
+                | Self::SelectSwap
+                | Self::RollingAnf
+                | Self::BilinearAnf
+                | Self::PackedZeroTail
+        )
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::UnaryShared => "unary_shared",
+            Self::SelectSwap => "select_swap",
+            Self::SelectiveSkip => "selective_skip",
+            Self::RollingAnf => "rolling_anf",
+            Self::BilinearAnf => "bilinear_anf",
+            Self::PackedZeroTail => "packed_zero_tail",
+            Self::ExhaustiveTruthTable => "exhaustive_truth_table",
+            Self::UnverifiedExternalModel => "unverified_external_model",
+        }
+    }
+
+    /// The N-independent families, in the order a refusal names them as the fix.
+    pub const N_INDEPENDENT: [Self; 5] = [
+        Self::RollingAnf,
+        Self::BilinearAnf,
+        Self::PackedZeroTail,
+        Self::SelectSwap,
+        Self::UnaryShared,
+    ];
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +299,58 @@ pub struct TableShape {
     pub skip_prefix_bits: u64,
     pub swap_c: Option<u64>,
     pub cross_nnz: Option<u64>,
+    pub family: TableFamily,
+    /// The digest of a participant-supplied truth table, when the family carries one.
+    /// It is validated as 64 lowercase hex characters and never priced.
+    #[serde(default)]
+    pub target_table_sha256: Option<String>,
+}
+
+/// One half-open bit slice `[lo_bit, hi_bit)` of one register, contributing to the address
+/// of a merged table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergedSlice {
+    pub register_id: u64,
+    pub lo_bit: u64,
+    pub hi_bit: u64,
+}
+
+/// How one merged window step redefines its table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergedRedefinition {
+    /// Unary table load and its coherent inverse: admissible under coherent control.
+    CoherentQrom,
+    /// Table load and a measured unlookup with a phase fixup: never under coherent control.
+    MeasuredUnlookupPhaseFixup,
+    /// The step's table is redefined by an ANF monomial DAG of `anf_and_nodes` AND nodes.
+    AnfRedef,
+}
+
+/// One merged window step: one table redefinition into `target_register_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergedStep {
+    pub target_register_id: u64,
+    pub slices: Vec<MergedSlice>,
+    pub table_width_out: u64,
+    pub requires_clean_target_before: bool,
+    pub leaves_clean_after: bool,
+    pub redefinition: MergedRedefinition,
+    #[serde(default)]
+    pub anf_and_nodes: u64,
+    #[serde(default)]
+    pub anf_clean_uncompute: bool,
+}
+
+/// The merged-window schedule a `QromLookupVariant::MergedWindow` request prices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergedWindowPlan {
+    pub max_register_id: u64,
+    pub persistent_q: u64,
+    pub steps: Vec<MergedStep>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +361,20 @@ pub struct QromLookupRequest {
     pub require_coherent_control: bool,
     pub require_adjoint: bool,
     pub claimed_assurance: AssuranceGrade,
+    /// The readout the lookup runs under. Coherent control is DERIVED from it
+    /// (`under_coherent_control`), never declared by the caller.
+    pub readout: ReadoutTopology,
+    /// Required by `QromLookupVariant::MergedWindow`, unused by the other variants.
+    #[serde(default)]
+    pub merged: Option<MergedWindowPlan>,
+}
+
+impl QromLookupRequest {
+    /// Coherent control, derived from the readout alone: a coherent readout keeps the
+    /// exponent register live, so every lookup under it is controlled.
+    pub fn under_coherent_control(&self) -> bool {
+        matches!(self.readout, ReadoutTopology::Coherent)
+    }
 }
 
 pub trait QromLookupProvider: Send + Sync {
@@ -243,6 +402,22 @@ pub struct UnlookupRequest {
     pub require_coherent_control: bool,
     pub handles_const_term_under_ctrl: bool,
     pub claimed_assurance: AssuranceGrade,
+    /// The readout the unlookup runs under; coherent control is derived from it.
+    pub readout: ReadoutTopology,
+    /// True when the unlookup runs inside the adjoint of its lookup.
+    #[serde(default)]
+    pub under_adjoint: bool,
+    /// Width of the table register the erase acts on. A measured erase measures that
+    /// register out, so it must be declared; a coherent erase does not need it.
+    #[serde(default)]
+    pub table_width_out: Option<u64>,
+}
+
+impl UnlookupRequest {
+    /// Coherent control, derived from the readout alone.
+    pub fn under_coherent_control(&self) -> bool {
+        matches!(self.readout, ReadoutTopology::Coherent)
+    }
 }
 
 pub trait UnlookupPhaseFixupProvider: Send + Sync {
@@ -315,6 +490,79 @@ pub trait QftReadoutProvider: Send + Sync {
 }
 
 // ============================================================================
+// 6b. Window sites (a windowed modular exponentiation's U1, U2 and U5 slots)
+// ============================================================================
+
+/// Which of a window's three phase-product sites is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSiteRole {
+    U1,
+    U2,
+    U5,
+}
+
+impl WindowSiteRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::U1 => "u1",
+            Self::U2 => "u2",
+            Self::U5 => "u5",
+        }
+    }
+}
+
+/// The operand widths one site is installed at: two for a phase product, three
+/// for a phase triple product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum WindowSiteDims {
+    Pair([u64; 2]),
+    Triple([u64; 3]),
+}
+
+impl WindowSiteDims {
+    pub fn widths(&self) -> &[u64] {
+        match self {
+            Self::Pair(d) => d,
+            Self::Triple(d) => d,
+        }
+    }
+
+    pub fn max_width(&self) -> u64 {
+        self.widths().iter().copied().max().unwrap_or(0)
+    }
+}
+
+/// One window site, asked of a `TypedSubroutineProvider` that prices sites.
+///
+/// `source` says where the subroutine comes from, so one request type serves
+/// every site provider: a built-in catalog prices the `Pinned` arm and refuses
+/// the other; a session-backed provider does the reverse. The windowed design
+/// never has to know which provider it is talking to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowSiteRequest {
+    pub role: WindowSiteRole,
+    pub dims: WindowSiteDims,
+    /// The participant-declared error this site may spend; never a split this
+    /// binary invents.
+    pub eps: ExactRat,
+    /// True when the window installs this site's shifted-add form, which is a
+    /// different circuit and so a different price.
+    #[serde(default)]
+    pub shifted_add: bool,
+    pub source: SiteRef,
+}
+
+/// The refusal a site catalog raises when the asked-for widths are not the ones
+/// its receipts were pinned at. One concept, one wording, wherever it is raised.
+pub const WINDOWED_CATALOG_WIDTH_CODE: &str = "windowed_catalog_width";
+pub const WINDOWED_CATALOG_WIDTH_MESSAGE: &str =
+    "the built-in window-site catalog holds receipts for one pinned set of operand widths, and this design asks for others";
+pub const WINDOWED_CATALOG_WIDTH_FIX: &str = "use a pp/ptp policy site";
+
+// ============================================================================
 // 6. TraceVerifierProvider (F2-Phase & Gadget-DAG Verifiers)
 // ============================================================================
 
@@ -343,4 +591,16 @@ pub trait TraceVerifierProvider: Send + Sync {
         &self,
         data: &serde_json::Value,
     ) -> Result<TraceVerificationCert, Refusal>;
+}
+
+// ============================================================================
+// 7. SubroutineIrEmit (Gate-level SubroutineIr v2 emitter from DesignTree)
+// ============================================================================
+
+pub trait SubroutineIrEmit: Send + Sync {
+    fn emit_v2(
+        &self,
+        node: &forshor_schema::design_tree::Node,
+        geom: &forshor_schema::OrderFindingGeometry,
+    ) -> Result<Vec<forshor_schema::IrOp>, Refusal>;
 }

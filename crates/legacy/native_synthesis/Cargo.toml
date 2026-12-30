@@ -8,6 +8,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+tariffs = { path = "../../kernel/tariffs" }
 num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -17,3 +18,4 @@ method_rules = { path = "../../kernel/method_rules" }
 exact_budget = { path = "../../kernel/exact_budget" }
 legacy_shared = { path = "../legacy_shared" }
 forshor-schema = { path = "../../forshor-schema" }
+b3_atlas = { path = "../../kernel/b3_atlas" }

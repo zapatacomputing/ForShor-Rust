@@ -34,13 +34,16 @@ import build_plan as bp
 
 VERUS_WRAP_CRATES = {
     "borrow_primitive",
+    "census_budget",
     "column_check",
     "dispatch",
     "exact_budget",
     "guard",
     "method_rules",
     "native_guards",
+    "pebble",
     "product_kernel",
+    "quotient_width",
     "tariffs",
     "wide_check",
 }
@@ -52,6 +55,13 @@ EXPECTED_TRACE_B_PKGS = [
     "forshor-consumer-ctrl-modmul",
     "forshor-consumer-qft-readout",
     "forshor-provider-f2-phase-trace",
+    "forshor-provider-ip-modmul",
+    "forshor-provider-lookup-anf",
+    "forshor-provider-mb-linear-qft",
+    "forshor-provider-merged-window",
+    "forshor-provider-multiplier-quotient",
+    "forshor-provider-multiplier-reference",
+    "forshor-provider-multiplier-split",
     "forshor-provider-phase-baseline",
     "forshor-provider-phase-ext",
 ]
@@ -102,7 +112,7 @@ def make_wrapper(dst_dir: Path, verus_dir: Path) -> Path:
         'done\n'
         f'case "$cname" in\n'
         f'  {crates_case}) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" --extern "vstd=$VERUS_DIR/libvstd.rlib" ;;\n'
-        f'  order_finding_s5|gadget_dag_core|rns_arith_s5_core|f2_phase_verus|forshor_kernel_op_ir|forshor_kernel_toomcook_fast) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" ;;\n'
+        f'  order_finding_s5|gadget_dag_core|rns_arith_s5_core|f2_phase_verus|forshor_kernel_op_ir|forshor_kernel_toomcook_fast|dirty_adder) exec "$@" -A unexpected_cfgs -L "dependency=$VERUS_DIR" ;;\n'
         f'  *) exec "$@" -L "dependency=$VERUS_DIR" ;;\n'
         'esac\n',
         encoding="utf-8",

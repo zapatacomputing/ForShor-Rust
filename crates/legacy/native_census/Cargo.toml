@@ -15,3 +15,4 @@ serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
 forshor_product = { path = "../../product/forshor_product" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }

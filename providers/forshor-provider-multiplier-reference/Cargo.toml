@@ -1,0 +1,12 @@
+[package]
+name = "forshor-provider-multiplier-reference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+forshor-components = { path = "../../crates/forshor-components" }
+forshor-schema = { path = "../../crates/forshor-schema" }
+native_assembly = { path = "../../crates/components/native_assembly" }
+serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"

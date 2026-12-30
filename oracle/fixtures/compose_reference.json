@@ -1,0 +1,173 @@
+{
+ "board": "compose",
+ "contract_version": 1,
+ "multiplier": "reference",
+ "modules": {
+  "g": {
+   "mode": "PhaseProduct",
+   "overflow": "grow",
+   "bands": [
+    {
+     "k": 2,
+     "threshold": 8,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "s": {
+   "mode": "PhaseProduct",
+   "overflow": "shave",
+   "bands": [
+    {
+     "k": 2,
+     "threshold": 8,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "use": {
+  "default": "g",
+  "step2": "s",
+  "step4": "s"
+ },
+ "readout": "semiclassical",
+ "sizes": [
+  {
+   "n": 128,
+   "work": 160,
+   "rounds": 255
+  },
+  {
+   "n": 2048,
+   "work": 2347,
+   "rounds": 4096
+  }
+ ]
+}

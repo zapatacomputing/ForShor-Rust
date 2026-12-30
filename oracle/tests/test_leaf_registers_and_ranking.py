@@ -123,7 +123,10 @@ def test_adaptive_b3_ranks_on_the_full_board_too():
     assert ranked["experiment"] is False
     assert ranked["resolved"]["admission_limits"] == []
     assert bill["T_kind"] == "expected"
-    # Where the atlas cannot carry the sites the refusal is about the atlas.
-    tight = _run({"board": "full", "request": module, "submitted": prim})
+    # Where the requested atlas cannot carry the sites the refusal is about the atlas.
+    prim_sa = {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
+                                       "scope": "pp", "backend": "adaptive-b3",
+                                       "atlas": "standalone"}}
+    tight = _run({"board": "full", "request": module, "submitted": prim_sa})
     assert tight["ok"] is False and tight["reason"] == "kick_b3_atlas"
     assert int(tight["kick_sites"]) > int(tight["atlas_max_sites"])

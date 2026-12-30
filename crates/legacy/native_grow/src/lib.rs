@@ -1,50 +1,76 @@
-//! Per-call turns and signed interpolation paths for the 2048-bit #397 board.
+//! Per-call turns and signed interpolation paths for the #397 board at modulus width `n`.
 #![forbid(unsafe_code)]
 mod table;
 mod weight;
 
 use num_bigint::{BigInt, BigUint};
+use forshor_schema::geometry::OrderFindingGeometry;
 use num_traits::One;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use census_budget::Budget;
 use table::Table;
 use weight::{coefficients, Weight};
 
 type Result<T> = std::result::Result<T, String>;
 type Leaf = (BigInt, BigUint, u64, u64, u64);
 
-// 11E kicks/src/census.rs; evaluation/export_v2/data/board_instance.json,
-// instance.N, forshor-submissions 2ed81b01.
-const MODULUS: &str = concat!(
-    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb",
-    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea",
-    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7",
-    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff",
-    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c",
-    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a",
-    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69",
-    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b"
-);
-const WORK: u64 = 2347;
-const SIDE: u64 = WORK + 1;
-const CARRY: u64 = 2049;
-const SCRATCH: u64 = WORK + CARRY + 2;
-const STEP2_Z: u64 = CARRY + 1;
-const STEP4_Z: u64 = SCRATCH + 1;
 const MAX_DEPTH: usize = 64;
 
-pub fn modulus() -> BigUint {
-    BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap()
+/// The grow template's register widths at modulus width `n`.
+#[derive(Clone, Copy)]
+struct Shape {
+    work: u64,
+    side: u64,
+    carry: u64,
+    scratch: u64,
+    step2_z: u64,
+    step4_z: u64,
+    rounds: u64,
 }
 
-fn check_time(start: Instant) -> Result<()> {
-    if start.elapsed() >= Duration::from_secs(15) {
-        return Err("grow census time limit".into());
+impl Shape {
+    fn new(geo: &OrderFindingGeometry) -> Self {
+        let (work, carry) = (geo.work_w, geo.data_carry_w);
+        let scratch = work + carry + 2;
+        Self {
+            work,
+            side: work + 1,
+            carry,
+            scratch,
+            step2_z: carry + 1,
+            step4_z: scratch + 1,
+            rounds: geo.x_w,
+        }
     }
-    Ok(())
+}
+
+/// The board instance's modulus at width `n` (see `legacy_shared::dims::board_modulus`).
+pub fn modulus(geo: &OrderFindingGeometry) -> BigUint {
+    legacy_shared::dims::board_modulus(geo)
+}
+
+/// Pay for census work before doing it; a spent budget is a typed refusal
+/// that states its bound, the same on every machine.
+fn charge(budget: &mut Budget, ops: u128) -> Result<()> {
+    budget.charge(ops).map_err(|()| census_budget::exceeded(budget))
+}
+
+/// The operation budget of one call's census: `sites` rotation sites per
+/// call, one call (no round multipliers), the widest register of `step` at
+/// this board's width.
+fn budget(geo: &OrderFindingGeometry, step: u8, sites: u64) -> Result<Budget> {
+    let width = match step {
+        1 => geo.step1_dims.0.max(geo.step1_dims.1),
+        5 => geo.step5_dims.0.max(geo.step5_dims.1),
+        2 => geo.step2_dims.0.max(geo.step2_dims.1),
+        4 => geo.step4_dims.0.max(geo.step4_dims.1),
+        _ => return Err("grow census step".into()),
+    };
+    let cap = census_budget::census_cap(sites, 1, width).unwrap_or(u128::MAX);
+    Ok(Budget::new(cap))
 }
 
 // E1 already evaluated the reserve guard. Validate its expansion, then fold
@@ -52,18 +78,18 @@ fn check_time(start: Instant) -> Result<()> {
 struct Call {
     z: u64,
     // Empty for signed interpolation paths, before applying any board angle.
-    scales: &'static [u64],
+    scales: Vec<u64>,
     sites: u64,
 }
 
-fn call(part: &Value, step: u8) -> Result<Call> {
+fn call(part: &Value, step: u8, shape: &Shape) -> Result<Call> {
     let (z, count) = match step {
-        2 => (STEP2_Z, 4096u64),
-        4 => (STEP4_Z, 8192u64),
+        2 => (shape.step2_z, shape.rounds),
+        4 => (shape.step4_z, 2 * shape.rounds),
         _ => return Err("grow census needs step 2 or 4".into()),
     };
     if part["site"] != "balanced_phase_product"
-        || part["xw"] != SIDE
+        || part["xw"] != shape.side
         || part["zw"] != z
         || part["count"] != count
     {
@@ -73,15 +99,19 @@ fn call(part: &Value, step: u8) -> Result<Call> {
     let [sub] = expansion.as_slice() else {
         return Err("expected one grouped E1 expansion".into());
     };
-    if sub["site"] != "phase_product" || sub["xw"] != SIDE {
+    if sub["site"] != "phase_product" || sub["xw"] != shape.side {
         return Err("unexpected grow sub-product".into());
     }
     let width = sub["zw"].as_u64().ok_or("missing grow sub-product width")?;
-    let scales: &'static [u64] = match (step, width, sub["count"].as_u64()) {
-        (2, SIDE | STEP2_Z, Some(1)) => &[WORK + CARRY],
-        (4, SIDE, Some(2)) => &[SCRATCH, SCRATCH - WORK],
-        (4, STEP4_Z, Some(1)) => &[SCRATCH],
-        _ => return Err("invalid grow square or rectangle expansion".into()),
+    let copies = sub["count"].as_u64();
+    let scales = if step == 2 && (width == shape.side || width == shape.step2_z) && copies == Some(1) {
+        vec![shape.work + shape.carry]
+    } else if step == 4 && width == shape.side && copies == Some(2) {
+        vec![shape.scratch, shape.scratch - shape.work]
+    } else if step == 4 && width == shape.step4_z && copies == Some(1) {
+        vec![shape.scratch]
+    } else {
+        return Err("invalid grow square or rectangle expansion".into());
     };
     let rotations = part["rotations"].as_u64().ok_or("missing E1 rotations")?;
     if rotations == 0 || rotations % count != 0 {
@@ -132,7 +162,7 @@ impl Route {
     }
 }
 
-fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
+fn policy(request: &Value, budget: &mut Budget) -> Result<(Vec<Table>, Route)> {
     if request["mode"] != "PhaseProduct"
         || request.get("exact_widths").is_some_and(|v| v != true)
         || request.get("overflow").is_some_and(|v| v != "grow")
@@ -141,7 +171,7 @@ fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
     }
     let bands = Vec::<table::Band>::deserialize(&request["bands"])
         .map_err(|e| format!("grow bands: {e}"))?;
-    let tables = table::compile(bands, start)?;
+    let tables = table::compile(bands, budget)?;
     let Some(tree) = request.get("tree") else {
         return Ok((tables, Route::Bands));
     };
@@ -164,18 +194,21 @@ struct Level {
 }
 
 struct Walk {
-    start: Instant,
+    budget: Budget,
     call: Call,
     tables: Vec<Table>,
     levels: HashMap<(usize, u64, u64), Rc<Level>>,
     bytes: u64,
+    // The representation budget: 256 MiB up to n = 8192, doubling at each further doubling of n
+    // (the leaf census holds about 20 KiB per leaf at n = 16384, 317 MB in all).
+    cap: u64,
     rows: Vec<(u64, Leaf)>,
 }
 
 impl Walk {
     fn charge(&mut self, bits: u64) -> Result<()> {
         self.bytes += 160 + bits.div_ceil(8);
-        if self.bytes > 256 * 1024 * 1024 {
+        if self.bytes > self.cap {
             return Err("grow census representation limit".into());
         }
         Ok(())
@@ -189,7 +222,7 @@ impl Walk {
         let table = &self.tables[index];
         let (common, narrow) = table.widths(x, z);
         let weights = if common < x.max(z) {
-            coefficients(&table.nodes, x.min(z) / table.k, self.start)?
+            coefficients(&table.nodes, x.min(z) / table.k, &mut self.budget)?
         } else {
             Vec::new()
         };
@@ -206,7 +239,8 @@ impl Walk {
     }
 
     fn visit(&mut self, route: &Route, x: u64, z: u64, path: &Weight, depth: usize) -> Result<()> {
-        check_time(self.start)?;
+        // One tree node visited.
+        charge(&mut self.budget, 1)?;
         if depth > MAX_DEPTH {
             return Err("grow recursion depth limit".into());
         }
@@ -229,12 +263,14 @@ impl Walk {
                 return Ok(());
             }
         }
+        // One leaf per board angle.
+        charge(&mut self.budget, self.call.scales.len().max(1) as u128)?;
         if self.call.scales.is_empty() {
             let (n, d) = path.reduced();
             self.charge(n.bits() + d.bits())?;
             self.rows.push((0, (n, d, x, z, 1)));
         }
-        for &scale in self.call.scales {
+        for scale in self.call.scales.clone() {
             let (prefix, n, d) = path.turn(scale);
             self.charge(n.bits() + d.bits())?;
             self.rows.push((prefix, (n, d, x, z, 1)));
@@ -243,7 +279,6 @@ impl Walk {
     }
 
     fn finish(mut self) -> Result<Vec<Leaf>> {
-        check_time(self.start)?;
         // #397 _leaves and _Rounds.terms both sort by rational value then
         // lx, lz. Signed paths all have prefix zero: compare them exactly.
         self.rows.sort_unstable_by(|(p, a), (q, b)| {
@@ -267,13 +302,12 @@ impl Walk {
             same
         });
         // The representation charge bounds multiplicity by 256 MiB / 160;
-        // each unmerged leaf has at most 2 * STEP4_Z rotation sites.
+        // each unmerged leaf has at most 2 * step4_z rotation sites.
         let sites: u64 = self.rows.iter().map(|(_, (_, _, x, z, m))| (x + z) * m).sum();
         if sites != self.call.sites {
             return Err(format!("grow census: {sites} sites per call, E1 has {}", self.call.sites));
         }
         let leaves = self.rows.into_iter().map(|(_, row)| row).collect();
-        check_time(self.start)?;
         Ok(leaves)
     }
 }
@@ -283,42 +317,82 @@ impl Walk {
 /// `num/den` is the exact turn in [0,1), with positive reduced denominator.
 pub fn leaves(
     request: &Value,
+    geo: &OrderFindingGeometry,
     part: &Value,
     step: u8,
 ) -> std::result::Result<Vec<(BigInt, BigUint, u64, u64, u64)>, String> {
-    let start = Instant::now();
-    let call = call(part, step)?;
-    enumerate(request, call, SIDE, start)
+    let shape = Shape::new(geo);
+    let call = call(part, step, &shape)?;
+    let budget = budget(geo, step, call.sites)?;
+    enumerate(request, geo, call, shape.side, budget)
 }
 
 /// Controlled step 1 or 5: return signed, phi-free #397 `_Rounds.terms` paths.
 /// The caller checks the E1 expansion and provides its x width and sites per call.
-pub fn signed_paths(request: &Value, x: u64, sites: u64) -> Result<Vec<Leaf>> {
-    if !matches!(x, CARRY | STEP2_Z | SIDE) {
+pub fn signed_paths(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    x: u64,
+    sites: u64,
+) -> Result<Vec<Leaf>> {
+    let shape = Shape::new(geo);
+    if ![shape.carry, shape.step2_z, shape.side].contains(&x) {
         return Err("invalid controlled grow width".into());
     }
-    let call = Call { z: SIDE, scales: &[], sites };
-    enumerate(request, call, x, Instant::now())
+    let call = Call { z: shape.side, scales: Vec::new(), sites };
+    let step = if x == shape.carry { 1 } else { 5 };
+    let budget = budget(geo, step, sites)?;
+    enumerate(request, geo, call, x, budget)
 }
 
-fn enumerate(request: &Value, call: Call, x: u64, start: Instant) -> Result<Vec<Leaf>> {
-    let (tables, root) = policy(request, start)?;
+fn enumerate(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    call: Call,
+    x: u64,
+    mut budget: Budget,
+) -> Result<Vec<Leaf>> {
+    let (tables, root) = policy(request, &mut budget)?;
     let mut walk = Walk {
-        start,
+        budget,
         call,
         tables,
         levels: HashMap::new(),
         bytes: 0,
+        cap: (256u64 << 20) * u64::from(geo.n).div_ceil(8192).max(1),
         rows: Vec::new(),
     };
     let root_weight = Weight {
         num: if walk.call.scales.is_empty() {
             BigInt::one()
         } else {
-            modulus().into()
+            modulus(geo).into()
         },
         den: BigUint::one(),
     };
     walk.visit(&root, x, walk.call.z, &root_weight, 0)?;
     walk.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_grow_modulus_is_the_instance_at_2048_and_n_bits_elsewhere() {
+        for n in [128u32, 2048, 4096, 16384] {
+            let m = modulus(&OrderFindingGeometry::for_n(n).unwrap());
+            assert_eq!(m.bits(), u64::from(n));
+            assert!(m.bit(0));
+        }
+    }
+
+    #[test]
+    fn legacy_grow_shape_at_2048_is_the_board() {
+        let s = Shape::new(&OrderFindingGeometry::for_n(2048).unwrap());
+        assert_eq!(
+            (s.work, s.side, s.carry, s.scratch, s.step2_z, s.step4_z, s.rounds),
+            (2347, 2348, 2049, 4398, 2050, 4399, 4096)
+        );
+    }
 }

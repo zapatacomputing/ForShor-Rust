@@ -1,0 +1,121 @@
+{
+  "schema": "forshor.b3-full-board-matrix-expected/v1",
+  "delta": "1e-2",
+  "budget_rule": "pool-half-delta-hd-half/v1",
+  "rows": [
+    {
+      "id": "step1_design_h",
+      "scope_set": "step1",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 506880000,
+      "expected_atlas_id": "standalone",
+      "expected_phase_T": 577848268800,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "data_design_a",
+      "scope_set": "data",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 1017724928,
+      "expected_atlas_id": "standalone",
+      "expected_phase_T": 1160216595170,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "work_only",
+      "scope_set": "work",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 1147109376,
+      "expected_atlas_id": "standalone",
+      "expected_phase_T": 1307716159734,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "step4_only",
+      "scope_set": "step4",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 2027520000,
+      "expected_atlas_id": "standalone",
+      "expected_phase_T": 2311393075200,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "data_plus_work",
+      "scope_set": "data+work",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 2164834304,
+      "expected_atlas_id": "standalone",
+      "expected_phase_T": 2467932754904,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "all_four_steps",
+      "scope_set": "step1+step2+step4+step5",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 3548160000,
+      "expected_atlas_id": "2^-40",
+      "expected_phase_T": 4261375641600,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "whole_run_auto",
+      "scope_set": "whole_run",
+      "readout": "coherent",
+      "atlas_request": "auto",
+      "sites": 12161688394,
+      "expected_atlas_id": "2^-41",
+      "expected_phase_T": 16831898354180,
+      "error_unit": "half_diamond"
+    },
+    {
+      "id": "whole_run_fixed_2_45",
+      "scope_set": "whole_run",
+      "readout": "coherent",
+      "atlas_request": "2^-45",
+      "sites": 12161688394,
+      "expected_atlas_id": "2^-45",
+      "expected_phase_T": 18254815896278,
+      "error_unit": "half_diamond"
+    }
+  ],
+  "refusals": [
+    {
+      "id": "whole_run_fixed_2_40",
+      "scope_set": "whole_run",
+      "readout": "coherent",
+      "atlas_request": "2^-40",
+      "sites": 12161688394,
+      "expected_reason": "kick_b3_atlas"
+    },
+    {
+      "id": "whole_run_fixed_standalone",
+      "scope_set": "whole_run",
+      "readout": "coherent",
+      "atlas_request": "standalone",
+      "sites": 12161688394,
+      "expected_reason": "kick_b3_atlas"
+    },
+    {
+      "id": "everything_catalytic",
+      "scope_set": "none",
+      "readout": "semiclassical",
+      "atlas_request": "auto",
+      "sites": 0,
+      "expected_reason": "R:leaf-no-site"
+    },
+    {
+      "id": "everything_overridden",
+      "scope_set": "none_methods",
+      "readout": "semiclassical",
+      "atlas_request": "standalone",
+      "sites": 0,
+      "expected_reason": "R:leaf-no-site"
+    }
+  ]
+}

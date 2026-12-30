@@ -15,7 +15,7 @@ members = [
     "crates/forshor-schema",
     "crates/product/borrow_cost",
     "crates/product/forshor_product",
-    # Layer-1 Verus kernels: product, guards & order finding (11)
+    # Layer-1 Verus kernels: product, guards, order finding, atlases, pebbling & dirty adders (14)
     "crates/kernel/dispatch",
     "crates/kernel/product_kernel",
     "crates/kernel/tariffs",
@@ -27,6 +27,9 @@ members = [
     "crates/kernel/exact_budget",
     "crates/kernel/native_guards",
     "crates/kernel/order_finding_s5",
+    "crates/kernel/b3_atlas",
+    "crates/kernel/pebble",
+    "crates/kernel/dirty_adder",
     # Layer-2 order-finding components (14)
     "crates/components/native_words",
     "crates/components/native_channel14",
@@ -56,21 +59,47 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (5)
+    # Layer-1 modular & S5 Verus kernels (20)
+    "crates/kernel/design_fold",
+    "crates/kernel/design_decode",
+    "crates/kernel/exact_ledger",
+    "crates/kernel/adder_split",
+    "crates/kernel/b2u_kick",
+    "crates/kernel/hrs_signed_leaf",
+    "crates/kernel/expander_check",
+    "crates/kernel/census_budget",
+    "crates/kernel/quotient_width",
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
+    "crates/kernel/forshor-kernel-merged-window",
+    "crates/kernel/forshor-kernel-anf-window",
     "crates/kernel/forshor-kernel-op-ir",
     "crates/kernel/forshor-kernel-toomcook-fast",
+    "crates/kernel/forshor-kernel-windowed",
+    "crates/kernel/forshor-kernel-ip-modmul",
+    "crates/kernel/forshor-kernel-mb-linear-qft",
+    "crates/kernel/forshor-kernel-synth-seven",
     # Layer-2/3 generic consumers & cost evaluators (4)
     "crates/forshor-components",
     "crates/components/forshor-consumer-qft-readout",
     "crates/components/forshor-consumer-ctrl-modmul",
     "crates/forshor-cost",
-    # Layer-2 phase & trace providers (3)
+    # Layer-2 phase, trace, lookup, modexp & arithmetic providers (10)
+    "providers/forshor-provider-adder-takahashi-dirty",
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
     "providers/forshor-provider-f2-phase-trace",
+    "providers/forshor-provider-ip-modmul",
+    "providers/forshor-provider-lookup-anf",
+    "providers/forshor-provider-mb-linear-qft",
+    "providers/forshor-provider-merged-window",
+    "providers/forshor-provider-pinned-site",
+    "providers/forshor-provider-windowed-modexp",
+    # Layer-2 multiplier-topology providers (3)
+    "providers/forshor-provider-multiplier-reference",
+    "providers/forshor-provider-multiplier-split",
+    "providers/forshor-provider-multiplier-quotient",
     # Layer-4 receipt & persistent cache (1)
     "crates/forshor-receipt",
     # Layer-5 unified CLI binary (1)
@@ -79,7 +108,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "1.1.1"
+version = "1.2.0"
 license = "Apache-2.0"
 repository = "https://github.com/zapatacomputing/ForShor-Rust"
 homepage = "https://forshor.ai"

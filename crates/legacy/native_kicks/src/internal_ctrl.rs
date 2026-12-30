@@ -15,37 +15,27 @@ use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::{Arc, Mutex};
 
 use crate::Result;
+use forshor_schema::geometry::{OrderFindingGeometry, MAX_N};
 
-// Pinned 2048-bit #397 board instance (same constants as native_taps / native_rounds).
-const MODULUS: &str = concat!(
-    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb",
-    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea",
-    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7",
-    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff",
-    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c",
-    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a",
-    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69",
-    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b"
-);
-const BASE: &str = concat!(
-    "448cafb4216627dd0f8d0faefa43d318a85e1a2fd5cde418b2052b0e0f640387",
-    "0ca485430b71dfdf6d661b2c1e4ae7ae1c22139122ef21610462725b06858fe0",
-    "3450b6b7a8f84bb7a635a281be99bc18ce175155466575453d546bb4b854a038",
-    "a082e11930103f444de39aa635af8fb82eed13834c291a64502e603c6ad64ac9",
-    "6f35e7f2ef8cc738bcba4e131b17ccaa083de33288625bb3e08b21476dea2002",
-    "6dcdda79134194545a522203d4b13ee097c8d50f95af5769ac3067d8fecb8b43",
-    "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80",
-    "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
-);
-
-const ROUNDS: usize = 4096;
 const MAX_CP: u64 = 20_000_000;
-const LIMBS: usize = 32;
+// Round numerators are sized by the run's width: 32 limbs (2048 bits) up to that
+// width, otherwise ceil(bits / 64).
+const DEFAULT_LIMBS: usize = 32;
+
+fn limbs_for(bits: u64) -> usize {
+    if bits <= 2048 {
+        DEFAULT_LIMBS
+    } else {
+        (bits as usize).div_ceil(64)
+    }
+}
 const GRID_SHIFT: u64 = 1u64 << MAX_BITS;
 const GRID: u128 = 1u128 << 96;
 const MASK: u128 = GRID - 1;
 const SCALE: f64 = (1u128 << 127) as f64 * 2.0;
-const UNCERTAINTY: u128 = 2 * LIMBS as u128 + 1;
+fn uncertainty(limbs: usize) -> u128 {
+    2 * limbs as u128 + 1
+}
 
 fn split(width: u32, k: u32) -> (u32, u32) {
     if k < 2 || k > width {
@@ -91,7 +81,7 @@ impl Angle {
     }
 
     fn new(mut num: BigInt, mut den: BigUint, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("internal tap expansion");
         }
         if num.is_zero() {
@@ -320,14 +310,32 @@ fn departure(row: &[BigInt], widths: &[u32], dst: usize, md: u32) -> BTreeMap<Bi
     blocks
 }
 
-#[derive(Default)]
 struct Census {
     groups: BTreeMap<(BigUint, BigUint), BTreeMap<i32, u64>>,
     total: u64,
     bytes: u64,
+    max_cp: u64,
+    max_bytes: u64,
+}
+
+impl Default for Census {
+    fn default() -> Self {
+        Self::with_width(2048)
+    }
 }
 
 impl Census {
+    fn with_width(n_bits: u64) -> Self {
+        let scale = n_bits.div_ceil(2048).max(1).pow(2);
+        Self {
+            groups: BTreeMap::new(),
+            total: 0,
+            bytes: 0,
+            max_cp: MAX_CP.saturating_mul(scale),
+            max_bytes: (1536u64 << 20).saturating_mul(scale),
+        }
+    }
+
     fn add(&mut self, angle: &Angle, shifts: impl Iterator<Item = (u32, u64)>) -> Result<()> {
         // Reflection preserves grid distance and reduced dyadic width.
         let key = (angle.num.magnitude().clone(), angle.den.clone());
@@ -336,7 +344,7 @@ impl Census {
             self.total = self
                 .total
                 .checked_add(copies)
-                .filter(|&n| n <= MAX_CP)
+                .filter(|&n| n <= self.max_cp)
                 .ok_or("internal tap expansion")?;
             let shift = if angle.num.is_zero() {
                 0
@@ -349,7 +357,7 @@ impl Census {
                     let bits =
                         angle.num.bits() + angle.den.bits() + u64::from(shift.unsigned_abs());
                     self.bytes += 320 + bits.div_ceil(8);
-                    if self.bytes > 1536 << 20 {
+                    if self.bytes > self.max_bytes {
                         return Err("internal tap expansion");
                     }
                     slot.insert(copies);
@@ -400,15 +408,65 @@ impl Census {
 
 struct Round {
     r: BigUint,
-    digits: [u64; LIMBS],
+    digits: Vec<u64>,
+    times: u64,
 }
 
 fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<Round>> {
-    let mut c = match step {
+    if n.bits() > u64::from(MAX_N) {
+        return Err("controlled_internal_scope");
+    }
+    let limbs = limbs_for(n.bits());
+    let width_n = n.bits();
+    let c0 = match step {
         1 => a % n,
         5 => a.modinv(n).ok_or("controlled_internal_scope")?,
         _ => return Err("controlled_internal_scope"),
     };
+    if width_n != 2048 && count >= 256 {
+        let mut exp_counts = Vec::<(u64, u64)>::new();
+        let mut index_by_exp = std::collections::HashMap::<u64, usize>::new();
+        let mut exp = 1u64 % width_n;
+        for e in 0..count {
+            if e != 0 {
+                exp = (exp * 2) % width_n;
+            }
+            if let Some(&idx) = index_by_exp.get(&exp) {
+                exp_counts[idx].1 += 1;
+            } else {
+                index_by_exp.insert(exp, exp_counts.len());
+                exp_counts.push((exp, 1));
+            }
+        }
+        let mut out: Vec<Round> = Vec::with_capacity(exp_counts.len());
+        let mut index_by_r = std::collections::HashMap::<BigUint, usize>::new();
+        for (exp, times) in exp_counts {
+            let c = c0.modpow(&BigUint::from(exp), n);
+            let r = if step == 1 {
+                if c.is_zero() {
+                    BigUint::zero()
+                } else {
+                    &c - 1u32
+                }
+            } else if c.is_one() {
+                BigUint::zero()
+            } else {
+                n + 1u32 - &c
+            };
+            if let Some(&idx) = index_by_r.get(&r) {
+                out[idx].times += times;
+                continue;
+            }
+            let mut digits = vec![0u64; limbs];
+            for (dst, val) in digits.iter_mut().zip(r.iter_u64_digits()) {
+                *dst = val;
+            }
+            index_by_r.insert(r.clone(), out.len());
+            out.push(Round { r, digits, times });
+        }
+        return Ok(out);
+    }
+    let mut c = c0;
     let mut out = Vec::with_capacity(count);
     for e in 0..count {
         if e != 0 {
@@ -425,11 +483,15 @@ fn multipliers(a: &BigUint, n: &BigUint, step: u8, count: usize) -> Result<Vec<R
         } else {
             n + 1u32 - &c
         };
-        let mut digits = [0u64; LIMBS];
+        let mut digits = vec![0u64; limbs];
         for (dst, val) in digits.iter_mut().zip(r.iter_u64_digits()) {
             *dst = val;
         }
-        out.push(Round { r, digits });
+        out.push(Round {
+            r,
+            digits,
+            times: 1,
+        });
     }
     Ok(out)
 }
@@ -491,14 +553,15 @@ struct Chunk {
     total_rots: u64,
 }
 
-fn build_chunks(
-    groups: BTreeMap<(BigUint, BigUint), BTreeMap<i32, u64>>,
+fn build_chunks_slice(
+    groups: &[((BigUint, BigUint), BTreeMap<i32, u64>)],
     modulus: &BigUint,
 ) -> Vec<Chunk> {
     let mut chunks = Vec::new();
+    let limbs = limbs_for(modulus.bits());
     for ((num, den), raw_bins) in groups {
         let mut phase_bins = BTreeMap::<i32, u64>::new();
-        for (shift, copies) in raw_bins {
+        for (&shift, &copies) in raw_bins {
             *phase_bins.entry(shift - 2).or_default() += 3 * copies;
             *phase_bins.entry(shift - 1).or_default() += 2 * copies;
         }
@@ -522,13 +585,13 @@ fn build_chunks(
                 end += 1;
             }
             let span = (entries[end - 1].0 - s0 + 1) as usize;
-            let d_base = &den * modulus;
+            let d_base = den * modulus;
             let (w, d) = if s0 < 0 {
                 let d = d_base << ((-s0) as usize);
-                let w = &num % &d;
+                let w = num % &d;
                 (w, d)
             } else {
-                let w = (&num << (s0 as usize)) % &d_base;
+                let w = (num << (s0 as usize)) % &d_base;
                 (w, d_base)
             };
             let total_rots: u64 = entries[pos..end].iter().map(|&(_, m)| m).sum();
@@ -544,7 +607,7 @@ fn build_chunks(
                 continue;
             }
             let nblocks = span.div_ceil(64);
-            let words = LIMBS + 2 + nblocks;
+            let words = limbs + 2 + nblocks;
             let mut prefix = ((&w << (64 * words)) / &d).to_u64_digits();
             prefix.resize(words, 0);
             prefix.reverse();
@@ -569,6 +632,32 @@ fn build_chunks(
     chunks
 }
 
+fn build_chunks(
+    groups: BTreeMap<(BigUint, BigUint), BTreeMap<i32, u64>>,
+    modulus: &BigUint,
+) -> Vec<Chunk> {
+    let vec_groups: Vec<_> = groups.into_iter().collect();
+    if vec_groups.len() < 256 {
+        return build_chunks_slice(&vec_groups, modulus);
+    }
+    let workers = 8usize;
+    std::thread::scope(|scope| {
+        let mut slices = vec_groups.chunks(vec_groups.len().div_ceil(workers));
+        let first = slices.next().unwrap_or(&[]);
+        let mut handles = Vec::new();
+        for slice in slices {
+            handles.push(scope.spawn(move || build_chunks_slice(slice, modulus)));
+        }
+        let mut out = build_chunks_slice(first, modulus);
+        for h in handles {
+            if let Ok(part) = h.join() {
+                out.extend(part);
+            }
+        }
+        out
+    })
+}
+
 #[derive(Clone, Copy)]
 struct ScreenParams {
     lhs: u128,
@@ -583,9 +672,11 @@ fn screen_rounds(
     params: ScreenParams,
 ) -> Result<[Counts; 33]> {
     let mut hist = [Counts::default(); 33];
+    let uncertainty = uncertainty(rounds.first().map_or(DEFAULT_LIMBS, |r| r.digits.len()));
+    let total_round_mult: u64 = rounds.iter().map(|r| r.times).sum();
     for chunk in chunks {
         if chunk.w.is_zero() {
-            let n = chunk.total_rots * (rounds.len() as u64);
+            let n = chunk.total_rots * total_round_mult;
             hist[0].identities += n;
             hist[0].exact_identities += n;
             continue;
@@ -593,8 +684,9 @@ fn screen_rounds(
         let d_shift = &chunk.d << MAX_BITS;
         for round in rounds {
             if round.r.is_zero() {
-                hist[0].identities += chunk.total_rots;
-                hist[0].exact_identities += chunk.total_rots;
+                let n = chunk.total_rots * round.times;
+                hist[0].identities += n;
+                hist[0].exact_identities += n;
                 continue;
             }
             for (block, offsets) in &chunk.blocks {
@@ -603,7 +695,7 @@ fn screen_rounds(
                 let base_bit = (*block as u64) * 64;
                 for &(j, mult) in offsets {
                     let p = word << j;
-                    let slack = UNCERTAINTY << j;
+                    let slack = uncertainty << j;
                     let two_band = params.cutoff.saturating_mul(2).saturating_add(slack);
                     if two_band < GRID
                         && (p.wrapping_add(params.cutoff + slack) & MASK) > two_band
@@ -618,22 +710,25 @@ fn screen_rounds(
                     if (cost as f64) >= params.rate || &dist * params.lhs > &chunk.d * params.rhs {
                         continue;
                     }
+                    let eff_mult = mult * round.times;
                     let bin = &mut hist[width as usize];
                     if width == 0 {
-                        bin.identities += mult;
+                        bin.identities += eff_mult;
                         if dist.is_zero() {
-                            bin.exact_identities += mult;
+                            bin.exact_identities += eff_mult;
                         }
                     } else {
-                        bin.kicks += mult;
+                        bin.kicks += eff_mult;
                         if dist.is_zero() {
-                            bin.exact += mult;
+                            bin.exact += eff_mult;
                         }
-                        bin.charge += cost * mult;
+                        bin.charge += cost * eff_mult;
                     }
                     if !dist.is_zero() {
-                        bin.deviation +=
-                            (44.0 / 7.0) * fraction(&dist, &d_shift)? * (mult as f64);
+                        let step_dev = (44.0 / 7.0) * fraction(&dist, &d_shift)? * (mult as f64);
+                        for _ in 0..round.times {
+                            bin.deviation += step_dev;
+                        }
                     }
                 }
             }
@@ -677,7 +772,7 @@ fn screen_with_instance(
         .iter()
         .map(Band::parse)
         .collect::<Result<_>>()?;
-    let mut census = Census::default();
+    let mut census = Census::with_width(modulus.bits());
     if strip {
         census.strip(&bands, x, z, Angle::one())?;
     } else {
@@ -702,16 +797,22 @@ fn screen_with_instance(
         cutoff,
         rate,
     };
+    let sites_per_call = expected_rotations / (num_rounds as u64).max(1);
+    let cap = census_budget::census_cap(
+        sites_per_call,
+        num_rounds as u64,
+        u64::from(x.max(z)),
+    )
+    .unwrap_or(u128::MAX);
+    let mut budget = census_budget::Budget::new(cap);
     let rounds = multipliers(base, modulus, step, num_rounds)?;
     let chunks = build_chunks(census.groups, modulus);
-    let workers = if num_rounds >= 12 && chunks.len() >= 4 {
-        3
-    } else {
-        1
-    };
-    let counts = if workers == 1 {
-        screen_rounds(&chunks, &rounds, params)?
-    } else {
+    budget
+        .charge(num_rounds as u128)
+        .and_then(|()| budget.charge_product(chunks.len() as u64, rounds.len() as u64))
+        .map_err(|()| "census_budget_exceeded")?;
+    let counts = if rounds.len() >= 12 && chunks.len() >= 4 {
+        let workers = 3usize;
         std::thread::scope(|scope| -> Result<[Counts; 33]> {
             let mut slice_iter = rounds.chunks(rounds.len().div_ceil(workers));
             let first = slice_iter.next().unwrap();
@@ -732,6 +833,30 @@ fn screen_with_instance(
             }
             Ok(total)
         })?
+    } else if chunks.len() >= 16 {
+        let workers = 8usize;
+        std::thread::scope(|scope| -> Result<[Counts; 33]> {
+            let mut slice_iter = chunks.chunks(chunks.len().div_ceil(workers));
+            let first = slice_iter.next().unwrap();
+            let mut handles = Vec::new();
+            for chunk in slice_iter {
+                handles.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, || screen_rounds(chunk, &rounds, params))
+                        .map_err(|_| "component_worker_error")?,
+                );
+            }
+            let mut total = screen_rounds(first, &rounds, params)?;
+            for handle in handles {
+                let part = handle.join().map_err(|_| "component_worker_error")??;
+                for (dst, src) in total.iter_mut().zip(part.iter()) {
+                    dst.add(src, 1)?;
+                }
+            }
+            Ok(total)
+        })?
+    } else {
+        screen_rounds(&chunks, &rounds, params)?
     };
     Ok(InternalControlledBins {
         counts,
@@ -740,10 +865,11 @@ fn screen_with_instance(
 }
 
 /// Screen a controlled internal-borrow (`shave`) Step 1 or Step 5 product across
-/// all 4095 board rounds, returning `(Counts, ccp_per_call, per_bit_counts)` for
+/// all of the board's rounds, returning `(Counts, ccp_per_call, per_bit_counts)` for
 /// `0..=cap`. Used by both `native_kicks` and `native_j5hybrid`.
 pub fn screen_internal_controlled(
     request: &Value,
+    geo: &OrderFindingGeometry,
     x: u32,
     z: u32,
     step: u8,
@@ -758,6 +884,7 @@ pub fn screen_internal_controlled(
     }
     let key = serde_json::to_vec(&(
         request,
+        geo.n,
         x,
         z,
         step,
@@ -776,8 +903,8 @@ pub fn screen_internal_controlled(
     let bins = if let Some(hit) = cached {
         hit
     } else {
-        let modulus = BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap();
-        let base = BigUint::parse_bytes(BASE.as_bytes(), 16).unwrap();
+        let modulus = native_grow::modulus(geo);
+        let base = native_rounds::base(geo);
         let computed = Arc::new(screen_with_instance(
             request,
             x,
@@ -786,7 +913,7 @@ pub fn screen_internal_controlled(
             strip,
             &modulus,
             &base,
-            ROUNDS,
+            geo.x_w as usize,
             expected_rotations,
             budget_rotations,
             rate,

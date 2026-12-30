@@ -98,8 +98,8 @@ fn fixtures() -> Vec<(&'static str, JVal)> {
             ("schema_version", JVal::Str("forshor/v1")),
             ("sizes", JVal::Arr(vec![obj(vec![
                 ("exponents", JVal::Arr(vec![JVal::U64(10), JVal::U64(6)])),
-                ("n", JVal::U64(8)),
-                ("work", JVal::U64(12)),
+                ("n", JVal::U64(128)),
+                ("work", JVal::U64(427)),
             ])])),
             ("use", obj(vec![("default", JVal::Str("m"))])),
         ])),
@@ -134,9 +134,9 @@ fn fixtures() -> Vec<(&'static str, JVal)> {
                 ("modules", obj(vec![("m", JVal::Str("leaf"))])),
                 ("readout", JVal::Str("semiclassical")),
                 ("sizes", JVal::Arr(vec![obj(vec![
-                    ("n", JVal::U64(8)),
+                    ("n", JVal::U64(128)),
                     ("rounds", JVal::U64(16)),
-                    ("work", JVal::U64(12)),
+                    ("work", JVal::U64(427)),
                 ])])),
                 ("use", obj(vec![("default", JVal::Str("m"))])),
             ])),

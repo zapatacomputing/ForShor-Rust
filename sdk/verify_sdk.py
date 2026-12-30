@@ -30,6 +30,8 @@ sys.path.insert(0, str(WS / "tools"))
 sys.path.insert(0, str(SDK / "ref_parser"))
 import build_plan as bp
 import ref_parser as rp
+sys.path.insert(0, str(SDK))
+import negative_controls as nc
 
 
 def _is_cli_accepted(resp: dict) -> bool:
@@ -166,6 +168,7 @@ def run_sdk_parity(binary: Path) -> dict:
             ("ROT-per-turn-s5-promo", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[7],"measured":true,"rotation_pricing":{"mode":"per_turn_exact_angle","turn_denominators":[1,2,4,8]},"eps_num":"1","eps_den":"1000000000000","claimed_assurance":"S5"}'),
             ("ROT-mixed-rounding-p1-b64", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":1,"catalyst_bits":64,"fresh_rng":true},"eps_num":"1","eps_den":"4398046511104","claimed_assurance":"S5"}'),
             ("ROT-mixed-rounding-p10-b64", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":10,"catalyst_bits":64,"fresh_rng":true},"eps_num":"1","eps_den":"4398046511104","claimed_assurance":"S5"}'),
+            ("ROT-mixed-rounding-p10-boundary", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":10,"catalyst_bits":64,"fresh_rng":true},"eps_num":"5","eps_den":"1048576","claimed_assurance":"S5"}'),
             ("ROT-mixed-rounding-s5-promo", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":23,"catalyst_bits":23,"fresh_rng":true},"eps_num":"1","eps_den":"4398046511104","claimed_assurance":"S5"}'),
             ("ROT-mixed-rounding-stale-rng", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":23,"catalyst_bits":23,"fresh_rng":false},"eps_num":"1","eps_den":"4398046511104","claimed_assurance":"S4"}'),
             ("ROT-mixed-rounding-missing-rng", b'{"board":"comp_plan","action":"evaluate_qft_readout","widths":[16],"measured":true,"rotation_pricing":{"mode":"mixed_rounding_b1","precision_bits":23,"catalyst_bits":23},"eps_num":"1","eps_den":"4398046511104","claimed_assurance":"S4"}'),
@@ -196,6 +199,7 @@ def run_sdk_parity(binary: Path) -> dict:
             "ROT-per-turn-s5-promo": "E:assurance-promotion",
             "ROT-mixed-rounding-p1-b64": "E:mixed-rounding-precision",
             "ROT-mixed-rounding-p10-b64": "E:mixed-rounding-eps",
+            "ROT-mixed-rounding-p10-boundary": "E:mixed-rounding-eps",
             "ROT-mixed-rounding-s5-promo": "E:assurance-promotion",
             "ROT-mixed-rounding-stale-rng": "E:seed-not-fresh",
             "ROT-mixed-rounding-missing-rng": "E:parse-type-error",
@@ -287,7 +291,18 @@ def run_sdk_parity(binary: Path) -> dict:
             "ref_parser_accepted": False, "ref_parser_error": rv_tm.error_code, "agree": True,
         })
 
-        all_rows = pos_rows + adv_rows + cache_rows
+        # 5. Negative controls: requests that must stay refused, each with the code the binary emits today.
+        neg_rows = []
+        for cid, raw, expected in nc.controls():
+            _, cli_r = _ask_one(binary, raw, ["--clean"])
+            got = _cli_err_label(cli_r)
+            assert not _is_cli_accepted(cli_r) and got == expected, (cid, expected, cli_r)
+            neg_rows.append({
+                "id": cid, "kind": "negative_control", "request_sha256": hashlib.sha256(raw).hexdigest(),
+                "rust_accepted": False, "rust_error": got, "expected_code": expected, "agree": got == expected,
+            })
+
+        all_rows = pos_rows + adv_rows + cache_rows + neg_rows
         disagreements = sum(1 for r in all_rows if not r["agree"])
         assert disagreements == 0
         return {
@@ -306,6 +321,7 @@ def run_sdk_parity(binary: Path) -> dict:
             "parity_summary": {
                 "positive_cases": len(pos_rows),
                 "adverse_cases": len(adv_rows) + len(cache_rows),
+                "negative_control_cases": len(neg_rows),
                 "total_cases": len(all_rows),
                 "disagreements": disagreements,
                 "agreement_pct": 100.0,
@@ -313,6 +329,7 @@ def run_sdk_parity(binary: Path) -> dict:
             "positive_rows": pos_rows,
             "adverse_rows": adv_rows,
             "cache_rows": cache_rows,
+            "negative_control_rows": neg_rows,
         }
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

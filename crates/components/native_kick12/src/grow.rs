@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use census_budget::Budget;
 use table::Table;
 use weight::{coefficients, Weight};
 
@@ -15,11 +15,10 @@ pub type Leaf = (BigInt, BigUint, u64, u64, u64);
 
 const MAX_DEPTH: usize = 64;
 
-pub fn check_time(start: Instant) -> Result<()> {
-    if start.elapsed() >= Duration::from_secs(15) {
-        return Err("grow census time limit".into());
-    }
-    Ok(())
+/// Pay for census work before doing it; a spent budget is a typed refusal
+/// that states its bound, the same on every machine.
+pub fn charge(budget: &mut Budget, ops: u128) -> Result<()> {
+    budget.charge(ops).map_err(|()| census_budget::exceeded(budget))
 }
 
 pub struct Call {
@@ -68,7 +67,7 @@ impl Route {
     }
 }
 
-fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
+fn policy(request: &Value, budget: &mut Budget) -> Result<(Vec<Table>, Route)> {
     if request["mode"] != "PhaseProduct"
         || request.get("exact_widths").is_some_and(|v| v != true)
         || request.get("overflow").is_some_and(|v| v != "grow")
@@ -77,7 +76,7 @@ fn policy(request: &Value, start: Instant) -> Result<(Vec<Table>, Route)> {
     }
     let bands = Vec::<table::Band>::deserialize(&request["bands"])
         .map_err(|e| format!("grow bands: {e}"))?;
-    let tables = table::compile(bands, start)?;
+    let tables = table::compile(bands, budget)?;
     let Some(tree) = request.get("tree") else {
         return Ok((tables, Route::Bands));
     };
@@ -100,18 +99,20 @@ struct Level {
 }
 
 struct Walk {
-    start: Instant,
+    budget: Budget,
     call: Call,
     tables: Vec<Table>,
     levels: HashMap<(usize, u64, u64), Rc<Level>>,
     bytes: u64,
+    // 256 MiB up to n = 8192, in proportion to n beyond (317 MB of leaves at n = 16384).
+    cap: u64,
     rows: Vec<(u64, Leaf)>,
 }
 
 impl Walk {
     fn charge(&mut self, bits: u64) -> Result<()> {
         self.bytes += 160 + bits.div_ceil(8);
-        if self.bytes > 256 * 1024 * 1024 {
+        if self.bytes > self.cap {
             return Err("grow census representation limit".into());
         }
         Ok(())
@@ -125,7 +126,7 @@ impl Walk {
         let table = &self.tables[index];
         let (common, narrow) = table.widths(x, z);
         let weights = if common < x.max(z) {
-            coefficients(&table.nodes, x.min(z) / table.k, self.start)?
+            coefficients(&table.nodes, x.min(z) / table.k, &mut self.budget)?
         } else {
             Vec::new()
         };
@@ -142,7 +143,8 @@ impl Walk {
     }
 
     fn visit(&mut self, route: &Route, x: u64, z: u64, path: &Weight, depth: usize) -> Result<()> {
-        check_time(self.start)?;
+        // One tree node visited.
+        charge(&mut self.budget, 1)?;
         if depth > MAX_DEPTH {
             return Err("grow recursion depth limit".into());
         }
@@ -165,6 +167,8 @@ impl Walk {
                 return Ok(());
             }
         }
+        // One leaf per block shift.
+        charge(&mut self.budget, self.call.shifts.len() as u128)?;
         for i in 0..self.call.shifts.len() {
             let offset = self.call.shifts[i];
             let (prefix, n, d) = if let Some(scale) = self.call.scale {
@@ -180,8 +184,7 @@ impl Walk {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Vec<Leaf>> {
-        check_time(self.start)?;
+    fn finish(mut self) -> Result<(Vec<Leaf>, Budget)> {
         // #397 _leaves and _Rounds.terms both sort by rational value then
         // lx, lz. Signed paths all have prefix zero: compare them exactly.
         self.rows.sort_unstable_by(|(p, a), (q, b)| {
@@ -211,20 +214,21 @@ impl Walk {
             return Err(format!("grow census: {sites} sites per call, assembly has {}", self.call.sites));
         }
         let leaves = self.rows.into_iter().map(|(_, row)| row).collect();
-        check_time(self.start)?;
-        Ok(leaves)
+        Ok((leaves, self.budget))
     }
 }
 
-pub fn enumerate(request: &Value, call: Call, modulus: &BigUint) -> Result<Vec<Leaf>> {
-    let start = Instant::now();
-    let (tables, root) = policy(request, start)?;
+/// Enumerate one call's leaves, paying every unit of work out of `budget`;
+/// the budget comes back with what is left for screening the leaves.
+pub fn enumerate(request: &Value, call: Call, modulus: &BigUint, mut budget: Budget) -> Result<(Vec<Leaf>, Budget)> {
+    let (tables, root) = policy(request, &mut budget)?;
     let mut walk = Walk {
-        start,
+        budget,
         call,
         tables,
         levels: HashMap::new(),
         bytes: 0,
+        cap: (256u64 << 20) * modulus.bits().div_ceil(8192).max(1),
         rows: Vec::new(),
     };
     let root_weight = Weight {
