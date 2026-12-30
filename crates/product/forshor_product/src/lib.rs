@@ -24,8 +24,9 @@ pub fn negation_toffoli(w: u64) -> u64 {
     }
 }
 
-pub use wire::{AdderChoice, AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
+pub use forshor_schema::{AdderChoice, PricedAdder};
 pub use tariffs::{signed_shell, triple_leaf_need};
+pub use wire::{AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
 use num_bigint::BigUint;
 use num_traits::{One, Zero};

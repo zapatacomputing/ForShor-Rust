@@ -38,6 +38,7 @@ pub struct Settlement {
     pub allowance: u64,
     pub ancilla: bool,
     pub evidence: Value,
+    pub rotation_price: Option<Value>,
 }
 
 fn ppb_to_digits60(ppb_val: u64) -> [u8; 60] {
@@ -349,6 +350,9 @@ impl Budget {
         let mut ancilla = false;
         let mut fit = total.base.to_f64();
         let mut prices = json!({});
+        let mut finest_direct: Option<(u32, Value)> = None;
+        let sampled_sha =
+            crate::digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
         let exp_group_total: Nat = rotations
             .iter()
             .filter(|(r, _)| is_exp_role(r))
@@ -372,16 +376,40 @@ impl Budget {
             };
             let den = group * BILLION;
             let eps = amount as f64 / den.to_f64().ok_or("pricing_range")?;
+            let amount_nat: Nat = amount.into();
             let rate =
-                native_synthesis::preparation_rate(amount.into(), den.clone(), eps, method).ok();
+                native_synthesis::preparation_rate(amount_nat.clone(), den.clone(), eps, method).ok();
+            let mut role_rot_price = None;
+            if method == "direct" && native_synthesis::is_finer_than_56_bits(&amount_nat, &den) {
+                if let Ok(rp) = native_synthesis::direct_rotation_price(
+                    &amount_nat,
+                    &den,
+                    native_synthesis::RotationBasis::V111Live,
+                ) {
+                    let rj = native_synthesis::rotation_price_receipt_json(
+                        &rp,
+                        &amount_nat,
+                        &den,
+                        &sampled_sha,
+                    );
+                    if finest_direct.as_ref().is_none_or(|(k_old, _)| rp.k > *k_old) {
+                        finest_direct = Some((rp.k, rj.clone()));
+                    }
+                    role_rot_price = Some(rj);
+                }
+            }
             ancilla |= matches!(method, "fallback" | "mixed_fallback");
             let cost = rate.zip(n.to_f64()).map(|(p, n)| p * n);
             fit = fit.zip(cost).map(|(x, y)| x + y);
-            prices[*role] = json!({"rotations":n.to_string(),"method":method,"owner":owner_key.unwrap_or("shared"),
+            let mut role_obj = json!({"rotations":n.to_string(),"method":method,"owner":owner_key.unwrap_or("shared"),
                 "per_occurrence":format!("{amount}/{den}"),"rate_model":rate,"T_model":cost,
                 "pricing":if rate.is_some(){"model"}else{"unavailable"},
                 "rate_kind":match method {"fallback"|"mixed_fallback"=>"expected_channel_model","direct"=>"direct_grid_model",_=>"deterministic_fit"},
                 "implementation_error":"requires per-occurrence evidence"});
+            if let Some(rj) = role_rot_price {
+                role_obj["rotation_price"] = rj;
+            }
+            prices[*role] = role_obj;
         }
         let adaptive_b3 = parts
             .iter()
@@ -404,6 +432,7 @@ impl Budget {
             "unassigned_ppb":self.pool-allowance,"shared_rotations":pooled.to_string(),
             "aggregation":aggregation,
             "assumption":"residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings."}),
+            rotation_price: finest_direct.map(|(_, rj)| rj),
         })
     }
 }

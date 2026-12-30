@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod table;
 
+use forshor_schema::PricedAdder;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -70,15 +71,15 @@ struct Counts {
     levels: BTreeMap<(usize, u64, u64, bool), [u64; 3]>,
     saved: [u64; 3],
     widths: HashMap<(usize, u64, u64), (u64, Vec<u64>)>,
-    gidney: bool,
+    adder: PricedAdder,
 }
 
 impl Counts {
-    fn for_request(request: &Value) -> Self {
-        Self {
-            gidney: request["adder"] == "gidney",
+    fn for_request(request: &Value) -> std::result::Result<Self, &'static str> {
+        Ok(Self {
+            adder: PricedAdder::priced(request.get("adder")).ok_or("adder")?,
             ..Self::default()
-        }
+        })
     }
 
     fn visit(
@@ -115,7 +116,7 @@ impl Counts {
         for (&(shift, negative), &ops) in &table.shifts {
             let count = nodes.checked_mul(2 * ops).ok_or(OVERFLOW)?;
             let (sav_t, sav_cl, sav_cn) =
-                adder_split::sliced_saving(width, shift, negative, self.gidney);
+                adder_split::sliced_saving(width, shift, negative, self.adder.is_gidney());
             let sav = [sav_t, sav_cl, sav_cn];
             let row = self
                 .levels
@@ -307,7 +308,7 @@ fn sliced_reference(
     {
         return Err("requires plain 2048 reference with matching readout".into());
     }
-    let mut counts = Counts::for_request(&binding["request"]);
+    let mut counts = Counts::for_request(&binding["request"])?;
     let mut base = 0;
     let mut rotations = 0;
     let mut per_part = Vec::new();
@@ -527,7 +528,7 @@ fn arithmetic_ct(
         let (base, rotations, workspace, _, _) = native_census::arithmetic_ct(request, width, t)?;
         row["arithmetic_ct"][name] =
             json!({"t":t,"width":width,"base":base,"rotations":rotations,"workspace":workspace});
-        let mut counts = Counts::for_request(&request);
+        let mut counts = Counts::for_request(&request)?;
         counts.qft(tables, root, width, 1, t)?;
         savings.insert(name, counts.saved[0]);
     }
@@ -803,7 +804,7 @@ fn compose_hybrid(
         .get_mut("attribution")
         .and_then(Value::as_array_mut)
         .ok_or("missing hybrid attribution array")?;
-    let mut counts = Counts::for_request(&request);
+    let mut counts = Counts::for_request(&request)?;
     let mut by_slot = json!({});
     let mut total_saving = 0u64;
     for entry in attr.iter_mut() {

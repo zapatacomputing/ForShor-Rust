@@ -31,6 +31,7 @@ sha2 = "0.10"
 forshor-schema = { path = "../forshor-schema" }
 forshor_product = { path = "../product/forshor_product" }
 guard = { path = "../kernel/guard" }
+dirty_adder = { path = "../kernel/dirty_adder" }
 borrow_primitive = { path = "../kernel/borrow_primitive" }
 method_rules = { path = "../kernel/method_rules" }
 tariffs = { path = "../kernel/tariffs" }
@@ -80,4 +81,9 @@ forshor-provider-multiplier-reference = { path = "../../providers/forshor-provid
 forshor-provider-multiplier-split = { path = "../../providers/forshor-provider-multiplier-split" }
 forshor-provider-multiplier-quotient = { path = "../../providers/forshor-provider-multiplier-quotient" }
 forshor-cost = { path = "../forshor-cost" }
+forshor-provider-adder-takahashi-dirty = { path = "../../providers/forshor-provider-adder-takahashi-dirty" }
+forshor-provider-merged-window = { path = "../../providers/forshor-provider-merged-window" }
+forshor-provider-lookup-anf = { path = "../../providers/forshor-provider-lookup-anf" }
+forshor-provider-pinned-site = { path = "../../providers/forshor-provider-pinned-site" }
+forshor-provider-windowed-modexp = { path = "../../providers/forshor-provider-windowed-modexp" }
 forshor-receipt = { path = "../forshor-receipt" }

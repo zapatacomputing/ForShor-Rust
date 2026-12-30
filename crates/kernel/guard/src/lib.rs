@@ -108,4 +108,100 @@ pub fn matches(input: &[u8], reply: &[u8], claim: &[u8]) -> (result: bool)
     }
 }
 
+pub open spec fn disjoint_slices(left: Seq<u64>, right: Seq<u64>) -> bool {
+    forall |i:int, j:int| 0 <= i < left.len() && 0 <= j < right.len() ==> left[i] != right[j]
+}
+
+pub open spec fn strictly_unique(xs: Seq<u64>) -> bool {
+    forall |i:int, j:int| 0 <= i < j < xs.len() ==> xs[i] != xs[j]
+}
+
+/// Verify that `active` and `reserve` registers are non-empty, internally duplicate-free,
+/// and mutually disjoint (`(active ∪ reserve)` has no alias).
+pub fn active_reserve_disjoint(active: &[u64], reserve: &[u64]) -> (ok: bool)
+    ensures
+        ok <==> active.len() > 0 && reserve.len() > 0
+            && strictly_unique(active@)
+            && strictly_unique(reserve@)
+            && disjoint_slices(active@, reserve@),
+{
+    if active.len() == 0 || reserve.len() == 0 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < active.len()
+        invariant
+            0 <= i <= active.len(),
+            forall |p:int, q:int| 0 <= p < q < i ==> active@[p] != active@[q],
+        decreases active.len() - i,
+    {
+        let mut k = 0usize;
+        while k < i
+            invariant
+                0 <= k <= i < active.len(),
+                forall |p:int, q:int| 0 <= p < q < i ==> active@[p] != active@[q],
+                forall |p:int| 0 <= p < k ==> active@[p] != active@[i as int],
+            decreases i - k,
+        {
+            if active[k] == active[i] {
+                return false;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    let mut r = 0usize;
+    while r < reserve.len()
+        invariant
+            0 <= r <= reserve.len(),
+            strictly_unique(active@),
+            forall |p:int, q:int| 0 <= p < q < r ==> reserve@[p] != reserve@[q],
+        decreases reserve.len() - r,
+    {
+        let mut m = 0usize;
+        while m < r
+            invariant
+                0 <= m <= r < reserve.len(),
+                strictly_unique(active@),
+                forall |p:int, q:int| 0 <= p < q < r ==> reserve@[p] != reserve@[q],
+                forall |p:int| 0 <= p < m ==> reserve@[p] != reserve@[r as int],
+            decreases r - m,
+        {
+            if reserve[m] == reserve[r] {
+                return false;
+            }
+            m += 1;
+        }
+        r += 1;
+    }
+    let mut a = 0usize;
+    while a < active.len()
+        invariant
+            0 <= a <= active.len(),
+            strictly_unique(active@),
+            strictly_unique(reserve@),
+            forall |p:int, q:int| 0 <= p < a && 0 <= q < reserve.len() ==> active@[p] != reserve@[q],
+        decreases active.len() - a,
+    {
+        let mut b = 0usize;
+        while b < reserve.len()
+            invariant
+                0 <= a < active.len(),
+                0 <= b <= reserve.len(),
+                strictly_unique(active@),
+                strictly_unique(reserve@),
+                forall |p:int, q:int| 0 <= p < a && 0 <= q < reserve.len() ==> active@[p] != reserve@[q],
+                forall |q:int| 0 <= q < b ==> active@[a as int] != reserve@[q],
+            decreases reserve.len() - b,
+        {
+            if active[a] == reserve[b] {
+                return false;
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    true
+}
+
 }

@@ -46,9 +46,16 @@ fn cap_grade_at_s2(grade: &str) -> String {
     }
 }
 
-/// The envelope class of a refusal reply, from its `state`. The refusal object takes its class from here too
-/// (`VerdictClass::of_refusal`), so the two never disagree; the rule table's class is only the default.
-pub fn refusal_class_of_state(state: &str) -> RefusalClass {
+/// Reasons that are limits of the pricing model (a fix exists inside the request), whatever board raised them.
+const LIMIT_REASONS: &[&str] = &["direct_below_floor"];
+
+/// The envelope class of a refusal reply, from its `state` and `reason`: the one mapping shared by every board.
+/// The refusal object takes its class from here too (`VerdictClass::of_refusal`), so the two never disagree; the
+/// rule table's class is only the default.
+pub fn refusal_class_of(state: &str, reason: &str) -> RefusalClass {
+    if LIMIT_REASONS.contains(&reason) {
+        return RefusalClass::Limit;
+    }
     match state {
         "resource_limit" => RefusalClass::Limit,
         "execution_error" => RefusalClass::Stop,
@@ -174,11 +181,11 @@ pub fn wrap_value_v2(
             .get("state")
             .and_then(Value::as_str)
             .unwrap_or("refused");
-        let class = refusal_class_of_state(state);
         let reason = raw_reply
             .get("reason")
             .and_then(Value::as_str)
             .unwrap_or("refused");
+        let class = refusal_class_of(state, reason);
         let code = match raw_reply.get("refusal_code") {
             Some(Value::String(s)) => s.clone(),
             _ if reason.starts_with("E:") => reason.to_string(),

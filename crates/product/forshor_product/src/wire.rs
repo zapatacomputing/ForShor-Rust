@@ -1,3 +1,4 @@
+use forshor_schema::PricedAdder;
 use num_bigint::BigInt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -123,34 +124,6 @@ pub enum NamedForest {
     Map(BTreeMap<String, Vec<u32>>),
 }
 
-/// Which in-place adder circuit prices every Toom addition, negation-free.
-/// `cuccaro` (default, the Lean ResourceModel adder): 2W-3 Toffoli, 1 clean
-/// ancilla. `gidney`: W-1 temporary ANDs, W-1 clean ancillas live during the add.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AdderChoice {
-    #[default]
-    Cuccaro,
-    Gidney,
-}
-
-impl AdderChoice {
-    pub fn is_default(&self) -> bool {
-        *self == Self::Cuccaro
-    }
-    pub fn gidney(self) -> bool {
-        self == Self::Gidney
-    }
-    pub fn parse(v: Option<&serde_json::Value>) -> Result<Self, &'static str> {
-        match v.map(|v| v.as_str()) {
-            None => Ok(Self::Cuccaro),
-            Some(Some("cuccaro")) => Ok(Self::Cuccaro),
-            Some(Some("gidney")) => Ok(Self::Gidney),
-            _ => Err("adder"),
-        }
-    }
-}
-
 /// Custom slice policy for ancilla-free `PhaseTripleProduct`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -256,8 +229,8 @@ pub struct AfNodeCfg {
     pub cnot_taps: bool,
     pub external_borrow: bool,
     pub kick_form: KickForm,
-    /// Every shave term's adders are Gidney 2018 adders (`borrow_primitive::term_adders`).
-    pub gidney: bool,
+    /// The adder every shave term uses (`borrow_primitive::term_adders`).
+    pub adder: PricedAdder,
     /// The run's failure budget delta as a reduced fraction `num/den`; `None`
     /// is the default 1e-2. Kick forms size their catalyst and B3 site count
     /// against it (rounding delta/4, preparation delta/4, B3 sites delta/2).
@@ -273,7 +246,7 @@ impl AfNodeCfg {
             && !self.cnot_taps
             && !self.external_borrow
             && self.kick_form == KickForm::None
-            && !self.gidney
+            && self.adder.is_default()
     }
 }
 
@@ -391,8 +364,8 @@ pub struct Request {
     #[serde(default)]
     pub sliced_add: bool,
     /// The circuit every Toom addition is priced as (T and Q of that circuit).
-    #[serde(default, skip_serializing_if = "AdderChoice::is_default")]
-    pub adder: AdderChoice,
+    #[serde(default, skip_serializing_if = "PricedAdder::is_default")]
+    pub adder: PricedAdder,
     #[serde(default)]
     pub overflow: OverflowSpec,
     #[serde(
@@ -511,7 +484,7 @@ impl Request {
             cnot_taps,
             external_borrow,
             kick_form,
-            gidney: self.adder.gidney(),
+            adder: self.adder,
             delta: None,
             claim: None,
         })

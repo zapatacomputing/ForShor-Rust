@@ -7,6 +7,7 @@ pub mod kscopes;
 mod options;
 
 pub use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
+use forshor_schema::PricedAdder;
 pub use kscopes::{kscopes_of_decl, Board, ShaveKick};
 use legacy_shared::unsigned::{Band, Counts, Walk};
 use num_traits::Zero;
@@ -126,17 +127,13 @@ pub fn parse_node_cfg(obj: &Value) -> Result<NodeCfg> {
             }
         }
     };
-    let gidney = match obj.get("adder").map(Value::as_str) {
-        None | Some(Some("cuccaro")) => false,
-        Some(Some("gidney")) => true,
-        _ => return Err("invalid adder".into()),
-    };
+    let adder = PricedAdder::priced(obj.get("adder")).ok_or("invalid adder")?;
     Ok(NodeCfg {
         tap_merge,
         cnot_taps,
         external_borrow,
         kick_form,
-        gidney,
+        adder,
         delta: None,
         claim: None,
     })
@@ -931,12 +928,12 @@ fn arithmetic_ct_with_leaf(
 /// (n+1)-bit and four scratch-width adds plus six scratch-width one-qubit
 /// negations. Returns (base T over all rounds, the step's peak): Cuccaro's adds
 /// fit under `unit + max(2, negation)` = 3; Gidney's widest add holds e-1 carries.
-fn template(gidney: bool) -> (u64, u32) {
+fn template(adder: PricedAdder) -> (u64, u32) {
     use legacy_shared::census_product::{add_circuit, negate};
-    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, gidney);
-    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), gidney);
+    let (data, data_anc) = add_circuit(u64::from(DATA) + 1, adder);
+    let (scratch, scratch_anc) = add_circuit(u64::from(SCRATCH), adder);
     let units = data + 4 * scratch + 6 * negate(u64::from(SCRATCH));
-    let peak = if gidney { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
+    let peak = if adder.is_gidney() { 3.max(data_anc).max(scratch_anc) as u32 } else { 3 };
     (4 * u64::from(X) * units, peak)
 }
 
@@ -1072,7 +1069,7 @@ fn ledger_default(request: &Value, product: &Value) -> Result<Value> {
     }
     // Step 3/4 template arithmetic, as in 11D census: a data adder, four
     // scratch adders and six even-width one-qubit negations per exponent bit.
-    let (own, _) = template(false);
+    let (own, _) = template(PricedAdder::Cuccaro);
     parts.push(json!({"site":"own","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     let mut coherent = body;
     coherent.include(iqft, 1)?;
@@ -1408,7 +1405,7 @@ fn ledger_with_ext(
             parts.push(json!({"site":site,"kind":kind,"xw":x,"zw":z,"count":count,"base":base,"rotations":rotations}));
         }
     }
-    let (own, own_peak) = template(cfg.gidney);
+    let (own, own_peak) = template(cfg.adder);
     parts.push(json!({"site":"own","kind":"internal_borrow","xw":null,"zw":null,"count":1,"base":own,"rotations":0}));
     // The shared catalyst is prepared once per run; charge its gradient
     // rotations' Ross-Selinger T, as the product boards do.
@@ -1859,7 +1856,7 @@ pub fn price_product_with_cfg(request: &Value, cfg: NodeCfg) -> Result<Value> {
             obj.insert("kick_form".into(), json!("b3"));
         }
     }
-    if cfg.gidney {
+    if cfg.adder.is_gidney() {
         obj.insert("adder".into(), json!("gidney"));
     }
     let bytes = serde_json::to_vec(&patched).map_err(|e| e.to_string())?;

@@ -15,7 +15,7 @@ members = [
     "crates/forshor-schema",
     "crates/product/borrow_cost",
     "crates/product/forshor_product",
-    # Layer-1 Verus kernels: product, guards, order finding, atlases & pebbling (13)
+    # Layer-1 Verus kernels: product, guards, order finding, atlases, pebbling & dirty adders (14)
     "crates/kernel/dispatch",
     "crates/kernel/product_kernel",
     "crates/kernel/tariffs",
@@ -29,6 +29,7 @@ members = [
     "crates/kernel/order_finding_s5",
     "crates/kernel/b3_atlas",
     "crates/kernel/pebble",
+    "crates/kernel/dirty_adder",
     # Layer-2 order-finding components (14)
     "crates/components/native_words",
     "crates/components/native_channel14",
@@ -58,7 +59,7 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (19)
+    # Layer-1 modular & S5 Verus kernels (20)
     "crates/kernel/design_fold",
     "crates/kernel/design_decode",
     "crates/kernel/exact_ledger",
@@ -71,19 +72,21 @@ members = [
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
+    "crates/kernel/forshor-kernel-merged-window",
+    "crates/kernel/forshor-kernel-anf-window",
     "crates/kernel/forshor-kernel-op-ir",
     "crates/kernel/forshor-kernel-toomcook-fast",
-    "crates/kernel/forshor-kernel-anf-window",
+    "crates/kernel/forshor-kernel-windowed",
     "crates/kernel/forshor-kernel-ip-modmul",
     "crates/kernel/forshor-kernel-mb-linear-qft",
-    "crates/kernel/forshor-kernel-merged-window",
     "crates/kernel/forshor-kernel-synth-seven",
     # Layer-2/3 generic consumers & cost evaluators (4)
     "crates/forshor-components",
     "crates/components/forshor-consumer-qft-readout",
     "crates/components/forshor-consumer-ctrl-modmul",
     "crates/forshor-cost",
-    # Layer-2 phase, trace & windowed providers (7)
+    # Layer-2 phase, trace, lookup, modexp & arithmetic providers (10)
+    "providers/forshor-provider-adder-takahashi-dirty",
     "providers/forshor-provider-phase-baseline",
     "providers/forshor-provider-phase-ext",
     "providers/forshor-provider-f2-phase-trace",
@@ -91,6 +94,8 @@ members = [
     "providers/forshor-provider-lookup-anf",
     "providers/forshor-provider-mb-linear-qft",
     "providers/forshor-provider-merged-window",
+    "providers/forshor-provider-pinned-site",
+    "providers/forshor-provider-windowed-modexp",
     # Layer-2 multiplier-topology providers (3)
     "providers/forshor-provider-multiplier-reference",
     "providers/forshor-provider-multiplier-split",

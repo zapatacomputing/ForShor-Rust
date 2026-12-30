@@ -410,81 +410,73 @@ def _load_direct_synthesis_table() -> dict[str, Any]:
     return _DIRECT_TABLE_CACHE
 
 
-# Certified constructive Ross-Selinger upper bound table across `(56, 72]` bits
-# (`4 * ceil(log2(den)) + 10`, synced bit-for-bit with `legacy_shared::synthesis_data::DIRECT_EXT_72_CERTIFIED`).
-DIRECT_EXT_72_CERTIFIED: tuple[tuple[int, int], ...] = (
-    (85691403519881555, 238),
-    (101904826760412361, 238),
-    (121185945036602070, 238),
-    (144115188075855872, 238),
-    (171382807039763110, 242),
-    (203809653520824722, 242),
-    (242371890073204140, 242),
-    (288230376151711744, 242),
-    (342765614079526219, 246),
-    (407619307041649444, 246),
-    (484743780146408280, 246),
-    (576460752303423488, 246),
-    (685531228159052439, 250),
-    (815238614083298888, 250),
-    (969487560292816559, 250),
-    (1152921504606846976, 250),
-    (1371062456318104878, 254),
-    (1630477228166597777, 254),
-    (1938975120585633119, 254),
-    (2305843009213693952, 254),
-    (2742124912636209756, 258),
-    (3260954456333195553, 258),
-    (3877950241171266237, 258),
-    (4611686018427387904, 258),
-    (5484249825272419512, 262),
-    (6521908912666391106, 262),
-    (7755900482342532474, 262),
-    (9223372036854775808, 262),
-    (10968499650544839023, 266),
-    (13043817825332782212, 266),
-    (15511800964685064948, 266),
-    (18446744073709551616, 266),
-    (21936999301089678047, 270),
-    (26087635650665564425, 270),
-    (31023601929370129896, 270),
-    (36893488147419103232, 270),
-    (43873998602179356093, 274),
-    (52175271301331128849, 274),
-    (62047203858740259793, 274),
-    (73786976294838206464, 274),
-    (87747997204358712186, 278),
-    (104350542602662257699, 278),
-    (124094407717480519586, 278),
-    (147573952589676412928, 278),
-    (175495994408717424372, 282),
-    (208701085205324515398, 282),
-    (248188815434961039172, 282),
-    (295147905179352825856, 282),
-    (350991988817434848745, 286),
-    (417402170410649030795, 286),
-    (496377630869922078343, 286),
-    (590295810358705651712, 286),
-    (701983977634869697490, 290),
-    (834804340821298061590, 290),
-    (992755261739844156686, 290),
-    (1180591620717411303424, 290),
-    (1403967955269739394979, 294),
-    (1669608681642596123181, 294),
-    (1985510523479688313373, 294),
-    (2361183241434822606848, 294),
-    (2807935910539478789959, 298),
-    (3339217363285192246361, 298),
-    (3971021046959376626746, 298),
-    (4722366482869645213696, 298),
-)
+def _expected_direct_k(eps_op: Fraction) -> int:
+    """Compute Rust's exact integer k = ceil(log2(eps_den / (2 * eps_num))) (at least 1)."""
+    twice_num = eps_op.numerator * 2
+    eps_den = eps_op.denominator
+    if twice_num >= eps_den:
+        return 1
+    k = max(1, eps_den.bit_length() - twice_num.bit_length())
+    while (twice_num << k) < eps_den:
+        k += 1
+    while k > 1 and (twice_num << (k - 1)) >= eps_den:
+        k -= 1
+    return k
 
 
-def lookup_direct_rate(eps_op: Fraction) -> dict[str, Any]:
+def receipt_rotation_price(
+    receipt: dict[str, Any] | None, eps_op: Fraction | None = None
+) -> dict[str, Any]:
+    """The binary receipt's `rotation_price` for a direct rotation below the 56-bit table.
+
+    The one place the extended bound (and the (56, 72] live table) lives is the binary; a run that priced
+    such a rotation carries it as `rotation_price.{t_per_rotation, k, basis, eps}` (and the table digest when
+    applicable). Below the 1e-60 floor is refused as `direct_below_floor`; a missing or consumer-shaped receipt
+    for a rotation above the floor is refused as `rotation_receipt_missing` (class `fault`).
+    """
+    if eps_op is not None and eps_op * (10**60) < 1:
+        raise ValueError(
+            "direct_below_floor: per-rotation precision is finer than 1e-60. "
+            "Fix: raise delta or use fallback or mixed_fallback."
+        )
+    price = (receipt or {}).get("rotation_price")
+    if isinstance(price, dict) and "t_per_rotation" in price and price["t_per_rotation"] is None:
+        raise ValueError(
+            "direct_below_floor: no priced binary receipt for this rotation "
+            "(per-rotation precision is finer than the 1e-60 floor). "
+            "Fix: raise delta or use fallback or mixed_fallback."
+        )
+    if not isinstance(price, dict) or "t_per_rotation" not in price or price["t_per_rotation"] == "":
+        raise ValueError(
+            "rotation_receipt_missing: fault: no binary rotation_price receipt for a direct rotation finer than 2^-56"
+        )
+    t = Fraction(str(price["t_per_rotation"]))
+    if t <= 0:
+        raise ValueError(
+            f"rotation_receipt_missing: fault: receipt names a non-positive rotation price {price['t_per_rotation']!r}"
+        )
+    if eps_op is not None:
+        if price.get("eps") is not None and Fraction(str(price["eps"])) != eps_op:
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt eps {price['eps']!r} does not match rotation eps {eps_op}"
+            )
+        if price.get("k") is not None and int(price["k"]) != _expected_direct_k(eps_op):
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt k={price['k']!r} does not match expected k={_expected_direct_k(eps_op)} for eps {eps_op}"
+            )
+    return {
+        "rate": float(t),
+        "k": price.get("k"),
+        "basis": price.get("basis"),
+        "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256"),
+    }
+
+
+def lookup_direct_rate(eps_op: Fraction, receipt: dict[str, Any] | None = None) -> dict[str, Any]:
     """Pinned upper-95% direct synthesis rate at diamond tolerance eps_dia = 2 * eps_op.
 
-    Falls back across `(56, 72]` bits to `DIRECT_EXT_72_CERTIFIED` (`4 * ceil(log2(den)) + 10`)
-    and attaches `directExt72` metadata matching `results-v2.ts`.
+    Below the 56-bit table the rate is read from the binary `receipt` (`rotation_price`), and `directExt`
+    metadata matching `results-v2.ts` is attached.
     """
     tbl = _load_direct_synthesis_table()
     eps_dia = eps_op * 2
@@ -493,18 +485,12 @@ def lookup_direct_rate(eps_op: Fraction) -> dict[str, Any]:
         if pe <= eps_dia and (best is None or pe > best[0]):
             best = (pe, rec)
     if best is None:
-        # Certified constructive Ross-Selinger upper bound over (56, 72] bits.
-        ext_hit: tuple[int, int] | None = None
-        for den, bound in DIRECT_EXT_72_CERTIFIED:
-            if eps_dia.numerator * den >= eps_dia.denominator:
-                ext_hit = (den, bound)
-                break
-        if ext_hit is None:
-            raise ValueError(f"eps_dia {float(eps_dia):.4e} is finer than pinned direct ext-72 synthesis table")
-        den, bound = ext_hit
-        grid_eps = Fraction(1, den)
-        upper = float(bound)
+        price = receipt_rotation_price(receipt, eps_op)
+        upper = price["rate"]
         log2_inv_eps = math.log2(eps_dia.denominator) - math.log2(eps_dia.numerator)
+        ext: dict[str, Any] = {"enabled": True, "log2InvEps": log2_inv_eps}
+        if price["tableSha256"]:
+            ext["tableSha256"] = price["tableSha256"]
         return {
             "kind": DIRECT_KIND,
             "rate": upper,
@@ -515,15 +501,11 @@ def lookup_direct_rate(eps_op: Fraction) -> dict[str, Any]:
             "eb": 0.0,
             "upper": upper,
             "epsDia": format_fraction(eps_dia),
-            "gridEps": format_fraction(grid_eps),
+            "gridEps": format_fraction(Fraction(1, 1 << int(price["k"]))) if price["k"] is not None else format_fraction(eps_dia),
             "table_sha256": tbl["table_sha256"],
             "tableFileSha256": tbl["file_sha256"],
             "provisional": False,
-            "directExt72": {
-                "enabled": True,
-                "log2InvEps": log2_inv_eps,
-                "tableSha256": tbl["table_sha256"],
-            },
+            "directExt": ext,
         }
     grid_eps, m = best
     upper = float(m["upper"])
@@ -3316,7 +3298,8 @@ def _build_synthesis_blocks(
     delta: str,
     *,
     is_shave: bool = False,
-    out_direct_ext72: list[dict[str, Any]] | None = None,
+    out_direct_ext: list[dict[str, Any]] | None = None,
+    rotation_receipt: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], float, int]:
     """Build exact `fullRun.synthesis` and `fullRun.expected` blocks matching `checkSynthesis` across all 4 routes."""
     hybrid = f_baseline.get("afHybrid") or f_baseline.get("hybrid")
@@ -3505,12 +3488,12 @@ def _build_synthesis_blocks(
     rate_of: dict[str, float] = {"ross_selinger": base_rate}
     for m in sorted(used_methods):
         if m == "direct":
-            d_rec = lookup_direct_rate(eps_exact)
+            d_rec = lookup_direct_rate(eps_exact, receipt=rotation_receipt)
             rate_of[m] = float(d_rec["rate"])
-            # Strip optional `directExt72` metadata before populating strict `directRate` schema object.
-            methods_out[m] = {k: v for k, v in d_rec.items() if k != "directExt72"}
-            if d_rec.get("directExt72") is not None and out_direct_ext72 is not None:
-                out_direct_ext72.append(d_rec["directExt72"])
+            # Strip optional `directExt` metadata before populating strict `directRate` schema object.
+            methods_out[m] = {k: v for k, v in d_rec.items() if k != "directExt"}
+            if d_rec.get("directExt") is not None and out_direct_ext is not None:
+                out_direct_ext.append(d_rec["directExt"])
         elif m in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[m]
             eps_dia = 2.0 * base_eps
@@ -3575,10 +3558,15 @@ def _build_synthesis_blocks(
         p_base = float(cat_info["prepT"])
         p_eps_exact = Fraction(p_budget) / p_rots
         if global_method == "direct":
-            p_rec = lookup_direct_rate(p_eps_exact)
+            prep_receipt = rotation_receipt
+            if isinstance(rotation_receipt, dict):
+                rp = rotation_receipt.get("rotation_price")
+                if isinstance(rp, dict) and isinstance(rp.get("prep_rotation_price"), dict):
+                    prep_receipt = {"rotation_price": rp["prep_rotation_price"]}
+            p_rec = lookup_direct_rate(p_eps_exact, receipt=prep_receipt)
             p_rate = float(p_rec["rate"])
-            if p_rec.get("directExt72") is not None and out_direct_ext72 is not None:
-                out_direct_ext72.append(p_rec["directExt72"])
+            if p_rec.get("directExt") is not None and out_direct_ext is not None:
+                out_direct_ext.append(p_rec["directExt"])
             p_new = p_rots * p_rate + 1.0
         elif global_method in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[global_method]
@@ -3657,7 +3645,8 @@ def _build_leaf_block(
     base_expected: bool = False,
     full_run: dict[str, Any] | None = None,
     shave_ctx: dict[str, Any] | None = None,
-    out_direct_ext72: list[dict[str, Any]] | None = None,
+    out_direct_ext: list[dict[str, Any]] | None = None,
+    rotation_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build exact `panel.leaf` (pp/ptp) or `fullRun.leaf` (full) (`forshor.phase-leaf-price/v1`).
 
@@ -3924,9 +3913,9 @@ def _build_leaf_block(
             af_products = int(shave_ctx["products"])
             if method == "direct":
                 eps_op_rat = Fraction(1, 200) / af_rots
-                d_rec = lookup_direct_rate(eps_op_rat)
-                if d_rec.get("directExt72") is not None and out_direct_ext72 is not None:
-                    out_direct_ext72.append(d_rec["directExt72"])
+                d_rec = lookup_direct_rate(eps_op_rat, receipt=rotation_receipt)
+                if d_rec.get("directExt") is not None and out_direct_ext is not None:
+                    out_direct_ext.append(d_rec["directExt"])
                 m_rate = float(d_rec["rate"])
                 rate_params: dict[str, Any] = {
                     "rateKind": "table",
@@ -3981,9 +3970,9 @@ def _build_leaf_block(
         rot_cnt = int(attr.get("rotations", 0))
         if method == "direct":
             eps_op_rat = Fraction(1, 2) * DELTA_EXACT[delta] / max(1, rot_cnt)
-            d_rec = lookup_direct_rate(eps_op_rat)
-            if d_rec.get("directExt72") is not None and out_direct_ext72 is not None:
-                out_direct_ext72.append(d_rec["directExt72"])
+            d_rec = lookup_direct_rate(eps_op_rat, receipt=rotation_receipt)
+            if d_rec.get("directExt") is not None and out_direct_ext is not None:
+                out_direct_ext.append(d_rec["directExt"])
             params: dict[str, Any] = {
                 "eps": eps_val,
                 "rate": float(d_rec["rate"]),
@@ -6332,7 +6321,7 @@ def export_publish_request(
     has_synth = _has_synthesis_design(submitted)
     is_measured = submitted.get("submitted_readout") == "semiclassical"
     has_full_design = is_measured or is_hybrid or has_kick or has_qft or has_synth or has_aqft or has_cat_step
-    direct_ext72_hits: list[dict[str, Any]] = []
+    direct_ext_hits: list[dict[str, Any]] = []
 
     # Reject invalid explicit primitive_from / phaseProductEntry instead of fabricating a fake SHA.
     explicit_primitive_from = (
@@ -6537,7 +6526,8 @@ def export_publish_request(
                                 "extra": extra_q,
                                 "products": int(panel["gateCounts"]["rotation"]),
                             },
-                            out_direct_ext72=direct_ext72_hits,
+                            out_direct_ext=direct_ext_hits,
+                            rotation_receipt=l_res,
                         )
                         panel["leaf"] = leaf_blk
                         row_t = float(leaf_blk["rankedT"])
@@ -6552,7 +6542,8 @@ def export_publish_request(
                             compiled=compiled,
                             base_t=float(panel["T"]),
                             base_q=int(panel["qubits"]),
-                            out_direct_ext72=direct_ext72_hits,
+                            out_direct_ext=direct_ext_hits,
+                            rotation_receipt=l_res,
                         )
                         panel["leaf"] = leaf_blk
                         row_t = float(leaf_blk["rankedT"])
@@ -6982,7 +6973,8 @@ def export_publish_request(
                         s_res["bill"],
                         delta,
                         is_shave=is_shave,
-                        out_direct_ext72=direct_ext72_hits,
+                        out_direct_ext=direct_ext_hits,
+                        rotation_receipt=s_res,
                     )
                     full_run["synthesis"] = syn_blk
                     full_run["expected"] = exp_blk
@@ -7027,7 +7019,8 @@ def export_publish_request(
                                 "extra": extra_q,
                                 "products": af_products,
                             },
-                            out_direct_ext72=direct_ext72_hits,
+                            out_direct_ext=direct_ext_hits,
+                            rotation_receipt=fl_res,
                         )
                         full_run["leaf"] = leaf_blk
                         row_t = float(leaf_blk["rankedT"])
@@ -7044,7 +7037,8 @@ def export_publish_request(
                             base_q=int(active_base["qubits"]),
                             base_expected=bool(full_run.get("expected")),
                             full_run=full_run,
-                            out_direct_ext72=direct_ext72_hits,
+                            out_direct_ext=direct_ext_hits,
+                            rotation_receipt=fl_res,
                         )
                         full_run["leaf"] = leaf_blk
                         row_t = float(leaf_blk["rankedT"])
@@ -7147,12 +7141,12 @@ def export_publish_request(
             "deltaRot": 0,
             "deltaT": 0,
         }
-        direct_ext72_spec: dict[str, Any] | None = None
-        if direct_ext72_hits:
-            finest_ext72 = max(direct_ext72_hits, key=lambda h: float(h["log2InvEps"]))
-            direct_ext72_spec = {
+        direct_ext_spec: dict[str, Any] | None = None
+        if direct_ext_hits:
+            finest_ext = max(direct_ext_hits, key=lambda h: float(h["log2InvEps"]))
+            direct_ext_spec = {
                 "schema": "forshor-rust.compose-spec/v1",
-                "directExt72": dict(finest_ext72),
+                "directExt": dict(finest_ext),
             }
         for item in priced:
             item["row"]["trust"] = trust
@@ -7160,11 +7154,11 @@ def export_publish_request(
             item["panel"]["costCheck"] = dict(rust_cost_check)
             item["panel"]["agree"] = True
             item["panel"]["engine2T"] = item["panel"]["T"]
-            if direct_ext72_spec is not None:
+            if direct_ext_spec is not None:
                 if isinstance(item["panel"].get("fullRun"), dict):
-                    item["panel"]["fullRun"]["composeSpec"] = dict(direct_ext72_spec)
+                    item["panel"]["fullRun"]["composeSpec"] = dict(direct_ext_spec)
                 else:
-                    item["panel"]["composeSpec"] = dict(direct_ext72_spec)
+                    item["panel"]["composeSpec"] = dict(direct_ext_spec)
 
     accepted_ids = [eff_head_sha]
     if eff_primitive_from is not None:
@@ -7190,11 +7184,11 @@ def export_publish_request(
         assert shave_digest is not None
         archive_obj["overflow"] = "shave"
         archive_obj["shaveCanonicalDigest"] = shave_digest
-    if is_rust_model and direct_ext72_hits:
-        finest_ext72 = max(direct_ext72_hits, key=lambda h: float(h["log2InvEps"]))
+    if is_rust_model and direct_ext_hits:
+        finest_ext = max(direct_ext_hits, key=lambda h: float(h["log2InvEps"]))
         archive_obj["composeSpec"] = {
             "schema": "forshor-rust.compose-spec/v1",
-            "directExt72": dict(finest_ext72),
+            "directExt": dict(finest_ext),
         }
 
     submission_obj: dict[str, Any] = {

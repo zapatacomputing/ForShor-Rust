@@ -1,24 +1,26 @@
-//! Shipped Layer-1 Verus S5 Kernel: Merged Window Schedule Verification
+//! Layer-1 Verus kernel: merged-window table lookup verification
 //! (`forshor-kernel-merged-window`).
 //!
-//! Proves:
-//!   1. Bit-partition completeness & pairwise slice disjointness (`0` overlap, `0` uncovered bits,
-//!      exact half-open slice bounds).
-//!   2. control-propagation rule: Strict coherent-control & adjoint propagation (`MeasuredUnlookupPhaseFixup`
-//!      strictly refused fail-closed when `under_coherent_control || under_adjoint`).
-//!   3. target-register rule: Strict non-aliasing (`slice.register_id != step.target_register_id` AND no
-//!      prior-target aliasing), strict register-ID range checking (`1 <= register_id <= max_register_id`
-//!      with ZERO silent clamping), live per-register cleanliness state machine enforcing
-//!      `requires_clean_target_before`, and final clean exit under coherent control / adjoint.
-//!   4. `offset_to_trimmed_adapter` zero-tail bound check + exact delta-Q / delta-T billing,
-//!      plus overflow-checked peak live qubits `max_step Q_live(step)` and exact table-redefinition
-//!      AND/Toffoli + rotation bills.
+//! A merged-window lookup redefines one table whose address is the concatenation of
+//! disjoint bit slices taken from several registers, instead of one table per window.
+//! This kernel proves the node-level facts that pricing a merged lookup depends on:
+//!
+//!   1. Bit-partition completeness and pairwise slice disjointness (`0` overlapping bits,
+//!      `0` uncovered bits, exact half-open slice bounds).
+//!   2. Measurement discipline: a measured unlookup phase fixup is refused fail-closed
+//!      whenever the lookup runs under coherent control or under the adjoint.
+//!   3. Non-aliasing and liveness: a slice register never aliases the step target or any
+//!      prior target, every register id lies in `1..=max_register_id` with no silent
+//!      clamping, a step that requires a clean target is refused when a prior step left it
+//!      dirty, and under coherent control or the adjoint every touched register exits clean.
+//!   4. Exact table-redefinition AND counts, exact per-step workspace, overflow-checked
+//!      schedule totals, and peak live qubits as `max over steps` (never a blind sum).
 //!
 //! Hard invariants:
 //!   - `#![forbid(unsafe_code)]`, ZERO `f32`/`f64`, ZERO `HashMap`/closures/traits/erased `requires`.
 //!   - Pure `vstd` leaf crate (`0` workspace dependencies).
-//!   - Verified & compiled directly by `verus --no-cheating -V spinoff-all --crate-type=lib`.
-//!   - `O(n + total_slices + max_register_id)` single-pass register-table liveness & non-aliasing.
+//!   - Verified and compiled directly by `verus --no-cheating -V spinoff-all --crate-type=lib`.
+//!   - `O(n + total_slices + max_register_id)` single-pass register-table liveness and non-aliasing.
 #![forbid(unsafe_code)]
 
 use vstd::prelude::*;
@@ -26,7 +28,7 @@ use vstd::prelude::*;
 verus! {
 
 // ============================================================================
-// Constants 
+// Constants
 // ============================================================================
 
 pub const REDEF_COHERENT_QROM: u8 = 0u8;
@@ -48,13 +50,12 @@ pub const LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL: u8 = 6u8;
 
 pub const MAX_MERGED_STEPS: usize = 65_536usize;
 pub const MAX_SLICES_PER_STEP: usize = 64usize;
-pub const MAX_TABLE_IN_BITS: u64 = 20u64;
-pub const MAX_ANF_TABLE_IN_BITS: u64 = 32u64;
+pub const MAX_TABLE_IN_BITS: u64 = 27u64;
+pub const MAX_ANF_TABLE_IN_BITS: u64 = 27u64;
 pub const MAX_TABLE_OUT_BITS: u64 = 65_536u64;
 pub const MAX_REGISTER_ID: u64 = 65_536u64;
 pub const MAX_TOTAL_BITS: u64 = 1_048_576u64;
 pub const MAX_ANF_AND_NODES: u64 = 65_536u64;
-pub const MAX_TRIM_BITS: u64 = 65_536u64;
 
 // ============================================================================
 // Pure Mathematical Specifications (Ghost / Spec Only)
@@ -184,7 +185,7 @@ pub open spec fn spec_regs_in_range(
     ))
 }
 
-/// target-register rule per-step non-aliasing: every slice `k in [off, end)` belonging to step `s`
+/// Per-step non-aliasing: every slice `k in [off, end)` belonging to step `s`
 /// must not equal `target_regs[s]` (current target) OR any `target_regs[p]` for `p < s`,
 /// AND when `under_adjoint == true` (reverse execution) must not equal ANY `target_regs[p]`
 /// for `0 <= p < target_regs.len()` (covering both `p <= s` and `p > s`).
@@ -202,7 +203,7 @@ pub open spec fn spec_step_slices_non_aliasing(
             ==> slice_regs[k] != target_regs[p]
 }
 
-/// target-register rule strict non-aliasing across all steps `0..target_regs.len()`.
+/// Strict non-aliasing across all steps `0..target_regs.len()`.
 pub open spec fn spec_slices_non_aliasing(
     step_slice_counts: Seq<u64>,
     slice_regs: Seq<u64>,
@@ -221,7 +222,7 @@ pub open spec fn spec_slices_non_aliasing(
             )
 }
 
-/// target-register rule live cleanliness before every step requiring a clean target.
+/// Live cleanliness before every step requiring a clean target.
 pub open spec fn spec_clean_before_all_steps(
     target_regs: Seq<u64>,
     req_clean_before: Seq<bool>,
@@ -233,7 +234,7 @@ pub open spec fn spec_clean_before_all_steps(
             spec_reg_clean_after(target_regs, leaves_clean_after, target_regs[j], j as nat)
 }
 
-/// target-register rule final clean exit across every touched register under coherent control or adjoint.
+/// Final clean exit across every touched register under coherent control or adjoint.
 pub open spec fn spec_final_clean_under_coherent(
     target_regs: Seq<u64>,
     leaves_clean_after: Seq<bool>,
@@ -438,18 +439,18 @@ pub fn merged_window_bit_partition_check(
 }
 
 // ============================================================================
-// 2. control-propagation rule Coherent-Control & target-register rule Non-Aliasing / Live Cleanliness Check
+// 2. Measurement Discipline, Non-Aliasing & Live Cleanliness
 // ============================================================================
 
-/// 2. Full control-propagation rule + target-register rule merged-window verification:
-///    - control-propagation rule: refuses `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` under `under_coherent_control || under_adjoint`.
-///    - target-register rule range: enforces `1 <= register_id <= max_register_id <= MAX_REGISTER_ID` for ALL target
+/// 2. Full merged-window admissibility verification:
+///    - measurement: refuses `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` under `under_coherent_control || under_adjoint`.
+///    - range: enforces `1 <= register_id <= max_register_id <= MAX_REGISTER_ID` for ALL target
 ///      and slice registers with ZERO silent clamping (`LIVENESS_ERR_REG_ID_RANGE`).
-///    - target-register rule aliasing: refuses `slice_reg_ids[k] == step_target_regs[s]` AND any prior-target
+///    - aliasing: refuses `slice_reg_ids[k] == step_target_regs[s]` AND any prior-target
 ///      aliasing `slice_reg_ids[k] == step_target_regs[p]` for `p < s` (`LIVENESS_ERR_REGISTER_ALIAS`).
-///    - target-register rule live cleanliness state machine: refuses reusing a target register at step `j` with
+///    - cleanliness state machine: refuses reusing a target register at step `j` with
 ///      `step_req_clean_before[j] == true` when its live cleanliness state is dirty (`LIVENESS_ERR_DIRTY_REUSE`).
-///    - target-register rule final clean exit: under `under_coherent_control || under_adjoint`, every touched
+///    - final clean exit: under `under_coherent_control || under_adjoint`, every touched
 ///      register must exit clean at step `n` (`LIVENESS_ERR_DIRTY_FINAL_UNDER_CONTROL`).
 pub fn merged_window_liveness_and_aliasing_check(
     step_target_regs: &[u64],
@@ -543,7 +544,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         return LIVENESS_ERR_INVALID_INPUT;
     }
 
-    // control-propagation rule: coherent-control / adjoint propagation.
+    // Measurement discipline: coherent-control / adjoint propagation.
     let coherent_ctx: bool = under_coherent_control || under_adjoint;
     let mut i1: usize = 0usize;
     while i1 < n
@@ -567,7 +568,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         i1 = i1 + 1usize;
     }
 
-    // target-register rule: strict register-ID range check (zero silent clamping).
+    // liveness: strict register-ID range check (zero silent clamping).
     let mut i2: usize = 0usize;
     while i2 < n
         invariant
@@ -603,7 +604,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         k0 = k0 + 1usize;
     }
 
-    // target-register rule: O(n + total_slices + max_register_id) strict non-aliasing via bounded register tables
+    // liveness: O(n + total_slices + max_register_id) strict non-aliasing via bounded register tables
     // (current target, all prior targets p < s, AND all future targets p > s when under_adjoint).
     let table_len: usize = (max_register_id as usize) + 1usize;
     let mut seen_prior_target: Vec<bool> = Vec::new();
@@ -832,7 +833,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         s = s + 1usize;
     }
 
-    // target-register rule: O(n) live per-register cleanliness state machine.
+    // liveness: O(n) live per-register cleanliness state machine.
     let mut j: usize = 0usize;
     while j < n
         invariant
@@ -888,7 +889,7 @@ pub fn merged_window_liveness_and_aliasing_check(
         j = j + 1usize;
     }
 
-    // target-register rule: O(n) final clean exit under coherent control or adjoint.
+    // liveness: O(n) final clean exit under coherent control or adjoint.
     if coherent_ctx {
         let mut f: usize = 0usize;
         while f < n
@@ -972,50 +973,164 @@ proof fn lemma_prefix_sum_le_total(xs: Seq<u64>, k: nat)
     }
 }
 
-// ============================================================================
-// 3. offset_to_trimmed_adapter Zero-Tail Check & Exact Costing
-// ============================================================================
-
-/// 3. `offset_to_trimmed_adapter` (+ optional `disjoint_reserve_allocator`) verification:
-///    - Enforces `1 <= offset_bits <= w_trim <= MAX_TRIM_BITS` and `bad_tail_count == 0`
-///      (zero bad-tail trimmed range).
-///    - Returns `Some((delta_q, delta_t))`:
-///      `delta_q = 2` (or `6` with disjoint reserve allocator), `delta_t = 4 * w_trim + 8`.
-pub fn merged_window_b6_offset_to_trimmed_checked(
-    offset_bits: u64,
-    w_trim: u64,
-    bad_tail_count: u64,
-    uses_disjoint_reserve: bool,
-) -> (out: Option<(u64, u64)>)
-    ensures
-        out.is_some() <==> (
-            1u64 <= offset_bits
-            && offset_bits <= w_trim
-            && w_trim <= MAX_TRIM_BITS
-            && bad_tail_count == 0u64
-        ),
-        out.is_some() ==> (
-            out.unwrap().0 == (if uses_disjoint_reserve { 6u64 } else { 2u64 })
-            && (out.unwrap().1 as nat) == 4nat * (w_trim as nat) + 8nat
-        ),
-{
-    if offset_bits < 1u64 || offset_bits > w_trim || w_trim > MAX_TRIM_BITS || bad_tail_count != 0u64 {
-        return None;
-    }
-    let delta_q: u64 = if uses_disjoint_reserve { 6u64 } else { 2u64 };
-    let delta_t: u64 = 4u64 * w_trim + 8u64;
-    Some((delta_q, delta_t))
-}
-
-// ============================================================================
 // 4. Exact Per-Step & Schedule Peak-Live Q + Redefinition AND/Rot Costing
 // ============================================================================
 
-/// 4. Exact per-step merged-window table-redefinition cost with fail-closed control-propagation rule:
+/// 3b. THE unary-iteration pricer: one table load over an `a`-bit address, as the
+///    circuit is built. Babbush et al. unary iteration splits the top address bit with
+///    one Clifford X (no ancilla, no AND), so the tree has `2^a - 2` AND nodes over a
+///    path of `a - 1` ancillas, and nothing else. Its Gidney ANDs are uncomputed by
+///    measuring the tree's own ancilla and fixing a Clifford, which is admissible under
+///    coherent control: the loaded table is never what is measured.
+///
+///    - `erase_by_reload = false`: the load alone, `2^a - 2` AND pairs;
+///    - `erase_by_reload = true`: the load, then the same load again to XOR the table
+///      back out of its register -- `2^(a+1) - 4` AND pairs.
+///
+///    Every unary iteration a merged-window count contains goes through this function
+///    (the load, the coherent erase, and the high half of the measured fixup), so one
+///    concept has one pricer. The `unary_shared` family is the same circuit.
+pub fn unary_iteration_ands(addr_bits: u64, erase_by_reload: bool) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (
+            (!erase_by_reload ==> (out.unwrap() as nat) == ((pow2(addr_bits as nat) - 2) as nat))
+            && (erase_by_reload ==> (out.unwrap() as nat)
+                == 2nat * ((pow2(addr_bits as nat) - 2) as nat))
+        ),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    proof {
+        lemma_shift_u64_eq_pow2(addr_bits);
+        lemma_pow2_mono(addr_bits as nat, 27nat);
+        assert(pow2(27) == 134_217_728nat) by (compute_only);
+        assert(pow2(1) == 2nat) by (compute_only);
+        lemma_pow2_mono(1nat, addr_bits as nat);
+    }
+    let tree: u64 = (1u64 << addr_bits) - 2u64;
+    if erase_by_reload {
+        Some(2u64 * tree)
+    } else {
+        Some(tree)
+    }
+}
+
+/// 3b'. The one-hot register pricer: all `2^a` one-hot lines of an `a`-bit address held
+///    at once. Each line is split by one AND into its `bit = 1` child and the parent
+///    becomes its `bit = 0` child for free; the first split is two Clifford copies of the
+///    top bit, so the register costs `2^a - 2` AND pairs and occupies `2^a` qubits.
+pub fn one_hot_register_ands(addr_bits: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (out.unwrap() as nat) == ((pow2(addr_bits as nat) - 2) as nat),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    proof {
+        lemma_shift_u64_eq_pow2(addr_bits);
+        lemma_pow2_mono(addr_bits as nat, 27nat);
+        assert(pow2(27) == 134_217_728nat) by (compute_only);
+        assert(pow2(1) == 2nat) by (compute_only);
+        lemma_pow2_mono(1nat, addr_bits as nat);
+    }
+    Some((1u64 << addr_bits) - 2u64)
+}
+
+/// The qubits that one-hot register occupies: `2^a`.
+pub fn one_hot_register_q(addr_bits: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (out.unwrap() as nat) == pow2(addr_bits as nat),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    proof {
+        lemma_shift_u64_eq_pow2(addr_bits);
+        lemma_pow2_mono(addr_bits as nat, 27nat);
+        assert(pow2(27) == 134_217_728nat) by (compute_only);
+    }
+    Some(1u64 << addr_bits)
+}
+
+/// 3d. The measured phase fixup of a `c`-bit table, composed of the two pricers above:
+///    the low `c/2` bits held one-hot, and a unary iteration over the high `(c+1)/2`
+///    bits applying the measured Z pattern to that register. Returns
+///    `(and_pairs, workspace_q)`: `2^(c/2) + 2^((c+1)/2) - 4` AND pairs, and
+///    `2^(c/2) + (c+1)/2 - 1` qubits beside the address.
+pub fn measured_fixup_cost(table_width_in: u64) -> (out: Option<(u64, u64)>)
+    ensures
+        out.is_some() <==> (2u64 <= table_width_in && table_width_in <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (
+            (out.unwrap().0 as nat)
+                == ((pow2(((table_width_in as nat) / 2nat))
+                    + pow2((((table_width_in as nat) + 1nat) / 2nat)) - 4) as nat)
+            && (out.unwrap().1 as nat)
+                == (pow2(((table_width_in as nat) / 2nat))
+                    + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat
+        ),
+{
+    if table_width_in < 2u64 || table_width_in > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    let lo: u64 = table_width_in / 2u64;
+    let hi: u64 = (table_width_in + 1u64) / 2u64;
+    proof {
+        assert(pow2(1) == 2nat) by (compute_only);
+        lemma_pow2_mono(1nat, lo as nat);
+        lemma_pow2_mono(1nat, hi as nat);
+        lemma_pow2_mono(lo as nat, 14nat);
+        lemma_pow2_mono(hi as nat, 14nat);
+        assert(pow2(14) == 16_384nat) by (compute_only);
+    }
+    let one_hot: u64 = match one_hot_register_ands(lo) {
+        Some(v) => v,
+        None => return None,
+    };
+    let high: u64 = match unary_iteration_ands(hi, false) {
+        Some(v) => v,
+        None => return None,
+    };
+    let one_hot_q: u64 = match one_hot_register_q(lo) {
+        Some(v) => v,
+        None => return None,
+    };
+    let path_q: u64 = match unary_iteration_workspace_q(hi) {
+        Some(v) => v,
+        None => return None,
+    };
+    Some((one_hot + high, one_hot_q + path_q))
+}
+
+/// 3c. The ancilla peak of that same iteration: the path, `a - 1` qubits.
+pub fn unary_iteration_workspace_q(addr_bits: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (1u64 <= addr_bits && addr_bits <= MAX_TABLE_IN_BITS),
+        out.is_some() ==> (out.unwrap() as nat) == ((addr_bits - 1u64) as nat),
+{
+    if addr_bits < 1u64 || addr_bits > MAX_TABLE_IN_BITS {
+        return None;
+    }
+    Some(addr_bits - 1u64)
+}
+
+/// 4. Exact per-step merged-window table-redefinition cost, fail-closed on measurement.
+///    Every count is the AND count of the circuit the step builds.
 ///    Returns `Some((redef_and_pairs, redef_rotations, step_workspace_qubits))`.
-///    - `REDEF_COHERENT_QROM` (0): `2 * (2^w_in - 1)` AND pairs, `0` rots, `w_in + w_out` workspace Q.
-///    - `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` (1): `(2^w_in - 1) + (2^(w_in / 2) - 1)` AND pairs,
-///      `0` rots, `w_in + w_out` workspace Q (refused under coherent control / adjoint!).
+///    - `REDEF_COHERENT_QROM` (0): one unary-iteration table load (`2^w_in - 2` AND pairs)
+///      and its coherent inverse: `2 * (2^w_in - 2)` AND pairs, `0` rots,
+///      `(w_in - 1) + w_out` workspace Q (the iteration scratch and the table register).
+///    - `REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP` (1): the same load (`2^w_in - 2`) erased by a
+///      measured unlookup whose phase fixup holds the low half of the address one-hot
+///      (`2^(w_in/2)` qubits, `2^(w_in/2) - 2` ANDs) and iterates the high half over it
+///      (`2^((w_in+1)/2) - 2` ANDs), so `2^(w_in/2) + 2^((w_in+1)/2) - 4` AND pairs and
+///      `0` rots. Its workspace is the LARGER of the load's `(w_in - 1) + w_out` and the
+///      fixup's `2^(w_in/2) + (w_in + 1)/2 - 1`, since the table register is measured out
+///      before the fixup runs. Needs `w_in >= 2`, refused under coherent control or the
+///      adjoint.
 ///    - `REDEF_ANF_REDEF` (2): `(if clean { 2 } else { 1 }) * anf_and_nodes` AND pairs,
 ///      `0` rots, `anf_and_nodes + w_out` workspace Q.
 pub fn merged_window_step_redef_cost(
@@ -1035,7 +1150,7 @@ pub fn merged_window_step_redef_cost(
             && !((under_coherent_control || under_adjoint)
                 && redef_mode == REDEF_ANF_REDEF
                 && !anf_clean_uncompute)
-            && 1u64 <= table_width_in
+            && (if redef_mode == REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP { 2u64 } else { 1u64 }) <= table_width_in
             && table_width_in <= (if redef_mode == REDEF_ANF_REDEF { MAX_ANF_TABLE_IN_BITS } else { MAX_TABLE_IN_BITS })
             && 1u64 <= table_width_out && table_width_out <= MAX_TABLE_OUT_BITS
             && anf_and_nodes <= MAX_ANF_AND_NODES
@@ -1043,13 +1158,22 @@ pub fn merged_window_step_redef_cost(
         out.is_some() ==> (
             out.unwrap().1 == 0u64
             && (redef_mode == REDEF_COHERENT_QROM ==> (
-                (out.unwrap().0 as nat) == 2nat * ((pow2(table_width_in as nat) - 1) as nat)
-                && (out.unwrap().2 as nat) == (table_width_in as nat) + (table_width_out as nat)
+                (out.unwrap().0 as nat) == 2nat * ((pow2(table_width_in as nat) - 2) as nat)
+                && (out.unwrap().2 as nat) == ((table_width_in - 1u64) as nat) + (table_width_out as nat)
             ))
             && (redef_mode == REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP ==> (
-                (out.unwrap().0 as nat) == ((pow2(table_width_in as nat) - 1) as nat)
-                    + ((pow2((table_width_in / 2u64) as nat) - 1) as nat)
-                && (out.unwrap().2 as nat) == (table_width_in as nat) + (table_width_out as nat)
+                (out.unwrap().0 as nat) == ((pow2(table_width_in as nat) - 2) as nat)
+                    + ((pow2(((table_width_in as nat) / 2nat))
+                        + pow2((((table_width_in as nat) + 1nat) / 2nat)) - 4) as nat)
+                // the workspace is the larger of the load's and the fixup's, exactly
+                && (out.unwrap().2 as nat) >= ((table_width_in - 1u64) as nat) + (table_width_out as nat)
+                && (out.unwrap().2 as nat)
+                    >= (pow2(((table_width_in as nat) / 2nat))
+                        + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat
+                && ((out.unwrap().2 as nat) == ((table_width_in - 1u64) as nat) + (table_width_out as nat)
+                    || (out.unwrap().2 as nat)
+                        == (pow2(((table_width_in as nat) / 2nat))
+                            + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat)
             ))
             && (redef_mode == REDEF_ANF_REDEF ==> (
                 (out.unwrap().0 as nat) == (if anf_clean_uncompute { 2nat } else { 1nat }) * (anf_and_nodes as nat)
@@ -1062,8 +1186,13 @@ pub fn merged_window_step_redef_cost(
     } else {
         MAX_TABLE_IN_BITS
     };
+    let min_table_in: u64 = if redef_mode == REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP {
+        2u64
+    } else {
+        1u64
+    };
     if redef_mode > REDEF_ANF_REDEF
-        || table_width_in < 1u64
+        || table_width_in < min_table_in
         || table_width_in > max_table_in
         || table_width_out < 1u64
         || table_width_out > MAX_TABLE_OUT_BITS
@@ -1083,29 +1212,54 @@ pub fn merged_window_step_redef_cost(
         return None;
     }
     if redef_mode == REDEF_COHERENT_QROM {
-        proof {
-            lemma_shift_u64_eq_pow2(table_width_in);
-            lemma_pow2_mono(table_width_in as nat, 20nat);
-            assert(pow2(20) == 1_048_576nat) by (compute_only);
-        }
-        let unary: u64 = (1u64 << table_width_in) - 1u64;
-        let ands: u64 = 2u64 * unary;
-        let ws: u64 = table_width_in + table_width_out;
+        // the one unary-iteration pricer: the load and the load again to erase
+        let ands: u64 = match unary_iteration_ands(table_width_in, true) {
+            Some(v) => v,
+            None => return None,
+        };
+        let path: u64 = match unary_iteration_workspace_q(table_width_in) {
+            Some(v) => v,
+            None => return None,
+        };
+        let ws: u64 = path + table_width_out;
         Some((ands, 0u64, ws))
     } else if redef_mode == REDEF_MEASURED_UNLOOKUP_PHASE_FIXUP {
-        let half: u64 = table_width_in / 2u64;
         proof {
-            lemma_shift_u64_eq_pow2(table_width_in);
-            lemma_shift_u64_eq_pow2(half);
-            lemma_pow2_mono(table_width_in as nat, 20nat);
-            lemma_pow2_mono(half as nat, 10nat);
-            assert(pow2(20) == 1_048_576nat) by (compute_only);
-            assert(pow2(10) == 1_024nat) by (compute_only);
+            // bounds only: every count below comes from a pricer's ensures
+            lemma_pow2_mono(table_width_in as nat, 27nat);
+            lemma_pow2_mono((table_width_in as nat) / 2nat, 14nat);
+            lemma_pow2_mono(((table_width_in as nat) + 1nat) / 2nat, 14nat);
+            assert(pow2(27) == 134_217_728nat) by (compute_only);
+            assert(pow2(14) == 16_384nat) by (compute_only);
         }
-        let lookup_ands: u64 = (1u64 << table_width_in) - 1u64;
-        let unlookup_ands: u64 = (1u64 << half) - 1u64;
-        let ws: u64 = table_width_in + table_width_out;
-        Some((lookup_ands + unlookup_ands, 0u64, ws))
+        // the same pricer again: one load, nothing reloaded
+        let lookup_ands: u64 = match unary_iteration_ands(table_width_in, false) {
+            Some(v) => v,
+            None => return None,
+        };
+        // and the fixup, composed of the one-hot and unary-iteration pricers
+        let (fixup_ands, fixup_ws) = match measured_fixup_cost(table_width_in) {
+            Some(v) => v,
+            None => return None,
+        };
+        // the table register is measured out before the fixup runs, so the two
+        // workspaces never coexist: the step holds the larger of them
+        let load_ws: u64 = (table_width_in - 1u64) + table_width_out;
+        let ws: u64 = if load_ws >= fixup_ws { load_ws } else { fixup_ws };
+        proof {
+            assert(pow2(1) == 2nat) by (compute_only);
+            lemma_pow2_mono(1nat, table_width_in as nat);
+            lemma_pow2_mono(1nat, (table_width_in as nat) / 2nat);
+            lemma_pow2_mono(1nat, ((table_width_in as nat) + 1nat) / 2nat);
+            assert(pow2(table_width_in as nat) <= 134_217_728nat);
+            assert(pow2((table_width_in as nat) / 2nat) <= 16_384nat);
+            assert(pow2(((table_width_in as nat) + 1nat) / 2nat) <= 16_384nat);
+            assert((lookup_ands as int) == (pow2(table_width_in as nat) as int) - 2);
+            assert((fixup_ands as int)
+                == (pow2((table_width_in as nat) / 2nat) as int)
+                    + (pow2(((table_width_in as nat) + 1nat) / 2nat) as int) - 4);
+        }
+        Some((lookup_ands + fixup_ands, 0u64, ws))
     } else {
         let ands: u64 = if anf_clean_uncompute {
             2u64 * anf_and_nodes
@@ -1117,29 +1271,149 @@ pub fn merged_window_step_redef_cost(
     }
 }
 
-/// 5. Exact overflow-checked single-step live qubit sum: `persistent_q + step_workspace_q + b6_delta_q`.
-pub fn merged_window_step_live_q_checked(
-    persistent_q: u64,
-    step_workspace_q: u64,
-    b6_delta_q: u64,
+/// 4b. Exact erase (unlookup) AND count of one merged table of `c = table_width_in` bits:
+///    - the coherent inverse of the unary load: `2^c - 2` AND pairs, admissible everywhere;
+///    - a measured unlookup: the table register is measured out, and the phase fixup
+///      (`measured_fixup_cost`) costs `2^(c/2) + 2^((c+1)/2) - 4` AND pairs; refused
+///      fail-closed under coherent control or under the adjoint.
+pub fn merged_window_unlookup_ands(
+    measured: bool,
+    table_width_in: u64,
+    under_coherent_control: bool,
+    under_adjoint: bool,
 ) -> (out: Option<u64>)
     ensures
         out.is_some() <==> (
-            (persistent_q as nat) + (step_workspace_q as nat) + (b6_delta_q as nat) <= (u64::MAX as nat)
+            (if measured { 2u64 } else { 1u64 }) <= table_width_in
+            && table_width_in <= MAX_TABLE_IN_BITS
+            && !(measured && (under_coherent_control || under_adjoint))
+        ),
+        out.is_some() ==> (
+            (measured ==> (out.unwrap() as nat)
+                == ((pow2(((table_width_in as nat) / 2nat))
+                    + pow2((((table_width_in as nat) + 1nat) / 2nat)) - 4) as nat))
+            && (!measured ==> (out.unwrap() as nat) == ((pow2(table_width_in as nat) - 2) as nat))
+        ),
+{
+    // the measured arm's `c >= 2` floor is the fixup pricer's own
+    if measured && (under_coherent_control || under_adjoint) {
+        return None;
+    }
+    if measured {
+        // the fixup, from its pricer
+        match measured_fixup_cost(table_width_in) {
+            Some((ands, _)) => Some(ands),
+            None => None,
+        }
+    } else {
+        // erasing coherently is running the same load once more: the one pricer again
+        unary_iteration_ands(table_width_in, false)
+    }
+}
+
+/// 4c. Exact workspace (ancilla peak) of one erase of a `c = table_width_in` bit table,
+///    in qubits, beside the address and the table register:
+///    - coherent inverse of the unary load: the iteration path, `c - 1` qubits;
+///    - measured unlookup: the low half of the address held one-hot (`2^(c/2)` qubits)
+///      and the high half's iteration path (`(c+1)/2 - 1` qubits).
+pub fn merged_window_unlookup_workspace_q(measured: bool, table_width_in: u64) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (
+            (if measured { 2u64 } else { 1u64 }) <= table_width_in
+            && table_width_in <= MAX_TABLE_IN_BITS
+        ),
+        out.is_some() ==> (
+            (measured ==> (out.unwrap() as nat)
+                == (pow2(((table_width_in as nat) / 2nat))
+                    + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat)
+            && (!measured ==> (out.unwrap() as nat) == ((table_width_in - 1u64) as nat))
+        ),
+{
+    // both arms' width bounds are their pricers' own
+    if measured {
+        match measured_fixup_cost(table_width_in) {
+            Some((_, ws)) => Some(ws),
+            None => None,
+        }
+    } else {
+        unary_iteration_workspace_q(table_width_in)
+    }
+}
+
+/// 4d. Live qubits of one erase, under the exact basis: the address, the table register
+///    being erased (`w = table_width_out`), and the erase's own workspace, counting only
+///    what is live at the same instant.
+///    - coherent: the reload runs with the table register still holding its value:
+///      `c + w + (c - 1)`;
+///    - measured: the table register is measured out BEFORE the fixup allocates its
+///      one-hot register, so the two never coexist: `c + max(w, fixup workspace)`.
+pub fn merged_window_unlookup_live_q(
+    measured: bool,
+    table_width_in: u64,
+    table_width_out: u64,
+) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (
+            (if measured { 2u64 } else { 1u64 }) <= table_width_in
+            && table_width_in <= MAX_TABLE_IN_BITS
+            && 1u64 <= table_width_out
+            && table_width_out <= MAX_TABLE_OUT_BITS
+        ),
+        out.is_some() ==> (
+            (!measured ==> (out.unwrap() as nat)
+                == (table_width_in as nat) + (table_width_out as nat)
+                    + ((table_width_in - 1u64) as nat))
+            && (measured ==> {
+                let fx = (pow2(((table_width_in as nat) / 2nat))
+                    + (((table_width_in as nat) + 1nat) / 2nat) - 1) as nat;
+                (out.unwrap() as nat) == (table_width_in as nat)
+                    + (if (table_width_out as nat) >= fx { table_width_out as nat } else { fx })
+            })
+        ),
+{
+    // the address bounds are the pricers' own; the table register's are checked here
+    if table_width_out < 1u64 || table_width_out > MAX_TABLE_OUT_BITS {
+        return None;
+    }
+    if measured {
+        let ws: u64 = match measured_fixup_cost(table_width_in) {
+            Some((_, w)) => w,
+            None => return None,
+        };
+        let held: u64 = if table_width_out >= ws { table_width_out } else { ws };
+        Some(table_width_in + held)
+    } else {
+        let path: u64 = match unary_iteration_workspace_q(table_width_in) {
+            Some(v) => v,
+            None => return None,
+        };
+        Some(table_width_in + table_width_out + path)
+    }
+}
+
+/// 5. Exact overflow-checked single-step live qubit sum: `persistent_q + step_workspace_q + adapter_delta_q`.
+pub fn merged_window_step_live_q_checked(
+    persistent_q: u64,
+    step_workspace_q: u64,
+    adapter_delta_q: u64,
+) -> (out: Option<u64>)
+    ensures
+        out.is_some() <==> (
+            (persistent_q as nat) + (step_workspace_q as nat) + (adapter_delta_q as nat) <= (u64::MAX as nat)
         ),
         out.is_some() ==> (
             (out.unwrap() as nat)
-                == (persistent_q as nat) + (step_workspace_q as nat) + (b6_delta_q as nat)
+                == (persistent_q as nat) + (step_workspace_q as nat) + (adapter_delta_q as nat)
         ),
 {
     if persistent_q > u64::MAX - step_workspace_q {
         return None;
     }
     let s1: u64 = persistent_q + step_workspace_q;
-    if s1 > u64::MAX - b6_delta_q {
+    if s1 > u64::MAX - adapter_delta_q {
         return None;
     }
-    Some(s1 + b6_delta_q)
+    Some(s1 + adapter_delta_q)
 }
 
 /// 6. Exact overflow-checked schedule accumulation returning

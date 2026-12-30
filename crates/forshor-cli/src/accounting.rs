@@ -625,8 +625,8 @@ fn apply_delta_rescaling(mut bill: Value, binding: &Value, delta: &DeltaSpec) ->
                         m,
                     )
                     .map_err(|e| {
-                        if e == "R:synthesis-table: finer than direct grid" {
-                            "direct_precision_unavailable"
+                        if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                            "direct_below_floor"
                         } else {
                             "product_overlay"
                         }
@@ -1454,7 +1454,12 @@ fn overlay_leaf_bill(
     };
     let form = leaf_v["form"].as_str().unwrap_or("");
     // Mixed rounding draws each kickback's rounding at random: its loss is an expectation.
-    let t_kind = if leaf_v["mixed_rounding"] == true { "expected" } else { "deterministic" };
+    // Under a fixed seed every shot applies the same rounding.
+    let t_kind = if leaf_v["mixed_rounding"] == true && leaf_v.get("seed_policy").is_none_or(|p| p["kind"] != "fixed") {
+        "expected"
+    } else {
+        "deterministic"
+    };
     let bill = json!({
         "Q": priced.q_live,
         "Q_disjoint": priced.q_disjoint,
@@ -1595,6 +1600,8 @@ fn priced_at(
                 "error_pool_exhausted"
             } else if e == "no_catalytic_shape" {
                 "no_catalytic_shape"
+            } else if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                "direct_below_floor"
             } else {
                 "product_overlay"
             }
@@ -1936,7 +1943,7 @@ fn synthesis(binding: &Value, product: &Value, row: &Value, delta: &DeltaSpec) -
         "error_pool_exhausted" | "B2 rounding exceeds share" => "transform_pool_exhausted",
         "R:leaf-no-site" => "R:leaf-no-site",
         "different product shell required for J5" => "j5_shell_not_derived",
-        "R:synthesis-table: finer than direct grid" => "direct_precision_unavailable",
+        native_synthesis::DIRECT_BELOW_FLOOR => "direct_below_floor",
         "unsupported full CMA angle census" => "full_cma_census",
         _ => "full_overlay",
     })
@@ -2035,6 +2042,144 @@ fn compose(
         json!("computed")
     };
     Ok((state, bill))
+}
+
+/// Compute the binary receipt's `rotation_price` object (plus `prep_rotation_price` when
+/// catalyst preparation is direct-priced finer than `2^-56`) for any `pp`, `ptp`, or `full`
+/// run that prices direct rotations finer than `2^-56` (both `LIVE_TABLE` and `BOUND`).
+/// Returns `(rotation_price, unranked_wait)`.
+pub(crate) fn direct_rotation_receipt_for_bill(
+    bill: &Value,
+    binding: &Value,
+    delta: &DeltaSpec,
+) -> Option<(Value, bool)> {
+    let rotations = bill
+        .get("rotations")
+        .and_then(parse_biguint_value)
+        .or_else(|| {
+            bill.get("counts")
+                .and_then(|c| c.get("rotation"))
+                .and_then(parse_biguint_value)
+        })
+        .or_else(|| {
+            bill.get("error_budget")
+                .and_then(|eb| eb.get("rotation_count"))
+                .and_then(parse_biguint_value)
+        })
+        .unwrap_or_else(BigUint::zero);
+
+    let (half_n, half_d) = delta.half_delta();
+    let (res_n, res_d) = if let Some(eb) = bill.get("error_budget") {
+        if let Some(s) = eb.get("reserved_before_rotations").and_then(Value::as_str) {
+            parse_internal_fraction_str(s).ok()?
+        } else {
+            collect_reserved_from_submitted(&binding["submitted"]).ok()?
+        }
+    } else if let Some(b) = bill.get("budget") {
+        if let Some(den) = b.get("denominator").and_then(parse_biguint_value) {
+            if den.is_zero() {
+                return None;
+            }
+            let mut used = BigUint::zero();
+            for key in [
+                "reserved",
+                "preparation",
+                "cut_units",
+                "family_units",
+                "phase_units",
+                "prep_units",
+                "rounding_units",
+                "preparation_units",
+            ] {
+                if let Some(u) = b.get(key).and_then(parse_biguint_value) {
+                    used += u;
+                }
+            }
+            reduce_pair(used, den)
+        } else if b.get("residualEps").is_some() {
+            let dev = b.get("deviation").and_then(Value::as_f64).unwrap_or(0.0);
+            let prep_b = b.get("prepBudget").and_then(Value::as_f64).unwrap_or(0.0);
+            let dev_r = f64_to_exact_bigrat(dev)?;
+            let prep_r = f64_to_exact_bigrat(prep_b)?;
+            let sum_r = dev_r.add(&prep_r);
+            let sum_num = sum_r.num.to_biguint()?;
+            (sum_num, sum_r.den)
+        } else {
+            collect_reserved_from_submitted(&binding["submitted"]).ok()?
+        }
+    } else {
+        collect_reserved_from_submitted(&binding["submitted"]).ok()?
+    };
+
+    let sampled_sha =
+        crate::digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+
+    let mut main_rp: Option<(Value, bool)> = None;
+    if !rotations.is_zero() {
+        let method_part = extract_method_partition(bill, binding, &rotations);
+        if method_part.contains_key("direct") {
+            if let Some((avail_n, avail_d)) = sub_frac_nonneg(&half_n, &half_d, &res_n, &res_d) {
+                if !avail_n.is_zero() {
+                    let (eps_n, eps_d) = reduce_pair(avail_n, &avail_d * &rotations);
+                    if native_synthesis::is_finer_than_56_bits(&eps_n, &eps_d) {
+                        if let Ok(price) = native_synthesis::direct_rotation_price(
+                            &eps_n,
+                            &eps_d,
+                            native_synthesis::RotationBasis::V111Live,
+                        ) {
+                            let rj = native_synthesis::rotation_price_receipt_json(
+                                &price,
+                                &eps_n,
+                                &eps_d,
+                                &sampled_sha,
+                            );
+                            main_rp = Some((rj, !price.rankable));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Also check catalyst preparation rotations when global synthesis is `direct`.
+    let prep_method = bill["attribution"]["prep_method"].as_str();
+    let prep_prec = &bill["attribution"]["prep_precision"];
+    let mut prep_rp: Option<(Value, bool)> = None;
+    if prep_method == Some("direct") && prep_prec.is_object() {
+        if let (Some(share_str), Some(count)) = (
+            prep_prec.get("share").and_then(Value::as_str),
+            prep_prec.get("count").and_then(Value::as_u64).filter(|&c| c > 0),
+        ) {
+            if let Ok((pn, pd)) = parse_internal_fraction_str(share_str) {
+                let (eps_n, eps_d) = reduce_pair(pn, pd * BigUint::from(count));
+                if native_synthesis::is_finer_than_56_bits(&eps_n, &eps_d) {
+                    if let Ok(price) = native_synthesis::direct_rotation_price(
+                        &eps_n,
+                        &eps_d,
+                        native_synthesis::RotationBasis::V111Live,
+                    ) {
+                        let rj = native_synthesis::rotation_price_receipt_json(
+                            &price,
+                            &eps_n,
+                            &eps_d,
+                            &sampled_sha,
+                        );
+                        prep_rp = Some((rj, !price.rankable));
+                    }
+                }
+            }
+        }
+    }
+
+    match (main_rp, prep_rp) {
+        (Some((mut mr, mw)), Some((pr, pw))) => {
+            mr["prep_rotation_price"] = pr;
+            Some((mr, mw || pw))
+        }
+        (Some(m), None) => Some(m),
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    }
 }
 
 #[cfg(test)]

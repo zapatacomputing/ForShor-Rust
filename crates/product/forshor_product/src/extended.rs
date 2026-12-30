@@ -9,6 +9,7 @@ use crate::table::{Budget, Table};
 use crate::wire::{AfNodeCfg, KickForm, Mode, NamedForest, Overflow, OverflowSpec, Request, SlicePolicy, TreeInput};
 use crate::{digest, Error, Outcome};
 use forshor_schema::budget::{BudgetRule, ErrorUnit};
+use forshor_schema::PricedAdder;
 use guard::Node;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -408,7 +409,7 @@ pub fn leaf_need_rect(widths: &[u32], triple: bool) -> u64 {
     }
 }
 
-fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidney: bool) -> (u64, u64, u64) {
+fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, adder: PricedAdder) -> (u64, u64, u64) {
     let mut tof = 0u64;
     let mut ands = 0u64;
     let mut carry_peak = 0u64;
@@ -420,7 +421,7 @@ fn side_ops_cost(ops: &[Vec<u32>], w: u32, scratch_neg: bool, sliced: bool, gidn
                 negated = true;
             }
             3 => {
-                let (units, anc) = tariffs::add_circuit(w, op[4], sliced, gidney);
+                let (units, anc) = tariffs::add_circuit(w, op[4], sliced, adder.is_gidney());
                 ands += units;
                 carry_peak = carry_peak.max(anc);
             }
@@ -514,7 +515,7 @@ fn grow_census(
             let mut a_sum = 0u64;
             let mut s_max = 0u64;
             for &cw in &graph[i].common {
-                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
+                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
                 t_sum += t;
                 a_sum += a;
                 s_max = s_max.max(ex);
@@ -1072,7 +1073,7 @@ struct SideEval {
 
 /// Exact per-side internal-borrow accounting (`side(wl, fl, d, terms, borrow, want_static=true)`).
 /// Each term's adder pair follows the adder law (`borrow_cost::term_adders`).
-fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, gidney: bool) -> SideEval {
+fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: PricedAdder) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();
@@ -1101,7 +1102,7 @@ fn shave_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], externa
             }
             nadd += 1;
             let a64 = u64::from(a);
-            let (t, n, q) = borrow_cost::term_adders(a, gidney);
+            let (t, n, q) = borrow_cost::term_adders(a, adder.is_gidney());
             tof += t;
             ands += n;
             peak = peak.max(q);
@@ -1381,7 +1382,7 @@ impl<'a> PpShaveMemo<'a> {
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &fx);
-                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.gidney);
+                let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.adder);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..zl[j] {
@@ -1444,7 +1445,7 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dx, tx) = shave_plan(r, fx);
-        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+        let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
         let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
         c.tof += sx.tof;
         c.ands += sx.ands;
@@ -1477,7 +1478,7 @@ impl<'a> PpShaveMemo<'a> {
             }
         }
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof += sz.tof;
         c.ands += sz.ands;
         c.adder_peak = c.adder_peak.max(sz.peak);
@@ -1512,7 +1513,7 @@ impl<'a> PpShaveMemo<'a> {
         }
         let mut c = ShaveCounts::default();
         let (dz, tz) = shave_plan(r, fz);
-        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof += sz.tof;
         c.ands += sz.ands;
         c.adder_peak = c.adder_peak.max(sz.peak);
@@ -2232,11 +2233,11 @@ fn build_shave_extended(
                     continue;
                 }
                 let (dx, tx) = shave_plan(&r, &gx);
-                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.gidney);
+                let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.adder);
                 let (dy, ty) = shave_plan(&r, &gy);
-                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.gidney);
+                let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.adder);
                 let (dz, tz) = shave_plan(&r, &gz);
-                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.gidney);
+                let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.adder);
 
                 primary.tof += &calls * (sx.tof + sy.tof + sz.tof);
                 primary.ands += &calls * (sx.ands + sy.ands + sz.ands);
@@ -2585,7 +2586,7 @@ fn eval_mixed_overflow(
             }
             let mut own_scratch = 0u64;
             for &cw in &commons {
-                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder.gidney());
+                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
                 agg.toffoli += t;
                 agg.ands += a;
                 own_scratch = own_scratch.max(ex);
@@ -2661,7 +2662,7 @@ fn eval_mixed_overflow(
                     continue;
                 }
                 let (d, terms) = shave_plan(&r, &flag_vecs[0]);
-                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.gidney);
+                let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.adder);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..limb_vecs[1][j] {
@@ -2726,7 +2727,7 @@ fn eval_mixed_overflow(
             let mut nadds = Vec::with_capacity(widths.len());
             for s in 0..widths.len() {
                 let (d, t) = shave_plan(&r, &flag_vecs[s]);
-                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.gidney);
+                let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.adder);
                 local.tof += ev.tof;
                 local.ands += ev.ands;
                 local.adder_peak = local.adder_peak.max(ev.peak);

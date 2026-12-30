@@ -78,12 +78,11 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             bloqs.get_registered_bloq("nonexistent_bloq_xyz")
 
     def test_02_arithmetic_adders_negator_and_in_place_modmul(self) -> None:
-        # 1. Cuccaro, TTK (zero ancilla), TakahashiDirtyBennett, DKRS, Brent-Kung, DraperQFT
+        # 1. Cuccaro, TTK (zero ancilla), DKRS, Brent-Kung, DraperQFT
         for w in (2, 3):
             for b in (
                 arithmetic.CuccaroAdderBloq(f"cuccaro_{w}", width_bits=w),
                 arithmetic.TtkCleanAdderBloq(width_bits=w),
-                arithmetic.TakahashiDirtyBennettBloq(width_bits=w, under_coherent_control=True),
                 arithmetic.DkrsQclaAdderBloq(width_bits=w),
                 arithmetic.BrentKungCleanAdderBloq(width_bits=w),
                 arithmetic.DraperQftAdderBloq(width_bits=w),
@@ -112,17 +111,8 @@ class ModularQualtranBloqsTestSuite(unittest.TestCase):
             arithmetic.GidneyAdderBloq("bad_g", width_bits=4, under_coherent_control=True)
         self.assertEqual(ctx_g.exception.code, "E:measure-under-control")
 
-        # 3. TakahashiDirtyBennett negative controls under coherent control
-        with self.assertRaises(bloqs.SubroutineIrValidationError) as ctx_mi:
-            arithmetic.TakahashiDirtyBennettBloq(
-                width_bits=4, under_coherent_control=True, apply_minus_i_cancel=False
-            )
-        self.assertEqual(ctx_mi.exception.code, "E:global-phase-minus-i")
-        with self.assertRaises(bloqs.SubroutineIrValidationError) as ctx_dg:
-            arithmetic.TakahashiDirtyBennettBloq(
-                width_bits=4, under_coherent_control=True, apply_bennett_uncompute=False
-            )
-        self.assertEqual(ctx_dg.exception.code, "E:dirty-garbage-leak")
+        # 3. The retired doubled-Takahashi bridge no longer exists
+        self.assertFalse(hasattr(arithmetic, "TakahashiDirtyBennettBloq"))
 
         # 4. BitSlicedShiftedAdderBloq exact shifted unitary + coherent-control refusal
         for w, sh in ((3, 1), (4, 1), (4, 2)):

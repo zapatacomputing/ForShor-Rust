@@ -2,11 +2,10 @@
 //! Zero sibling-provider coupling.
 #![forbid(unsafe_code)]
 
+pub mod adapters;
+pub mod adder_choice;
 pub mod design_spec_traits;
 pub use design_spec_traits::{AdderSlot, AdderSlotOutput, QromSlot, QromSlotOutput};
-
-pub mod lookup_encoding_slot;
-pub use lookup_encoding_slot::*;
 
 pub mod modmul_slot;
 pub use modmul_slot::*;
@@ -23,17 +22,19 @@ pub use node_cost::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 pub mod quantum_subroutine;
 pub use quantum_subroutine::*;
 
-pub mod window_schedule_slot;
-pub use window_schedule_slot::*;
-
 pub mod universal_traits;
 pub use universal_traits::{
     symbolic_report_to_cert, AdderFamily, AdderProvider, AdderRequest, ModExpGroupDomain,
     ModExpSlotProvider, ModExpSlotRequest, QftReadoutProvider, QftReadoutReport, QftReadoutRequest,
-    QromLookupProvider, QromLookupRequest, QromLookupVariant, TableShape, TraceVerificationCert,
+    MergedRedefinition, MergedSlice, MergedStep, MergedWindowPlan, QromLookupProvider,
+    QromLookupRequest, QromLookupVariant, TableFamily, TableShape, TraceVerificationCert,
     TraceVerifierKind, TraceVerifierProvider, TypedSubroutineProvider, UnlookupPhaseFixupProvider,
-    UnlookupRequest, UnlookupVariant, SUBROUTINE_CERT_SCHEMA,
+    UnlookupRequest, UnlookupVariant, WindowSiteDims, WindowSiteRequest, WindowSiteRole,
+    ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
+    SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX, TABLE_DIGEST_MESSAGE,
+    WINDOWED_CATALOG_WIDTH_CODE, WINDOWED_CATALOG_WIDTH_FIX, WINDOWED_CATALOG_WIDTH_MESSAGE,
 };
+pub use universal_traits::table_digest_well_formed;
 
 use forshor_schema::BoardMetadata;
 

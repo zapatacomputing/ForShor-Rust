@@ -5,7 +5,7 @@
 //! admissibility checks, fail-closed parsing rejecting unknown/conflicting keys.
 #![forbid(unsafe_code)]
 
-pub mod anf_lookup;
+pub mod adder_choice;
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;
@@ -25,7 +25,9 @@ pub mod rotation_pricing;
 pub mod sampler;
 pub mod subroutine_ty;
 pub mod toffoli;
+pub mod windowed;
 
+pub use adder_choice::{AdderChoice, PricedAdder};
 pub use anf_lookup::*;
 pub use budget::{BudgetRule, ErrorUnit, PrimitiveAtlas, Weight};
 pub use expander_cert::*;
@@ -66,16 +68,16 @@ pub use rns_types::{
 };
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, constructive_bound_t_per_rot, log2_upper,
-    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
-    price_rotations, price_rotations_sited, ross_selinger_t_per_rot, sampled_mean_t,
-    ApprovedPpClassBundle, BigRat, RotationMode, RotationPriceResult, RotationPricingMode,
-    SampledMean, SampledMeanRow, APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA,
-    SAMPLED_MEAN_TABLE_JSON,
+    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table, pi_upper,
+    price_mixed_site, price_rotations, price_rotations_seeded, price_rotations_sited,
+    rounding_bound_per_site, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle,
+    BigRat, RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
+    SeededSitePrice, APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
 };
 pub use sampler::{
     draw_bits_for, klmpp_mixed_row, klmpp_mixed_rows, lookup_draw_bits, lookup_klmpp_mixed,
     parse_klmpp_mixed_table, try_draw_bits_for, KlmppMixedRow, SamplerDecl, SamplerKind,
-    KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
+    SeedPolicy, KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
 };
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,
@@ -101,7 +103,8 @@ pub enum Tail {
 }
 
 /// Participant-selectable readout topology over `d >= 1` exponent registers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "readout", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadoutTopology {
     /// Coherent tensor-product readout: `⊗_j IQFT_{m_j}`, `M` active exponent wires, `0` feedback.
     Coherent,

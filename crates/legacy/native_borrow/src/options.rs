@@ -2,6 +2,7 @@
 //! implementing node-level tap merging, CNOT controlled taps, external dirty borrow,
 //! and AF-B2u / AF-B2r / AF-B3 CNOT kick forms for `native_borrow`.
 use borrow_primitive::{split, term, term_adders};
+use forshor_schema::PricedAdder;
 use forshor_product::{AfNodeCfg as NodeCfg, KickForm};
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
@@ -402,7 +403,7 @@ fn plan_row(row: &[BigUint], fl: &[bool]) -> (usize, Vec<(usize, u32)>) {
     (d, terms)
 }
 
-fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, gidney: bool) -> SideEval {
+fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external_borrow: bool, adder: PricedAdder) -> SideEval {
     let wd = wl[d];
     let md = if external_borrow { wd } else { wd.saturating_sub(1) };
     let mut stat = BTreeSet::new();
@@ -421,7 +422,7 @@ fn eval_side(wl: &[u32], fl: &[bool], d: usize, terms: &[(usize, u32)], external
     let mut cnot = 0u64;
     for &(j, h) in terms {
         let (active, suffix, _, t_cnot) = term(wl[j], fl[j], md, h);
-        let (t_tof, t_ands, t_peak) = term_adders(active, gidney);
+        let (t_tof, t_ands, t_peak) = term_adders(active, adder.is_gidney());
         // Suffix covers the high `suffix` bits (or the top sign bit when active == wl[j] && fl[j]).
         if active < wl[j] {
             for bit in active..wl[j] {
@@ -719,7 +720,7 @@ impl CfgWalk {
                     continue;
                 }
                 let (d, terms) = plan_row(&r, &fx);
-                let sx_ev = eval_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.gidney);
+                let sx_ev = eval_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.adder);
                 let mut partners = BTreeSet::new();
                 for &j in &supp {
                     for q in 0..zl[j] {
@@ -766,7 +767,7 @@ impl CfgWalk {
                 continue;
             }
             let (dx, tx) = plan_row(&r, &fx);
-            let sx_ev = eval_side(&xl, &fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+            let sx_ev = eval_side(&xl, &fx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
             let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
             c.tof = c.tof.checked_add(sx_ev.tof).ok_or("shave TOF overflow")?;
             c.ands = c.ands.checked_add(sx_ev.ands).ok_or("shave AND overflow")?;
@@ -802,7 +803,7 @@ impl CfgWalk {
                 }
             }
             let (dz, tz) = plan_row(&r, &fz);
-            let sz_ev = eval_side(&zl, &fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+            let sz_ev = eval_side(&zl, &fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
             c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
             c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
             c.adder_need = c.adder_need.max(sz_ev.peak);
@@ -1117,7 +1118,7 @@ pub fn node_cfg_json(cfg: NodeCfg) -> Value {
         "cnot_taps": cfg.cnot_taps,
         "external_borrow": cfg.external_borrow,
         "kick_form": kick,
-        "adder": if cfg.gidney { "gidney" } else { "cuccaro" }
+        "adder": cfg.adder.id()
     })
 }
 

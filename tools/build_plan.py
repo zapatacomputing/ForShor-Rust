@@ -72,6 +72,7 @@ VERUS_CRATES = [
     ('f2_phase_verus', []),
     ('forshor-kernel-op-ir', []),
     ('forshor-kernel-toomcook-fast', []),
+    ('forshor-kernel-windowed', []),
     ('b3_atlas', []),
     ('design_fold', []),
     ('design_decode', []),
@@ -87,6 +88,7 @@ VERUS_CRATES = [
     ('forshor-kernel-synth-seven', []),
     ('census_budget', []),
     ('quotient_width', []),
+    ('dirty_adder', []),
 ]
 
 MODERN_CRATES = [
@@ -133,6 +135,7 @@ MODULAR_CORE_CRATES = [
 ]
 
 MODULAR_PROVIDER_CRATES = [
+    ('forshor-provider-adder-takahashi-dirty', 'providers/forshor-provider-adder-takahashi-dirty', 'forshor_provider_adder_takahashi_dirty'),
     ('forshor-provider-phase-baseline', 'providers/forshor-provider-phase-baseline', 'forshor_provider_phase_baseline'),
     ('forshor-provider-phase-ext', 'providers/forshor-provider-phase-ext', 'forshor_provider_phase_ext'),
     ('forshor-provider-f2-phase-trace', 'providers/forshor-provider-f2-phase-trace', 'forshor_provider_f2_phase_trace'),
@@ -140,6 +143,8 @@ MODULAR_PROVIDER_CRATES = [
     ('forshor-provider-lookup-anf', 'providers/forshor-provider-lookup-anf', 'forshor_provider_lookup_anf'),
     ('forshor-provider-mb-linear-qft', 'providers/forshor-provider-mb-linear-qft', 'forshor_provider_mb_linear_qft'),
     ('forshor-provider-merged-window', 'providers/forshor-provider-merged-window', 'forshor_provider_merged_window'),
+    ('forshor-provider-pinned-site', 'providers/forshor-provider-pinned-site', 'forshor_provider_pinned_site'),
+    ('forshor-provider-windowed-modexp', 'providers/forshor-provider-windowed-modexp', 'forshor_provider_windowed_modexp'),
     ('forshor-provider-multiplier-reference', 'providers/forshor-provider-multiplier-reference', 'forshor_provider_multiplier_reference'),
     ('forshor-provider-multiplier-split', 'providers/forshor-provider-multiplier-split', 'forshor_provider_multiplier_split'),
     ('forshor-provider-multiplier-quotient', 'providers/forshor-provider-multiplier-quotient', 'forshor_provider_multiplier_quotient'),

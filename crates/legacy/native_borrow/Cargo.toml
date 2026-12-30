@@ -21,3 +21,4 @@ borrow_primitive = { path = "../../kernel/borrow_primitive" }
 native_synthesis = { path = "../native_synthesis" }
 legacy_shared = { path = "../legacy_shared" }
 b3_atlas = { path = "../../kernel/b3_atlas" }
+forshor-schema = { path = "../../forshor-schema" }

@@ -1,48 +1,195 @@
-//! Layer-2 Isolated Leaf Provider for Algebraic Normal Form (ANF) QROM Lookup
-//! & Custom `forshor.anf_encoding/v1`.
+//! Layer-2 provider: the N-independent ANF monomial lookup option.
 //!
-//! Implements `LookupEncodingSlot` backed LIVE by the standalone Layer-1 Verus kernel
-//! `forshor-kernel-anf-window`:
-//!   - `anf_monomial_dag_check` (acyclicity, degree bound, multiplicative complexity `M_AND`)
-//!   - `anf_encoding_valid` & `anf_encoding_coercion_tier` (6-encoding lattice coercion)
-//!   - `anf_window_cost_and_liveness_checked` (AND-node accounting rule AND/ancilla separation + additive
-//!     concurrent workspace, uncompute rule ONLY `CleanReversibleBennett` under coherent control/adjoint)
-//!   - `anf_truth_table_equiv_check` (packed exhaustive replay cross-check) + fast 64-lane
-//!     bit-sliced `u64` truth-table SHA-256 verification over all `2^a` inputs (`1 <= a <= 16`)
-//!   - `anf_assurance_ceiling_ok` (anti-promotion: `S5/EXACT` vs `UnverifiedExternalModel <= S2/MODEL`)
+//! An ANF lookup evaluates a table as a Boolean polynomial: a DAG of AND nodes over the
+//! address bits, XORed into the output lanes. The AND nodes are the monomial basis of the
+//! family, so the AND count — and therefore the price — is fixed by the window geometry
+//! alone. Which coefficients are set depends on the table, but that only moves Clifford
+//! XORs, never ANDs. This is exactly the property the order-finding boards need, and the
+//! reason only the N-independent families are priced here:
 //!
-//! Hard invariants:
-//!   - `#![forbid(unsafe_code)]`, ZERO `f32`/`f64` floats, ZERO sibling-provider dependencies.
-//!   - Strict math-first `(Z/NZ)^x` order-finding framing.
+//!   - `rolling_anf` at FULL degree: every monomial of degree `2..=a` over the `a`
+//!     address bits, `2^a - a - 1` AND nodes;
+//!   - `bilinear_anf` at FULL cross: the whole monomial basis of each half (`n1` and
+//!     `a - n1` bits) and every one of the `(2^n1 - 1)(2^n2 - 1)` cross terms, which is
+//!     the same `2^a - a - 1` AND nodes in a different build order;
+//!   - `packed_zero_tail` at full degree over the `a - skip_prefix_bits` significant bits
+//!     (the prefix is zero at this site by construction, not by the table's contents).
+//!
+//! A DAG that is narrower than the full basis of its family — `rolling_anf` truncated at
+//! degree `d < a`, or `bilinear_anf` with fewer cross terms than the split has — computes
+//! the window table only if the table happens to have no monomial outside that span, and
+//! whether it does follows from `g^x mod N`. Such a parameter set is therefore priced for
+//! one modulus and not another, and it is refused with `anf_n_dependent`, exactly like a
+//! family whose cost follows the table contents (an exhaustive truth table against a
+//! participant-supplied digest, or counts asserted by an external model).
+//!
+//! This provider BUILDS the DAG, has the Layer-1 Verus kernel `forshor-kernel-anf-window`
+//! check it and count it, and cross-checks the count against the published closed form of
+//! the family in `rns_arith_s5_core` wherever one exists — one pricer per concept. The
+//! price covers the compute and the clean reversible (Bennett) uncompute, the only form
+//! admissible under coherent control; an adapter that chooses the measured uncompute
+//! re-prices from the `m_and` this cert reports.
+//!
+//! Hard invariants: `#![forbid(unsafe_code)]`, zero `f32`/`f64`, zero sibling-provider
+//! dependencies, `checked_*` arithmetic only (an overflow is `cost_overflow`, never a
+//! clamp), strict math-first order-finding framing. Coherent control is DERIVED from the
+//! readout, never declared.
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 use forshor_components::{
-    validate_lookup_encoding_contract, validate_lookup_encoding_request, LookupEncodingEvalOutput,
-    LookupEncodingEvalRequest, LookupEncodingSlot, SUBROUTINE_CERT_SCHEMA,
+    table_digest_well_formed, QromLookupProvider, QromLookupRequest, QromLookupVariant, TableFamily,
+    ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
+    SUBROUTINE_CERT_SCHEMA, TABLE_DIGEST_CODE, TABLE_DIGEST_FIX, TABLE_DIGEST_MESSAGE,
 };
 use forshor_kernel_anf_window::{
-    anf_assurance_ceiling_ok, anf_encoding_coercion_tier, anf_encoding_valid,
-    anf_monomial_dag_check, anf_truth_table_equiv_check, anf_window_cost_and_liveness_checked,
-    ANF_CERT_ALGEBRAIC_WITNESS, ANF_CERT_EXHAUSTIVE_TRUTH_TABLE,
-    ANF_CERT_UNVERIFIED_EXTERNAL_MODEL, ANF_UNCOMPUTE_CLEAN_BENNETT, ANF_UNCOMPUTE_CLEAN_RESET,
-    ANF_UNCOMPUTE_MEASUREMENT_PHASE_FIXUP, ANF_WITNESS_BILINEAR_ANF, ANF_WITNESS_PACKED_ZERO_TAIL,
-    ANF_WITNESS_ROLLING_ANF, ANF_WITNESS_SELECT_SWAP, ANF_WITNESS_UNARY_SHARED,
-    COERCE_TIER_ONE_BILLED_NORM, COERCE_TIER_REFUSED, ENC_BIT_PLANE, ENC_COSET, ENC_GRAY,
-    ENC_IDENTITY, ENC_OFFSET, ENC_TRIMMED, MAX_BIT_SLICED_OUTPUTS, MAX_BIT_SLICED_WIRES,
+    anf_assurance_ceiling_ok, anf_monomial_dag_check, anf_window_cost_and_liveness_checked,
+    ANF_CERT_ALGEBRAIC_WITNESS, ANF_UNCOMPUTE_CLEAN_BENNETT, ANF_WITNESS_BILINEAR_ANF,
+    ANF_WITNESS_PACKED_ZERO_TAIL, ANF_WITNESS_ROLLING_ANF, COERCE_TIER_ZERO_FREE, MAX_ANF_DEGREE,
+    MAX_ANF_INPUT_BITS, MAX_MONOMIAL_NODES,
 };
 use forshor_schema::{
-    AncillaDiscipline, AnfDagNode, AnfEncodingSpec, AnfEquivalenceCert, AnfIoEncoding,
-    AnfUncomputeMode, AnfWitnessFamily, AssuranceCert, ContextAlgebra, CostAlgebra, CostBasis,
-    ErrorChannel, MetricBasis, MetricBasisVec, OffsetBiasMode, PhaseVerifierKind, Refusal,
-    RefusalClass, RegisterEncoding, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy,
-    WirePolarity,
+    AncillaDiscipline, AssuranceCert, AssuranceGrade, ContextAlgebra, CostAlgebra, CostBasis,
+    ErrorChannel, MetricBasis, MetricBasisVec, PhaseVerifierKind, Refusal, RefusalClass,
+    RegisterEncoding, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy, WirePolarity,
 };
+use rns_arith_s5_core::{bilinear_anf_lookup_ands, rolling_anf_lookup_ands};
+use sha2::{Digest, Sha256};
 
-pub const LOOKUP_ANF_PROVIDER_ID: &str = "forshor/provider-lookup-anf@1.0.0";
+pub const LOOKUP_ANF_PROVIDER_ID: &str = "forshor/provider-lookup-anf@1.1.1";
 pub const LOOKUP_ANF_IMPL_REV: &str = "verus_anf_window_v1";
+
+/// The option id this provider serves on the full board.
+pub const LOOKUP_ANF_OPTION_ID: &str = "full.modexp.windowed.lookup.anf";
+
+/// The widest address this option admits, in bits (the window ceiling).
+pub const MAX_TABLE_IN_BITS: u64 = MAX_ANF_INPUT_BITS;
+
+/// The assurance this option can reach today: the shipped kernel is Verus-verified, and
+/// the lowering lemma that would lift it further is not recorded on its rules row yet.
+pub const LOOKUP_ANF_CEILING: AssuranceGrade = AssuranceGrade::S3;
+
+/// One refusal this crate can emit, for the rules table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefusalRow {
+    pub code: &'static str,
+    pub class: &'static str,
+    pub message: &'static str,
+    pub fix: &'static str,
+}
+
+/// The fix text that names the families whose price does not depend on the modulus, owned
+/// by the components layer so that every provider refuses this with one wording.
+pub const N_INDEPENDENT_FIX: &str = N_INDEPENDENT_FAMILY_FIX;
+
+/// Every refusal this provider emits, with the class and the fix the rules table shows.
+pub const REFUSAL_ROWS: &[RefusalRow] = &[
+    RefusalRow {
+        code: "lookup_variant_unsupported",
+        class: "rule",
+        message: "this provider serves the ANF monomial lookup option only",
+        fix: "send variant anf_monomial with its degree",
+    },
+    RefusalRow {
+        code: "coherent_control_declared",
+        class: "rule",
+        message: "coherent control is derived from the readout, never declared",
+        fix: "drop require_coherent_control and send the readout the lookup runs under",
+    },
+    RefusalRow {
+        code: ANF_N_DEPENDENT_CODE,
+        class: "rule",
+        message: ANF_N_DEPENDENT_MESSAGE,
+        fix: N_INDEPENDENT_FIX,
+    },
+    RefusalRow {
+        code: "anf_family_not_monomial",
+        class: "rule",
+        message: "this family is not evaluated as a monomial DAG",
+        fix: "send family rolling_anf, bilinear_anf or packed_zero_tail with the ANF option, or price unary_shared and select_swap on their own lookup option",
+    },
+    RefusalRow {
+        code: "anf_full_basis_limit",
+        class: "limit",
+        message: "the full monomial basis of this family needs a degree above this option's degree ceiling",
+        fix: "split the window so the ANF address is at most 16 bits, or use another lookup option",
+    },
+    RefusalRow {
+        code: "anf_assurance_promotion",
+        class: "rule",
+        message: "the claimed assurance is above this option's ceiling",
+        fix: "claim at most S3 for this option; the grade is never clamped down for you",
+    },
+    RefusalRow {
+        code: "anf_degree_out_of_range",
+        class: "rule",
+        message: "the declared degree does not bound the monomials of this family",
+        fix: "declare a degree of at least 2, at most 16, and at least the degree the family needs",
+    },
+    RefusalRow {
+        code: TABLE_DIGEST_CODE,
+        class: "rule",
+        message: TABLE_DIGEST_MESSAGE,
+        fix: TABLE_DIGEST_FIX,
+    },
+    RefusalRow {
+        code: "anf_shape_invalid",
+        class: "rule",
+        message: "the table shape does not describe this family",
+        fix: "send n1 and cross_nnz for bilinear_anf, skip_prefix_bits for packed_zero_tail, and at least one output lane",
+    },
+    RefusalRow {
+        code: "lookup_width_out_of_range",
+        class: "limit",
+        message: "an ANF lookup address must be 1-27 bits and its output 1-65536 bits",
+        fix: "split the window so that the address is at most 27 bits",
+    },
+    RefusalRow {
+        code: "anf_dag_too_large",
+        class: "limit",
+        message: "the monomial DAG of this family at this width exceeds the node limit",
+        fix: "lower the degree, or split the window so that fewer monomials are needed",
+    },
+    RefusalRow {
+        code: "anf_dag_rejected",
+        class: "rule",
+        message: "the monomial DAG this family builds is not admissible",
+        fix: "check the address width, the degree and the shape of the family",
+    },
+    RefusalRow {
+        code: "anf_assurance_promotion",
+        class: "rule",
+        message: "the claimed assurance is above what this lookup can carry",
+        fix: "claim at most the ceiling this option reports",
+    },
+    RefusalRow {
+        code: "cost_overflow",
+        class: "limit",
+        message: "the lookup cost does not fit the exact cost type",
+        fix: "narrow the window or lower the degree",
+    },
+];
+
+fn row(code: &str) -> &'static RefusalRow {
+    REFUSAL_ROWS
+        .iter()
+        .find(|r| r.code == code)
+        .expect("every refusal this crate emits is declared in REFUSAL_ROWS")
+}
+
+fn refuse(code: &str, detail: impl AsRef<str>) -> Refusal {
+    let r = row(code);
+    let class = match r.class {
+        "limit" => RefusalClass::Limit,
+        _ => RefusalClass::Rejection,
+    };
+    Refusal::new(
+        r.code,
+        class,
+        format!("{}: {}. Fix: {}", r.message, detail.as_ref(), r.fix),
+    )
+}
 
 fn sha256_hex(bytes: &[u8]) -> String {
     let d = Sha256::digest(bytes);
@@ -53,299 +200,116 @@ fn sha256_hex(bytes: &[u8]) -> String {
     s
 }
 
-/// Optional ANF bridge options for `AnfLookupProvider::evaluate_detailed`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AnfBridgeOptions {
-    pub has_normalizer: bool,
-    pub b3_bridge_delta_q: u64,
-    pub f2_phase_fixup_ands: u64,
+/// The monomial DAG of one family, in the exact form the Verus kernel checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MonomialDag {
+    pub node_id: Vec<u64>,
+    pub node_lhs: Vec<u64>,
+    pub node_rhs: Vec<u64>,
+    pub node_input_mask: Vec<u64>,
 }
 
-/// Rich evaluation report for `lookup_anf` CLI board and windowed composition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LookupAnfDetailedOutput {
-    pub output: LookupEncodingEvalOutput,
-    pub observed_truth_table_sha256: Option<String>,
-    pub truth_table_replayed_entries: u64,
-    pub verus_packed_replay_verified: bool,
-    pub coercion_tier: u8,
-    pub total_t_per_shot: u128,
-    pub verus_guards_invoked: Vec<String>,
+impl MonomialDag {
+    fn with_inputs(input_bits: u64) -> Self {
+        let mut dag = Self::default();
+        for i in 0..input_bits {
+            dag.node_id.push(i);
+            dag.node_lhs.push(0);
+            dag.node_rhs.push(0);
+            dag.node_input_mask.push(1u64 << i);
+        }
+        dag
+    }
+
+    /// Append one AND node over two existing wires; returns its wire index.
+    fn and(&mut self, lhs: u64, rhs: u64) -> u64 {
+        let idx = self.node_id.len() as u64;
+        let mask = self.node_input_mask[lhs as usize] | self.node_input_mask[rhs as usize];
+        self.node_id.push(idx);
+        self.node_lhs.push(lhs);
+        self.node_rhs.push(rhs);
+        self.node_input_mask.push(mask);
+        idx
+    }
+
+    pub fn and_nodes(&self, input_bits: u64) -> u64 {
+        self.node_id.len() as u64 - input_bits
+    }
 }
 
-/// Bit-sliced 64-lane exhaustive evaluator over ALL `2^a` inputs (`1 <= a <= 16`).
-///
-/// Computes the canonical SHA-256 over the `2^a` output rows, where each row `x in 0..2^a`
-/// is encoded as `ceil(output_bits / 8)` little-endian bytes (bit `j` at byte `j/8`, mask `1 << (j%8)`).
-/// Runs in `< 2 ms` even at `a = 16` (`65,536` inputs = `1,024` 64-lane `u64` chunks)!
-pub fn compute_bitsliced_truth_table_sha256(
-    spec: &AnfEncodingSpec,
-) -> Result<(String, Option<Vec<u64>>), Refusal> {
-    if spec.input_bits == 0 || spec.input_bits > 16 {
-        return Err(Refusal::new(
-            "E:anf-param-range",
-            RefusalClass::Limit,
-            format!(
-                "bit-sliced exhaustive replay requires 1 <= input_bits <= 16 (got {})",
-                spec.input_bits
-            ),
+fn too_large(extra: usize) -> Result<(), Refusal> {
+    if extra > MAX_MONOMIAL_NODES {
+        return Err(refuse(
+            "anf_dag_too_large",
+            format!("{extra} monomial nodes, the limit is {MAX_MONOMIAL_NODES}"),
         ));
     }
-    let a = spec.input_bits as u32;
-    let total_inputs = 1usize << a;
-    let out_bits = spec.output_bits as usize;
-    let row_bytes = out_bits.div_ceil(8);
-    let dag_len = spec.monomial_dag.len();
+    Ok(())
+}
 
-    let mut hasher = Sha256::new();
-    let collect_u64 = out_bits <= 64;
-    let mut packed_rows = if collect_u64 {
-        Vec::with_capacity(total_inputs)
-    } else {
-        Vec::new()
-    };
-
-    let mut wire_vals = vec![0u64; dag_len];
-    let mut row_buf = vec![0u8; row_bytes];
-    let mut chunk_start = 0usize;
-
-    while chunk_start < total_inputs {
-        let lanes = (total_inputs - chunk_start).min(64);
-        let lane_mask = if lanes == 64 {
-            u64::MAX
-        } else {
-            (1u64 << lanes) - 1
-        };
-
-        // Precompute bit-sliced input planes `var_plane[bit]` for the 64 inputs `[chunk_start..chunk_start+lanes)`.
-        let mut var_planes = [0u64; 16];
-        for lane in 0..lanes {
-            let x = chunk_start + lane;
-            for bit in 0..(a as usize) {
-                if ((x >> bit) & 1) != 0 {
-                    var_planes[bit] |= 1u64 << lane;
+/// Every monomial of degree `2..=degree` over the bits `bits` (given as wire indices),
+/// built in increasing degree so that each node ANDs an existing monomial with one
+/// further variable.
+fn subset_monomials(
+    dag: &mut MonomialDag,
+    bits: &[u64],
+    degree: u64,
+    nodes_budget: &mut usize,
+) -> Result<Vec<u64>, Refusal> {
+    let mut by_mask: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut built: Vec<u64> = Vec::new();
+    for &b in bits {
+        by_mask.insert(dag.node_input_mask[b as usize], b);
+    }
+    let mut level: Vec<(u64, u64)> = bits
+        .iter()
+        .map(|&b| (dag.node_input_mask[b as usize], b))
+        .collect();
+    for _size in 2..=degree {
+        let mut next: Vec<(u64, u64)> = Vec::new();
+        for (mask, wire) in &level {
+            for &b in bits {
+                let bit_mask = dag.node_input_mask[b as usize];
+                if bit_mask <= *mask || (mask & bit_mask) != 0 {
+                    continue; // canonical order: extend only with a higher variable
                 }
-            }
-        }
-
-        // Evaluate every DAG node across all 64 lanes in one word-parallel pass.
-        for (idx, node) in spec.monomial_dag.iter().enumerate() {
-            wire_vals[idx] = match *node {
-                AnfDagNode::ConstOne { .. } => lane_mask,
-                AnfDagNode::Var { bit, .. } => var_planes[bit as usize],
-                AnfDagNode::Xor { lhs, rhs, .. } => wire_vals[lhs as usize] ^ wire_vals[rhs as usize],
-                AnfDagNode::And { lhs, rhs, .. } => wire_vals[lhs as usize] & wire_vals[rhs as usize],
-            };
-        }
-
-        // Evaluate each output bit across the 64 lanes.
-        let mut out_planes = vec![0u64; out_bits];
-        for mask in &spec.output_xor_masks {
-            let mut acc = if mask.const_one { lane_mask } else { 0u64 };
-            for &nid in &mask.node_ids {
-                acc ^= wire_vals[nid as usize];
-            }
-            out_planes[mask.out_bit as usize] = acc;
-        }
-
-        // Transpose lanes -> canonical per-input little-endian row bytes and feed SHA-256.
-        for lane in 0..lanes {
-            row_buf.fill(0);
-            let mut packed_word = 0u64;
-            for (bit_idx, &plane) in out_planes.iter().enumerate() {
-                if ((plane >> lane) & 1) != 0 {
-                    row_buf[bit_idx / 8] |= 1u8 << (bit_idx % 8);
-                    if collect_u64 {
-                        packed_word |= 1u64 << bit_idx;
-                    }
+                let new_mask = mask | bit_mask;
+                if by_mask.contains_key(&new_mask) {
+                    continue;
                 }
-            }
-            hasher.update(&row_buf);
-            if collect_u64 {
-                packed_rows.push(packed_word);
-            }
-        }
-        chunk_start += lanes;
-    }
-
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        hex.push_str(&format!("{:02x}", b));
-    }
-    Ok((hex, if collect_u64 { Some(packed_rows) } else { None }))
-}
-
-fn map_io_encoding(enc: AnfIoEncoding) -> u8 {
-    match enc {
-        AnfIoEncoding::StandardBinary => ENC_IDENTITY,
-        AnfIoEncoding::GrayCode => ENC_GRAY,
-        AnfIoEncoding::BitPlane => ENC_BIT_PLANE,
-        AnfIoEncoding::OffsetUnsigned => ENC_OFFSET,
-        AnfIoEncoding::TrimmedUnsigned => ENC_TRIMMED,
-        AnfIoEncoding::CosetPadded => ENC_COSET,
-    }
-}
-
-fn map_register_encoding(enc: AnfIoEncoding, width: u64) -> RegisterEncoding {
-    match enc {
-        AnfIoEncoding::StandardBinary | AnfIoEncoding::GrayCode | AnfIoEncoding::BitPlane => {
-            RegisterEncoding::Unsigned { width }
-        }
-        AnfIoEncoding::OffsetUnsigned => RegisterEncoding::OffsetUnsigned {
-            width,
-            modulus_bits: width,
-            bias_mode: OffsetBiasMode::CenteredUnsigned,
-        },
-        AnfIoEncoding::TrimmedUnsigned => RegisterEncoding::TrimmedUnsigned { ell: width, width },
-        AnfIoEncoding::CosetPadded => RegisterEncoding::CosetPadded { width, pad_bits: 0 },
-    }
-}
-
-fn map_uncompute_mode(mode: AnfUncomputeMode) -> u8 {
-    match mode {
-        AnfUncomputeMode::CleanReversibleBennett => ANF_UNCOMPUTE_CLEAN_BENNETT,
-        AnfUncomputeMode::MeasurementPhaseFixup => ANF_UNCOMPUTE_MEASUREMENT_PHASE_FIXUP,
-        AnfUncomputeMode::CleanReset => ANF_UNCOMPUTE_CLEAN_RESET,
-    }
-}
-
-fn map_cert_and_witness(cert: &AnfEquivalenceCert) -> (u8, u8) {
-    match cert {
-        AnfEquivalenceCert::ExhaustiveTruthTable { .. } => (ANF_CERT_EXHAUSTIVE_TRUTH_TABLE, 0),
-        AnfEquivalenceCert::AlgebraicWitness { family } => {
-            let w = match family {
-                AnfWitnessFamily::UnaryShared => ANF_WITNESS_UNARY_SHARED,
-                AnfWitnessFamily::RollingAnf => ANF_WITNESS_ROLLING_ANF,
-                AnfWitnessFamily::BilinearAnf => ANF_WITNESS_BILINEAR_ANF,
-                AnfWitnessFamily::PackedZeroTail => ANF_WITNESS_PACKED_ZERO_TAIL,
-                AnfWitnessFamily::SelectSwap => ANF_WITNESS_SELECT_SWAP,
-            };
-            (ANF_CERT_ALGEBRAIC_WITNESS, w)
-        }
-        AnfEquivalenceCert::UnverifiedExternalModel => (ANF_CERT_UNVERIFIED_EXTERNAL_MODEL, 0),
-    }
-}
-
-/// Try to lower a pure-monomial `AnfEncodingSpec` (`And` nodes built directly over `Var` and `And`)
-/// into the canonical `forshor-kernel-anf-window` wire arrays (`0..a` inputs, `a..a+M_AND` AND nodes).
-struct KernelPureMonomialProjection {
-    node_id: Vec<u64>,
-    node_lhs: Vec<u64>,
-    node_rhs: Vec<u64>,
-    node_input_mask: Vec<u64>,
-    output_edge_out_idx: Vec<u64>,
-    output_edge_wire_idx: Vec<u64>,
-    packed_output_masks: Option<Vec<u64>>,
-}
-
-fn project_pure_monomial_dag(
-    spec: &AnfEncodingSpec,
-) -> Result<Option<KernelPureMonomialProjection>, Refusal> {
-    let a = spec.input_bits as usize;
-    let mut node_id: Vec<u64> = (0..a).map(|i| i as u64).collect();
-    let mut node_lhs: Vec<u64> = vec![0; a];
-    let mut node_rhs: Vec<u64> = vec![0; a];
-    let mut node_input_mask: Vec<u64> = (0..a).map(|i| 1u64 << i).collect();
-
-    // Map each schema node index to either a single pure-monomial kernel wire or a set of XOR'd kernel wires.
-    let mut schema_to_wires: Vec<Option<Vec<u64>>> = vec![None; spec.monomial_dag.len()];
-    let mut has_const_one = false;
-
-    for (idx, node) in spec.monomial_dag.iter().enumerate() {
-        match *node {
-            AnfDagNode::ConstOne { .. } => {
-                has_const_one = true;
-                schema_to_wires[idx] = Some(Vec::new());
-            }
-            AnfDagNode::Var { bit, .. } => {
-                schema_to_wires[idx] = Some(vec![u64::from(bit)]);
-            }
-            AnfDagNode::Xor { lhs, rhs, .. } => {
-                let Some(mut combined) = schema_to_wires[lhs as usize].clone() else {
-                    return Ok(None);
-                };
-                let Some(r_wires) = schema_to_wires[rhs as usize].as_ref() else {
-                    return Ok(None);
-                };
-                combined.extend_from_slice(r_wires);
-                schema_to_wires[idx] = Some(combined);
-            }
-            AnfDagNode::And { id, lhs, rhs } => {
-                let Some(lw) = schema_to_wires[lhs as usize].as_ref() else {
-                    return Ok(None);
-                };
-                let Some(rw) = schema_to_wires[rhs as usize].as_ref() else {
-                    return Ok(None);
-                };
-                if lw.len() != 1 || rw.len() != 1 {
-                    // General CSE AND of multi-term XORs cannot be expressed as a single pure-monomial AND wire.
-                    return Ok(None);
-                }
-                let kw_l = lw[0];
-                let kw_r = rw[0];
-                if kw_l == kw_r {
-                    // fail closed: NEVER silently skip Verus DAG checks on degenerate And(w, w)!
-                    return Err(Refusal::new(
-                        "E:anf-dag-degenerate-and",
-                        RefusalClass::Rejection,
-                        format!(
-                            "AnfDagNode::And id {id} aliases identical kernel wire {kw_l}"
-                        ),
-                    ));
-                }
-                let next_id = node_id.len() as u64;
-                let mask = node_input_mask[kw_l as usize] | node_input_mask[kw_r as usize];
-                node_id.push(next_id);
-                node_lhs.push(kw_l);
-                node_rhs.push(kw_r);
-                node_input_mask.push(mask);
-                schema_to_wires[idx] = Some(vec![next_id]);
+                *nodes_budget += 1;
+                too_large(*nodes_budget)?;
+                let idx = dag.and(*wire, b);
+                by_mask.insert(new_mask, idx);
+                next.push((new_mask, idx));
+                built.push(idx);
             }
         }
-    }
-
-    let mut output_edge_out_idx = Vec::new();
-    let mut output_edge_wire_idx = Vec::new();
-    let can_pack = !has_const_one
-        && node_id.len() as u64 <= MAX_BIT_SLICED_WIRES
-        && u64::from(spec.output_bits) <= MAX_BIT_SLICED_OUTPUTS
-        && spec.output_xor_masks.iter().all(|m| !m.const_one);
-    let mut packed_masks = if can_pack {
-        vec![0u64; spec.output_bits as usize]
-    } else {
-        Vec::new()
-    };
-
-    for om in &spec.output_xor_masks {
-        for &nid in &om.node_ids {
-            let Some(wires) = schema_to_wires[nid as usize].as_ref() else {
-                return Ok(None);
-            };
-            for &kw in wires {
-                output_edge_out_idx.push(u64::from(om.out_bit));
-                output_edge_wire_idx.push(kw);
-                if can_pack {
-                    packed_masks[om.out_bit as usize] ^= 1u64 << kw;
-                }
-            }
+        if next.is_empty() {
+            break;
         }
+        level = next;
     }
-
-    Ok(Some(KernelPureMonomialProjection {
-        node_id,
-        node_lhs,
-        node_rhs,
-        node_input_mask,
-        output_edge_out_idx,
-        output_edge_wire_idx,
-        packed_output_masks: if can_pack { Some(packed_masks) } else { None },
-    }))
+    Ok(built)
 }
 
-/// Isolated Layer-2 `LookupEncodingSlot` provider backed live by `forshor-kernel-anf-window`.
+/// What one priced ANF lookup costs, beside its `SubroutineCert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnfLookupReport {
+    pub cert: SubroutineCert,
+    /// Multiplicative complexity of the family's monomial DAG: its AND nodes.
+    pub m_and: u64,
+    /// AND pairs of the priced circuit: compute and clean reversible uncompute.
+    pub and_pairs: u128,
+    /// `4 * and_pairs`: the T count of the lookup.
+    pub total_t: u128,
+    pub live_q: u64,
+    /// The closed form this count was cross-checked against, when the family has one.
+    pub closed_form_crosscheck: Option<u64>,
+    pub verus_guards: Vec<String>,
+}
+
+/// The N-independent ANF lookup option, backed live by `forshor-kernel-anf-window`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnfLookupProvider;
 
@@ -354,580 +318,852 @@ impl AnfLookupProvider {
         Self
     }
 
-    /// Evaluate a custom `forshor.anf_encoding/v1` specification through ALL live Verus
-    /// kernel checks (`anf_monomial_dag_check`, `anf_encoding_coercion_tier`,
-    /// `anf_window_cost_and_liveness_checked`, `anf_truth_table_equiv_check`,
-    /// `anf_assurance_ceiling_ok`) and fast bit-sliced exhaustive replay for `a <= 16`.
-    pub fn evaluate_detailed(
-        &self,
-        req: &LookupEncodingEvalRequest,
-        bridge: AnfBridgeOptions,
-    ) -> Result<LookupAnfDetailedOutput, Refusal> {
-        validate_lookup_encoding_request(req)?;
-        let spec = &req.spec;
-        let mut guards: Vec<String> = Vec::new();
-
-        // 1. Live Verus 6-encoding lattice check & coercion tier check.
-        let in_enc = map_io_encoding(spec.input_encoding);
-        let out_enc = map_io_encoding(spec.output_encoding);
-        if !anf_encoding_valid(in_enc) || !anf_encoding_valid(out_enc) {
-            return Err(Refusal::new(
-                "E:encoding-mismatch",
-                RefusalClass::Rejection,
-                "Verus anf_encoding_valid rejected ANF I/O encoding",
-            ));
+    /// Build the monomial DAG of the request's family, and the closed form to check it
+    /// against when the family has a published one.
+    fn build_dag(req: &QromLookupRequest, degree: u64) -> Result<(MonomialDag, Option<u64>), Refusal> {
+        let a = req.shape.addr_bits;
+        let lanes = req.shape.num_lanes;
+        let lane_w = req.shape.lane_width;
+        if lanes == 0 || lane_w == 0 {
+            return Err(refuse("anf_shape_invalid", "num_lanes and lane_width must be >= 1"));
         }
-        guards.push("forshor_kernel_anf_window::anf_encoding_valid".into());
-
-        // Crossings between arithmetic encodings (`offset`/`trimmed`/`coset`) and Clifford encodings
-        // require an explicit normalizer (billed as `COERCE_TIER_ONE_BILLED_NORM`), while identical
-        // or Clifford-to-Clifford crossings are Tier 0 (`0` T overhead).
-        let needs_arith_norm = spec.input_encoding != spec.output_encoding
-            && !(spec.input_encoding.is_zero_t_clifford()
-                && spec.output_encoding.is_zero_t_clifford());
-        let has_norm = bridge.has_normalizer || !needs_arith_norm;
-        let coercion_tier = anf_encoding_coercion_tier(in_enc, out_enc, has_norm);
-        guards.push("forshor_kernel_anf_window::anf_encoding_coercion_tier".into());
-        if coercion_tier == COERCE_TIER_REFUSED {
-            return Err(Refusal::new(
-                "E:encoding-mismatch",
-                RefusalClass::Rejection,
-                format!(
-                    "Verus anf_encoding_coercion_tier refused {:?} -> {:?} without explicit normalizer",
-                    spec.input_encoding, spec.output_encoding
-                ),
-            ));
-        }
-        let coercion_t_overhead: u128 = if coercion_tier == COERCE_TIER_ONE_BILLED_NORM {
-            // Exact reversible range-normalizer T-bill: 4 * output_bits T-gates.
-            u128::from(spec.output_bits).saturating_mul(4)
-        } else {
-            0
-        };
-
-        // 2. Live Verus DAG acyclicity, degree bound, and multiplicative complexity `M_AND`.
-        let proj_opt = if !spec.monomial_dag.is_empty() {
-            project_pure_monomial_dag(spec)?
-        } else {
-            None
-        };
-        let dag_verified_and_nodes = if let Some(ref proj) = proj_opt {
-            let Some(m_and) = anf_monomial_dag_check(
-                u64::from(spec.input_bits),
-                u64::from(spec.output_bits),
-                u64::from(spec.algebraic_degree),
-                &proj.node_id,
-                &proj.node_lhs,
-                &proj.node_rhs,
-                &proj.node_input_mask,
-                &proj.output_edge_out_idx,
-                &proj.output_edge_wire_idx,
-            ) else {
-                return Err(Refusal::new(
-                    "E:anf-dag-not-topological",
-                    RefusalClass::Rejection,
-                    "Verus anf_monomial_dag_check rejected ANF monomial DAG",
-                ));
-            };
-            guards.push("forshor_kernel_anf_window::anf_monomial_dag_check".into());
-            m_and
-        } else {
-            // For general CSE Boolean DAGs (containing AND-of-XOR) or UnverifiedExternalModel,
-            // `spec.validate()` already verified strict topological acyclicity, non-degeneracy,
-            // degree bounds, and `declared_and_nodes == observed_and_nodes`.
-            spec.monomial_dag.iter().filter(|n| n.is_and()).count() as u64
-        };
-
-        // 3. Exhaustive bit-sliced truth-table replay for `ExhaustiveTruthTable` (`a <= 16`).
-        let mut observed_tt_sha: Option<String> = None;
-        let mut replayed_entries: u64 = 0;
-        let mut verus_packed_replay_ok = false;
-
-        let cert_verified = match &spec.equivalence_cert {
-            AnfEquivalenceCert::ExhaustiveTruthTable {
-                target_table_sha256,
-            } => {
-                let (actual_sha, packed_rows_opt) = compute_bitsliced_truth_table_sha256(spec)?;
-                replayed_entries = 1u64 << (spec.input_bits as u32);
-                if actual_sha != *target_table_sha256 {
-                    return Err(Refusal::new(
-                        "E:anf-truth-table-mismatch",
-                        RefusalClass::Rejection,
+        let payload = lanes
+            .checked_mul(lane_w)
+            .ok_or_else(|| refuse("cost_overflow", "payload width"))?;
+        let mut dag = MonomialDag::with_inputs(a);
+        let mut budget = 0usize;
+        let closed: Option<u64>;
+        match req.shape.family {
+            TableFamily::RollingAnf => {
+                // a truncated degree spans only the tables whose high-degree monomials
+                // happen to vanish, which follows from the modulus: not priced here
+                if degree < a {
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
+                        format!("rolling_anf truncated at degree {degree} of {a} address bits"),
+                    ));
+                }
+                let bits: Vec<u64> = (0..a).collect();
+                subset_monomials(&mut dag, &bits, degree, &mut budget)?;
+                closed = rolling_anf_lookup_ands(a, lanes, payload);
+            }
+            TableFamily::PackedZeroTail => {
+                let p = req.shape.skip_prefix_bits;
+                if p >= a {
+                    return Err(refuse(
+                        "anf_shape_invalid",
+                        format!("skip_prefix_bits {p} leaves no significant address bit"),
+                    ));
+                }
+                if degree < a - p {
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
                         format!(
-                            "exhaustive bit-sliced ANF replay SHA-256 mismatch: observed={actual_sha}, declared={target_table_sha256}"
+                            "packed_zero_tail truncated at degree {degree} of {} significant bits",
+                            a - p
                         ),
                     ));
                 }
-                if let (Some(ref proj), Some(ref rows)) = (&proj_opt, &packed_rows_opt) {
-                    if let Some(ref packed_masks) = proj.packed_output_masks {
-                        let ok = anf_truth_table_equiv_check(
-                            u64::from(spec.input_bits),
-                            u64::from(spec.output_bits),
-                            u64::from(spec.algebraic_degree),
-                            &proj.node_id,
-                            &proj.node_lhs,
-                            &proj.node_rhs,
-                            &proj.node_input_mask,
-                            packed_masks,
-                            rows,
-                        );
-                        guards.push("forshor_kernel_anf_window::anf_truth_table_equiv_check".into());
-                        if !ok {
-                            return Err(Refusal::new(
-                                "E:anf-truth-table-mismatch",
-                                RefusalClass::Rejection,
-                                "Verus anf_truth_table_equiv_check failed on packed ANF DAG",
-                            ));
+                let bits: Vec<u64> = (0..(a - p)).collect();
+                subset_monomials(&mut dag, &bits, degree, &mut budget)?;
+                // the significant bits carry the same full ANF basis, so the published
+                // ANF closed form is the one that checks this count
+                closed = rolling_anf_lookup_ands(a - p, lanes, payload);
+            }
+            TableFamily::BilinearAnf => {
+                let n1 = req
+                    .shape
+                    .n1
+                    .ok_or_else(|| refuse("anf_shape_invalid", "bilinear_anf needs n1"))?;
+                let cross = req
+                    .shape
+                    .cross_nnz
+                    .ok_or_else(|| refuse("anf_shape_invalid", "bilinear_anf needs cross_nnz"))?;
+                if n1 == 0 || n1 >= a {
+                    return Err(refuse(
+                        "anf_shape_invalid",
+                        format!("n1 = {n1} must split the {a}-bit address"),
+                    ));
+                }
+                let n2 = a - n1;
+                let left_bits: Vec<u64> = (0..n1).collect();
+                let right_bits: Vec<u64> = (n1..a).collect();
+                let mut left: Vec<u64> = left_bits.clone();
+                left.extend(subset_monomials(&mut dag, &left_bits, n1, &mut budget)?);
+                let mut right: Vec<u64> = right_bits.clone();
+                right.extend(subset_monomials(&mut dag, &right_bits, n2, &mut budget)?);
+                // every left wire times every right wire: (2^n1 - 1)(2^n2 - 1) terms, the
+                // same basis the full rolling DAG builds in another order
+                let max_cross = left.len().checked_mul(right.len()).unwrap_or(usize::MAX);
+                if (cross as usize) > max_cross {
+                    return Err(refuse(
+                        "anf_shape_invalid",
+                        format!("cross_nnz {cross} exceeds the {max_cross} cross terms of this split"),
+                    ));
+                }
+                if (cross as usize) < max_cross {
+                    // a sparse cross set spans only the tables whose missing cross terms
+                    // happen to vanish, which follows from the modulus
+                    return Err(refuse(
+                        ANF_N_DEPENDENT_CODE,
+                        format!(
+                            "bilinear_anf with {cross} of the {max_cross} cross terms of this split"
+                        ),
+                    ));
+                }
+                let mut made = 0u64;
+                'outer: for &l in &left {
+                    for &r in &right {
+                        if made == cross {
+                            break 'outer;
                         }
-                        verus_packed_replay_ok = true;
+                        budget += 1;
+                        too_large(budget)?;
+                        dag.and(l, r);
+                        made += 1;
                     }
                 }
-                observed_tt_sha = Some(actual_sha);
-                true
+                closed = bilinear_anf_lookup_ands(n1, n2, cross);
             }
-            // fail closed: NEVER blindly self-attest AlgebraicWitness as cert_verified=true at S5/EXACT;
-            // without an attached verified proof witness or exhaustive truth-table replay, cap at S2/MODEL!
-            AnfEquivalenceCert::AlgebraicWitness { .. } => false,
-            AnfEquivalenceCert::UnverifiedExternalModel => false,
+            TableFamily::UnaryShared | TableFamily::SelectSwap => {
+                return Err(refuse(
+                    "anf_family_not_monomial",
+                    format!("family {}", req.shape.family.as_str()),
+                ))
+            }
+            TableFamily::SelectiveSkip
+            | TableFamily::ExhaustiveTruthTable
+            | TableFamily::UnverifiedExternalModel => {
+                return Err(refuse(
+                    "anf_n_dependent",
+                    format!("family {}", req.shape.family.as_str()),
+                ))
+            }
+        }
+        Ok((dag, closed))
+    }
+
+    /// Price one ANF lookup and report what the circuit costs.
+    pub fn evaluate_detailed(&self, req: &QromLookupRequest) -> Result<AnfLookupReport, Refusal> {
+        let degree = match req.variant {
+            QromLookupVariant::AnfMonomial { degree } => u64::from(degree),
+            other => {
+                return Err(refuse(
+                    "lookup_variant_unsupported",
+                    format!("got {other:?}"),
+                ))
+            }
         };
-
-        // 4. Live Verus AND-node accounting rule + uncompute rule cost & strictly additive concurrent workspace check.
-        let (cert_kind_u8, witness_kind_u8) = map_cert_and_witness(&spec.equivalence_cert);
-        let uncompute_u8 = map_uncompute_mode(spec.uncompute_mode);
-        let effective_ctrl = req.under_coherent_control || spec.under_coherent_control;
-        let effective_adj = req.under_adjoint || spec.under_adjoint;
-
-        let Some((total_and_pairs_u64, live_q, uses_non_unitary_u64)) =
-            anf_window_cost_and_liveness_checked(
-                cert_kind_u8,
-                dag_verified_and_nodes,
-                spec.declared_and_nodes,
-                spec.declared_clean_ancilla_peak,
-                req.persistent_q,
-                bridge.b3_bridge_delta_q,
-                bridge.f2_phase_fixup_ands,
-                uncompute_u8,
-                effective_ctrl,
-                effective_adj,
-            )
-        else {
-            let code = if effective_ctrl && spec.uncompute_mode != AnfUncomputeMode::CleanReversibleBennett {
-                "E:measure-under-control"
-            } else if effective_adj && spec.uncompute_mode != AnfUncomputeMode::CleanReversibleBennett {
-                "E:adjoint-of-measurement"
-            } else if cert_kind_u8 != ANF_CERT_UNVERIFIED_EXTERNAL_MODEL
-                && spec.declared_and_nodes != dag_verified_and_nodes
-            {
-                "E:anf-and-count-mismatch"
-            } else {
-                "E:anf-param-range"
-            };
-            return Err(Refusal::new(
-                code,
-                RefusalClass::Rejection,
-                "Verus anf_window_cost_and_liveness_checked refused ANF specification",
+        let under_ctrl = req.under_coherent_control();
+        if req.require_coherent_control && !under_ctrl {
+            return Err(refuse(
+                "coherent_control_declared",
+                "require_coherent_control is set while the readout is semiclassical",
             ));
-        };
-        guards.push("forshor_kernel_anf_window::anf_window_cost_and_liveness_checked".into());
-
-        // 5. Live Verus honest anti-promotion firewall.
-        let ceiling_ok = anf_assurance_ceiling_ok(
-            req.claimed_assurance.rank(),
-            cert_kind_u8,
-            witness_kind_u8,
-            cert_verified,
-            coercion_tier,
-        );
-        guards.push("forshor_kernel_anf_window::anf_assurance_ceiling_ok".into());
-        if !ceiling_ok {
-            return Err(Refusal::new(
-                "E:assurance-promotion",
-                RefusalClass::Rejection,
+        }
+        let under_adj = req.require_adjoint;
+        if let Some(digest) = req.shape.target_table_sha256.as_deref() {
+            if !table_digest_well_formed(digest) {
+                return Err(refuse(TABLE_DIGEST_CODE, format!("{} characters", digest.len())));
+            }
+        }
+        if !req.shape.family.n_independent() {
+            return Err(refuse(
+                "anf_n_dependent",
+                format!("family {}", req.shape.family.as_str()),
+            ));
+        }
+        let a = req.shape.addr_bits;
+        if a < 1 || a > MAX_TABLE_IN_BITS {
+            return Err(refuse(
+                "lookup_width_out_of_range",
+                format!("address of {a} bits"),
+            ));
+        }
+        // the declared degree first: a degree outside 2..=min(16, a) is not a window too
+        // wide for this option, it is a degree that describes no DAG
+        if !(2..=MAX_ANF_DEGREE.min(a)).contains(&degree) {
+            return Err(refuse(
+                "anf_degree_out_of_range",
+                format!("degree {degree} at {a} address bits"),
+            ));
+        }
+        // only the FULL basis of a family is priced, so the degree ceiling is also the
+        // widest address this option can reach
+        let needed = Self::needed_degree(req, degree);
+        if needed > MAX_ANF_DEGREE {
+            return Err(refuse(
+                "anf_full_basis_limit",
                 format!(
-                    "Verus anf_assurance_ceiling_ok refused claimed_assurance {} for {:?}",
-                    req.claimed_assurance.as_str(),
-                    spec.equivalence_cert
+                    "the full basis over {a} address bits needs degree {needed}, ceiling {MAX_ANF_DEGREE}"
                 ),
             ));
         }
+        let payload = req
+            .shape
+            .num_lanes
+            .checked_mul(req.shape.lane_width)
+            .ok_or_else(|| refuse("cost_overflow", "payload width"))?;
 
-        let (ceiling_grade, basis) = spec.honest_ceiling();
-        let total_and_pairs = u128::from(total_and_pairs_u64);
-        let coercion_and_units = coercion_t_overhead / 4;
-        let total_t_per_shot = total_and_pairs
+        let (dag, closed) = Self::build_dag(req, degree)?;
+        let m_and = dag.and_nodes(a);
+
+        // The Verus kernel checks the DAG and counts it: acyclic, degree-bounded, exact
+        // variable masks, and the exact multiplicative complexity.
+        let kernel_m_and = anf_monomial_dag_check(
+            a,
+            payload,
+            needed,
+            &dag.node_id,
+            &dag.node_lhs,
+            &dag.node_rhs,
+            &dag.node_input_mask,
+            &[],
+            &[],
+        )
+        .ok_or_else(|| {
+            refuse(
+                "anf_dag_rejected",
+                format!("{m_and} monomial nodes at degree {degree} over {a} address bits"),
+            )
+        })?;
+        if kernel_m_and != m_and {
+            return Err(refuse(
+                "anf_dag_rejected",
+                format!("the kernel counts {kernel_m_and} AND nodes, this build has {m_and}"),
+            ));
+        }
+        if let Some(expected) = closed {
+            if expected != m_and {
+                return Err(refuse(
+                    "anf_dag_rejected",
+                    format!("the published closed form of this family is {expected}, the DAG has {m_and}"),
+                ));
+            }
+        }
+
+        let persistent_q = a
+            .checked_add(payload)
+            .ok_or_else(|| refuse("cost_overflow", "persistent qubits"))?;
+        let (and_pairs_u64, live_q, uses_non_unitary) = anf_window_cost_and_liveness_checked(
+            ANF_CERT_ALGEBRAIC_WITNESS,
+            m_and,
+            m_and,
+            m_and,
+            persistent_q,
+            0,
+            0,
+            ANF_UNCOMPUTE_CLEAN_BENNETT,
+            under_ctrl,
+            under_adj,
+        )
+        .ok_or_else(|| refuse("cost_overflow", "lookup cost and liveness"))?;
+
+        let witness = match req.shape.family {
+            TableFamily::RollingAnf => ANF_WITNESS_ROLLING_ANF,
+            TableFamily::BilinearAnf => ANF_WITNESS_BILINEAR_ANF,
+            _ => ANF_WITNESS_PACKED_ZERO_TAIL,
+        };
+        if req.claimed_assurance > LOOKUP_ANF_CEILING {
+            return Err(refuse(
+                "anf_assurance_promotion",
+                format!(
+                    "claimed {:?}, ceiling {:?}",
+                    req.claimed_assurance, LOOKUP_ANF_CEILING
+                ),
+            ));
+        }
+        // refused above when it is above the ceiling, never silently lowered
+        let claimed = req.claimed_assurance;
+        if !anf_assurance_ceiling_ok(
+            Self::grade_rank(claimed),
+            ANF_CERT_ALGEBRAIC_WITNESS,
+            witness,
+            // the DAG this grade rests on was checked by the kernel a few lines above
+            true,
+            COERCE_TIER_ZERO_FREE,
+        ) {
+            return Err(refuse(
+                "anf_assurance_promotion",
+                format!("claimed {claimed:?}"),
+            ));
+        }
+
+        let and_pairs = u128::from(and_pairs_u64);
+        let total_t = and_pairs
             .checked_mul(4)
-            .and_then(|v| v.checked_add(coercion_t_overhead))
-            .ok_or_else(|| {
-                Refusal::new(
-                    "E:arithmetic-overflow",
-                    RefusalClass::Limit,
-                    "ANF total_t_per_shot overflow",
-                )
-            })?;
-        let uses_mx = uses_non_unitary_u64 != 0;
-        let clean_anc_total = spec
-            .declared_clean_ancilla_peak
-            .checked_add(bridge.b3_bridge_delta_q)
-            .ok_or_else(|| {
-                Refusal::new(
-                    "E:anf-param-range",
-                    RefusalClass::Limit,
-                    "clean_ancilla overflow",
-                )
-            })?;
+            .ok_or_else(|| refuse("cost_overflow", "T count of the lookup"))?;
 
-        let binding_sha = sha256_hex(
-            serde_json::to_string(spec)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
+        let bases = MetricBasisVec {
+            t_arith: MetricBasis::Basis(CostBasis::Exact),
+            t_rot: MetricBasis::Unpriced,
+            live_q: MetricBasis::Basis(CostBasis::Exact),
+            disjoint_q: MetricBasis::Basis(CostBasis::Exact),
+            clifford_2q: MetricBasis::Unpriced,
+            err: MetricBasis::Basis(CostBasis::Exact),
+            p_keep: MetricBasis::Basis(CostBasis::Exact),
+            c_post: MetricBasis::Unpriced,
+        };
         let ty = SubroutineTy {
             domain: RegisterSig {
                 pins: vec![RegisterPin {
                     name: "addr".to_string(),
-                    encoding: map_register_encoding(
-                        spec.input_encoding,
-                        u64::from(spec.input_bits),
-                    ),
-                    width: u64::from(spec.input_bits),
+                    encoding: RegisterEncoding::Unsigned { width: a },
+                    width: a,
                     polarity: WirePolarity::Input,
                 }],
             },
             codomain: RegisterSig {
                 pins: vec![RegisterPin {
-                    name: "out".to_string(),
-                    encoding: map_register_encoding(
-                        spec.output_encoding,
-                        u64::from(spec.output_bits),
-                    ),
-                    width: u64::from(spec.output_bits),
+                    name: "table".to_string(),
+                    encoding: RegisterEncoding::Unsigned { width: payload },
+                    width: payload,
                     polarity: WirePolarity::Output,
                 }],
             },
             context: ContextAlgebra {
-                supports_coherent_control: !uses_mx,
+                supports_coherent_control: uses_non_unitary == 0,
                 global_phase_exact: true,
-                supports_adjoint: !uses_mx,
-                uses_midcircuit_mx: uses_mx,
-                phase_verifier: if uses_mx {
-                    PhaseVerifierKind::F2SymbolicAll2M
-                } else {
+                supports_adjoint: uses_non_unitary == 0,
+                uses_midcircuit_mx: uses_non_unitary != 0,
+                phase_verifier: if uses_non_unitary == 0 {
                     PhaseVerifierKind::None
+                } else {
+                    PhaseVerifierKind::Gf2Linear
                 },
             },
             ancilla: AncillaDiscipline {
-                clean_peak: clean_anc_total,
-                clean_disjoint: clean_anc_total,
+                clean_peak: m_and,
+                clean_disjoint: m_and,
                 dirty_borrowed: 0,
                 catalytic_resident: 0,
-                measured_scratch: if uses_mx {
-                    spec.declared_clean_ancilla_peak
-                } else {
-                    0
-                },
-                restoration_verified: basis != CostBasis::Model,
+                measured_scratch: 0,
+                restoration_verified: true,
             },
             error: ErrorChannel::exact_zero(),
             cost: CostAlgebra {
-                and_pairs: total_and_pairs.saturating_add(coercion_and_units),
+                and_pairs,
                 toffoli_ccx: 0,
                 t_single: 0,
                 rotations: 0,
                 t_rot_num: "0".to_string(),
                 t_rot_den: "1".to_string(),
                 clifford_1q: 0,
-                clifford_2q: total_and_pairs
-                    .saturating_mul(2)
-                    .saturating_add(spec.output_xor_masks.iter().map(|m| m.node_ids.len() as u128).sum::<u128>()),
-                meas_mx: if uses_mx {
-                    u128::from(spec.declared_clean_ancilla_peak)
-                } else {
-                    0
-                },
+                clifford_2q: 0,
+                meas_mx: 0,
                 live_q,
                 disjoint_q: live_q,
                 forward_extent_q: live_q,
                 c_post: "UNPRICED".to_string(),
-                bases: MetricBasisVec {
-                    t_arith: MetricBasis::Basis(basis),
-                    t_rot: MetricBasis::Unpriced,
-                    live_q: MetricBasis::Basis(basis),
-                    disjoint_q: MetricBasis::Basis(basis),
-                    clifford_2q: MetricBasis::Basis(basis),
-                    err: MetricBasis::Basis(basis),
-                    p_keep: MetricBasis::Basis(basis),
-                    c_post: MetricBasis::Unpriced,
-                },
+                bases,
             },
             cert: AssuranceCert {
-                grade: req.claimed_assurance,
-                ceiling: ceiling_grade,
+                grade: claimed,
+                ceiling: LOOKUP_ANF_CEILING,
                 used_fallback: false,
                 kernel_crate: "forshor-kernel-anf-window".to_string(),
-                binding_sha256: binding_sha,
+                binding_sha256: sha256_hex(LOOKUP_ANF_IMPL_REV.as_bytes()),
             },
         };
         ty.validate()?;
-
-        let plan_sha = sha256_hex(&serde_json::to_vec(&ty).expect("SubroutineTy serializes"));
-        let output = LookupEncodingEvalOutput {
+        let bytes = serde_json::to_vec(&ty).expect("SubroutineTy serialization is infallible");
+        let cert = SubroutineCert {
+            schema: SUBROUTINE_CERT_SCHEMA.to_string(),
             provider_id: LOOKUP_ANF_PROVIDER_ID.to_string(),
-            and_nodes: spec.declared_and_nodes,
-            total_and_pairs,
-            clean_ancilla_peak: clean_anc_total,
-            live_q,
-            disjoint_q: live_q,
-            coercion_t_overhead,
-            cert: SubroutineCert {
-                schema: SUBROUTINE_CERT_SCHEMA.to_string(),
-                provider_id: LOOKUP_ANF_PROVIDER_ID.to_string(),
-                implementation_rev: LOOKUP_ANF_IMPL_REV.to_string(),
-                variant: spec.encoding_id.clone(),
-                ty,
-                plan_sha256: plan_sha,
-                notes: vec![
-                    format!("basis={}", basis.as_str()),
-                    format!("coercion_tier={coercion_tier}"),
-                ],
-            },
+            implementation_rev: LOOKUP_ANF_IMPL_REV.to_string(),
+            variant: LOOKUP_ANF_OPTION_ID.to_string(),
+            ty,
+            plan_sha256: sha256_hex(&bytes),
+            notes: vec![
+                format!("family={}", req.shape.family.as_str()),
+                format!("degree={degree}"),
+                format!("m_and={m_and}"),
+                format!("and_pairs={and_pairs} (compute and clean reversible uncompute)"),
+                format!("t={total_t}"),
+                format!("under_coherent_control={under_ctrl} (derived from the readout)"),
+            ],
         };
-        validate_lookup_encoding_contract(req, &output)?;
-
-        Ok(LookupAnfDetailedOutput {
-            output,
-            observed_truth_table_sha256: observed_tt_sha,
-            truth_table_replayed_entries: replayed_entries,
-            verus_packed_replay_verified: verus_packed_replay_ok,
-            coercion_tier,
-            total_t_per_shot,
-            verus_guards_invoked: guards,
+        Ok(AnfLookupReport {
+            cert,
+            m_and,
+            and_pairs,
+            total_t,
+            live_q,
+            closed_form_crosscheck: closed,
+            verus_guards: vec![
+                "forshor_kernel_anf_window::anf_monomial_dag_check".to_string(),
+                "forshor_kernel_anf_window::anf_window_cost_and_liveness_checked".to_string(),
+                "forshor_kernel_anf_window::anf_assurance_ceiling_ok".to_string(),
+            ],
         })
+    }
+
+    /// The degree the family's own monomials reach, which the kernel bound must cover.
+    /// The degree the FULL basis of this family reaches, uncapped: the bound the DAG
+    /// actually needs, so a window too wide for the degree ceiling is refused rather than
+    /// quietly checked against a lower bound.
+    fn needed_degree(req: &QromLookupRequest, degree: u64) -> u64 {
+        let a = req.shape.addr_bits;
+        match req.shape.family {
+            TableFamily::BilinearAnf => a,
+            TableFamily::RollingAnf => degree.max(a),
+            TableFamily::PackedZeroTail => {
+                let p = req.shape.skip_prefix_bits;
+                // the empty-significant-range case is refused by name in build_dag
+                degree.max(if p < a { a - p } else { 0 })
+            }
+            _ => degree,
+        }
+    }
+
+    fn grade_rank(g: AssuranceGrade) -> u8 {
+        match g {
+            AssuranceGrade::S0 => 0,
+            AssuranceGrade::S1 => 1,
+            AssuranceGrade::S2 => 2,
+            AssuranceGrade::S3 => 3,
+            AssuranceGrade::S4 => 4,
+            AssuranceGrade::S5 => 5,
+        }
     }
 }
 
-impl LookupEncodingSlot for AnfLookupProvider {
-    fn slot_id(&self) -> &'static str {
-        "forshor-provider-lookup-anf"
+impl QromLookupProvider for AnfLookupProvider {
+    fn lookup_provider_id(&self) -> &'static str {
+        LOOKUP_ANF_PROVIDER_ID
     }
 
-    fn evaluate_lookup_encoding(
-        &self,
-        req: &LookupEncodingEvalRequest,
-    ) -> Result<LookupEncodingEvalOutput, Refusal> {
-        self.evaluate_detailed(req, AnfBridgeOptions::default())
-            .map(|d| d.output)
+    fn evaluate_qrom_lookup(&self, req: &QromLookupRequest) -> Result<SubroutineCert, Refusal> {
+        self.evaluate_detailed(req).map(|r| r.cert)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forshor_schema::{AnfMonomial, AnfOutputXorMask, AssuranceGrade, ANF_ENCODING_SCHEMA};
+    use forshor_schema::ReadoutTopology;
 
-    fn deg3_gray_spec_with_real_sha(
-        ctrl: bool,
-        mode: AnfUncomputeMode,
-    ) -> LookupEncodingEvalRequest {
-        let mut spec = AnfEncodingSpec {
-            schema: ANF_ENCODING_SCHEMA.to_string(),
-            encoding_id: "custom_gray_deg3_a4".to_string(),
-            input_bits: 4,
-            output_bits: 2,
-            algebraic_degree: 3,
-            input_encoding: AnfIoEncoding::GrayCode,
-            output_encoding: AnfIoEncoding::StandardBinary,
-            uncompute_mode: mode,
-            under_coherent_control: ctrl,
-            under_adjoint: false,
-            monomial_support: vec![
-                AnfMonomial {
-                    mask: 0b0011,
-                    degree: 2,
-                },
-                AnfMonomial {
-                    mask: 0b0111,
-                    degree: 3,
-                },
-            ],
-            monomial_dag: vec![
-                AnfDagNode::Var { id: 0, bit: 0 },
-                AnfDagNode::Var { id: 1, bit: 1 },
-                AnfDagNode::And {
-                    id: 2,
-                    lhs: 0,
-                    rhs: 1,
-                },
-                AnfDagNode::Var { id: 3, bit: 2 },
-                AnfDagNode::And {
-                    id: 4,
-                    lhs: 2,
-                    rhs: 3,
-                },
-            ],
-            output_xor_masks: vec![
-                AnfOutputXorMask {
-                    out_bit: 0,
-                    const_one: false,
-                    node_ids: vec![0, 2, 4],
-                },
-                AnfOutputXorMask {
-                    out_bit: 1,
-                    const_one: false,
-                    node_ids: vec![1, 2],
-                },
-            ],
-            declared_and_nodes: 2,
-            declared_clean_ancilla_peak: 2,
-            equivalence_cert: AnfEquivalenceCert::ExhaustiveTruthTable {
-                target_table_sha256: "0".repeat(64),
+    const SEMI: ReadoutTopology = ReadoutTopology::SemiclassicalSequential { control_wires: 1 };
+    const COHERENT: ReadoutTopology = ReadoutTopology::Coherent;
+
+    fn request(
+        family: TableFamily,
+        a: u64,
+        degree: u8,
+        readout: ReadoutTopology,
+    ) -> QromLookupRequest {
+        QromLookupRequest {
+            variant: QromLookupVariant::AnfMonomial { degree },
+            shape: forshor_components::TableShape {
+                addr_bits: a,
+                n1: None,
+                num_lanes: 1,
+                lane_width: 8,
+                skip_prefix_bits: 0,
+                swap_c: None,
+                cross_nnz: None,
+                family,
+                target_table_sha256: None,
             },
-            claimed_assurance: AssuranceGrade::S5,
-        };
-        let (real_sha, _) = compute_bitsliced_truth_table_sha256(&spec).unwrap();
-        spec.equivalence_cert = AnfEquivalenceCert::ExhaustiveTruthTable {
-            target_table_sha256: real_sha,
-        };
-        LookupEncodingEvalRequest {
-            spec,
-            persistent_q: 10,
-            under_coherent_control: ctrl,
-            under_adjoint: false,
-            claimed_assurance: AssuranceGrade::S5,
+            require_coherent_control: false,
+            require_adjoint: false,
+            claimed_assurance: AssuranceGrade::S3,
+            readout,
+            merged: None,
+        }
+    }
+
+    fn with_digest(mut req: QromLookupRequest, digest: &str) -> QromLookupRequest {
+        req.shape.target_table_sha256 = Some(digest.to_string());
+        req
+    }
+
+    fn binom(n: u64, k: u64) -> u64 {
+        if k > n {
+            return 0;
+        }
+        let mut acc = 1u64;
+        for i in 0..k {
+            acc = acc * (n - i) / (i + 1);
+        }
+        acc
+    }
+
+    fn expect_err(req: &QromLookupRequest) -> Refusal {
+        AnfLookupProvider::new()
+            .evaluate_qrom_lookup(req)
+            .expect_err("expected a refusal")
+    }
+
+    // ---------------------------------------------------------------- pricing
+
+    /// The price is the count of the DAG the option builds: every monomial of degree
+    /// `2..=d` is one AND, and the clean reversible uncompute runs each one again.
+    #[test]
+    fn rolling_anf_prices_the_full_basis_of_its_address() {
+        for a in [4u64, 8, 12] {
+            let rep = AnfLookupProvider::new()
+                .evaluate_detailed(&request(TableFamily::RollingAnf, a, a as u8, SEMI))
+                .unwrap_or_else(|e| panic!("a = {a}: {e:?}"));
+            let expected: u64 = (2..=a).map(|k| binom(a, k)).sum();
+            assert_eq!(rep.m_and, expected, "a = {a}");
+            assert_eq!(expected, (1u64 << a) - a - 1, "the full basis of {a} bits");
+            assert_eq!(rep.and_pairs, 2 * u128::from(expected));
+            assert_eq!(rep.total_t, 8 * u128::from(expected));
+            assert_eq!(rep.live_q, a + 8 + expected);
+            assert_eq!(rep.closed_form_crosscheck, Some(expected));
+        }
+    }
+
+    /// A DAG narrower than the family's full basis computes the window table only if the
+    /// table's missing monomials happen to vanish, which follows from the modulus.
+    #[test]
+    fn a_truncated_rolling_degree_is_refused_as_n_dependent() {
+        for (a, d) in [(4u64, 2u8), (8, 3), (12, 2), (12, 11)] {
+            let err = expect_err(&request(TableFamily::RollingAnf, a, d, SEMI));
+            assert_eq!(err.code, "anf_n_dependent", "a = {a}, d = {d}");
+            assert_eq!(err.class, RefusalClass::Rejection);
+            assert!(err.reason.contains("rolling_anf"), "{}", err.reason);
         }
     }
 
     #[test]
-    fn pc_a2_exhaustive_bitsliced_and_verus_packed_replay_pass() {
-        let p = AnfLookupProvider::new();
-        let req = deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::CleanReversibleBennett);
-        let det = p
-            .evaluate_detailed(&req, AnfBridgeOptions::default())
-            .unwrap();
-        assert_eq!(det.output.and_nodes, 2);
-        assert_eq!(det.output.total_and_pairs, 4);
-        assert_eq!(det.output.live_q, 12); // additive: 10 + 2
-        assert_eq!(det.truth_table_replayed_entries, 16);
-        assert!(det.verus_packed_replay_verified);
-        assert_eq!(det.total_t_per_shot, 16);
+    fn bilinear_anf_at_full_cross_is_the_same_basis_in_another_order() {
+        for (a, n1) in [(4u64, 2u64), (8, 4), (12, 6)] {
+            let n2 = a - n1;
+            let cross = ((1u64 << n1) - 1) * ((1u64 << n2) - 1);
+            let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
+            req.shape.n1 = Some(n1);
+            req.shape.cross_nnz = Some(cross);
+            let rep = AnfLookupProvider::new()
+                .evaluate_detailed(&req)
+                .unwrap_or_else(|e| panic!("a = {a}: {e:?}"));
+            let expected = ((1u64 << n1) - n1 - 1) + ((1u64 << n2) - n2 - 1) + cross;
+            assert_eq!(rep.m_and, expected, "a = {a}, n1 = {n1}");
+            assert_eq!(expected, (1u64 << a) - a - 1, "the whole basis, split in two");
+            assert_eq!(rep.closed_form_crosscheck, Some(expected));
+        }
     }
 
     #[test]
-    fn nc_a2_cl13_and_truth_table_tamper_refused() {
-        let p = AnfLookupProvider::new();
-        // uncompute rule: MeasurementPhaseFixup & CleanReset under coherent control MUST refuse!
-        let bad_mx = deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::MeasurementPhaseFixup);
-        assert_eq!(
-            p.evaluate_lookup_encoding(&bad_mx).unwrap_err().code,
-            "E:measure-under-control"
-        );
-        let bad_rst = deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::CleanReset);
-        assert_eq!(
-            p.evaluate_lookup_encoding(&bad_rst).unwrap_err().code,
-            "E:measure-under-control"
-        );
-
-        // Tampered target_table_sha256 MUST fail closed!
-        let mut tampered =
-            deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::CleanReversibleBennett);
-        tampered.spec.equivalence_cert = AnfEquivalenceCert::ExhaustiveTruthTable {
-            target_table_sha256: "f".repeat(64),
-        };
-        assert_eq!(
-            p.evaluate_lookup_encoding(&tampered).unwrap_err().code,
-            "E:anf-truth-table-mismatch"
-        );
+    fn a_sparse_bilinear_cross_set_is_refused_as_n_dependent() {
+        for (a, n1, cross) in [(8u64, 4u64, 5u64), (8, 4, 0), (12, 6, 20)] {
+            let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
+            req.shape.n1 = Some(n1);
+            req.shape.cross_nnz = Some(cross);
+            let err = AnfLookupProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect_err("a sparse cross set is priced for one modulus only");
+            assert_eq!(err.code, "anf_n_dependent", "a = {a}, cross = {cross}");
+            assert!(err.reason.contains("cross terms"), "{}", err.reason);
+        }
     }
 
     #[test]
-    fn nc_l1_c03_unverified_algebraic_witness_and_duplicate_var_and_refused() {
-        let p = AnfLookupProvider::new();
+    fn packed_zero_tail_prices_only_its_significant_bits() {
+        for (a, skip) in [(4u64, 1u64), (8, 3), (12, 6)] {
+            let sig = a - skip;
+            let mut req = request(TableFamily::PackedZeroTail, a, sig as u8, SEMI);
+            req.shape.skip_prefix_bits = skip;
+            let rep = AnfLookupProvider::new()
+                .evaluate_detailed(&req)
+                .unwrap_or_else(|e| panic!("a = {a}, skip = {skip}: {e:?}"));
+            assert_eq!(rep.m_and, (1u64 << sig) - sig - 1);
+            assert_eq!(rep.closed_form_crosscheck, Some((1u64 << sig) - sig - 1));
+        }
+    }
 
-        // negative control: unverified AlgebraicWitness claiming S5 MUST refuse E:assurance-promotion!
-        let mut alg_s5 =
-            deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::CleanReversibleBennett);
-        alg_s5.spec.input_bits = 20;
-        alg_s5.spec.output_bits = 2;
-        alg_s5.persistent_q = 22;
-        alg_s5.spec.algebraic_degree = 2;
-        alg_s5.spec.monomial_support = vec![AnfMonomial {
-            mask: 0b11,
-            degree: 2,
-        }];
-        alg_s5.spec.monomial_dag = vec![
-            AnfDagNode::Var { id: 0, bit: 0 },
-            AnfDagNode::Var { id: 1, bit: 1 },
-            AnfDagNode::And {
-                id: 2,
-                lhs: 0,
-                rhs: 1,
-            },
-        ];
-        alg_s5.spec.output_xor_masks = vec![
-            AnfOutputXorMask {
-                out_bit: 0,
-                const_one: false,
-                node_ids: vec![2],
-            },
-            AnfOutputXorMask {
-                out_bit: 1,
-                const_one: false,
-                node_ids: vec![0],
-            },
-        ];
-        alg_s5.spec.declared_and_nodes = 1;
-        alg_s5.spec.declared_clean_ancilla_peak = 1;
-        alg_s5.spec.equivalence_cert = AnfEquivalenceCert::AlgebraicWitness {
-            family: AnfWitnessFamily::UnaryShared,
-        };
-        alg_s5.spec.claimed_assurance = AssuranceGrade::S5;
-        alg_s5.claimed_assurance = AssuranceGrade::S5;
-        assert_eq!(
-            p.evaluate_lookup_encoding(&alg_s5).unwrap_err().code,
-            "E:assurance-promotion"
-        );
+    #[test]
+    fn a_truncated_packed_degree_is_refused_as_n_dependent() {
+        let mut req = request(TableFamily::PackedZeroTail, 8, 3, SEMI);
+        req.shape.skip_prefix_bits = 3;
+        let err = expect_err(&req);
+        assert_eq!(err.code, "anf_n_dependent");
+    }
 
-        // Honest S2/MODEL claim succeeds and still runs Verus DAG check!
-        alg_s5.spec.claimed_assurance = AssuranceGrade::S2;
-        alg_s5.claimed_assurance = AssuranceGrade::S2;
-        let det_s2 = p
-            .evaluate_detailed(&alg_s5, AnfBridgeOptions::default())
-            .unwrap();
-        assert_eq!(det_s2.output.cert.ty.cert.grade, AssuranceGrade::S2);
-        assert_eq!(det_s2.output.cert.ty.cert.ceiling, AssuranceGrade::S2);
-        assert!(det_s2
-            .verus_guards_invoked
-            .iter()
-            .any(|g| g.contains("anf_monomial_dag_check")));
+    /// The widest window this option reaches: the FULL basis is what is priced, and the
+    /// DAG check bounds the degree at 16, so 16 address bits is the ceiling in practice.
+    #[test]
+    fn an_anf_lookup_at_the_full_basis_ceiling_prices() {
+        let rep = AnfLookupProvider::new()
+            .evaluate_detailed(&request(TableFamily::RollingAnf, 16, 16, SEMI))
+            .expect("16 address bits price");
+        assert_eq!(rep.m_and, (1u64 << 16) - 16 - 1);
+        assert_eq!(MAX_ANF_DEGREE, 16);
+        assert_eq!(MAX_TABLE_IN_BITS, 27);
+    }
 
-        // negative control: duplicate-Var degenerate And(x_0, x_0) MUST fail closed!
-        let mut dup_var =
-            deg3_gray_spec_with_real_sha(true, AnfUncomputeMode::CleanReversibleBennett);
-        dup_var.spec.monomial_dag = vec![
-            AnfDagNode::Var { id: 0, bit: 0 },
-            AnfDagNode::Var { id: 1, bit: 0 },
-            AnfDagNode::And {
-                id: 2,
-                lhs: 0,
-                rhs: 1,
-            },
-        ];
-        dup_var.spec.output_xor_masks = vec![
-            AnfOutputXorMask {
-                out_bit: 0,
-                const_one: false,
-                node_ids: vec![2],
-            },
-            AnfOutputXorMask {
-                out_bit: 1,
-                const_one: false,
-                node_ids: vec![0],
-            },
-        ];
-        dup_var.spec.declared_and_nodes = 1;
-        dup_var.spec.declared_clean_ancilla_peak = 1;
-        assert_eq!(
-            p.evaluate_lookup_encoding(&dup_var).unwrap_err().code,
-            "E:anf-dag-degenerate-and"
-        );
+    #[test]
+    fn a_window_whose_full_basis_passes_the_degree_ceiling_is_a_limit_refusal() {
+        for (family, a) in [
+            (TableFamily::RollingAnf, 17u64),
+            (TableFamily::RollingAnf, 27),
+            (TableFamily::BilinearAnf, 20),
+        ] {
+            let mut req = request(family, a, 16, SEMI);
+            req.shape.n1 = Some(a / 2);
+            req.shape.cross_nnz = Some(0);
+            let err = expect_err(&req);
+            assert_eq!(err.code, "anf_full_basis_limit", "{} at {a}", family.as_str());
+            assert_eq!(err.class, RefusalClass::Limit);
+        }
+    }
+
+    #[test]
+    fn an_address_past_the_window_ceiling_is_refused() {
+        let err = expect_err(&request(TableFamily::RollingAnf, 28, 2, SEMI));
+        assert_eq!(err.code, "lookup_width_out_of_range");
+        assert_eq!(err.class, RefusalClass::Limit);
+    }
+
+    // ------------------------------------------------- the N-dependent refusal
+
+    #[test]
+    fn anf_n_dependent_refused_with_fix() {
+        let req = request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI);
+        let err = expect_err(&req);
+        assert_eq!(err.code, "anf_n_dependent");
+        assert_eq!(err.class, RefusalClass::Rejection);
+        assert_eq!(row("anf_n_dependent").class, "rule");
+        for family in [
+            "rolling_anf",
+            "bilinear_anf",
+            "packed_zero_tail",
+            "select_swap",
+            "unary_shared",
+        ] {
+            assert!(err.reason.contains(family), "fix misses {family}: {}", err.reason);
+        }
+    }
+
+    /// The counts `oracle/tests/test_binary_lookup.py` executed, as it wrote them.
+    /// Nothing here is typed twice: a drift fails on one side or the other.
+    fn oracle(key: &str) -> u128 {
+        let fixture = include_str!("oracle_counts.json");
+        let needle = format!("\"{key}\":");
+        let at = fixture
+            .find(&needle)
+            .unwrap_or_else(|| panic!("the oracle fixture has no {key}"))
+            + needle.len();
+        let rest = &fixture[at..];
+        let end = rest
+            .find(|c: char| c == ',' || c == '\n' || c == '}')
+            .expect("a value ends");
+        rest[..end].trim().parse().expect("an integer count")
+    }
+
+    /// Parity with the circuit oracle, for every family this option prices: the DAG the
+    /// oracle executed costs two ANDs per monomial (compute and Bennett uncompute).
+    #[test]
+    fn lookup_oracle_parity() {
+        let prov = AnfLookupProvider::new();
+        for a in [4u64, 8, 12] {
+            let rep = prov
+                .evaluate_detailed(&request(TableFamily::RollingAnf, a, a as u8, SEMI))
+                .expect("rolling_anf lookup");
+            assert_eq!(rep.and_pairs, oracle(&format!("rolling_{a}")), "rolling a = {a}");
+            assert_eq!(u128::from(rep.m_and), oracle(&format!("rolling_m_and_{a}")));
+            assert_eq!(rep.total_t, 4 * rep.and_pairs);
+        }
+        for (a, n1) in [(4u64, 2u64), (8, 4), (12, 6)] {
+            let n2 = a - n1;
+            let mut req = request(TableFamily::BilinearAnf, a, a as u8, SEMI);
+            req.shape.n1 = Some(n1);
+            req.shape.cross_nnz = Some(((1u64 << n1) - 1) * ((1u64 << n2) - 1));
+            let rep = prov.evaluate_detailed(&req).expect("bilinear_anf lookup");
+            assert_eq!(
+                rep.and_pairs,
+                oracle(&format!("bilinear_{a}_{n1}")),
+                "bilinear a = {a}"
+            );
+        }
+        for (a, skip) in [(4u64, 1u64), (8, 3), (12, 6)] {
+            let mut req = request(TableFamily::PackedZeroTail, a, (a - skip) as u8, SEMI);
+            req.shape.skip_prefix_bits = skip;
+            let rep = prov.evaluate_detailed(&req).expect("packed_zero_tail lookup");
+            assert_eq!(
+                rep.and_pairs,
+                oracle(&format!("packed_{a}_{skip}")),
+                "packed a = {a}, skip = {skip}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_selectively_skipped_table_is_refused_the_same_way() {
+        // which prefixes may be skipped follows the table's contents, so the cost of this
+        // family depends on the modulus
+        let err = expect_err(&request(TableFamily::SelectiveSkip, 8, 8, SEMI));
+        assert_eq!(err.code, "anf_n_dependent");
+        assert_eq!(err.class, RefusalClass::Rejection);
+        assert!(err.reason.contains("packed_zero_tail"));
+    }
+
+    #[test]
+    fn a_truth_table_digest_is_read_well_enough_to_refuse_it_honestly() {
+        let good = "a".repeat(64);
+        let err = expect_err(&with_digest(
+            request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI),
+            &good,
+        ));
+        assert_eq!(err.code, "anf_n_dependent", "a well-formed digest reaches the family rule");
+        for bad in ["", "ABCD", &"a".repeat(63), &"g".repeat(64)] {
+            let err = expect_err(&with_digest(
+                request(TableFamily::ExhaustiveTruthTable, 8, 8, SEMI),
+                bad,
+            ));
+            assert_eq!(err.code, "table_digest_malformed", "bad digest {bad:?}");
+            assert_eq!(row("table_digest_malformed").class, "rule");
+        }
+        // a digest on an N-independent family is carried, validated and never priced
+        let ok = AnfLookupProvider::new()
+            .evaluate_detailed(&with_digest(
+                request(TableFamily::RollingAnf, 8, 8, SEMI),
+                &good,
+            ))
+            .expect("rolling_anf with a well-formed digest");
+        assert!(ok.m_and > 0);
+    }
+
+    #[test]
+    fn counts_asserted_by_an_external_model_are_refused_the_same_way() {
+        let err = expect_err(&request(TableFamily::UnverifiedExternalModel, 8, 8, SEMI));
+        assert_eq!(err.code, "anf_n_dependent");
+        assert!(err.reason.contains("rolling_anf"));
+    }
+
+    #[test]
+    fn the_n_dependent_families_are_the_only_ones_outside_the_flag() {
+        for f in TableFamily::N_INDEPENDENT {
+            assert!(f.n_independent(), "{}", f.as_str());
+        }
+        assert!(!TableFamily::ExhaustiveTruthTable.n_independent());
+        assert!(!TableFamily::UnverifiedExternalModel.n_independent());
+        assert!(!TableFamily::SelectiveSkip.n_independent());
+    }
+
+    // ------------------------------------------------------- shape and degree
+
+    #[test]
+    fn a_family_that_is_not_a_monomial_dag_is_refused() {
+        for f in [TableFamily::UnaryShared, TableFamily::SelectSwap] {
+            let err = expect_err(&request(f, 8, 8, SEMI));
+            assert_eq!(err.code, "anf_family_not_monomial", "{}", f.as_str());
+        }
+    }
+
+    #[test]
+    fn a_degree_outside_the_admissible_range_is_refused() {
+        for d in [0u8, 1, 17] {
+            let err = expect_err(&request(TableFamily::RollingAnf, 8, d, SEMI));
+            assert_eq!(err.code, "anf_degree_out_of_range", "degree {d}");
+        }
+    }
+
+    #[test]
+    fn a_bilinear_split_without_its_shape_is_refused() {
+        let err = expect_err(&request(TableFamily::BilinearAnf, 8, 8, SEMI));
+        assert_eq!(err.code, "anf_shape_invalid");
+    }
+
+    #[test]
+    fn a_packed_prefix_that_eats_the_address_is_refused() {
+        let mut req = request(TableFamily::PackedZeroTail, 8, 8, SEMI);
+        req.shape.skip_prefix_bits = 8;
+        let err = expect_err(&req);
+        assert_eq!(err.code, "anf_shape_invalid");
+    }
+
+    // ------------------------------------------- derived coherent control only
+
+    #[test]
+    fn declaring_coherent_control_refused() {
+        let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
+        req.require_coherent_control = true;
+        let err = expect_err(&req);
+        assert_eq!(err.code, "coherent_control_declared");
+        assert!(err.reason.contains("readout"), "{}", err.reason);
+    }
+
+    /// Under a coherent readout the lookup still prices: its uncompute is the clean
+    /// reversible one, which is admissible under control.
+    #[test]
+    fn a_coherent_readout_prices_the_reversible_lookup() {
+        let rep = AnfLookupProvider::new()
+            .evaluate_detailed(&request(TableFamily::RollingAnf, 8, 8, COHERENT))
+            .expect("coherent ANF lookup prices");
+        assert!(rep.cert.ty.context.supports_coherent_control);
+        assert!(!rep.cert.ty.context.uses_midcircuit_mx);
+        assert_eq!(rep.and_pairs, 2 * u128::from(rep.m_and));
+    }
+
+    // ------------------------------------------------------------- the rules
+
+    #[test]
+    fn every_refusal_this_crate_emits_is_declared() {
+        let whole = include_str!("lib.rs");
+        // the pricing code only: the tests below name codes too
+        let src = &whole[..whole.find("#[cfg(test)]").expect("a test module")];
+        let mut emitted: Vec<String> = Vec::new();
+        for (idx, _) in src.match_indices("refuse(") {
+            let arg = src[idx + "refuse(".len()..].trim_start();
+            let code = if let Some(q) = arg.strip_prefix('"') {
+                q[..q.find('"').expect("a closing quote")].to_string()
+            } else {
+                let name: String = arg
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                    .collect();
+                match name.as_str() {
+                    "ANF_N_DEPENDENT_CODE" => ANF_N_DEPENDENT_CODE.to_string(),
+                    "TABLE_DIGEST_CODE" => TABLE_DIGEST_CODE.to_string(),
+                    _ => continue,
+                }
+            };
+            if !emitted.contains(&code) {
+                emitted.push(code);
+            }
+        }
+        assert!(emitted.len() >= 11, "found only {emitted:?}");
+        for code in &emitted {
+            assert!(
+                REFUSAL_ROWS.iter().any(|r| &r.code == code),
+                "undeclared refusal code {code}"
+            );
+        }
+        for r in REFUSAL_ROWS {
+            let reachable =
+                emitted.iter().any(|c| c == r.code) || src.contains(&format!("\"{}\"", r.code));
+            assert!(reachable, "declared but never emitted: {}", r.code);
+        }
+        // the digest row is reachable and shares the components layer's wording
+        assert_eq!(row(TABLE_DIGEST_CODE).fix, forshor_components::TABLE_DIGEST_FIX);
+        assert_eq!(row(ANF_N_DEPENDENT_CODE).fix, N_INDEPENDENT_FAMILY_FIX);
+    }
+
+    #[test]
+    fn an_assurance_claim_above_the_ceiling_is_refused_not_clamped() {
+        for grade in [AssuranceGrade::S4, AssuranceGrade::S5] {
+            let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
+            req.claimed_assurance = grade;
+            let err = expect_err(&req);
+            assert_eq!(err.code, "anf_assurance_promotion", "{grade:?}");
+            assert_eq!(err.class, RefusalClass::Rejection);
+        }
+        for grade in [AssuranceGrade::S0, AssuranceGrade::S3] {
+            let mut req = request(TableFamily::RollingAnf, 8, 8, SEMI);
+            req.claimed_assurance = grade;
+            let cert = AnfLookupProvider::new()
+                .evaluate_qrom_lookup(&req)
+                .expect("a claim at or below the ceiling prices");
+            assert_eq!(cert.ty.cert.grade, grade, "the claim is carried, not clamped");
+            assert_eq!(cert.ty.cert.ceiling, LOOKUP_ANF_CEILING);
+        }
+    }
+
+    #[test]
+    fn no_clamping_arithmetic_on_the_pricing_path() {
+        let banned = concat!("satur", "ating_"); // the clamping family of methods
+        assert!(!include_str!("lib.rs").contains(banned));
     }
 }

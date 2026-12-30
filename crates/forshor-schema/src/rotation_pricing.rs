@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 use crate::envelope::{AssuranceGrade, CostBasis, Refusal, RefusalClass};
+use crate::sampler::SeedPolicy;
 
 /// Reduced exact arbitrary-precision rational `num / den` with `den > 0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,6 +281,46 @@ pub fn ceil_log2_inv(eps_num: &BigUint, eps_den: &BigUint) -> Result<u64, Refusa
     Ok(k)
 }
 
+/// The finest per-rotation precision a direct rotation is priced at: `DIRECT_FLOOR_NUM / 10^DIRECT_FLOOR_DEN_EXP10`.
+pub const DIRECT_FLOOR_NUM: u32 = 1;
+pub const DIRECT_FLOOR_DEN_EXP10: u32 = 60;
+
+/// Why a direct rotation cannot be priced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectRefusal {
+    /// The per-rotation precision is zero (or its denominator is).
+    Zero,
+    /// The per-rotation precision is finer than `1e-60`.
+    BelowFloor,
+    /// The bit count overflowed (`E:cost-overflow`).
+    Overflow,
+}
+
+/// The direct-rotation bound (concept: what a DIRECT rotation costs below the live table; see
+/// [`constructive_bound_t_per_rot`] for the legacy constructive mode and the fallback/mixed estimate).
+/// In the convention of the certified rows (row `(den, T)` is precision `1 / (2 * den)` at
+/// `T = 4 * ceil(log2(den)) + 10`, all 64 reproduced): `k = ceil(log2(eps_den / (2 * eps_num)))` (at least 1),
+/// `T = 4k + 10`. Integer bit lengths and shifts only; precision finer than the `1e-60` floor is refused.
+pub fn direct_ext_bound(eps_num: &BigUint, eps_den: &BigUint) -> Result<(u32, u64), DirectRefusal> {
+    if eps_num.is_zero() || eps_den.is_zero() {
+        return Err(DirectRefusal::Zero);
+    }
+    let floor_den = BigUint::from(10u32).pow(DIRECT_FLOOR_DEN_EXP10);
+    if eps_num * &floor_den < eps_den * DIRECT_FLOOR_NUM {
+        return Err(DirectRefusal::BelowFloor);
+    }
+    let twice = eps_num * 2u32;
+    let k = if &twice > eps_den {
+        1
+    } else {
+        u32::try_from(ceil_log2_inv(&twice, eps_den).map_err(|_| DirectRefusal::Overflow)?)
+            .map_err(|_| DirectRefusal::Overflow)?
+    };
+    Ok((k, 4 * u64::from(k) + 10))
+}
+
+/// Legacy constructive-bound pricing mode only (concept: `4 * ceil(log2(1/eps)) + 10`, no halving); rotations
+/// below the sampled panel, of every mode, are priced by [`direct_ext_bound`], not this.
 /// Constructive direct-synthesis upper bound `4 * ceil(log2(1/eps)) + 10` T per rotation,
 /// `ceil(log2(1/eps))` from [`ceil_log2_inv`] (integer bit-lengths, zero floating point).
 pub fn constructive_bound_t_per_rot(eps_num: &BigUint, eps_den: &BigUint) -> Result<u128, Refusal> {
@@ -767,6 +808,7 @@ impl RotationPricingMode {
 /// Exact integer validation of feeder mode parameters (executed unconditionally, even when `rotations == 0`).
 fn validate_mode_params(
     mode: RotationPricingMode,
+    seed: &SeedPolicy,
     rotations: u128,
     eps_num: &BigUint,
     eps_den: &BigUint,
@@ -851,12 +893,22 @@ fn validate_mode_params(
             catalyst_bits,
             fresh_rng,
         } => {
-            if !fresh_rng {
-                return Err(Refusal::new(
-                    "E:seed-not-fresh",
-                    RefusalClass::Rejection,
-                    "mixed_rounding_b1 requires fresh_rng=true (independent per-shot randomness; correlated seed lottery refused)",
-                ));
+            match seed {
+                SeedPolicy::FreshPerSiteShot if !fresh_rng => {
+                    return Err(Refusal::new(
+                        "E:seed-not-fresh",
+                        RefusalClass::Rejection,
+                        "mixed_rounding_b1 requires fresh_rng=true (independent per-shot randomness; correlated seed lottery refused)",
+                    ));
+                }
+                SeedPolicy::Fixed { .. } if fresh_rng => {
+                    return Err(Refusal::new(
+                        "E:seed-policy-conflict",
+                        RefusalClass::Rejection,
+                        "mixed_rounding_b1 declares fresh_rng=true under a fixed seed; a fixed seed is not a fresh draw",
+                    ));
+                }
+                _ => {}
             }
             if !(4..=64).contains(&catalyst_bits) {
                 return Err(Refusal::new(
@@ -874,17 +926,33 @@ fn validate_mode_params(
                     ),
                 ));
             }
-            // Quadratic mixed-rounding diamond bound: pi^2 / (2 * 2^(2*p)) < 5 / 2^(2*p) < eps
-            // checked STRICTLY on `precision_bits` (NEVER decoupled via `catalyst_bits`!);
-            // equality is refused.
-            let lhs = eps_den * 5u32;
-            let rhs = eps_num << ((2 * precision_bits) as usize);
-            if lhs >= rhs {
+            // Fresh draws: quadratic mixed-rounding diamond bound pi^2 / (2 * 2^(2*p)) < 5 / 2^(2*p) < eps
+            // (equality is refused).
+            // Fixed seed: the linear deterministic bound pi / 2^p < eps. Checked STRICTLY on
+            // `precision_bits` (NEVER decoupled via `catalyst_bits`!).
+            let (bound_num, bound_den) = rounding_bound_per_site(seed, true, precision_bits);
+            if !bound_within_eps(&bound_num, &bound_den, eps_num, eps_den, true) {
+                if seed.is_fresh() {
+                    return Err(Refusal::new(
+                        "E:mixed-rounding-eps",
+                        RefusalClass::Rejection,
+                        format!(
+                            "mixed_rounding_b1 precision_bits={precision_bits} violates quadratic error bound 5/2^(2p) < eps"
+                        ),
+                    ));
+                }
+                let r = rotations.max(1);
+                let total = BigRat::from_biguints(bound_num * BigUint::from(r), bound_den)?;
+                let pool = BigRat::from_biguints(eps_num * BigUint::from(r), eps_den.clone())?;
                 return Err(Refusal::new(
-                    "E:mixed-rounding-eps",
+                    "seed_not_fresh",
                     RefusalClass::Rejection,
                     format!(
-                        "mixed_rounding_b1 precision_bits={precision_bits} violates quadratic error bound 5/2^(2p) < eps"
+                        "a fixed seed is priced at its deterministic bound: the deterministic total {} \
+                         ({r} sites x pi/2^{precision_bits}) is not strictly below the pool {} ({r} sites x eps); \
+                         fresh per-site draws would be charged 5/2^(2p) per site",
+                        total.to_decimal_string(6),
+                        pool.to_decimal_string(6)
                     ),
                 ));
             }
@@ -992,7 +1060,14 @@ pub fn price_rotations(
     eps_num: &BigUint,
     eps_den: &BigUint,
 ) -> Result<RotationPriceResult, Refusal> {
-    price_rotations_sited(mode, rotations, eps_num, eps_den, None)
+    price_rotations_sited_and_seeded(
+        mode,
+        &SeedPolicy::FreshPerSiteShot,
+        rotations,
+        eps_num,
+        eps_den,
+        None,
+    )
 }
 
 /// [`price_rotations`] with the T of one catalytic site kick. `MixedRoundingB1` turns
@@ -1007,6 +1082,44 @@ pub fn price_rotations_sited(
     eps_den: &BigUint,
     site_t: Option<u64>,
 ) -> Result<RotationPriceResult, Refusal> {
+    price_rotations_sited_and_seeded(
+        mode,
+        &SeedPolicy::FreshPerSiteShot,
+        rotations,
+        eps_num,
+        eps_den,
+        site_t,
+    )
+}
+
+/// [`price_rotations`] under a declared [`SeedPolicy`]. The T count is the circuit's and does
+/// not depend on the seed; the seed only decides which rounding bound must fit `eps`
+/// (`mixed_rounding_b1`: quadratic for fresh per-site draws, linear for a fixed seed). Every other
+/// mode synthesizes deterministically and prices identically under either policy.
+pub fn price_rotations_seeded(
+    mode: RotationPricingMode,
+    seed: &SeedPolicy,
+    rotations: u128,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+) -> Result<RotationPriceResult, Refusal> {
+    let default_site_t = match mode {
+        RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => {
+            u64::from(catalyst_bits).checked_mul(4)
+        }
+        _ => None,
+    };
+    price_rotations_sited_and_seeded(mode, seed, rotations, eps_num, eps_den, default_site_t)
+}
+
+fn price_rotations_sited_and_seeded(
+    mode: RotationPricingMode,
+    seed: &SeedPolicy,
+    rotations: u128,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+    site_t: Option<u64>,
+) -> Result<RotationPriceResult, Refusal> {
     // Always validate 0 < eps_num <= eps_den unconditionally (even when rotations == 0).
     if eps_num.is_zero() || eps_den.is_zero() || eps_num > eps_den {
         return Err(Refusal::new(
@@ -1015,7 +1128,7 @@ pub fn price_rotations_sited(
             "rotation epsilon must satisfy 0 < eps_num <= eps_den",
         ));
     }
-    validate_mode_params(mode, rotations, eps_num, eps_den)?;
+    validate_mode_params(mode, seed, rotations, eps_num, eps_den)?;
     if rotations == 0 {
         return Ok(RotationPriceResult {
             mode,
@@ -1223,6 +1336,49 @@ type Rational = BigRat;
 pub const SAMPLED_MEAN_SCHEMA: &str = "forshor.sampled_mean/v1";
 pub const SAMPLED_MEAN_TABLE_JSON: &str = include_str!("sampled_mean_v1.json");
 
+/// `pi < 314159265358979323846264338328 / 10^29`: the rational upper bound every deterministic
+/// rounding bound uses.
+pub fn pi_upper() -> (BigUint, BigUint) {
+    (
+        BigUint::from(314_159_265_358_979_323_846_264_338_328u128),
+        BigUint::from(10u32).pow(29),
+    )
+}
+
+/// Per-site rounding distance `(num, den)` of a `bits`-bit kickback.
+///
+/// Mixed rounding with fresh per-site draws averages the two neighbouring grid angles:
+/// `pi^2 / (2 * 4^bits) < 5 / 4^bits`. Deterministic rounding, and mixed rounding whose draws
+/// come from a fixed seed (every shot the same unitary; two sites reading one draw are
+/// correlated), is charged the linear bound `pi / 2^bits`.
+pub fn rounding_bound_per_site(seed: &SeedPolicy, mixed_rounding: bool, bits: u64) -> (BigUint, BigUint) {
+    if mixed_rounding && seed.is_fresh() {
+        (BigUint::from(5u32), BigUint::one() << ((2 * bits) as usize))
+    } else {
+        let (n, d) = pi_upper();
+        (n, d << (bits as usize))
+    }
+}
+
+/// `bound_num / bound_den <= eps_num / eps_den`, exactly.
+/// `strict == false`: `bound <= eps` (the fresh-draw precision check, unchanged).
+/// `strict == true`: `bound < eps`, the pool rule every fixed-seed decision uses.
+fn bound_within_eps(
+    bound_num: &BigUint,
+    bound_den: &BigUint,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+    strict: bool,
+) -> bool {
+    let lhs = bound_num * eps_den;
+    let rhs = eps_num * bound_den;
+    if strict {
+        lhs < rhs
+    } else {
+        lhs <= rhs
+    }
+}
+
 /// Rotation synthesis protocol whose sampled mean T is charged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1230,6 +1386,9 @@ pub enum RotationMode {
     Direct,
     Fallback,
     Mixed,
+    /// A rotation spent as one word of the frozen pool: priced by [`frozen_words_price`], never by
+    /// the sampled table (which holds no rows for it, so [`sampled_mean_t`] refuses it).
+    FrozenWords,
 }
 
 impl RotationMode {
@@ -1247,8 +1406,8 @@ impl RotationMode {
 ///
 /// `in_panel == true`: `row_eps` is the grid eps of the table row used and `mean_T` its sampled
 /// mean. `in_panel == false` (the site eps is finer than every row of the mode): `row_eps` is the
-/// site eps itself and `mean_T` is the constructive direct bound `4 * ceil(log2(1/eps)) + 10`
-/// ([`constructive_bound_t_per_rot`]), an upper estimate, so a caller that ignores the flag still
+/// site eps itself and `mean_T` is the upper estimate below the panel for every mode: [`direct_ext_bound`]
+/// (fallback and mixed keep this price until the extended table lands), so a caller that ignores the flag still
 /// never under-charges; the option built on it is not rankable.
 #[allow(non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1257,6 +1416,17 @@ pub struct SampledMean {
     pub mean_T: Rational,
     pub in_panel: bool,
 }
+
+impl SampledMean {
+    /// Ranking reads the panel flag: a price below the measured panel is an upper estimate and does not rank.
+    pub fn rankable(&self) -> bool {
+        self.in_panel
+    }
+}
+
+/// Class and sentence of the not-yet-rankable state (priced, unranked, waiting for the extended table).
+pub const BELOW_PANEL_WAIT_CLASS: &str = "wait";
+pub const BELOW_PANEL_WAIT_MESSAGE: &str = "Rejected for ranking: precision finer than 1e-15 is outside the measured rotation table; the row is priced as its receipt's basis says and ranks once the extended table lands. Fix: raise delta or wait for the extended table.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampledMeanRow {
@@ -1370,9 +1540,19 @@ pub fn lookup_sampled_mean(
     Ok(match at_or_finer {
         Some(r) => SampledMean { row_eps: r.eps.clone(), mean_T: r.mean_t.clone(), in_panel: true },
         None => {
-            let bound = constructive_bound_t_per_rot(eps.num.magnitude(), &eps.den)?;
-            SampledMean { row_eps: eps.clone(), mean_T: BigRat::from_u128(bound, 1)?, in_panel: false }
+            let (_, t) = direct_ext_bound(eps.num.magnitude(), &eps.den).map_err(|e| match e {
+                DirectRefusal::Overflow => {
+                    Refusal::new("E:cost-overflow", RefusalClass::Limit, "direct bound bit count overflow")
+                }
+                _ => Refusal::new(
+                    "E:direct-below-floor",
+                    RefusalClass::Limit,
+                    "per-rotation precision is finer than 1e-60",
+                ),
+            })?;
+            SampledMean { row_eps: eps.clone(), mean_T: BigRat::from_u128(u128::from(t), 1)?, in_panel: false }
         }
+
     })
 }
 
@@ -1386,6 +1566,82 @@ fn sampled_mean_rows() -> Result<&'static [SampledMeanRow], Refusal> {
 /// Sampled mean T per rotation for `mode` at site precision `eps`, from the pinned table.
 pub fn sampled_mean_t(mode: RotationMode, eps: &Rational) -> Result<SampledMean, Refusal> {
     lookup_sampled_mean(sampled_mean_rows()?, mode, eps)
+}
+
+/// Price of one mixed-fallback site under its seed policy.
+///
+/// `share` is the site's error share `s` (operator-norm / half-diamond units, the ledger's unit).
+/// `item` is the full certified distance the site adds to the exact ledger; `mean` is the
+/// sampled-average T charged per site, read from the pinned table at `table_eps` for `priced_as`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeededSitePrice {
+    pub seed_policy: SeedPolicy,
+    pub priced_as: RotationMode,
+    pub table_eps: Rational,
+    pub mean: SampledMean,
+    pub item: Rational,
+}
+
+impl SeededSitePrice {
+    pub fn receipt(&self) -> serde_json::Value {
+        let mut r = serde_json::json!({
+            "seed_policy": self.seed_policy.name(),
+            "priced_as": match self.priced_as {
+                RotationMode::Direct => "direct",
+                RotationMode::Fallback => "fallback",
+                RotationMode::Mixed => "mixed",
+                RotationMode::FrozenWords => "frozen_words",
+            },
+            "table_eps": rat_str(&self.table_eps),
+            "mean_T": rat_str(&self.mean.mean_T),
+            "in_panel": self.mean.in_panel,
+            "item": rat_str(&self.item),
+        });
+        if let Some(c) = self.seed_policy.commitment_hex() {
+            r["seed_commitment"] = serde_json::json!(c);
+        }
+        r
+    }
+}
+
+fn rat_str(r: &Rational) -> String {
+    format!("{}/{}", r.num, r.den)
+}
+
+/// Price one mixed-fallback site at share `s` (half-diamond ledger units).
+///
+/// Every table row is read at `eps_dia = 2s`, as v1.1.0 keys fallback and mixed_fallback rates by
+/// the same `x = log2(1 / (2 * share))`.
+/// * Fresh per-site draws: the mixed row at `eps_dia`; the item stays `s` (full certified
+///   distance, no extra half for randomization).
+/// * Fixed seed, `max_component_distance_dia` known: the same circuit (the mixed row at
+///   `eps_dia`), and the item is the deterministic bound. `max_component_distance_dia` is the
+///   table's certified DIAMOND distance of the worst component; the half-diamond ledger item is
+///   `d / 2` (the same convention as item `s` for `eps_dia = 2s`). The caller passes the column
+///   value of the row `eps_dia` rounds down to, unconverted; the halving happens here only.
+/// * Fixed seed, no such row: the site is priced as `fallback` at the same share (the fallback row
+///   at `eps_dia`, item `s`), and the receipt says so.
+pub fn price_mixed_site(
+    seed: &SeedPolicy,
+    share: &Rational,
+    max_component_distance_dia: Option<&Rational>,
+) -> Result<SeededSitePrice, Refusal> {
+    if !share.is_positive() {
+        return Err(sampled_mean_refusal("a mixed site's share must be positive"));
+    }
+    let eps_dia = share.mul_u128(2);
+    let (priced_as, item) = match (seed, max_component_distance_dia) {
+        (SeedPolicy::FreshPerSiteShot, _) => (RotationMode::Mixed, share.clone()),
+        (SeedPolicy::Fixed { .. }, Some(d)) => {
+            if !d.is_positive() {
+                return Err(sampled_mean_refusal("max_component_distance must be positive"));
+            }
+            (RotationMode::Mixed, d.div_u128(2)?)
+        }
+        (SeedPolicy::Fixed { .. }, None) => (RotationMode::Fallback, share.clone()),
+    };
+    let mean = sampled_mean_t(priced_as, &eps_dia)?;
+    Ok(SeededSitePrice { seed_policy: *seed, priced_as, table_eps: eps_dia, mean, item })
 }
 
 #[cfg(test)]
@@ -1938,17 +2194,17 @@ mod sampled_mean_tests {
     #[test]
     fn sampled_mean_out_of_panel_flags() {
         for mode in [RotationMode::Direct, RotationMode::Fallback, RotationMode::Mixed] {
-            // finer than every row: the constructive direct bound 4*ceil(log2(1/eps)) + 10, never less
+            // finer than every row: every mode charges `direct_ext_bound` (k = ceil(log2(1/(2 eps))))
+            // and is flagged out of panel (unranked), never less than the finest row
             for (k, bits) in [(16u32, 54u128), (20, 67)] {
                 let fine = sampled_mean_t(mode, &pow10(k)).unwrap();
-                assert!(!fine.in_panel);
+                assert!(!fine.in_panel && !fine.rankable());
                 assert_eq!(fine.row_eps, pow10(k));
-                assert_eq!(fine.mean_T, BigRat::from_u128(4 * bits + 10, 1).unwrap());
                 let ten = BigUint::from(10u32).pow(k);
-                assert_eq!(
-                    fine.mean_T,
-                    BigRat::from_u128(constructive_bound_t_per_rot(&BigUint::one(), &ten).unwrap(), 1).unwrap()
-                );
+                let (kk, t) = direct_ext_bound(&BigUint::one(), &ten).unwrap();
+                assert_eq!(u128::from(kk), bits - 1);
+                assert_eq!(fine.mean_T, BigRat::from_u128(u128::from(t), 1).unwrap());
+                assert_eq!(fine.mean_T, BigRat::from_u128(4 * (bits - 1) + 10, 1).unwrap());
                 let finest = sampled_mean_t(mode, &pow10(15)).unwrap();
                 assert!(fine.mean_T.cmp_rat(&finest.mean_T) == Ordering::Greater);
             }
@@ -1958,6 +2214,15 @@ mod sampled_mean_tests {
             let edge = sampled_mean_t(mode, &pow10(15)).unwrap();
             assert!(edge.in_panel);
         }
+    }
+
+    #[test]
+    fn mixed_k20_is_priced_unranked_and_k12_ranks() {
+        let fine = sampled_mean_t(RotationMode::Mixed, &pow10(20)).unwrap();
+        assert!(!fine.rankable());
+        assert_eq!(fine.mean_T, BigRat::from_u128(4 * 66 + 10, 1).unwrap());
+        assert!(sampled_mean_t(RotationMode::Mixed, &pow10(12)).unwrap().rankable());
+        assert!(BELOW_PANEL_WAIT_MESSAGE.contains("Fix:") && BELOW_PANEL_WAIT_CLASS == "wait");
     }
 
     #[test]
@@ -2028,5 +2293,282 @@ mod sampled_mean_tests {
                 assert!(!hit, "float token {b:?} on line {}", i + 1);
             }
         }
+    }
+}
+
+// --- Frozen words ------------------------------------------------------------------------
+//
+// The Ross-Selinger readout and the catalyst preparation spend a fixed pool of pre-synthesised
+// Clifford+T words, one per rotation exponent k = 2..=33 (the rotation by 2*pi/2^k). Each word
+// is pinned data: its T count is the number of T gates in its pulse string, and its synthesis
+// error is the exact operator-norm distance the pool was published with. This is the one place
+// those words are priced; every consumer reads them here, through `RotationMode::FrozenWords`.
+
+/// SHA-256 of the published word pool these entries were read from.
+pub const FROZEN_WORD_POOL_SHA256: &str = "6ba13439056c45387a672f95e5d3718f1a343a78419783406c26d2c16540f3ba";
+
+/// The smallest and largest rotation exponent the pool holds a word for.
+pub const FROZEN_WORD_MIN_K: u64 = 2;
+pub const FROZEN_WORD_MAX_K: u64 = 33;
+
+/// One frozen word: its T count and its exact synthesis error, as a decimal fraction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrozenWord {
+    pub t: u64,
+    pub error_num: &'static str,
+    pub error_den: &'static str,
+}
+
+/// The pool, in order k = 2..=33.
+pub const FROZEN_WORDS: [FrozenWord; 32] = [
+    FrozenWord { t: 0, error_num: "25453051058539575038344632992258291108026873549438964014420685979081239", error_den: "1524291284333980581729295522359944485228807686848130444755447734192076044345588681699368214386470689042884243711624327585667956874652483059712" },
+    FrozenWord { t: 1, error_num: "19521086575380355743778038392777354313732965581713494554000342750729741", error_den: "762145642166990290864647761179972242614403843424065222377723867096038022172794340849684107193235344521442121855812163792833978437326241529856" },
+    FrozenWord { t: 132, error_num: "40736944841477549771000334365712239035397525107015296903296205165510953", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 124, error_num: "14013620681662994803341359105565495024801677925959831530643216861038535", error_den: "121416805764108066932466369176469931665150427440758720078238275608681517825325531136" },
+    FrozenWord { t: 126, error_num: "64693699118110058104833755672471837921809091381625756141531283323551973", error_den: "971334446112864535459730953411759453321203419526069760625906204869452142602604249088" },
+    FrozenWord { t: 128, error_num: "40095340239034621347084954478802459673512520464261459248360267462250799", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 130, error_num: "62849387853184660106124835398722079552363844731654762306828815625030803", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 128, error_num: "8446326775243637378971148554150786080267012035680716505911866515258291", error_den: "60708402882054033466233184588234965832575213720379360039119137804340758912662765568" },
+    FrozenWord { t: 128, error_num: "43888777545888234056789462151282437431807332064210568513247150781296629", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 130, error_num: "13912980290234329935541333802968976901039778707921448279215936001377345", error_den: "121416805764108066932466369176469931665150427440758720078238275608681517825325531136" },
+    FrozenWord { t: 130, error_num: "32616329020572562276579530371368153326135339208061970666927511219408343", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 132, error_num: "16827453784424811650413937863142964870859362909812060671028992608169141", error_den: "121416805764108066932466369176469931665150427440758720078238275608681517825325531136" },
+    FrozenWord { t: 130, error_num: "41856033758365301852901169211957603462048249044202109067676213409110873", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 130, error_num: "14795884653730091798508028180918795014742864074012272150201420102780453", error_den: "121416805764108066932466369176469931665150427440758720078238275608681517825325531136" },
+    FrozenWord { t: 130, error_num: "8377325994837632623284536915939761651036232060836741389244057538482073", error_den: "60708402882054033466233184588234965832575213720379360039119137804340758912662765568" },
+    FrozenWord { t: 128, error_num: "97809222636601023083383044935403396834089720184919837191423013934315241", error_den: "1942668892225729070919461906823518906642406839052139521251812409738904285205208498176" },
+    FrozenWord { t: 130, error_num: "37673587425023624192665800875310703601280509871458666720562714015805161", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 130, error_num: "58677066278348338391100568604515823600494042586808404434443663277366187", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 132, error_num: "40686759206682920922125346574382897714133470229722253736577221851903287", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 126, error_num: "80492734589141097910468667358905259044917703952869931409241296019864097", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 132, error_num: "81276445205099590868535406905674737510215098462185587536913823232631123", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 130, error_num: "79593511726461727132512267127663186268667710238758926650195907902511883", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 130, error_num: "81698689907041610654571846063930949231856903187771574398886461834546093", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 126, error_num: "39384696355880831002614147377289256265779596273308521763400362132984401", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 126, error_num: "76203177252956820432632852233014763897610269630327263024252154106201039", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 130, error_num: "79883435478894559436267562670711955057499226525936970932613622230574505", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 134, error_num: "42696985308469998699538717476168304354986411388547578155432773716671183", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 130, error_num: "84037331623564434264405819065455652667923368382573312723985169441800817", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 138, error_num: "85670388563079155866636693293503624699545568500579336713764401506823749", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 138, error_num: "85769926571656898609181726063936541918873738777251134339118272217471493", error_den: "485667223056432267729865476705879726660601709763034880312953102434726071301302124544" },
+    FrozenWord { t: 138, error_num: "42918731379154743791355102684139511291954813770255678344757425852092009", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+    FrozenWord { t: 140, error_num: "42924253514953447384708143436863911235249186539929930069303277856073781", error_den: "242833611528216133864932738352939863330300854881517440156476551217363035650651062272" },
+];
+
+
+/// The pool's word for the rotation exponent `k`, or `None` outside `2..=33`.
+pub fn frozen_word(k: u64) -> Option<&'static FrozenWord> {
+    if !(FROZEN_WORD_MIN_K..=FROZEN_WORD_MAX_K).contains(&k) {
+        return None;
+    }
+    let idx = usize::try_from(k - FROZEN_WORD_MIN_K).ok()?;
+    FROZEN_WORDS.get(idx)
+}
+
+/// What a run of frozen words costs: the exact T and the exact summed synthesis error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrozenWordsPrice {
+    pub t: u128,
+    pub error: BigRat,
+}
+
+/// Price `count` copies of the word for each `(k, count)`: T and synthesis error both add.
+pub fn frozen_words_price(uses: &[(u64, u128)]) -> Result<FrozenWordsPrice, Refusal> {
+    let mut t: u128 = 0;
+    let mut error = BigRat::zero();
+    for (k, count) in uses {
+        let word = frozen_word(*k).ok_or_else(|| {
+            Refusal::new(
+                "frozen_word_missing",
+                RefusalClass::Rejection,
+                format!("the frozen pool holds words for exponents 2..=33, and a rotation by 2*pi/2^{k} was asked for"),
+            )
+        })?;
+        let words_t = u128::from(word.t)
+            .checked_mul(*count)
+            .ok_or_else(|| Refusal::new("E:cost-overflow", RefusalClass::Limit, "frozen word T overflow"))?;
+        t = t
+            .checked_add(words_t)
+            .ok_or_else(|| Refusal::new("E:cost-overflow", RefusalClass::Limit, "frozen word T overflow"))?;
+        let e = BigRat::parse_str_pair(word.error_num, word.error_den)?;
+        error = error.add(&e.mul_u128(*count));
+    }
+    Ok(FrozenWordsPrice { t, error })
+}
+
+#[cfg(test)]
+mod frozen_word_tests {
+    use super::*;
+
+    #[test]
+    fn the_pool_spans_the_published_exponents() {
+        assert!(frozen_word(1).is_none());
+        assert!(frozen_word(34).is_none());
+        assert_eq!(frozen_word(2).map(|w| w.t), Some(0));
+        assert_eq!(frozen_word(33).map(|w| w.t), Some(140));
+    }
+
+    #[test]
+    fn the_catalyst_preparation_costs_the_published_count() {
+        let uses: Vec<(u64, u128)> = (2..=33).map(|k| (k, 1)).collect();
+        assert_eq!(frozen_words_price(&uses).unwrap().t, 3917);
+    }
+
+    #[test]
+    fn the_words_are_not_exact_so_their_error_is_charged() {
+        // the readout at exponent width 4096: exponent k is spent 4097 - k times, k = 2..=26
+        let uses: Vec<(u64, u128)> = (2..=26).map(|k| (k, u128::from(4097 - k as u32))).collect();
+        let price = frozen_words_price(&uses).unwrap();
+        assert_eq!(price.t, 12_119_450);
+        // the published bound on the readout's word error: 1.26e-8 < sum <= 1.265e-8
+        let lo = BigRat::parse_str_pair("126", "10000000000").unwrap();
+        let hi = BigRat::parse_str_pair("1265", "100000000000").unwrap();
+        assert_eq!(price.error.cmp_rat(&lo), Ordering::Greater);
+        assert_ne!(price.error.cmp_rat(&hi), Ordering::Greater);
+        for w in FROZEN_WORDS {
+            assert_ne!(w.error_num, "0", "every frozen word carries a nonzero synthesis error");
+        }
+    }
+
+    #[test]
+    fn the_sampled_table_does_not_price_frozen_words() {
+        let eps = BigRat::parse_str_pair("1", "1000000").unwrap();
+        assert!(sampled_mean_t(RotationMode::FrozenWords, &eps).is_err());
+    }
+}
+
+#[cfg(test)]
+mod seed_policy_tests {
+    use super::*;
+    use crate::sampler::SeedPolicy;
+
+    fn rat(n: u128, d: u128) -> Rational {
+        BigRat::from_u128(n, d).unwrap()
+    }
+
+    fn fixed() -> SeedPolicy {
+        SeedPolicy::Fixed { commitment: [0xab; 32] }
+    }
+
+    fn mixed_mode(p: u64, fresh_rng: bool) -> RotationPricingMode {
+        RotationPricingMode::MixedRoundingB1 { precision_bits: p, catalyst_bits: 32, fresh_rng }
+    }
+
+    #[test]
+    fn default_seed_policy_is_fresh_and_byte_identical() {
+        assert_eq!(SeedPolicy::default(), SeedPolicy::FreshPerSiteShot);
+        let eps_n = BigUint::from(1u32);
+        let eps_d = BigUint::from(10u32).pow(9);
+        let modes = [
+            RotationPricingMode::RossSelingerFit,
+            RotationPricingMode::ConstructiveBound4Log10,
+            RotationPricingMode::DeferredUnpriced,
+            mixed_mode(20, true),
+        ];
+        for mode in modes {
+            for r in [0u128, 1, 7, 1_000_000] {
+                let plain = price_rotations(mode, r, &eps_n, &eps_d).unwrap();
+                let seeded =
+                    price_rotations_seeded(mode, &SeedPolicy::FreshPerSiteShot, r, &eps_n, &eps_d).unwrap();
+                assert_eq!(serde_json::to_vec(&plain).unwrap(), serde_json::to_vec(&seeded).unwrap());
+            }
+        }
+        // The fresh-draw refusals are unchanged too.
+        let stale = price_rotations(mixed_mode(20, false), 3, &eps_n, &eps_d).unwrap_err();
+        assert_eq!(stale.code, "E:seed-not-fresh");
+        let coarse = price_rotations(mixed_mode(4, true), 3, &eps_n, &eps_d).unwrap_err();
+        assert_eq!(coarse.code, "E:mixed-rounding-eps");
+        // A fresh mixed site keeps item s at eps_dia = 2s and the mixed sampled mean.
+        let s = rat(1, 2_000_000_000_000);
+        let p = price_mixed_site(&SeedPolicy::FreshPerSiteShot, &s, None).unwrap();
+        assert_eq!(p.priced_as, RotationMode::Mixed);
+        assert_eq!(p.item, s);
+        assert_eq!(p.table_eps, rat(1, 1_000_000_000_000));
+        assert_eq!(p.mean, sampled_mean_t(RotationMode::Mixed, &rat(1, 1_000_000_000_000)).unwrap());
+        assert_eq!(p.receipt()["seed_policy"], "fresh_per_site_shot");
+        assert_eq!(p.receipt()["priced_as"], "mixed");
+    }
+
+    #[test]
+    fn shared_draw_prices_at_deterministic_bound() {
+        // Two sites read one draw: each is charged the linear deterministic bound pi/2^b,
+        // never the quadratic mixed item 5/2^(2b).
+        let b = 20u64;
+        let (fn_, fd) = rounding_bound_per_site(&SeedPolicy::FreshPerSiteShot, true, b);
+        assert_eq!((fn_, fd), (BigUint::from(5u32), BigUint::one() << 40usize));
+        let (sn, sd) = rounding_bound_per_site(&fixed(), true, b);
+        let (pn, pd) = pi_upper();
+        assert_eq!((sn.clone(), sd.clone()), (pn, pd << 20usize));
+        // deterministic rounding (no mixing) is the same linear bound under either policy
+        assert_eq!(rounding_bound_per_site(&SeedPolicy::FreshPerSiteShot, false, b), (sn, sd));
+        // T is the same circuit: identical price.
+        let eps_n = BigUint::from(1u32);
+        let eps_d = BigUint::from(1_000u32);
+        let fresh = price_rotations(mixed_mode(b, true), 2, &eps_n, &eps_d).unwrap();
+        let shared = price_rotations_seeded(mixed_mode(b, false), &fixed(), 2, &eps_n, &eps_d).unwrap();
+        assert_eq!(fresh.total_t_num, shared.total_t_num);
+        assert_eq!(fresh.total_t_den, shared.total_t_den);
+        assert_eq!(fresh.basis, shared.basis);
+    }
+
+    #[test]
+    fn fixed_seed_mixed_fallback_prices_component_bound() {
+        let s = rat(1, 2_000_000_000_000);
+        // Row present: the row's certified diamond max_component_distance d enters the
+        // half-diamond ledger as d / 2; T is the mixed mean at eps_dia = 2s.
+        let d = rat(3, 10_000_000);
+        let p = price_mixed_site(&fixed(), &s, Some(&d)).unwrap();
+        assert_eq!(p.priced_as, RotationMode::Mixed);
+        assert_eq!(p.item, rat(3, 20_000_000));
+        assert_eq!(p.table_eps, rat(1, 1_000_000_000_000));
+        assert_eq!(p.mean, sampled_mean_t(RotationMode::Mixed, &rat(1, 1_000_000_000_000)).unwrap());
+        assert_eq!(p.receipt()["seed_policy"], "fixed");
+        assert_eq!(p.receipt()["priced_as"], "mixed");
+        // Row absent: priced as fallback at the same share, keyed like v1.1.0 at eps_dia = 2s.
+        let p = price_mixed_site(&fixed(), &s, None).unwrap();
+        assert_eq!(p.priced_as, RotationMode::Fallback);
+        assert_eq!(p.item, s);
+        assert_eq!(p.table_eps, rat(1, 1_000_000_000_000));
+        assert_eq!(p.mean, sampled_mean_t(RotationMode::Fallback, &rat(1, 1_000_000_000_000)).unwrap());
+        let r = p.receipt();
+        assert_eq!(r["seed_policy"], "fixed");
+        assert_eq!(r["priced_as"], "fallback");
+        assert_eq!(r["seed_commitment"], "ab".repeat(32));
+        assert!(price_mixed_site(&fixed(), &s, Some(&BigRat::zero())).is_err());
+    }
+
+    #[test]
+    fn fixed_seed_over_pool_refused() {
+        // b = 12: the deterministic bound pi/4096 ~ 7.67e-4 is above eps = 1e-4, while the
+        // fresh quadratic bound 5/2^24 ~ 2.98e-7 fits.
+        let eps_n = BigUint::from(1u32);
+        let eps_d = BigUint::from(10_000u32);
+        assert!(price_rotations(mixed_mode(12, true), 2, &eps_n, &eps_d).is_ok());
+        let r = price_rotations_seeded(mixed_mode(12, false), &fixed(), 2, &eps_n, &eps_d).unwrap_err();
+        assert_eq!(r.code, "seed_not_fresh");
+        assert_eq!(r.class, RefusalClass::Rejection);
+        assert!(r.reason.contains("deterministic total"), "{}", r.reason);
+        assert!(r.reason.contains("not strictly below"), "{}", r.reason);
+        assert!(r.reason.contains("total 0.001534"), "{}", r.reason); // 2 * pi / 4096 = 0.0015339...
+        assert!(r.reason.contains("pool 0.000200"), "{}", r.reason); // 2 * 1e-4
+        // A deterministic total exactly at the pool is refused (strict <): pi_up/2^20 per site.
+        let (pn, pd) = pi_upper();
+        let pd = pd << 20usize;
+        let at = price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &pn, &pd).unwrap_err();
+        assert_eq!(at.code, "seed_not_fresh");
+        // one unit above the bound is accepted
+        assert!(price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &(&pn * 2u32 + 1u32), &(&pd * 2u32)).is_ok());
+        // A fixed seed that fits is priced, not refused.
+        assert!(price_rotations_seeded(mixed_mode(20, false), &fixed(), 2, &eps_n, &eps_d).is_ok());
+        // Declaring fresh_rng under a fixed seed is a contradiction.
+        let c = price_rotations_seeded(mixed_mode(20, true), &fixed(), 2, &eps_n, &eps_d).unwrap_err();
+        assert_eq!(c.code, "E:seed-policy-conflict");
+    }
+
+    #[test]
+    fn rng_stream_id_alone_stays_model() {
+        // The schema side: only a fixed seed makes the rounding deterministic.
+        assert!(!SeedPolicy::FreshPerSiteShot.rounding_is_deterministic());
+        assert!(fixed().rounding_is_deterministic());
     }
 }

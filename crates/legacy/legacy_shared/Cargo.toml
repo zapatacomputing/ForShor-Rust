@@ -15,5 +15,6 @@ serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
 adder_split = { path = "../../kernel/adder_split" }
 hrs_signed_leaf = { path = "../../kernel/hrs_signed_leaf" }
+forshor-schema = { path = "../../forshor-schema" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
 method_rules = { path = "../../kernel/method_rules" }

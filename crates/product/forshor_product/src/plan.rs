@@ -266,7 +266,7 @@ fn price(
         let mut tof = 0u64;
         let mut add = 0u64;
         let mut extra = 0u64;
-        let gidney = req.adder.gidney();
+        let gidney = req.adder.is_gidney();
         for op in &req.bands[band as usize].ops {
             match op[0] {
                 2 => {

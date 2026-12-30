@@ -8,6 +8,7 @@ mod leaf;
 mod parse;
 mod phase;
 
+use forshor_schema::PricedAdder;
 use legacy_shared::precision::{self, Scale};
 use legacy_shared::selection::{self, Cut, Selection};
 use legacy_shared::HybridCost as Cost;
@@ -115,7 +116,7 @@ impl Run {
         );
     }
 
-    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, gidney: bool) -> Result<()> {
+    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, adder: PricedAdder) -> Result<()> {
         let native = int(&sites["peak"]["cmpLowM"])?;
         if options.route == "A"
             && !options
@@ -132,7 +133,7 @@ impl Run {
             );
         } else {
             // scaled_route_cost(2347) at the declared adder, independent of the PP.
-            let (ands, workspace) = legacy_shared::scaled_member::cost(options.route, WORK as u64, gidney)
+            let (ands, workspace) = legacy_shared::scaled_member::cost(options.route, WORK as u64, adder)
                 .ok_or("unknown scaled member")?;
             let cost = Cost {
                 base: 4 * ands,
@@ -145,7 +146,7 @@ impl Run {
                 2 * ROUNDS,
                 cost,
                 workspace,
-                json!({"scaled":options.route, "adder": if gidney {"gidney"} else {"cuccaro"}}),
+                json!({"scaled":options.route, "adder": adder.id()}),
             );
         }
         Ok(())
@@ -348,8 +349,8 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
         0,
         json!("odd modulus"),
     );
-    let gidney = legacy_shared::scaled_member::declared_gidney(request)?;
-    run.scaled(options, sites, parts, gidney)?;
+    let adder = legacy_shared::scaled_member::declared_adder(request)?;
+    run.scaled(options, sites, parts, adder)?;
 
     // #397 hybrid_census.expected_sites, grouped. The coherent exponent IQFT
     // occurs once, while measured feedback has one rotation per later round.

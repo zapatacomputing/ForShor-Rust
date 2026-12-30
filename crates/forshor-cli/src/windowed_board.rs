@@ -1,0 +1,211 @@
+//! The full board's windowed modular-exponentiation option.
+//!
+//! A full-board submission may name a windowed design as its modular exponentiation.
+//! This module is the one place that wires that design up: it injects every collaborator
+//! the windowed provider composes (the table lookup, the table erase and the three window
+//! sites) as a trait object, decodes the design into the typed design tree, and prices
+//! that tree with the one design pricer. Nothing here composes a price: the run's T and
+//! its peak are the fold's, and this module only reads them off.
+//!
+//! No board is added. The design arrives on the existing full board, as its submitted
+//! modular exponentiation.
+
+use forshor_components::{
+    QromLookupProvider, QromLookupRequest, QromLookupVariant, TypedSubroutineProvider,
+    UnlookupPhaseFixupProvider, WindowSiteRequest,
+};
+use forshor_provider_lookup_anf::AnfLookupProvider;
+use forshor_provider_merged_window::MergedWindowProvider;
+use forshor_provider_pinned_site::PinnedSiteProvider;
+use forshor_provider_windowed_modexp::{
+    is_wait, receipt_with_cost, WindowedCollaborators, WindowedModExp,
+    WINDOWED_POLICY_SITE_PENDING,
+};
+use forshor_schema::adder_choice::AdderChoice;
+use forshor_schema::rational::Rational;
+use forshor_schema::windowed::{SiteRef, WindowedRequest};
+use forshor_schema::{ContextAlgebra, Refusal, RefusalClass, SubroutineCert};
+use serde_json::{json, Value};
+
+use crate::accounting::DeltaSpec;
+use crate::design::tokens_sha256;
+
+/// A full-board request that names a windowed design and a historical head: the windowed
+/// option has no historical form to replay.
+pub const WINDOWED_HISTORICAL_UNSUPPORTED: &str = "windowed_historical_unsupported";
+
+/// Routes a lookup request to the option that prices that variant. The windowed
+/// provider never names either of them: it asks this one trait object.
+struct LookupRouter {
+    merged: MergedWindowProvider,
+    anf: AnfLookupProvider,
+}
+
+impl QromLookupProvider for LookupRouter {
+    fn lookup_provider_id(&self) -> &'static str {
+        "forshor/lookup-router@1.1.1"
+    }
+
+    fn evaluate_qrom_lookup(&self, req: &QromLookupRequest) -> Result<SubroutineCert, Refusal> {
+        match req.variant {
+            QromLookupVariant::MergedWindow => self.merged.evaluate_qrom_lookup(req),
+            _ => self.anf.evaluate_qrom_lookup(req),
+        }
+    }
+}
+
+/// Routes a site request to the provider that holds it: the built-in catalog for a
+/// pinned site, the board session for a participant policy.
+struct SiteRouter {
+    pinned: PinnedSiteProvider,
+}
+
+impl TypedSubroutineProvider for SiteRouter {
+    type Request = WindowSiteRequest;
+
+    fn provider_id(&self) -> &'static str {
+        "forshor/window-site-router@1.1.1"
+    }
+
+    fn implementation_rev(&self) -> &'static str {
+        "window_site_router_v1"
+    }
+
+    fn context_algebra(&self, req: &Self::Request) -> ContextAlgebra {
+        self.pinned.context_algebra(req)
+    }
+
+    fn evaluate_typed(&self, req: &Self::Request) -> Result<SubroutineCert, Refusal> {
+        match &req.source {
+            SiteRef::Pinned { .. } => self.pinned.evaluate_typed(req),
+            SiteRef::Policy { .. } => Err(Refusal::new(
+                WINDOWED_POLICY_SITE_PENDING,
+                RefusalClass::Unsupported,
+                "rule: a participant policy installed as a window site is priced by the board that \
+                 scores that policy, and this binary does not yet carry that seam. Fix: name a \
+                 built-in site, or submit the policy on its own board",
+            )),
+        }
+    }
+}
+
+fn refusal_reply(stage: &str, r: &Refusal) -> Value {
+    let mut reply = json!({
+        "ok": false,
+        "stage": stage,
+        "state": "refused",
+        "board": "full",
+        "reason": r.code,
+        "refusal": r,
+        "refusal_object": crate::refusal_object::refusal_object(&r.code),
+    });
+    if is_wait(&r.code) {
+        // waits for a later release; the design itself is not rejected
+        reply["class"] = Value::String("wait".to_string());
+    }
+    reply
+}
+
+/// The reply to a windowed design sent with a historical head.
+pub fn historical_refusal() -> Value {
+    refusal_reply(
+        "parse",
+        &Refusal::new(
+            WINDOWED_HISTORICAL_UNSUPPORTED,
+            RefusalClass::Rejection,
+            "rule: a windowed modular exponentiation is priced as submitted, and a historical head has no windowed form to replay. Fix: drop head from the request",
+        ),
+    )
+}
+
+/// Price a windowed design submitted on the full board. The adder is selected on the
+/// request, exactly as it is everywhere else.
+pub fn evaluate(
+    submitted: &Value,
+    delta: &DeltaSpec,
+    msg: &serde_json::Map<String, Value>,
+) -> Value {
+    let adder = match AdderChoice::from_request(msg) {
+        Ok(a) => a,
+        Err(e) => return refusal_reply("parse", &e),
+    };
+    let req = match WindowedRequest::from_value(submitted) {
+        Ok(r) => r,
+        Err(e) => return refusal_reply("parse", &e),
+    };
+    let delta_rat = match Rational::new(delta.num.clone(), delta.den.clone()) {
+        Ok(d) => d,
+        Err(e) => {
+            return refusal_reply(
+                "parse",
+                &Refusal::new(e, RefusalClass::Rejection, "delta is not an exact rational"),
+            )
+        }
+    };
+    let lookup = LookupRouter { merged: MergedWindowProvider::new(), anf: AnfLookupProvider::new() };
+    let erase = MergedWindowProvider::new();
+    let site = SiteRouter { pinned: PinnedSiteProvider::new() };
+    let collab = WindowedCollaborators {
+        lookup: &lookup,
+        erase: &erase as &dyn UnlookupPhaseFixupProvider,
+        site: &site,
+    };
+    let design = match WindowedModExp::new().decode(&req, adder, &collab) {
+        Ok(d) => d,
+        Err(e) => return refusal_reply("pricing", &e),
+    };
+    let cost = match forshor_cost::design::price(&design.tree, &design.registry, &delta_rat) {
+        Ok(c) => c,
+        Err(e) => return refusal_reply("pricing", &e),
+    };
+    let block = match receipt_with_cost(&design, &cost) {
+        Ok(b) => b,
+        Err(e) => return refusal_reply("pricing", &e),
+    };
+    let (tokens, table) = match design.tree.to_tokens() {
+        Ok(t) => t,
+        Err(e) => return refusal_reply("pricing", &e),
+    };
+    // the block is the one place the strict count and the run's T kind are computed
+    let strict = block["strict_qubits"].clone();
+    let t_kind = block["t_kind"].clone();
+    let mut reply = json!({
+        "ok": true,
+        "stage": "resolved",
+        "state": "windowed",
+        "board": "full",
+        "bill": {
+            "Q": cost.peak_qubits,
+            "Q_strict": strict,
+            "T_num": cost.t_exact.num().to_string(),
+            "T_den": cost.t_exact.den().to_string(),
+            "T_ceil": cost.t_exact.ceil().to_string(),
+            "T_kind": t_kind,
+            "toffoli": cost.toffoli,
+        },
+        "receipt": {"windowed": block},
+        // the record the cross-check consumes: the design tree this price was folded over
+        "circuit_ir": {
+            "schema": crate::design::TOKENS_SCHEMA,
+            "tokens_sha256": tokens_sha256(&tokens),
+            "tokens": tokens.len(),
+            "nodes": table.len(),
+        },
+        "rankable": design.rankable,
+        "option": design.option_id,
+        "hosted_verdict": false,
+        "qualified": false,
+    });
+    if let Some(c) = reply["receipt"]["windowed"].get("class").cloned() {
+        reply["class"] = c;
+    }
+    if let Some(r) = reply["receipt"]["windowed"].get("reason").cloned() {
+        reply["reason"] = r;
+    }
+    reply
+}
+
+/// Whether a full-board submission names a windowed modular exponentiation.
+pub fn submitted_modexp(choices: &Value) -> Option<&Value> {
+    choices.get("submitted_modexp")
+}

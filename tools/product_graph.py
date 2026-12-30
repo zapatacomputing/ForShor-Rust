@@ -1,4 +1,4 @@
-"""Canonical 82-crate ForShor-Rust workspace profile & product extern-digest verifier."""
+"""Canonical 91-crate ForShor-Rust workspace profile & product extern-digest verifier."""
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
@@ -35,11 +35,13 @@ EXPECTED_VERUS_CRATES = (
     "exact_budget",
     "native_guards",
     "order_finding_s5",
+    "pebble",
     "gadget_dag_core",
     "rns_arith_s5_core",
     "f2_phase_verus",
     "forshor-kernel-op-ir",
     "forshor-kernel-toomcook-fast",
+    "forshor-kernel-windowed",
     "b3_atlas",
     "design_fold",
     "design_decode",
@@ -53,6 +55,9 @@ EXPECTED_VERUS_CRATES = (
     "forshor-kernel-mb-linear-qft",
     "forshor-kernel-ip-modmul",
     "forshor-kernel-synth-seven",
+    "census_budget",
+    "quotient_width",
+    "dirty_adder",
 )
 
 S5_AENEAS_CRATES = (
@@ -168,7 +173,7 @@ def declare_canonical_root(root: Path, fixture_profile, fixture_lock_text: str) 
     _req(ws_data.get("workspace", {}).get("resolver") == "3", "workspace resolver")
     _req(ws_data.get("profile", {}).get("release") == {"overflow-checks": True, "strip": "debuginfo"},
          "workspace release profile")
-    _req(len(members) == len(set(members)) and len(members) == 82, "workspace member coverage")
+    _req(len(members) == len(set(members)) and len(members) == 91, "workspace member coverage")
     for fdir in fixture_profile.dirs.values():
         _req(fdir in members, f"missing fixture member {fdir}")
     _req((root / "Cargo.lock.fixtures").read_text(encoding="utf-8") == fixture_lock_text,
@@ -295,8 +300,6 @@ def _expected_stage_dir(pkg: str, ws_rel: str) -> str:
         return ws_rel.split("/", 2)[2]
     if ws_rel.startswith("crates/components/"):
         return f"components/{ws_rel.split('/', 2)[2]}"
-    if ws_rel.startswith("crates/providers/"):
-        return f"providers/{ws_rel.split('/', 2)[2].replace('-', '_')}"
     if ws_rel.startswith("crates/legacy/"):
         return f"legacy/{ws_rel.split('/', 2)[2]}"
     if ws_rel.startswith("providers/"):
@@ -353,7 +356,7 @@ def _verify_argv_and_depinfo(pkg: str, meta: dict, art: dict, is_verus: bool) ->
 def verify_product_build(ws_root: Path, manifest: dict, fixture_profile, fixture_lock_text: str,
                          *, expected_extern_digests: dict[str, str] | None = None,
                          check_disk: bool = True) -> dict:
-    """Verify the 69-crate product Cargo+Verus build manifest & extern digests."""
+    """Verify the 81-crate product Cargo+Verus build manifest & extern digests."""
     declared = declare_canonical_root(ws_root, fixture_profile, fixture_lock_text)
     pkg_meta = declared["packages"]
     product_pkgs = {p: m for p, m in pkg_meta.items() if p not in fixture_profile.dirs}
@@ -402,7 +405,7 @@ def verify_product_build(ws_root: Path, manifest: dict, fixture_profile, fixture
     if manifest.get("adverse") or mut_total > 0:
         mbc = manifest.get("mutants_by_crate")
         _req(isinstance(mbc, dict) and set(mbc) == set(EXPECTED_VERUS_CRATES),
-             "per-crate mutant coverage must cover all 29 Verus crates")
+             "per-crate mutant coverage must cover all 34 Verus crates")
         for vc in EXPECTED_VERUS_CRATES:
             _req(isinstance(mbc[vc], int) and mbc[vc] >= 1, f"missing Verus mutant coverage for {vc}")
         _req(sum(mbc.values()) == mut_total, "mutants_by_crate sum mismatch")

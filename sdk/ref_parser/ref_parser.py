@@ -331,6 +331,14 @@ def validate_request_bytes(raw: bytes) -> RefVerdict:
                     raise ParseError("E:parse-unknown-field", "archive_override: head must be sole field and string")
             elif "request" not in checked and not (board == "full" and "phaseProductEntry" in checked):
                 raise ParseError("E:parse-unknown-field", f"missing_product on board {board!r}")
+            req_obj = checked.get("request")
+            if isinstance(req_obj, dict) and req_obj.get("adder") == "takahashi_dirty":
+                var = req_obj.get("dirty_target_toffoli") or req_obj.get("variant")
+                if var not in ("clean_helper_4t", "ancilla_free_7t"):
+                    raise ParseError(
+                        "toffoli_variant_required",
+                        "takahashi_dirty requires dirty_target_toffoli in {clean_helper_4t, ancilla_free_7t}",
+                    )
         if board == "qft":
             if sum(1 for k in ("width", "rounds", "widths") if k in checked) != 1:
                 raise ParseError("E:parse-unknown-field", "qft requires exactly one of width/rounds/widths")

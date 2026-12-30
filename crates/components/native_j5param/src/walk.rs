@@ -2,6 +2,7 @@
 //! variable templates. The shared row engine owns splitting, NAF and masks.
 use super::{row::Band, Result};
 use borrow_primitive::{compensation, taps};
+use forshor_schema::PricedAdder;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -113,7 +114,7 @@ impl Counts {
 
 pub struct Walk {
     signed_leaf: bool,
-    gidney: bool,
+    adder: PricedAdder,
     tap_merge: bool,
     bands: Vec<Band>,
     products: BTreeMap<(u32, u32), Counts>,
@@ -124,7 +125,7 @@ impl Walk {
     pub fn new(bands: &[Value]) -> Result<Self> {
         Ok(Self {
             signed_leaf: false,
-            gidney: false,
+            adder: PricedAdder::Cuccaro,
             tap_merge: false,
             bands: bands.iter().map(Band::parse).collect::<Result<_>>()?,
             products: BTreeMap::new(),
@@ -143,8 +144,8 @@ impl Walk {
 
     /// Price every shave term's adders as Gidney 2018 adders (`term_adders`):
     /// a + (a-1) ANDs and a clean carries live during the departure.
-    pub fn with_gidney(mut self, gidney: bool) -> Self {
-        self.gidney = gidney;
+    pub fn with_adder(mut self, adder: PricedAdder) -> Self {
+        self.adder = adder;
         self
     }
 
@@ -192,7 +193,7 @@ impl Walk {
                 let lin = if nb > 0 && z64 > 0 { nb + z64 } else { 0 };
                 counts.phase((nb * z64, lin))?;
             }
-            let rows: Vec<_> = band.rows(x, z, self.gidney).collect();
+            let rows: Vec<_> = band.rows(x, z, self.adder).collect();
             for (left, right) in rows {
                 if left.signed != right.signed {
                     return Err("nonuniform AF row sign".into());

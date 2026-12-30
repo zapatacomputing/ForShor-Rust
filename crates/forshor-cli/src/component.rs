@@ -15,6 +15,7 @@
 //! `load_free_leaf_p` leaf also reports any bare T gates as "t_gates", included in T.
 
 use crate::json::{self, Result};
+use forshor_schema::PricedAdder;
 use serde_json::{json, Map, Value};
 
 const MAX_WIDTH: u64 = 2048;
@@ -35,12 +36,8 @@ fn flag(obj: &Map<String, Value>, key: &str) -> Result<bool> {
     }
 }
 
-fn gidney(obj: &Map<String, Value>) -> Result<bool> {
-    match obj.get("adder").map(|v| v.as_str()) {
-        None | Some(Some("cuccaro")) => Ok(false),
-        Some(Some("gidney")) => Ok(true),
-        _ => Err("adder"),
-    }
+fn adder(obj: &Map<String, Value>) -> Result<PricedAdder> {
+    PricedAdder::priced(obj.get("adder")).ok_or("adder")
 }
 
 fn reply(component: &str, toffoli: u64, and: u64, rotations: u64, ancilla: u64, circuit: &str) -> Value {
@@ -52,7 +49,8 @@ fn reply(component: &str, toffoli: u64, and: u64, rotations: u64, ancilla: u64, 
 /// rows along the shorter operand (min T), the row register the longer one.
 /// Gidney adds give the priced leaf exactly (`leaf_tariff_rect`); Cuccaro
 /// adds give the min-Q leaf, (wx+wz)+max+2 ancillas at +18-24% T.
-fn product_leaf(wx: u64, wz: u64, gidney: bool) -> (u64, u64, u64) {
+fn product_leaf(wx: u64, wz: u64, adder: PricedAdder) -> (u64, u64, u64) {
+    let gidney = adder.is_gidney();
     let (long, short) = (wx.max(wz), wx.min(wz));
     // Forward block; the uncompute repeats it (ANDs <-> measured ANDs).
     let cells = short * long + wx + wz;
@@ -92,7 +90,7 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                 return Err("component_shift");
             }
             let _ = flag(obj, "subtract")?; // a subtraction is the same circuit
-            let g = gidney(obj)?;
+            let g = adder(obj)?.is_gidney();
             let (units, anc) = tariffs::add_circuit(w as u32, shift as u32, sliced, g);
             let (tof, and) = if g { (0, units) } else { (units, 0) };
             Ok(reply("adder", tof, and, 0, anc, if g { "gidney2018-add" } else { "cuccaro2004-modadd" }))
@@ -121,13 +119,13 @@ pub fn evaluate(data: &Value) -> Result<Value> {
             let ctrl_q = |need: u64, reg: u64| if controlled { need.max(reg + 1) } else { need };
             match json::opt_str(obj, "form")?.unwrap_or("product") {
                 "product" => {
-                    let g = gidney(obj)?;
+                    let g = adder(obj)?.is_gidney();
                     let rot = wx + wz;
                     let (tof, ands, need) = if g {
                         let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                         (t, a, forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false))
                     } else {
-                        product_leaf(wx, wz, false)
+                        product_leaf(wx, wz, PricedAdder::Cuccaro)
                     };
                     let circuit = if g { "product-leaf/gidney-rows-min" } else { "product-leaf/cuccaro-min-q" };
                     Ok(reply("leaf", tof, ands + ctrl_ands(rot), rot, ctrl_q(need, wx + wz), circuit))

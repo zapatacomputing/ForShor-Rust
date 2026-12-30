@@ -2,6 +2,7 @@
 //! Zero Lean, zero shell, `#![forbid(unsafe_code)]`, 17 Verus `--no-cheating` crates,
 //! 6 S5 Aeneas-extracted Lean kernels, 15 retained boards.
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 mod accounting;
 mod allocation;
 mod b3_atlases;
@@ -23,6 +24,7 @@ mod rules_table;
 mod size;
 mod subroutine_cli;
 mod transforms;
+mod windowed_board;
 
 use crate::json::{object, tag, Result};
 use serde_json::{json, Value};
@@ -122,7 +124,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 32,
+        "verus_crates": 34,
     })
 }
 
@@ -1020,8 +1022,8 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
             let eps_down = transforms::lower(&half_n, &eps_den)?;
             let rate = native_synthesis::preparation_rate(half_n.clone(), eps_den, eps_down, synth)
                 .map_err(|e| {
-                    if e == "R:synthesis-table: finer than direct grid" {
-                        "direct_precision_unavailable"
+                    if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                        "direct_below_floor"
                     } else {
                         "synthesis_method"
                     }
@@ -1075,7 +1077,43 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         Value::Null
     };
 
-    Ok(json!({
+    // The receipt records `rotation_price` for every direct rotation finer than 2^-56 (both LIVE_TABLE and BOUND),
+    // and for every rotation below the live table or the measured panel (marked BOUND and unranked, class `wait`).
+    // Rows inside the <= 56-bit table or the panel carry no such record (byte-identical replies).
+    let (rot_price_info, eps_den_for_rot) =
+        if matches!(synth, "direct" | "fallback" | "mixed_fallback") && !total_rots.is_zero() {
+            let eps_den = &half_d * &total_rots;
+            let priced = match synth {
+                "direct" => native_synthesis::direct_rotation_price(
+                    &half_n,
+                    &eps_den,
+                    native_synthesis::RotationBasis::V111Live,
+                ),
+                "fallback" => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Fallback,
+                    &half_n,
+                    &eps_den,
+                ),
+                _ => native_synthesis::sampled_rotation_price(
+                    forshor_schema::rotation_pricing::RotationMode::Mixed,
+                    &half_n,
+                    &eps_den,
+                ),
+            };
+            let info = match priced {
+                Ok(p) if !p.rankable => Some((Some(p), true)),
+                Ok(p) if synth == "direct" && native_synthesis::is_finer_than_56_bits(&half_n, &eps_den) => {
+                    Some((Some(p), false))
+                }
+                // Past the 1e-60 floor a fallback or mixed site is still below the panel: unranked, no direct bound to name.
+                Err(native_synthesis::DirectRefusal::BelowFloor) if synth != "direct" => Some((None, true)),
+                _ => None,
+            };
+            (info, eps_den)
+        } else {
+            (None, BigUint::one())
+        };
+    let mut reply = json!({
         "ok": true,
         "board": "qft",
         "stage": "qft",
@@ -1113,7 +1151,37 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if let Some((price, unranked_wait)) = rot_price_info {
+        let sampled_sha = digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+        reply["rotation_price"] = match price {
+            Some(price) => native_synthesis::rotation_price_receipt_json(
+                &price,
+                &half_n,
+                &eps_den_for_rot,
+                &sampled_sha,
+            ),
+            None => {
+                let eps = forshor_schema::Rational::new(half_n.clone(), eps_den_for_rot.clone())
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|_| format!("{half_n}/{eps_den_for_rot}"));
+                json!({
+                    "basis": "BOUND",
+                    "t_per_rotation": Value::Null,
+                    "k": Value::Null,
+                    "eps": eps,
+                })
+            }
+        };
+        if unranked_wait {
+            reply["rankable"] = json!(false);
+            reply["ranking"] = json!({
+                "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+            });
+        }
+    }
+    Ok(reply)
 }
 
 /// Standalone comparator pricing board (`scratch` vs `hrs` / `HRS-PP-hybrid`).
@@ -1328,15 +1396,19 @@ fn evaluate_comparator_board(
     } else {
         let eps_den = &avail_d * &total_rots;
         let eps_down = transforms::lower(&avail_n, &eps_den)?;
-        let rate = native_synthesis::preparation_rate(avail_n, eps_den, eps_down, synth).map_err(
-            |e| {
-                if e == "R:synthesis-table: finer than direct grid" {
-                    "direct_precision_unavailable"
-                } else {
-                    "synthesis_method"
-                }
-            },
-        )?;
+        let rate = native_synthesis::preparation_rate(
+            avail_n.clone(),
+            eps_den.clone(),
+            eps_down,
+            synth,
+        )
+        .map_err(|e| {
+            if e == native_synthesis::DIRECT_BELOW_FLOOR {
+                "direct_below_floor"
+            } else {
+                "synthesis_method"
+            }
+        })?;
         let cf = comp_base.to_string().parse::<f64>().unwrap_or(0.0)
             + comp_rots.to_string().parse::<f64>().unwrap_or(0.0) * rate;
         let tf = total_base.to_string().parse::<f64>().unwrap_or(0.0)
@@ -1357,7 +1429,7 @@ fn evaluate_comparator_board(
     let live_q = ledger["Q_live"].as_u64().unwrap_or(0) + synth_anc;
     let disj_q = ledger["Q_disjoint"].as_u64().unwrap_or(live_q) + synth_anc;
 
-    Ok(json!({
+    let mut reply = json!({
         "ok": true,
         "board": "comparator",
         "stage": "comparator",
@@ -1391,7 +1463,34 @@ fn evaluate_comparator_board(
         "c_post": "UNPRICED",
         "qualified": false,
         "hosted_verdict": false,
-    }))
+    });
+    if synth == "direct" && !total_rots.is_zero() {
+        let eps_den = &avail_d * &total_rots;
+        if native_synthesis::is_finer_than_56_bits(&avail_n, &eps_den) {
+            if let Ok(price) = native_synthesis::direct_rotation_price(
+                &avail_n,
+                &eps_den,
+                native_synthesis::RotationBasis::V111Live,
+            ) {
+                let sampled_sha =
+                    digest(forshor_schema::rotation_pricing::SAMPLED_MEAN_TABLE_JSON.as_bytes());
+                reply["rotation_price"] = native_synthesis::rotation_price_receipt_json(
+                    &price,
+                    &avail_n,
+                    &eps_den,
+                    &sampled_sha,
+                );
+                if !price.rankable {
+                    reply["rankable"] = json!(false);
+                    reply["ranking"] = json!({
+                        "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                        "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                    });
+                }
+            }
+        }
+    }
+    Ok(reply)
 }
 
 fn parse_u128_field(v: &Value) -> Option<u128> {
@@ -2082,6 +2181,21 @@ impl Session {
         };
         let delta = accounting::DeltaSpec::parse_opt(msg.get("delta"))?;
         let historical = msg.contains_key("head");
+        // The full board's windowed modular exponentiation is an option on this board,
+        // not a board of its own: the design carries its own schedule, lookup, sites and
+        // readout, so it is decoded into the typed design tree and priced by the one
+        // design pricer, and never reaches the composition below.
+        if kind == 2 {
+            if let Some(modexp) = msg
+                .get("submitted")
+                .and_then(|s| windowed_board::submitted_modexp(s))
+            {
+                if historical {
+                    return Ok(windowed_board::historical_refusal());
+                }
+                return Ok(windowed_board::evaluate(modexp, &delta, msg));
+            }
+        }
         if kind != 2 && msg.contains_key("power_order") {
             return Err("full_only_fields");
         }
@@ -2401,10 +2515,12 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                Err("direct_below_floor") => return Err("direct_below_floor"),
                 // Two engines disagreeing on one circuit is a fault, not an unpriced choice.
                 Err(UNPRICED_RESULT) => return Err(UNPRICED_RESULT),
                 Err(reason @ ("kick_b3_atlas" | "R:leaf-no-site" | "phase_leaf_beside_kick_form"
-                    | "j5_hybrid_kick_form")) => return Err(reason),
+                    | "j5_hybrid_kick_form" | "measure_under_control" | "seed_not_fresh"
+                    | "a2z_not_phase_triple_product")) => return Err(reason),
                 Err(reason @ ("component_timeout" | "census_budget_exceeded" | "component_worker_error")) => {
                     return Err(reason)
                 }
@@ -2522,9 +2638,24 @@ impl Session {
             binding["delta"] = d_val.clone();
         }
         let method_digest = digest(&bytes(&binding));
+        let rot_receipt = if !historical {
+            accounting::direct_rotation_receipt_for_bill(&bill, &binding, &delta)
+        } else {
+            None
+        };
         let mut out = json!({"ok":true,"stage":"resolved","state":state,"board":board,
             "binding_sha256":method_digest,"product":product_evidence,"resolved":plan,"bill":bill,
             "parent":parent_id,"experiment":experiment,"hosted_verdict":false,"qualified":false});
+        if let Some((rp, unranked_wait)) = rot_receipt {
+            out["rotation_price"] = rp;
+            if unranked_wait {
+                out["rankable"] = json!(false);
+                out["ranking"] = json!({
+                    "class": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_CLASS,
+                    "message": forshor_schema::rotation_pricing::BELOW_PANEL_WAIT_MESSAGE,
+                });
+            }
+        }
         // The binary prices any operand width; the product boards score only
         // 2048-bit operands (A8). A publisher ranks a result only when true.
         if matches!(board, "pp" | "ptp") {
@@ -2762,9 +2893,10 @@ fn attach_refusal_detail(reply: &mut Value) {
             }
         }
     }
-    // The class is the one the envelope gives this reply (from its `state`), not the table's default.
-    let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of_state(
+    // The class is the one the envelope gives this reply (from its `state` and reason), not the table's default.
+    let class = forshor_schema::VerdictClass::of_refusal(envelope_v2::refusal_class_of(
         reply["state"].as_str().unwrap_or("refused"),
+        reason,
     ));
     if let Some(mut object) = refusal_object::try_refusal_object_in(reason, class) {
         if reason == "kick_b3_atlas" {
@@ -3344,7 +3476,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 32);
+        assert_eq!(prov["verus_crates"], 34);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -4884,6 +5016,8 @@ mod scoring_rules {
         let bill = &lf["bill"];
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
+        // The standalone product is uncontrolled: no controlled site, so no global-phase key.
+        assert!(ev.get("global_phase").is_none(), "{ev}");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
         let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32, false).unwrap();
         assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
