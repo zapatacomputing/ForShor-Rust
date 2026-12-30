@@ -595,7 +595,14 @@ pub enum SubroutineNodeKind {
     /// One Toom-Cook recursion level (linear `eval`/`interp` schedule + recursive checkpoints).
     ToomCookLevel {
         mode: ProductMode,
+        #[serde(default)]
         k: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kx: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ky: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kz: Option<u8>,
         input_widths: Vec<u32>,
         common_widths: Vec<u32>,
         scratch_negation: bool,
@@ -606,7 +613,14 @@ pub enum SubroutineNodeKind {
     /// One internal-borrow (`shave`) recursion level (departure/return Cuccaro adders + tap grids + children).
     ShaveLevel {
         mode: ProductMode,
+        #[serde(default)]
         k: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kx: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ky: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kz: Option<u8>,
         input_widths: Vec<u32>,
         controlled: bool,
         points: Vec<ShavePointStep>,
@@ -1103,6 +1117,9 @@ impl SubroutineIr {
             SubroutineNodeKind::ToomCookLevel {
                 mode,
                 k,
+                kx,
+                ky,
+                kz,
                 input_widths,
                 common_widths,
                 linear_ops,
@@ -1110,8 +1127,28 @@ impl SubroutineIr {
                 ..
             } => {
                 let sides = mode.sides();
-                if !(2..=64).contains(k)
-                    || input_widths.len() != sides
+                let triple = *mode == ProductMode::PhaseTripleProduct;
+                let (rx, ry, rz) = crate::resolve_band_radices(
+                    triple,
+                    (*k != 0).then_some(*k),
+                    *kx,
+                    *ky,
+                    *kz,
+                )
+                .map_err(|_| {
+                    Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        format!("ToomCookLevel {id} invalid dimensions or empty linear_ops"),
+                    )
+                })?;
+                let side_ks = if triple {
+                    vec![rx, ry, rz]
+                } else {
+                    vec![rx, rz]
+                };
+                let k_max = side_ks.iter().copied().max().unwrap_or(rx);
+                if input_widths.len() != sides
                     || common_widths.len() != sides
                     || target_regs.len() != sides
                     || linear_ops.is_empty()
@@ -1122,17 +1159,17 @@ impl SubroutineIr {
                         format!("ToomCookLevel {id} invalid dimensions or empty linear_ops"),
                     ));
                 }
-                for (&iw, &cw) in input_widths.iter().zip(common_widths.iter()) {
+                for ((&iw, &cw), &ks) in input_widths.iter().zip(common_widths.iter()).zip(side_ks.iter()) {
                     if iw == 0
                         || cw == 0
                         || u64::from(iw) > MAX_SUBROUTINE_WIDTH_BITS
                         || u64::from(cw) > MAX_SUBROUTINE_WIDTH_BITS
-                        || u64::from(*k) * u64::from(cw) < u64::from(iw)
+                        || u64::from(ks) * u64::from(cw) < u64::from(iw)
                     {
                         return Err(Refusal::new(
                             "E:subroutine-ir-invalid",
                             RefusalClass::Rejection,
-                            format!("ToomCookLevel {id} invalid input/common widths ({iw}, {cw}) for k={k}"),
+                            format!("ToomCookLevel {id} invalid input/common widths ({iw}, {cw}) for k={ks}"),
                         ));
                     }
                 }
@@ -1142,16 +1179,16 @@ impl SubroutineIr {
                         LinearStageOp::ShiftLeft { reg, .. }
                         | LinearStageOp::ShiftRight { reg, .. }
                         | LinearStageOp::Negate { reg } => {
-                            if *reg >= *k {
+                            if *reg >= k_max {
                                 return Err(Refusal::new(
                                     "E:subroutine-ir-invalid",
                                     RefusalClass::Rejection,
-                                    format!("ToomCookLevel {id} register {reg} >= k={k}"),
+                                    format!("ToomCookLevel {id} register {reg} >= k={k_max}"),
                                 ));
                             }
                         }
                         LinearStageOp::AddScaled { dst, src, .. } => {
-                            if *dst >= *k || *src >= *k || dst == src {
+                            if *dst >= k_max || *src >= k_max || dst == src {
                                 return Err(Refusal::new(
                                     "E:subroutine-ir-invalid",
                                     RefusalClass::Rejection,
@@ -1160,11 +1197,11 @@ impl SubroutineIr {
                             }
                         }
                         LinearStageOp::Checkpoint { reg, child_node } => {
-                            if *reg >= *k {
+                            if *reg >= k_max {
                                 return Err(Refusal::new(
                                     "E:subroutine-ir-invalid",
                                     RefusalClass::Rejection,
-                                    format!("ToomCookLevel {id} checkpoint reg {reg} >= k={k}"),
+                                    format!("ToomCookLevel {id} checkpoint reg {reg} >= k={k_max}"),
                                 ));
                             }
                             Self::check_child_acyclic(id, *child_node)?;
@@ -1172,10 +1209,7 @@ impl SubroutineIr {
                         }
                     }
                 }
-                let expected_pts = match mode {
-                    ProductMode::PhaseProduct => 2 * usize::from(*k) - 1,
-                    ProductMode::PhaseTripleProduct => 3 * usize::from(*k) - 2,
-                };
+                let expected_pts = crate::band_expected_points(triple, rx, ry, rz);
                 if checkpoints != expected_pts {
                     return Err(Refusal::new(
                         "E:subroutine-ir-invalid",
@@ -1189,19 +1223,33 @@ impl SubroutineIr {
             SubroutineNodeKind::ShaveLevel {
                 mode,
                 k,
+                kx,
+                ky,
+                kz,
                 input_widths,
                 points,
                 target_regs,
                 ..
             } => {
                 let sides = mode.sides();
-                let expected_pts = match mode {
-                    ProductMode::PhaseProduct => 2 * usize::from(*k) - 1,
-                    ProductMode::PhaseTripleProduct => 3 * usize::from(*k) - 2,
-                };
+                let triple = *mode == ProductMode::PhaseTripleProduct;
+                let (rx, ry, rz) = crate::resolve_band_radices(
+                    triple,
+                    (*k != 0).then_some(*k),
+                    *kx,
+                    *ky,
+                    *kz,
+                )
+                .map_err(|_| {
+                    Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        format!("ShaveLevel {id} invalid radix/width/point count"),
+                    )
+                })?;
+                let expected_pts = crate::band_expected_points(triple, rx, ry, rz);
                 let max_w = input_widths.iter().copied().max().unwrap_or(0);
-                if !(2..=64).contains(k)
-                    || input_widths.len() != sides
+                if input_widths.len() != sides
                     || input_widths.iter().any(|&w| w == 0 || u64::from(w) > MAX_SUBROUTINE_WIDTH_BITS)
                     || target_regs.len() != sides
                     || points.len() != expected_pts

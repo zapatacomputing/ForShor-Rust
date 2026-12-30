@@ -32,8 +32,9 @@ pub enum ProductTree {
     },
 }
 
-/// Iterative preorder validator for both PP (`2*k - 1`) and PTP (`3*k - 2`) trees.
-pub fn tree_valid_for_mode(radices: &[u8], tree: &[u32], triple: bool) -> bool {
+/// Iterative preorder validator for asymmetric `(kx, ky, kz)` Toom–Cook trees
+/// (`kx + kz - 1` children on PP, `kx + ky + kz - 2` children on PTP).
+pub fn tree_valid_for_radices(radices: &[(u8, u8, u8)], tree: &[u32], triple: bool) -> bool {
     if tree.is_empty() || tree.len() > 1_000_000 {
         return false;
     }
@@ -52,10 +53,20 @@ pub fn tree_valid_for_mode(radices: &[u8], tree: &[u32], triple: bool) -> bool {
             if band >= radices.len() {
                 return false;
             }
-            let k = u32::from(radices[band]);
-            let expected = if triple { 3 * k - 2 } else { 2 * k - 1 };
+            let (kx, ky, kz) = radices[band];
+            if !(2..=64).contains(&kx)
+                || !(2..=64).contains(&kz)
+                || (triple && !(2..=64).contains(&ky))
+            {
+                return false;
+            }
+            let expected = if triple {
+                u32::from(kx) + u32::from(ky) + u32::from(kz) - 2
+            } else {
+                u32::from(kx) + u32::from(kz) - 1
+            };
             let arity = tree[i + 2];
-            if !(2..=64).contains(&k) || arity != expected {
+            if arity != expected {
                 return false;
             }
             pending += u128::from(arity);
@@ -65,8 +76,18 @@ pub fn tree_valid_for_mode(radices: &[u8], tree: &[u32], triple: bool) -> bool {
     i == tree.len() && pending == 0
 }
 
-pub fn parse_tree_nodes(radices: &[u8], tree: &[u32], triple: bool) -> Outcome<(Vec<Vec<usize>>, Vec<usize>, Vec<usize>)> {
-    if !tree_valid_for_mode(radices, tree, triple) {
+/// Iterative preorder validator for both PP (`2*k - 1`) and PTP (`3*k - 2`) trees.
+pub fn tree_valid_for_mode(radices: &[u8], tree: &[u32], triple: bool) -> bool {
+    let tuples: Vec<(u8, u8, u8)> = radices.iter().map(|&k| (k, k, k)).collect();
+    tree_valid_for_radices(&tuples, tree, triple)
+}
+
+pub fn parse_tree_nodes_radices(
+    radices: &[(u8, u8, u8)],
+    tree: &[u32],
+    triple: bool,
+) -> Outcome<(Vec<Vec<usize>>, Vec<usize>, Vec<usize>)> {
+    if !tree_valid_for_radices(radices, tree, triple) {
         return Err(Error::Refused("tree"));
     }
     let mut children = vec![Vec::new(); tree.len()];
@@ -102,6 +123,11 @@ pub fn parse_tree_nodes(radices: &[u8], tree: &[u32], triple: bool) -> Outcome<(
         }
     }
     Ok((children, ends, preorder_id))
+}
+
+pub fn parse_tree_nodes(radices: &[u8], tree: &[u32], triple: bool) -> Outcome<(Vec<Vec<usize>>, Vec<usize>, Vec<usize>)> {
+    let tuples: Vec<(u8, u8, u8)> = radices.iter().map(|&k| (k, k, k)).collect();
+    parse_tree_nodes_radices(&tuples, tree, triple)
 }
 
 /// Build an explicit `ProductTree` iteratively from a validated preorder slice.
@@ -148,8 +174,8 @@ pub fn collapse_nonshrinking_tokens(
     if toks.is_empty() {
         return Ok(Vec::new());
     }
-    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
-    let (children, _, _) = parse_tree_nodes(&radices, toks, triple)?;
+    let radices: Vec<(u8, u8, u8)> = tables.iter().map(|t| (t.kx, t.ky, t.kz)).collect();
+    let (children, _, _) = parse_tree_nodes_radices(&radices, toks, triple)?;
     let sides = if triple { 3usize } else { 2usize };
     let default_root = vec![2048u32; sides];
     let r_ws = if root_widths.len() == sides {
@@ -157,7 +183,7 @@ pub fn collapse_nonshrinking_tokens(
     } else {
         default_root.as_slice()
     };
-    let mut memo: BTreeMap<(usize, u32, u32, bool), (u32, Vec<u32>)> = BTreeMap::new();
+    let mut memo: BTreeMap<(usize, usize, u32, u32, bool), (u32, Vec<u32>)> = BTreeMap::new();
     let mut out = Vec::with_capacity(toks.len());
     let mut stack: Vec<(usize, Vec<u32>, Option<u32>)> = vec![(0, r_ws.to_vec(), None)];
     while let Some((pos, ws, emitted)) = stack.pop() {
@@ -174,20 +200,30 @@ pub fn collapse_nonshrinking_tokens(
                 let table = &tables[bi];
                 let k = u32::from(table.k);
                 let min_w = ws.iter().copied().min().unwrap_or(0);
-                let limb = min_w / k;
-                if limb == 0 {
+                let limbs: Vec<u32> = (0..sides)
+                    .map(|s| {
+                        let ks = u32::from(table.side_k(s, triple));
+                        if table.asymmetric {
+                            ws[s] / ks
+                        } else {
+                            min_w / k
+                        }
+                    })
+                    .collect();
+                if limbs.iter().any(|&l| l == 0) {
                     out.push(0);
                     continue;
                 }
                 if shave {
                     for &cpos in children[pos].iter().rev() {
                         let idx = children[pos].iter().position(|&x| x == cpos).unwrap();
-                        let (dest, single) = table.shave_rows[idx];
-                        let top = dest + 1 == k as usize;
-                        let child_ws: Vec<u32> = ws
-                            .iter()
-                            .map(|&w| {
-                                let reg = if top { w - limb * (k - 1) } else { limb };
+                        let child_ws: Vec<u32> = (0..sides)
+                            .map(|s| {
+                                let ks = u32::from(table.side_k(s, triple));
+                                let limb = limbs[s];
+                                let (dest, single) = table.side_shave_rows(s, triple)[idx];
+                                let top = dest + 1 == ks as usize;
+                                let reg = if top { ws[s] - limb * (ks - 1) } else { limb };
                                 reg.saturating_sub(u32::from(!single))
                             })
                             .collect();
@@ -199,17 +235,15 @@ pub fn collapse_nonshrinking_tokens(
                 } else {
                     let mut commons = Vec::with_capacity(sides);
                     let mut narrows = Vec::with_capacity(sides);
-                    for &w in &ws {
-                        let top = w - limb * (k - 1);
-                        let key = (bi, limb, top, exact_widths);
+                    for (s, &w) in ws.iter().enumerate() {
+                        let ks = u32::from(table.side_k(s, triple));
+                        let limb = limbs[s];
+                        let top = w - limb * (ks - 1);
+                        let key = (bi, s, limb, top, exact_widths);
                         let (c, nvec) = memo
                             .entry(key)
                             .or_insert_with(|| {
-                                if exact_widths {
-                                    table.widths_rect(limb, top)
-                                } else {
-                                    table.scan_widths_rect(limb, top)
-                                }
+                                table.side_widths_rect(s, triple, limb, top, exact_widths)
                             })
                             .clone();
                         commons.push(c);
@@ -485,6 +519,7 @@ fn check_dag_conservation(graph: &[ExtNode], order: &[usize], units: &[u64], exp
 /// does not price yet still take it.
 fn grow_census(
     req: &Request,
+    tables: &[Rc<Table>],
     graph: &[ExtNode],
     order: &[usize],
     root_widths: &[u32],
@@ -514,8 +549,9 @@ fn grow_census(
             let mut t_sum = 0u64;
             let mut a_sum = 0u64;
             let mut s_max = 0u64;
-            for &cw in &graph[i].common {
-                let (t, a, ex) = side_ops_cost(&req.bands[band].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
+            for (s, &cw) in graph[i].common.iter().enumerate() {
+                let ops = tables[band].side_ops(s, triple);
+                let (t, a, ex) = side_ops_cost(ops, cw, req.scratch_negation, req.sliced_add, req.adder);
                 t_sum += t;
                 a_sum += a;
                 s_max = s_max.max(ex);
@@ -547,12 +583,15 @@ fn grow_census(
     let mut max_scratch = 0u64;
     for &i in order.iter().rev() {
         if let Some(band) = graph[i].band {
-            let k = u64::from(req.bands[band].k);
             let growth: u64 = graph[i]
                 .common
                 .iter()
                 .zip(&graph[i].widths)
-                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
+                .enumerate()
+                .map(|(s, (&c, &w))| {
+                    let ks = u64::from(tables[band].side_k(s, triple));
+                    (ks * u64::from(c)).saturating_sub(u64::from(w))
+                })
                 .sum();
             let kids = graph[i]
                 .children
@@ -568,6 +607,7 @@ fn grow_census(
         }
     }
     if root_widths.windows(2).all(|w| w[0] == w[1])
+        && tables.iter().all(|t| !t.asymmetric)
         && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH
     {
         reconcile_equal_root_dag(req, graph, order, &node_scratch, &peak)?;
@@ -620,9 +660,9 @@ fn build_grow_extended(
 ) -> Outcome<Value> {
     let triple = req.triple();
     let sides = if triple { 3usize } else { 2usize };
-    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
+    let radices: Vec<(u8, u8, u8)> = tables.iter().map(|t| (t.kx, t.ky, t.kz)).collect();
     let (tree_children, _, _) = if let Some(toks) = tree_tokens {
-        parse_tree_nodes(&radices, toks, triple)?
+        parse_tree_nodes_radices(&radices, toks, triple)?
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
@@ -667,21 +707,28 @@ fn build_grow_extended(
         if let Some(index) = selected {
             let table = &tables[index];
             let k = u32::from(table.k);
-            let limb = min_w / k;
-            if limb == 0 {
+            let limbs: Vec<u32> = (0..sides)
+                .map(|s| {
+                    let ks = u32::from(table.side_k(s, triple));
+                    if table.asymmetric {
+                        site.widths[s] / ks
+                    } else {
+                        min_w / k
+                    }
+                })
+                .collect();
+            if limbs.iter().any(|&l| l == 0) {
                 if !has_tree && (graph.is_empty() || u64::from(min_w) >= thresholds[index]) {
                     return Err(Error::Refused("nonshrinking_band"));
                 }
             } else {
                 let mut commons = Vec::with_capacity(sides);
                 let mut narrows = Vec::with_capacity(sides);
-                for &w in &site.widths {
-                    let top = w - limb * (k - 1);
-                    let (c, nvec) = if req.exact_widths {
-                        table.widths_rect(limb, top)
-                    } else {
-                        table.scan_widths_rect(limb, top)
-                    };
+                for (s, &w) in site.widths.iter().enumerate() {
+                    let ks = u32::from(table.side_k(s, triple));
+                    let limb = limbs[s];
+                    let top = w - limb * (ks - 1);
+                    let (c, nvec) = table.side_widths_rect(s, triple, limb, top, req.exact_widths);
                     commons.push(c);
                     narrows.push(nvec);
                 }
@@ -725,10 +772,12 @@ fn build_grow_extended(
         graph.push(node);
     }
 
-    // Topological order by descending max operand width (every edge strictly shrinks max_w).
+    // Topological order by descending (max operand width, sum of operand widths).
     let mut order: Vec<usize> = (0..graph.len()).collect();
     order.sort_unstable_by_key(|&i| {
-        std::cmp::Reverse(graph[i].widths.iter().copied().max().unwrap_or(0))
+        let max_w = graph[i].widths.iter().copied().max().unwrap_or(0);
+        let sum_w: u64 = graph[i].widths.iter().map(|&w| u64::from(w)).sum();
+        std::cmp::Reverse((max_w, sum_w))
     });
     let mut weights = vec![BigUint::zero(); graph.len()];
     weights[0] = BigUint::one();
@@ -750,14 +799,15 @@ fn build_grow_extended(
     // A design the design pricer prices carries only the labels of its bill;
     // its counts and widths are filled in by that pricer.
     let priced = if census {
-        Some(grow_census(req, &graph, &order, root_widths, control_wires, triple)?)
+        Some(grow_census(req, tables, &graph, &order, root_widths, control_wires, triple)?)
     } else if control_wires > 0 {
         return Err(Error::Disagreement);
     } else {
         None
     };
 
-    let equal_root = root_widths.windows(2).all(|w| w[0] == w[1]);
+    let equal_root = root_widths.windows(2).all(|w| w[0] == w[1])
+        && tables.iter().all(|t| !t.asymmetric);
     let graph_json: Vec<Value> = graph
         .iter()
         .map(|n| {
@@ -859,7 +909,7 @@ fn reconcile_equal_root_dag(
 ) -> Outcome<()> {
     for &i in order.iter().rev() {
         if let Some(band) = graph[i].band {
-            let k = u64::from(req.bands[band].k);
+            let k = u64::from(req.bands[band].k.unwrap_or(2));
             let growth: u64 = graph[i]
                 .common
                 .iter()
@@ -917,6 +967,10 @@ pub struct ShavePoint {
 pub struct ShaveBand {
     pub threshold: u64,
     pub k: u32,
+    pub kx: u32,
+    pub ky: u32,
+    pub kz: u32,
+    pub asymmetric: bool,
     pub points: Vec<ShavePoint>,
 }
 
@@ -933,6 +987,10 @@ impl ShaveBand {
         Self {
             threshold,
             k: u32::from(table.k),
+            kx: u32::from(table.kx),
+            ky: u32::from(table.ky),
+            kz: u32::from(table.kz),
+            asymmetric: table.asymmetric,
             points,
         }
     }
@@ -941,6 +999,10 @@ impl ShaveBand {
         let mk = |threshold: u64, k: u32, pts: &[(bool, i64)]| ShaveBand {
             threshold,
             k,
+            kx: k,
+            ky: k,
+            kz: k,
+            asymmetric: false,
             points: pts
                 .iter()
                 .map(|&(reciprocal, v)| ShavePoint {
@@ -1409,21 +1471,29 @@ impl<'a> PpShaveMemo<'a> {
         };
         let band = &self.bands[bi];
         let k = band.k;
-        let w_low = (wx / k).min(wz / k);
-        if w_low == 0 {
+        let kx = band.kx;
+        let kz = band.kz;
+        let (w_low_x, w_low_z) = if band.asymmetric {
+            (wx / kx, wz / kz)
+        } else {
+            let w_low = (wx / k).min(wz / k);
+            (w_low, w_low)
+        };
+        if w_low_x == 0 || w_low_z == 0 {
             let res = self.leaf(wx, wz, sz, ctrl);
             self.pp_cache.insert(key, res.clone());
             return res;
         }
-        let ku = k as usize;
-        let mut xl = vec![w_low; ku];
-        xl[ku - 1] = wx - (k - 1) * w_low;
-        let mut fx = vec![false; ku];
-        fx[ku - 1] = sx;
-        let mut zl = vec![w_low; ku];
-        zl[ku - 1] = wz - (k - 1) * w_low;
-        let mut fz = vec![false; ku];
-        fz[ku - 1] = sz;
+        let kxu = kx as usize;
+        let kzu = kz as usize;
+        let mut xl = vec![w_low_x; kxu];
+        xl[kxu - 1] = wx - (kx - 1) * w_low_x;
+        let mut fx = vec![false; kxu];
+        fx[kxu - 1] = sx;
+        let mut zl = vec![w_low_z; kzu];
+        zl[kzu - 1] = wz - (kz - 1) * w_low_z;
+        let mut fz = vec![false; kzu];
+        fz[kzu - 1] = sz;
 
         let mut c = ShaveCounts::default();
         let merge = self.cfg.tap_merge && self.cfg.kick_form == KickForm::None;
@@ -1432,15 +1502,17 @@ impl<'a> PpShaveMemo<'a> {
             let mut blocks: BTreeMap<StaticBit, BTreeSet<(usize, u32)>> = BTreeMap::new();
             let mut zall: BTreeSet<(usize, u32)> = BTreeSet::new();
             for pt in &band.points {
-                let r = shave_row(pt, ku);
-                let supp: Vec<usize> = r.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
-                if supp.len() < 2 {
+                let rx = shave_row(pt, kxu);
+                let rz = shave_row(pt, kzu);
+                let supp_x: Vec<usize> = rx.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                let supp_z: Vec<usize> = rz.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                if supp_x.len() < 2 && supp_z.len() < 2 {
                     continue;
                 }
-                let (d, terms) = shave_plan(&r, &fx);
+                let (d, terms) = shave_plan(&rx, &fx);
                 let sx_eval = shave_side(&xl, &fx, d, &terms, self.cfg.external_borrow, self.cfg.adder);
                 let mut partners = BTreeSet::new();
-                for &j in &supp {
+                for &j in &supp_z {
                     for q in 0..zl[j] {
                         partners.insert((j, q));
                         zall.insert((j, q));
@@ -1470,21 +1542,24 @@ impl<'a> PpShaveMemo<'a> {
         let pts_len = band.points.len();
         for p_idx in 0..pts_len {
             let pt = &self.bands[bi].points[p_idx];
-            let r = shave_row(pt, ku);
+            let rx = shave_row(pt, kxu);
+            let rz = shave_row(pt, kzu);
             let child_route = match explicit_pos {
                 None => ShaveRoute::Bands,
                 Some(pos) => self.route_at(self.tree_children[pos][p_idx]),
             };
-            let part = self.eval_pp_rows(&r, &xl, &fx, &zl, &fz, child_route, ctrl, merge, bound);
+            let part = self.eval_pp_rows(&rx, &rz, &xl, &fx, &zl, &fz, child_route, ctrl, merge, bound);
             c.add_assign(&part);
         }
         self.pp_cache.insert(key, c.clone());
         c
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn eval_pp_rows(
         &mut self,
-        r: &[BigInt],
+        rx: &[BigInt],
+        rz: &[BigInt],
         xl: &[u32],
         fx: &[bool],
         zl: &[u32],
@@ -1494,15 +1569,17 @@ impl<'a> PpShaveMemo<'a> {
         merge: bool,
         bound: Option<u32>,
     ) -> ShaveCounts {
-        let supp: Vec<usize> = r.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
-        if supp.len() == 1 {
-            let j = supp[0];
-            return self.call_child(xl[j], zl[j], fx[j], fz[j], route, ctrl, bound);
+        let supp_x: Vec<usize> = rx.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+        let supp_z: Vec<usize> = rz.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+        if supp_x.len() == 1 && supp_z.len() == 1 {
+            let jx = supp_x[0];
+            let jz = supp_z[0];
+            return self.call_child(xl[jx], zl[jz], fx[jx], fz[jz], route, ctrl, bound);
         }
         let mut c = ShaveCounts::default();
-        let (dx, tx) = shave_plan(r, fx);
+        let (dx, tx) = shave_plan(rx, fx);
         let sx = shave_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
-        let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
+        let z_width: u32 = supp_z.iter().map(|&j| zl[j]).sum();
         c.tof += sx.tof;
         c.ands += sx.ands;
         c.adder_peak = c.adder_peak.max(sx.peak);
@@ -1512,7 +1589,7 @@ impl<'a> PpShaveMemo<'a> {
         c.adders += sx.adders;
         if self.cfg.kick_form != KickForm::None {
             let mstar = mstar_of(self.cfg.kick_form);
-            let zregs: Vec<(u32, bool)> = supp.iter().map(|&j| (zl[j], fz[j])).collect();
+            let zregs: Vec<(u32, bool)> = supp_z.iter().map(|&j| (zl[j], fz[j])).collect();
             kick_inst(&mut c, &[(u64::from(sx.nblocks), zregs.clone())], &zregs, ctrl, mstar);
         } else if !merge {
             add_taps(&mut c, sx.nblocks, z_width, ctrl, self.cfg.cnot_taps);
@@ -1533,7 +1610,7 @@ impl<'a> PpShaveMemo<'a> {
                 c.lin += nadd;
             }
         }
-        let (dz, tz) = shave_plan(r, fz);
+        let (dz, tz) = shave_plan(rz, fz);
         let sz = shave_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof += sz.tof;
         c.ands += sz.ands;
@@ -2042,9 +2119,9 @@ fn build_shave_extended(
     slice_compiled: Option<(&[ShaveBand], &[u32], String, String)>,
 ) -> Outcome<Value> {
     let triple = req.triple();
-    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
+    let radices: Vec<(u8, u8, u8)> = tables.iter().map(|t| (t.kx, t.ky, t.kz)).collect();
     let (tree_children, _, _) = if let Some(toks) = tree_tokens {
-        parse_tree_nodes(&radices, toks, triple)?
+        parse_tree_nodes_radices(&radices, toks, triple)?
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
@@ -2145,9 +2222,12 @@ fn build_shave_extended(
             canonical_slice_digest(&default_slices),
         ),
     };
-    let slice_radices: Vec<u8> = slice_bands.iter().map(|b| b.k as u8).collect();
+    let slice_radices: Vec<(u8, u8, u8)> = slice_bands
+        .iter()
+        .map(|b| (b.kx as u8, b.ky as u8, b.kz as u8))
+        .collect();
     let (slice_children, _, _) = if !slice_toks.is_empty() {
-        parse_tree_nodes(&slice_radices, slice_toks, false)?
+        parse_tree_nodes_radices(&slice_radices, slice_toks, false)?
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
@@ -2206,7 +2286,14 @@ fn build_shave_extended(
                 },
             };
             let min_w = wx.min(wy).min(wz);
-            let valid_band = selected.filter(|&bi| min_w >= shave_bands[bi].k);
+            let valid_band = selected.filter(|&bi| {
+                let sb = &shave_bands[bi];
+                if sb.asymmetric {
+                    wx >= sb.kx && wy >= sb.ky && wz >= sb.kz
+                } else {
+                    min_w >= sb.k
+                }
+            });
             let Some(bi) = valid_band else {
                 let (x64, y64, z64) = (u64::from(wx), u64::from(wy), u64::from(wz));
                 let grid_phases = x64 * y64 * z64 + x64 * z64 + y64 * z64;
@@ -2241,21 +2328,26 @@ fn build_shave_extended(
             };
 
             let band = &shave_bands[bi];
-            let k = band.k;
-            let ku = k as usize;
-            let w_low = min_w / k;
-            let mut xl = vec![w_low; ku];
-            xl[ku - 1] = wx - (k - 1) * w_low;
-            let mut gx = vec![false; ku];
-            gx[ku - 1] = fx;
-            let mut yl = vec![w_low; ku];
-            yl[ku - 1] = wy - (k - 1) * w_low;
-            let mut gy = vec![false; ku];
-            gy[ku - 1] = fy;
-            let mut zl = vec![w_low; ku];
-            zl[ku - 1] = wz - (k - 1) * w_low;
-            let mut gz = vec![false; ku];
-            gz[ku - 1] = fz;
+            let (kx, ky, kz) = (band.kx, band.ky, band.kz);
+            let (kxu, kyu, kzu) = (kx as usize, ky as usize, kz as usize);
+            let (wx_low, wy_low, wz_low) = if band.asymmetric {
+                (wx / kx, wy / ky, wz / kz)
+            } else {
+                let w_low = min_w / band.k;
+                (w_low, w_low, w_low)
+            };
+            let mut xl = vec![wx_low; kxu];
+            xl[kxu - 1] = wx - (kx - 1) * wx_low;
+            let mut gx = vec![false; kxu];
+            gx[kxu - 1] = fx;
+            let mut yl = vec![wy_low; kyu];
+            yl[kyu - 1] = wy - (ky - 1) * wy_low;
+            let mut gy = vec![false; kyu];
+            gy[kyu - 1] = fy;
+            let mut zl = vec![wz_low; kzu];
+            zl[kzu - 1] = wz - (kz - 1) * wz_low;
+            let mut gz = vec![false; kzu];
+            gz[kzu - 1] = fz;
 
             let mut max_child_w = 0u32;
             for (p_idx, pt) in band.points.iter().enumerate() {
@@ -2270,29 +2362,28 @@ fn build_shave_extended(
                         }
                     }
                 };
-                let r = shave_row(pt, ku);
-                let supp: Vec<usize> = r
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| !v.is_zero())
-                    .map(|(j, _)| j)
-                    .collect();
-                if supp.len() == 1 {
-                    let j = supp[0];
-                    let (cx, cy, cz) = (xl[j], yl[j], zl[j]);
+                let rx = shave_row(pt, kxu);
+                let ry = shave_row(pt, kyu);
+                let rz = shave_row(pt, kzu);
+                let supp_x: Vec<usize> = rx.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                let supp_y: Vec<usize> = ry.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                let supp_z: Vec<usize> = rz.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                if supp_x.len() == 1 && supp_y.len() == 1 && supp_z.len() == 1 {
+                    let (jx, jy, jz) = (supp_x[0], supp_y[0], supp_z[0]);
+                    let (cx, cy, cz) = (xl[jx], yl[jy], zl[jz]);
                     let cm = cx.max(cy).max(cz);
                     max_child_w = max_child_w.max(cm);
                     if cx > 0 && cy > 0 && cz > 0 {
-                        let ck = (cx, cy, cz, gx[j], gy[j], gz[j], child_route);
+                        let ck = (cx, cy, cz, gx[jx], gy[jy], gz[jz], child_route);
                         *pending.entry((cm, ck)).or_insert_with(BigUint::zero) += &calls;
                     }
                     continue;
                 }
-                let (dx, tx) = shave_plan(&r, &gx);
+                let (dx, tx) = shave_plan(&rx, &gx);
                 let sx = shave_side(&xl, &gx, dx, &tx, run_cfg.external_borrow, run_cfg.adder);
-                let (dy, ty) = shave_plan(&r, &gy);
+                let (dy, ty) = shave_plan(&ry, &gy);
                 let sy = shave_side(&yl, &gy, dy, &ty, run_cfg.external_borrow, run_cfg.adder);
-                let (dz, tz) = shave_plan(&r, &gz);
+                let (dz, tz) = shave_plan(&rz, &gz);
                 let sz = shave_side(&zl, &gz, dz, &tz, run_cfg.external_borrow, run_cfg.adder);
 
                 primary.tof += &calls * (sx.tof + sy.tof + sz.tof);
@@ -2308,8 +2399,8 @@ fn build_shave_extended(
                 // recursive PP children inside `slice_memo` still honor `run_cfg.tap_merge`.
                 let s_root = slice_memo.slice_root();
                 let part_x =
-                    slice_memo.eval_pp_rows(&r, &yl, &gy, &zl, &gz, s_root, true, false, None);
-                let part_y = slice_memo.eval_slice_reg_row(sx.md, &r, &zl, &gz, true);
+                    slice_memo.eval_pp_rows(&ry, &rz, &yl, &gy, &zl, &gz, s_root, true, false, None);
+                let part_y = slice_memo.eval_slice_reg_row(sx.md, &rz, &zl, &gz, true);
                 let part_z = slice_memo.call_child(sx.md, sy.md, false, false, s_root, true, None);
 
                 let nx_scale = &calls * sx.nblocks;
@@ -2486,9 +2577,9 @@ fn eval_mixed_overflow(
     cfg: AfNodeCfg,
 ) -> Outcome<Value> {
     let triple = req.triple();
-    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
+    let radices: Vec<(u8, u8, u8)> = tables.iter().map(|t| (t.kx, t.ky, t.kz)).collect();
     let (tree_children, _, preorder_ids) = if let Some(toks) = tree_tokens {
-        parse_tree_nodes(&radices, toks, triple)?
+        parse_tree_nodes_radices(&radices, toks, triple)?
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
@@ -2616,21 +2707,28 @@ fn eval_mixed_overflow(
             };
             let table = &tables[bi];
             let k = u32::from(table.k);
-            let limb = eff_min / k;
-            if limb == 0 {
+            let limbs: Vec<u32> = (0..eff_widths.len())
+                .map(|s| {
+                    let ks = u32::from(table.side_k(s, triple));
+                    if table.asymmetric {
+                        eff_widths[s] / ks
+                    } else {
+                        eff_min / k
+                    }
+                })
+                .collect();
+            if limbs.iter().any(|&l| l == 0) {
                 eval_leaf(&mut agg, Overflow::Grow, &eff_widths, unsigned_ext);
                 memo.insert(key, agg.clone());
                 return Ok(agg);
             }
             let mut commons = Vec::with_capacity(eff_widths.len());
             let mut narrows = Vec::with_capacity(eff_widths.len());
-            for &w in &eff_widths {
-                let top = w - limb * (k - 1);
-                let (c, nvec) = if req.exact_widths {
-                    table.widths_rect(limb, top)
-                } else {
-                    table.scan_widths_rect(limb, top)
-                };
+            for (s, &w) in eff_widths.iter().enumerate() {
+                let ks = u32::from(table.side_k(s, triple));
+                let limb = limbs[s];
+                let top = w - limb * (ks - 1);
+                let (c, nvec) = table.side_widths_rect(s, triple, limb, top, req.exact_widths);
                 commons.push(c);
                 narrows.push(nvec);
             }
@@ -2641,8 +2739,9 @@ fn eval_mixed_overflow(
                 return Ok(agg);
             }
             let mut own_scratch = 0u64;
-            for &cw in &commons {
-                let (t, a, ex) = side_ops_cost(&req.bands[bi].ops, cw, req.scratch_negation, req.sliced_add, req.adder);
+            for (s, &cw) in commons.iter().enumerate() {
+                let ops = table.side_ops(s, triple);
+                let (t, a, ex) = side_ops_cost(ops, cw, req.scratch_negation, req.sliced_add, req.adder);
                 agg.toffoli += t;
                 agg.ands += a;
                 own_scratch = own_scratch.max(ex);
@@ -2650,7 +2749,11 @@ fn eval_mixed_overflow(
             let growth: u64 = commons
                 .iter()
                 .zip(&eff_widths)
-                .map(|(&c, &w)| (u64::from(k) * u64::from(c)).saturating_sub(u64::from(w)))
+                .enumerate()
+                .map(|(s, (&c, &w))| {
+                    let ks = u64::from(table.side_k(s, triple));
+                    (ks * u64::from(c)).saturating_sub(u64::from(w))
+                })
                 .sum();
             let arity = narrows[0].len();
             let mut child_peak = 0u64;
@@ -2688,21 +2791,32 @@ fn eval_mixed_overflow(
         };
         let table = &tables[bi];
         let k = u32::from(table.k);
-        let limb = min_w / k;
-        if limb == 0 {
+        let limbs: Vec<u32> = (0..widths.len())
+            .map(|s| {
+                let ks = u32::from(table.side_k(s, triple));
+                if table.asymmetric {
+                    widths[s] / ks
+                } else {
+                    min_w / k
+                }
+            })
+            .collect();
+        if limbs.iter().any(|&l| l == 0) {
             eval_leaf(&mut agg, Overflow::Shave, &widths, 0);
             memo.insert(key, agg.clone());
             return Ok(agg);
         }
-        let ku = k as usize;
         let band = &shave_bands[bi];
         let mut limb_vecs: Vec<Vec<u32>> = Vec::with_capacity(widths.len());
         let mut flag_vecs: Vec<Vec<bool>> = Vec::with_capacity(widths.len());
-        for (&w, &s) in widths.iter().zip(&signed) {
-            let mut l = vec![limb; ku];
-            l[ku - 1] = w - (k - 1) * limb;
-            let mut f = vec![false; ku];
-            f[ku - 1] = s;
+        for (s, (&w, &sg)) in widths.iter().zip(&signed).enumerate() {
+            let ks = u32::from(table.side_k(s, triple));
+            let ksu = ks as usize;
+            let limb = limbs[s];
+            let mut l = vec![limb; ksu];
+            l[ksu - 1] = w - (ks - 1) * limb;
+            let mut f = vec![false; ksu];
+            f[ksu - 1] = sg;
             limb_vecs.push(l);
             flag_vecs.push(f);
         }
@@ -2712,15 +2826,17 @@ fn eval_mixed_overflow(
         if merge_pp {
             let mut blocks: BTreeMap<StaticBit, BTreeSet<(usize, u32)>> = BTreeMap::new();
             for pt in &band.points {
-                let r = shave_row(pt, ku);
-                let supp: Vec<usize> = r.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
-                if supp.len() < 2 {
+                let rx = shave_row(pt, limb_vecs[0].len());
+                let rz = shave_row(pt, limb_vecs[1].len());
+                let supp_x: Vec<usize> = rx.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                let supp_z: Vec<usize> = rz.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+                if supp_x.len() < 2 && supp_z.len() < 2 {
                     continue;
                 }
-                let (d, terms) = shave_plan(&r, &flag_vecs[0]);
+                let (d, terms) = shave_plan(&rx, &flag_vecs[0]);
                 let sx_eval = shave_side(&limb_vecs[0], &flag_vecs[0], d, &terms, cfg.external_borrow, cfg.adder);
                 let mut partners = BTreeSet::new();
-                for &j in &supp {
+                for &j in &supp_z {
                     for q in 0..limb_vecs[1][j] {
                         partners.insert((j, q));
                     }
@@ -2735,15 +2851,19 @@ fn eval_mixed_overflow(
 
         let mut child_peak = 0u64;
         for (p_idx, pt) in band.points.iter().enumerate() {
-            let r = shave_row(pt, ku);
-            let supp: Vec<usize> = r.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect();
+            let side_rows: Vec<Vec<BigInt>> = (0..widths.len())
+                .map(|s| shave_row(pt, limb_vecs[s].len()))
+                .collect();
+            let side_supps: Vec<Vec<usize>> = side_rows
+                .iter()
+                .map(|r| r.iter().enumerate().filter(|(_, v)| !v.is_zero()).map(|(j, _)| j).collect())
+                .collect();
             let next_route = child_route_for(p_idx, route, explicit_pos);
 
-            if supp.len() == 1 {
-                let j = supp[0];
-                let cw: Vec<u32> = limb_vecs.iter().map(|lv| lv[j]).collect();
+            if side_supps.iter().all(|sp| sp.len() == 1) {
+                let cw: Vec<u32> = (0..widths.len()).map(|s| limb_vecs[s][side_supps[s][0]]).collect();
                 if cw.iter().all(|&w| w > 0) {
-                    let cs: Vec<bool> = flag_vecs.iter().map(|fv| fv[j]).collect();
+                    let cs: Vec<bool> = (0..widths.len()).map(|s| flag_vecs[s][side_supps[s][0]]).collect();
                     let next_signed = if !triple {
                         // PP S-convention: emit unsigned compensation taps before calling signed child!
                         let mut comp = ShaveCounts::default();
@@ -2782,7 +2902,7 @@ fn eval_mixed_overflow(
             let mut nbs = Vec::with_capacity(widths.len());
             let mut nadds = Vec::with_capacity(widths.len());
             for s in 0..widths.len() {
-                let (d, t) = shave_plan(&r, &flag_vecs[s]);
+                let (d, t) = shave_plan(&side_rows[s], &flag_vecs[s]);
                 let ev = shave_side(&limb_vecs[s], &flag_vecs[s], d, &t, cfg.external_borrow, cfg.adder);
                 local.tof += ev.tof;
                 local.ands += ev.ands;
@@ -2793,7 +2913,7 @@ fn eval_mixed_overflow(
                 nadds.push(ev.adders);
             }
             if !triple {
-                let z_w: u32 = supp.iter().map(|&j| limb_vecs[1][j]).sum();
+                let z_w: u32 = side_supps[1].iter().map(|&j| limb_vecs[1][j]).sum();
                 if !merge_pp {
                     add_taps(&mut local, nbs[0], z_w, false, cfg.cnot_taps);
                 } else {
@@ -2807,8 +2927,8 @@ fn eval_mixed_overflow(
                 }
             } else {
                 let sr = slice_memo.slice_root();
-                let px = slice_memo.eval_pp_rows(&r, &limb_vecs[1], &flag_vecs[1], &limb_vecs[2], &flag_vecs[2], sr, true, false, None);
-                let py = slice_memo.eval_slice_reg_row(mds[0], &r, &limb_vecs[2], &flag_vecs[2], true);
+                let px = slice_memo.eval_pp_rows(&side_rows[1], &side_rows[2], &limb_vecs[1], &flag_vecs[1], &limb_vecs[2], &flag_vecs[2], sr, true, false, None);
+                let py = slice_memo.eval_slice_reg_row(mds[0], &side_rows[2], &limb_vecs[2], &flag_vecs[2], true);
                 let pz = slice_memo.call_child(mds[0], mds[1], false, false, sr, true, None);
                 local.add_assign_scaled(&px, &BigUint::from(nbs[0]));
                 local.add_assign_scaled(&py, &BigUint::from(nbs[1]));
@@ -2988,7 +3108,6 @@ fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>
     let mut prev: Option<(usize, &str)> = None;
     let mut keys = Vec::with_capacity(sp.bands.len());
     let mut radices = Vec::with_capacity(sp.bands.len());
-    let max_k = 64;
     for (i, band) in sp.bands.iter().enumerate() {
         let raw = band
             .threshold
@@ -2999,26 +3118,32 @@ fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>
             return Err(Error::Refused("order"));
         }
         prev = Some(key);
-        if !(2..=max_k).contains(&band.k) {
-            return Err(Error::Refused("radix"));
-        }
+        let (kx, ky, kz) = band.resolve_radices(false).map_err(Error::Refused)?;
         let n = guard::threshold(raw.as_bytes(), root).ok_or(Error::Refused("threshold"))?;
         keys.push(crate::band_key(n, root, (sp.bands.len() - i) as u64));
-        radices.push(band.k);
+        radices.push((kx, ky, kz));
     }
     if !dispatch::descending(&keys) {
         return Err(Error::Refused("order"));
     }
     if let Some(tree) = &sp.tree {
-        if !tree_valid_for_mode(&radices, tree, false) {
+        if !tree_valid_for_radices(&radices, tree, false) {
             return Err(Error::Refused("slice_policy_tree"));
         }
     }
     let mut shave_bands = Vec::with_capacity(sp.bands.len());
     let mut budget = Budget::default();
     for (band, &th) in sp.bands.iter().zip(&keys) {
-        let key = serde_json::to_vec(&(Mode::PhaseProduct, Overflow::Shave, band.k, &band.points, &band.ops))
-            .map_err(|_| Error::Limit("table_encoding"))?;
+        let key = serde_json::to_vec(&(
+            Mode::PhaseProduct,
+            Overflow::Shave,
+            band.k,
+            band.kx,
+            band.kz,
+            &band.points,
+            &band.ops,
+        ))
+        .map_err(|_| Error::Limit("table_encoding"))?;
         let checked = crate::table::validate(
             band,
             false,
@@ -3027,9 +3152,11 @@ fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>
             digest(&key),
             &mut budget,
         )?;
-        let pts = crate::signed_points(band)?;
-        guard::Certificate::new(band.k, false, pts, band.ops.clone(), key)
-            .ok_or(Error::Disagreement)?;
+        if !checked.asymmetric {
+            let pts = crate::signed_points(band)?;
+            guard::Certificate::new(checked.k, false, pts, band.ops.clone(), key)
+                .ok_or(Error::Disagreement)?;
+        }
         shave_bands.push(ShaveBand::from_table(&checked, th));
     }
     let dig = canonical_slice_digest(&shave_bands);
@@ -3272,7 +3399,7 @@ pub fn evaluate_parts(
         .as_ref()
         .map(|(sb, st, name, dig)| (sb.as_slice(), st.as_slice(), name.clone(), dig.clone()));
 
-    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
+    let radices: Vec<(u8, u8, u8)> = tables.iter().map(|t| (t.kx, t.ky, t.kz)).collect();
     let forest = extract_forest(req)?;
 
     let plan_doc = if let Some(members_spec) = forest {
@@ -3288,7 +3415,7 @@ pub fn evaluate_parts(
         let mut agg_leaves = BigUint::zero();
         let mut max_q = 0u64;
         for (label, tree_toks) in &members_spec {
-            if !tree_valid_for_mode(&radices, tree_toks, req.triple()) {
+            if !tree_valid_for_radices(&radices, tree_toks, req.triple()) {
                 return Err(Error::Refused("tree"));
             }
             let single = evaluate_single_plan(
@@ -3375,7 +3502,7 @@ pub fn evaluate_parts(
     } else {
         let single_tree = req.single_tree();
         if let Some(toks) = single_tree {
-            if !tree_valid_for_mode(&radices, toks, req.triple()) {
+            if !tree_valid_for_radices(&radices, toks, req.triple()) {
                 return Err(Error::Refused("tree"));
             }
         }

@@ -5,7 +5,7 @@ use crate::{Error, Outcome};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, ToPrimitive, Zero};
 use product_kernel::{add_scaled, checkpoints, exact_right, multiply, valid_op};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Clone)]
 pub struct Budget {
@@ -140,8 +140,80 @@ fn prune_envelope_states(states: &BTreeSet<Envelope>) -> Vec<Envelope> {
     kept
 }
 
+#[derive(Clone)]
+pub struct SideTable {
+    pub k: u8,
+    states: Vec<Envelope>,
+    points: Vec<Envelope>,
+    pub shave_rows: Vec<(usize, bool)>,
+    pub ops: Vec<Vec<u32>>,
+}
+
+impl SideTable {
+    pub fn widths_rect(&self, limb: u32, top: u32) -> (u32, Vec<u32>) {
+        let mut low: Option<BigUint> = None;
+        let demands: Vec<_> = self
+            .states
+            .iter()
+            .map(|row| row.width_checked(&mut low, limb, top))
+            .collect();
+        let common = guard::working_width(&demands);
+        let children = self
+            .points
+            .iter()
+            .map(|row| row.width_checked(&mut low, limb, top).min(common))
+            .collect();
+        (common, children)
+    }
+
+    pub fn scan_widths_rect(&self, limb: u32, top: u32) -> (u32, Vec<u32>) {
+        let k = usize::from(self.k);
+        let mut cur = vec![limb; k];
+        cur[k - 1] = top;
+        let mut mx = limb.max(top);
+        let mut checks = Vec::with_capacity(self.points.len());
+        for op in &self.ops {
+            match op[0] {
+                0 => {
+                    let i = op[1] as usize;
+                    cur[i] = cur[i].saturating_add(op[2]);
+                    mx = mx.max(cur[i]);
+                }
+                1 => {
+                    let i = op[1] as usize;
+                    cur[i] = cur[i].saturating_sub(op[2]);
+                    mx = mx.max(cur[i]);
+                }
+                2 => {
+                    let i = op[1] as usize;
+                    cur[i] = cur[i].saturating_add(1);
+                    mx = mx.max(cur[i]);
+                }
+                3 => {
+                    let dst = op[1] as usize;
+                    let src = op[2] as usize;
+                    cur[dst] = 1u32.saturating_add(cur[dst].max(cur[src].saturating_add(op[4])));
+                    mx = mx.max(cur[dst]);
+                }
+                4 => {
+                    let i = op[1] as usize;
+                    checks.push(1u32.saturating_add(cur[i]));
+                }
+                _ => (),
+            }
+        }
+        let common = 1u32.saturating_add(mx);
+        let children = checks.into_iter().map(|w| w.min(common)).collect();
+        (common, children)
+    }
+}
+
 pub struct Table {
     pub k: u8,
+    pub kx: u8,
+    pub ky: u8,
+    pub kz: u8,
+    pub asymmetric: bool,
     pub tag: String,
     pub general: bool,
     pub certified: bool,
@@ -152,9 +224,76 @@ pub struct Table {
     pub shave_rows: Vec<(usize, bool)>,
     pub raw_points: Vec<(bool, BigInt)>,
     pub ops: Vec<Vec<u32>>,
+    side_tables: BTreeMap<u8, SideTable>,
 }
 
 impl Table {
+    pub fn side_k(&self, side: usize, triple: bool) -> u8 {
+        if !triple {
+            if side == 0 {
+                self.kx
+            } else {
+                self.kz
+            }
+        } else {
+            match side {
+                0 => self.kx,
+                1 => self.ky,
+                _ => self.kz,
+            }
+        }
+    }
+
+    pub fn side_ops(&self, side: usize, triple: bool) -> &[Vec<u32>] {
+        let ks = self.side_k(side, triple);
+        if !self.asymmetric || (ks == self.k && !self.ops.is_empty()) {
+            &self.ops
+        } else if let Some(st) = self.side_tables.get(&ks) {
+            &st.ops
+        } else {
+            &self.ops
+        }
+    }
+
+    pub fn side_shave_rows(&self, side: usize, triple: bool) -> &[(usize, bool)] {
+        let ks = self.side_k(side, triple);
+        if !self.asymmetric || (ks == self.k && !self.shave_rows.is_empty()) {
+            &self.shave_rows
+        } else if let Some(st) = self.side_tables.get(&ks) {
+            &st.shave_rows
+        } else {
+            &self.shave_rows
+        }
+    }
+
+    pub fn side_widths_rect(
+        &self,
+        side: usize,
+        triple: bool,
+        limb: u32,
+        top: u32,
+        exact_widths: bool,
+    ) -> (u32, Vec<u32>) {
+        let ks = self.side_k(side, triple);
+        if !self.asymmetric || ks == self.k {
+            if exact_widths {
+                self.widths_rect(limb, top)
+            } else {
+                self.scan_widths_rect(limb, top)
+            }
+        } else if let Some(st) = self.side_tables.get(&ks) {
+            if exact_widths {
+                st.widths_rect(limb, top)
+            } else {
+                st.scan_widths_rect(limb, top)
+            }
+        } else if exact_widths {
+            self.widths_rect(limb, top)
+        } else {
+            self.scan_widths_rect(limb, top)
+        }
+    }
+
     pub fn canonical_width(&self, width: u32) -> u32 {
         let limb = width / u32::from(self.k);
         let top = width - limb * (u32::from(self.k) - 1);
@@ -392,6 +531,85 @@ fn apply(rows: &mut [Vec<BigInt>], op: &[u32], budget: &mut Budget) -> Outcome<(
     Ok(())
 }
 
+/// Build a canonical NAF `SideTable` for radix `ks` from `raw_points`.
+fn build_canonical_side_table(
+    ks: u8,
+    raw_points: &[(bool, BigInt)],
+    shave: bool,
+    budget: &mut Budget,
+) -> Outcome<SideTable> {
+    let k = usize::from(ks);
+    let mut targets = Vec::with_capacity(raw_points.len());
+    let mut shave_rows = Vec::new();
+    for (reciprocal, z) in raw_points {
+        let row = expected(*reciprocal, z, k, budget)?;
+        if shave {
+            let dest = row
+                .iter()
+                .position(|v| v.magnitude().is_one())
+                .ok_or(Error::Refused("no_unit"))?;
+            shave_rows.push((dest, z.is_zero()));
+        }
+        targets.push(row);
+    }
+    let initial: Vec<Vec<BigInt>> = (0..k)
+        .map(|i| (0..k).map(|j| BigInt::from(u8::from(i == j))).collect())
+        .collect();
+    let mut states: BTreeSet<_> = initial.iter().map(|row| Envelope::from_row(row)).collect();
+    let mut ops: Vec<Vec<u32>> = Vec::new();
+    let mut length = targets.len();
+    for (row, (reciprocal, _)) in targets.iter().zip(raw_points) {
+        let dest = if *reciprocal { row.len() - 1 } else { 0 };
+        let mut current = initial[dest].clone();
+        let mut undo: Vec<Vec<u32>> = Vec::new();
+        for (j, c) in row.iter().enumerate() {
+            if j == dest {
+                continue;
+            }
+            let mut magnitude = c.magnitude().clone();
+            let mut shift = 0u32;
+            while !magnitude.is_zero() {
+                if u64::from(shift) > forshor_schema::geometry::MAX_SHIFT_BITS {
+                    return Err(Error::Refused("canonical_shift"));
+                }
+                if magnitude.bit(0) {
+                    let negative = magnitude.bit(1);
+                    if negative {
+                        magnitude += 1u32;
+                    } else {
+                        magnitude -= 1u32;
+                    }
+                    let neg_op = negative ^ (c.sign() == Sign::Minus);
+                    current[j] = update(&current[j], &BigInt::one(), neg_op, shift, budget)?;
+                    states.insert(Envelope::from_row(&current));
+                    ops.push(vec![3, dest as u32, j as u32, u32::from(neg_op), shift]);
+                    undo.push(vec![3, dest as u32, j as u32, u32::from(!neg_op), shift]);
+                    length += 2;
+                    if length > 65536 {
+                        return Err(Error::Refused("canonical_length"));
+                    }
+                }
+                magnitude >>= 1usize;
+                shift += 1;
+            }
+        }
+        if current != *row {
+            return Err(Error::Refused("canonical_row"));
+        }
+        ops.push(vec![4, dest as u32]);
+        for u_op in undo.into_iter().rev() {
+            ops.push(u_op);
+        }
+    }
+    Ok(SideTable {
+        k: ks,
+        states: prune_envelope_states(&states),
+        points: targets.iter().map(|r| Envelope::from_row(r)).collect(),
+        shave_rows,
+        ops,
+    })
+}
+
 /// Check a witnessed inverse certificate `M * inv_t^T = scale_d * I` for the
 /// band's evaluation points with the S5 kernel `forshor-kernel-toomcook-fast`.
 /// Every consumer (standalone boards and compose modules) uses this one check.
@@ -411,6 +629,37 @@ pub fn check_inv_cert(cert: &InvCert, raw_points: &[(bool, BigInt)]) -> Outcome<
     Ok(())
 }
 
+pub fn check_inv_cert_rect(
+    cert: &InvCert,
+    raw_points: &[(bool, BigInt)],
+    kx: u8,
+    ky: u8,
+    kz: u8,
+    triple: bool,
+) -> Outcome<()> {
+    let dim = raw_points.len();
+    let scale_d = cert.scale_d.as_i128().ok_or(Error::Refused("inv_cert"))?;
+    let inv_t_flat = cert
+        .inv_t_flat
+        .iter()
+        .map(|d| d.as_i128().ok_or(Error::Refused("inv_cert")))
+        .collect::<Outcome<Vec<i128>>>()?;
+    let m_flat = crate::fast_check::build_vandermonde_flat(raw_points, dim)
+        .ok_or(Error::Refused("inv_cert"))?;
+    if !crate::fast_check::certify_points_by_inv_rect(
+        &m_flat,
+        &inv_t_flat,
+        kx,
+        ky,
+        kz,
+        triple,
+        scale_d,
+    ) {
+        return Err(Error::Refused("inv_cert"));
+    }
+    Ok(())
+}
+
 pub fn validate(
     band: &Band,
     triple: bool,
@@ -419,11 +668,18 @@ pub fn validate(
     tag: String,
     budget: &mut Budget,
 ) -> Outcome<Table> {
-    let k = usize::from(band.k);
-    if band.points.len() != checkpoints(band.k, triple) {
+    let (kx, ky, kz) = band.resolve_radices(triple).map_err(Error::Refused)?;
+    let asymmetric = forshor_schema::band_is_asymmetric(triple, kx, ky, kz);
+    let k_u8 = if triple { kx.max(ky).max(kz) } else { kx.max(kz) };
+    let k = usize::from(k_u8);
+    if !asymmetric {
+        if band.points.len() != checkpoints(k_u8, triple) {
+            return Err(Error::Refused("point_count"));
+        }
+    } else if !crate::fast_check::verify_rect_points(kx, ky, kz, triple, band.points.len()) {
         return Err(Error::Refused("point_count"));
     }
-    if band.ops.len() > 65536 || band.ops.is_empty() {
+    if band.ops.len() > 65536 || (!asymmetric && band.ops.is_empty()) {
         return Err(Error::Refused("program_length"));
     }
     let mut distinct = BTreeSet::new();
@@ -454,11 +710,94 @@ pub fn validate(
         targets.push(row);
     }
     let inv_cert_verified = if let Some(cert) = &band.inv_cert {
-        check_inv_cert(cert, &raw_points)?;
+        if asymmetric {
+            check_inv_cert_rect(cert, &raw_points, kx, ky, kz, triple)?;
+        } else {
+            check_inv_cert(cert, &raw_points)?;
+        }
         true
     } else {
         false
     };
+    if asymmetric {
+        let mut side_tables = BTreeMap::new();
+        let radices = if triple {
+            vec![kx, ky, kz]
+        } else {
+            vec![kx, kz]
+        };
+        for &ks in &radices {
+            if side_tables.contains_key(&ks) {
+                continue;
+            }
+            if ks == k_u8 && !band.ops.is_empty() {
+                let initial: Vec<Vec<BigInt>> = (0..k)
+                    .map(|i| (0..k).map(|j| BigInt::from(u8::from(i == j))).collect())
+                    .collect();
+                let mut rows = initial.clone();
+                let mut states: BTreeSet<_> = rows.iter().map(|r| Envelope::from_row(r)).collect();
+                let mut next = 0;
+                for op in &band.ops {
+                    if !valid_op(op, k_u8) {
+                        return Err(Error::Refused("operation"));
+                    }
+                    let dest = op[1] as usize;
+                    if op[0] == 4 {
+                        if targets.get(next) != Some(&rows[dest]) {
+                            return Err(Error::Refused("point_order"));
+                        }
+                        next += 1;
+                    } else {
+                        apply(&mut rows, op, budget)?;
+                        states.insert(Envelope::from_row(&rows[dest]));
+                    }
+                }
+                if next != targets.len() {
+                    return Err(Error::Refused("missing_checkpoint"));
+                }
+                if rows != initial {
+                    return Err(Error::Refused("restoration"));
+                }
+                let flat_final =
+                    crate::fast_check::matrix_to_flat_i128(&rows).ok_or(Error::Disagreement)?;
+                if !crate::fast_check::verify_flat_identity(&flat_final, k) {
+                    return Err(Error::Disagreement);
+                }
+                side_tables.insert(
+                    ks,
+                    SideTable {
+                        k: ks,
+                        states: prune_envelope_states(&states),
+                        points: targets.iter().map(|r| Envelope::from_row(r)).collect(),
+                        shave_rows: shave_rows.clone(),
+                        ops: band.ops.clone(),
+                    },
+                );
+            } else {
+                let st = build_canonical_side_table(ks, &raw_points, shave, budget)?;
+                side_tables.insert(ks, st);
+            }
+        }
+        let max_st = side_tables.get(&k_u8).ok_or(Error::Disagreement)?.clone();
+        return Ok(Table {
+            k: k_u8,
+            kx,
+            ky,
+            kz,
+            asymmetric: true,
+            tag,
+            general,
+            certified: machine_points.len() == targets.len(),
+            inv_cert_verified,
+            states: max_st.states,
+            canonical: Vec::new(),
+            points: max_st.points,
+            shave_rows: max_st.shave_rows,
+            raw_points,
+            ops: max_st.ops,
+            side_tables,
+        });
+    }
     let initial: Vec<Vec<BigInt>> = (0..k)
         .map(|i| (0..k).map(|j| BigInt::from(u8::from(i == j))).collect())
         .collect();
@@ -466,7 +805,7 @@ pub fn validate(
     let mut states: BTreeSet<_> = rows.iter().map(|r| Envelope::from_row(r)).collect();
     let mut next = 0;
     for op in &band.ops {
-        if !valid_op(op, band.k) {
+        if !valid_op(op, k_u8) {
             return Err(Error::Refused("operation"));
         }
         let dest = op[1] as usize;
@@ -493,7 +832,7 @@ pub fn validate(
     // Mandatory independent replay for the formal label. This uses the original
     // operations, not the BigInt interpreter's claimed rows or summary counts.
     let certified = machine_points.len() == targets.len()
-        && column_check::certify(band.k, triple, &machine_points, &band.ops);
+        && column_check::certify(k_u8, triple, &machine_points, &band.ops);
     if !certified && budget.wide == 0 {
         return Err(Error::Disagreement);
     }
@@ -505,7 +844,11 @@ pub fn validate(
     let pruned_states = prune_envelope_states(&states);
     let points = targets.iter().map(|r| Envelope::from_row(r)).collect();
     Ok(Table {
-        k: band.k,
+        k: k_u8,
+        kx,
+        ky,
+        kz,
+        asymmetric: false,
         tag,
         general,
         certified,
@@ -516,5 +859,6 @@ pub fn validate(
         shave_rows,
         raw_points,
         ops: band.ops.clone(),
+        side_tables: BTreeMap::new(),
     })
 }

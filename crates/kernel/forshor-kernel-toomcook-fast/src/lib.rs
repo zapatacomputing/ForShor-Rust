@@ -118,6 +118,42 @@ pub open spec fn spec_id_entry_ok(flat: Seq<i128>, dim: nat, i: nat, j: nat) -> 
     (flat[(i * dim + j) as int] as int) == (if i == j { 1int } else { 0int })
 }
 
+pub open spec fn rect_toom_radices_ok_spec(kx: nat, ky: nat, kz: nat, triple: bool) -> bool {
+    2nat <= kx && kx <= 64nat
+        && 2nat <= kz && kz <= 64nat
+        && (!triple || (2nat <= ky && ky <= 64nat))
+}
+
+pub open spec fn rect_toom_points_spec(kx: nat, ky: nat, kz: nat, triple: bool) -> nat {
+    if triple {
+        (kx + ky + kz - 2) as nat
+    } else {
+        (kx + kz - 1) as nat
+    }
+}
+
+pub open spec fn good_points_by_inv_spec(
+    m_flat: Seq<i128>,
+    inv_t_flat: Seq<i128>,
+    dim: nat,
+    scale_d: i128,
+) -> bool {
+    scale_d != 0i128
+        && dim >= 1nat
+        && dim * dim <= (usize::MAX as nat)
+        && m_flat.len() == dim * dim
+        && inv_t_flat.len() == dim * dim
+        && forall|i: nat, j: nat|
+            i < dim && j < dim ==> #[trigger] spec_inv_entry_ok(
+                m_flat,
+                inv_t_flat,
+                dim,
+                scale_d,
+                i,
+                j,
+            )
+}
+
 pub open spec fn witnessed_exact_width_spec(demand: nat, exp_e: nat) -> bool {
     exp_e <= 127nat
         && demand <= pow2(exp_e)
@@ -983,6 +1019,75 @@ pub fn flat_identity_matrix_ok(flat: &[i128], dim: usize) -> (ok: bool)
         i = i + 1usize;
     }
     true
+}
+
+// ============================================================================
+// 4. Asymmetric / Rectangular Toom-Cook Point-Count & Inverse Certificate
+// ============================================================================
+
+/// 10. Asymmetric Toom-Cook point-count check (`kx + kz - 1` on `PhaseProduct`
+///     and `kx + ky + kz - 2` on `PhaseTripleProduct`, with `2 <= kx, ky, kz <= 64`).
+pub fn rect_toom_points_ok(
+    kx: u8,
+    ky: u8,
+    kz: u8,
+    triple: bool,
+    num_points: usize,
+) -> (ok: bool)
+    ensures
+        ok <==> (
+            rect_toom_radices_ok_spec(kx as nat, ky as nat, kz as nat, triple)
+            && (num_points as nat) == rect_toom_points_spec(kx as nat, ky as nat, kz as nat, triple)
+        ),
+{
+    if kx < 2u8 || kx > 64u8 || kz < 2u8 || kz > 64u8 {
+        return false;
+    }
+    if triple && (ky < 2u8 || ky > 64u8) {
+        return false;
+    }
+    let expected: usize = if triple {
+        (kx as usize) + (ky as usize) + (kz as usize) - 2usize
+    } else {
+        (kx as usize) + (kz as usize) - 1usize
+    };
+    num_points == expected
+}
+
+/// 11. Asymmetric Toom-Cook witnessed integer matrix-inverse C2 certificate
+///     for `dim = kx + kz - 1` (`PhaseProduct`) or `kx + ky + kz - 2` (`PhaseTripleProduct`).
+pub fn good_points_by_inv_rect_ok(
+    m_flat: &[i128],
+    inv_t_flat: &[i128],
+    kx: u8,
+    ky: u8,
+    kz: u8,
+    triple: bool,
+    scale_d: i128,
+) -> (ok: bool)
+    ensures
+        ok <==> (
+            rect_toom_radices_ok_spec(kx as nat, ky as nat, kz as nat, triple)
+            && good_points_by_inv_spec(
+                m_flat@,
+                inv_t_flat@,
+                rect_toom_points_spec(kx as nat, ky as nat, kz as nat, triple),
+                scale_d,
+            )
+        ),
+{
+    if kx < 2u8 || kx > 64u8 || kz < 2u8 || kz > 64u8 {
+        return false;
+    }
+    if triple && (ky < 2u8 || ky > 64u8) {
+        return false;
+    }
+    let dim: usize = if triple {
+        (kx as usize) + (ky as usize) + (kz as usize) - 2usize
+    } else {
+        (kx as usize) + (kz as usize) - 1usize
+    };
+    good_points_by_inv_ok(m_flat, inv_t_flat, dim, scale_d)
 }
 
 } // verus!

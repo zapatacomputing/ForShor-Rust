@@ -36,9 +36,32 @@ def default_tree_for_board(board: str) -> list[int]:
     return [2, 0, arity, 0] + [1] * (arity - 1)
 
 
+def default_asym_bands_for_board(board: str) -> list[dict[str, Any]]:
+    if board == "pp":
+        return [
+            {
+                "threshold": 64,
+                "kx": 2,
+                "kz": 3,
+                "points": [[False, 0], [True, 0], [False, 1], [False, -1]],
+            }
+        ]
+    return [
+        {
+            "threshold": 64,
+            "kx": 2,
+            "ky": 2,
+            "kz": 3,
+            "points": [[False, 0], [True, 0], [False, 1], [False, -1], [False, 2]],
+        }
+    ]
+
+
 def substitute_tokens(value: Any, board: str) -> Any:
     if value == "$DEFAULT_TREE":
         return default_tree_for_board(board)
+    if value == "$ASYM_TOOM_BANDS":
+        return default_asym_bands_for_board(board)
     if value == "$BOARD":
         return board
     if isinstance(value, dict):

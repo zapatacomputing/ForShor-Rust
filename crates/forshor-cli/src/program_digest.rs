@@ -179,13 +179,19 @@ fn band_program(mode: &Value, band: &Value) -> Result<Value> {
             .collect::<Result<Vec<_>>>()?,
         None => Vec::new(),
     };
-    Ok(json!({
+    let mut out = json!({
         "threshold": int_value(&big(&band["threshold"]).ok_or("schema")?),
         "mode": mode,
         "k": band["k"],
         "operations": ops,
         "point_order": points,
-    }))
+    });
+    if band.get("kx").is_some() || band.get("ky").is_some() || band.get("kz").is_some() {
+        out["kx"] = band.get("kx").cloned().unwrap_or(Value::Null);
+        out["ky"] = band.get("ky").cloned().unwrap_or(Value::Null);
+        out["kz"] = band.get("kz").cloned().unwrap_or(Value::Null);
+    }
+    Ok(out)
 }
 
 /// The canonical, integer-only JSON text of a value: sorted keys, no spaces.

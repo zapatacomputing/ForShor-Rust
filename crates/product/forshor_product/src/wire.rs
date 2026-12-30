@@ -303,12 +303,58 @@ pub struct InvCert {
 #[serde(deny_unknown_fields)]
 pub struct Band {
     pub threshold: Decimal,
-    pub k: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kx: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ky: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kz: Option<u8>,
     pub points: Vec<(bool, Decimal)>,
     #[serde(default)]
     pub ops: Vec<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inv_cert: Option<InvCert>,
+}
+
+impl Band {
+    /// Resolve `(kx, ky, kz)` for the given mode (`triple = false` for PP, `true` for PTP).
+    pub fn resolve_radices(&self, triple: bool) -> Result<(u8, u8, u8), &'static str> {
+        forshor_schema::resolve_band_radices(triple, self.k, self.kx, self.ky, self.kz)
+    }
+
+    /// Canonicalize equal-radix bands (`kx = kz = k` on PP, `kx = ky = kz = k` on PTP) to `k` alone.
+    pub fn canonicalize(&mut self, triple: bool) -> Result<(u8, u8, u8), &'static str> {
+        let (rx, ry, rz) = self.resolve_radices(triple)?;
+        if forshor_schema::band_is_asymmetric(triple, rx, ry, rz) {
+            self.k = None;
+            self.kx = Some(rx);
+            self.ky = if triple { Some(ry) } else { None };
+            self.kz = Some(rz);
+        } else {
+            self.k = Some(rx);
+            self.kx = None;
+            self.ky = None;
+            self.kz = None;
+        }
+        Ok((rx, ry, rz))
+    }
+
+    pub fn is_asymmetric(&self, triple: bool) -> bool {
+        self.resolve_radices(triple)
+            .is_ok_and(|(rx, ry, rz)| forshor_schema::band_is_asymmetric(triple, rx, ry, rz))
+    }
+
+    pub fn expected_points(&self, triple: bool) -> Result<usize, &'static str> {
+        let (rx, ry, rz) = self.resolve_radices(triple)?;
+        Ok(forshor_schema::band_expected_points(triple, rx, ry, rz))
+    }
+
+    pub fn max_k(&self, triple: bool) -> Result<u8, &'static str> {
+        let (rx, ry, rz) = self.resolve_radices(triple)?;
+        Ok(if triple { rx.max(ry).max(rz) } else { rx.max(rz) })
+    }
 }
 
 fn exact_default() -> bool {
@@ -332,7 +378,11 @@ fn bands<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Band>, D::Error> {
             if !item.get().starts_with('{') {
                 return Err(serde::de::Error::custom("band must be an object"));
             }
-            serde_json::from_str(item.get()).map_err(serde::de::Error::custom)
+            let b: Band = serde_json::from_str(item.get()).map_err(serde::de::Error::custom)?;
+            if b.k.is_none() && b.kx.is_none() && b.ky.is_none() && b.kz.is_none() {
+                return Err(serde::de::Error::custom("missing band radix k or kx/kz"));
+            }
+            Ok(b)
         })
         .collect()
 }
@@ -504,6 +554,11 @@ impl Request {
         self.bands.iter().any(|b| b.inv_cert.is_some())
     }
 
+    pub fn has_asymmetric_band(&self) -> bool {
+        let triple = self.triple();
+        self.bands.iter().any(|b| b.is_asymmetric(triple) || b.k.is_none())
+    }
+
     /// True iff this request uses only the classic B1.5 Verus-guarded surface.
     pub fn is_standard_b15(&self) -> bool {
         self.exact_widths
@@ -519,5 +574,6 @@ impl Request {
             && !self.pp_modmul_score
             && !self.ptp_squarer_a2z
             && !self.has_any_inv_cert()
+            && !self.has_asymmetric_band()
     }
 }

@@ -144,6 +144,35 @@ pub fn verify_flat_identity(flat: &[i128], dim: usize) -> bool {
     forshor_kernel_toomcook_fast::flat_identity_matrix_ok(flat, dim)
 }
 
+/// Verify asymmetric Toom-Cook point count (`kx + kz - 1` on PP, `kx + ky + kz - 2` on PTP)
+/// and radix bounds (`2 <= kx, ky, kz <= 64`) via `forshor-kernel-toomcook-fast`.
+pub fn verify_rect_points(kx: u8, ky: u8, kz: u8, triple: bool, num_points: usize) -> bool {
+    forshor_kernel_toomcook_fast::rect_toom_points_ok(kx, ky, kz, triple, num_points)
+}
+
+/// Certify `det(M) != 0` on an asymmetric `(kx, ky, kz)` Toom-Cook band via `good_points_by_inv_rect_ok`.
+pub fn certify_points_by_inv_rect(
+    m_flat: &[i128],
+    inv_t_flat: &[i128],
+    kx: u8,
+    ky: u8,
+    kz: u8,
+    triple: bool,
+    scale_d: i128,
+) -> bool {
+    if !forshor_kernel_toomcook_fast::good_points_by_inv_rect_ok(
+        m_flat, inv_t_flat, kx, ky, kz, triple, scale_d,
+    ) {
+        return false;
+    }
+    let dim = if triple {
+        (kx as usize) + (ky as usize) + (kz as usize) - 2
+    } else {
+        (kx as usize) + (kz as usize) - 1
+    };
+    certify_points_by_inv(m_flat, inv_t_flat, dim, scale_d)
+}
+
 /// Convert a slice of `BigInt` cells into `Vec<i128>` when every entry fits in `i128`.
 pub fn row_to_i128(row: &[BigInt]) -> Option<Vec<i128>> {
     row.iter().map(ToPrimitive::to_i128).collect()
