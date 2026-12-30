@@ -589,3 +589,90 @@ fn template_check_catches_a_code_inserting_template() {
     assert_eq!(distinct.len(), 1);
     assert!(rows.iter().all(|r| backticked(r.fix).iter().all(|n| is_own_id(n, r.id))));
 }
+
+fn row(id: &str) -> &'static Rule {
+    find_rule(id).unwrap_or_else(|| panic!("{id} is not registered"))
+}
+
+#[test]
+fn phase_product_entry_rows_have_their_class_message_and_fix() {
+    use Layer::*;
+    let r = row("R:pp-input-unknown");
+    assert_eq!(r.class, VerdictClass::Wait);
+    assert!(!r.applies_to.contains(&Binary));
+    assert_eq!(r.applies_to, &[Starter, CheckBuild, Archive, Exporter, Publisher]);
+    assert_eq!(r.message, "No published submission has the named id yet.");
+    assert_eq!(
+        r.fix,
+        "If that PhaseProduct policy is still being published, this run waits for it; otherwise correct the id."
+    );
+
+    let r = row("R:pp-input-repeat");
+    assert_eq!(r.class, VerdictClass::Rule);
+    assert_eq!(
+        r.message,
+        "This order-finding design is identical to the published design {design} on entry {entry}."
+    );
+    assert_eq!(r.fix, "Change the design, or submit nothing.");
+
+    let r = row("R:pp-derived-id");
+    assert_eq!(r.class, VerdictClass::Rule);
+    assert_eq!(r.applies_to, &[Intake, Archive, Publisher]);
+    assert_eq!(r.message, "The PhaseProduct entry's id is not the one its source commit and policy give.");
+    assert_eq!(
+        r.fix,
+        "Let the platform enter the PhaseProduct policy; do not set `derivedFrom` or the entry id by hand."
+    );
+
+    let r = row("R:pp-chain-input-refused");
+    assert_eq!(r.class, VerdictClass::Rule);
+    assert_eq!(r.applies_to, &[Intake, Publisher]);
+    assert_eq!(r.message, "The PhaseProduct policy your design runs is refused, so the design was not checked.");
+    assert_eq!(r.fix, "Fix the PhaseProduct policy first; the refusal above names the rule.");
+
+    let r = row("R:contract-rule");
+    assert_eq!(r.class, VerdictClass::Rule);
+    assert_eq!(r.applies_to, &[Publisher]);
+    assert_eq!(r.message, "The policy breaks a results-contract rule: {reason}");
+    assert_eq!(r.fix, "Change the policy so that the rule holds; the reason names it.");
+
+    let r = row("F:publisher");
+    assert_eq!(r.class, VerdictClass::Fault);
+    assert_eq!(r.applies_to, &[Publisher]);
+    assert_eq!(r.message, "The publisher hit an internal error.");
+    assert_eq!(r.fix, "Nothing for you to change; the run is retried by the platform.");
+}
+
+/// A `{name}` in a message or fix (braces around one lower-case word) is a slot the consumer fills; only these
+/// names are filled. Braces around anything else are literal JSON examples.
+const PLACEHOLDERS: &[&str] = &["design", "entry", "reason"];
+
+fn slots(text: &str) -> Vec<&str> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    for i in 0..b.len() {
+        if b[i] == b'{' {
+            if let Some(j) = text[i + 1..].find('}') {
+                let name = &text[i + 1..i + 1 + j];
+                if !name.is_empty() && name.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_placeholder_is_an_allowed_slot() {
+    let mut with_slot = 0;
+    for r in RULES {
+        for text in [r.message, r.fix] {
+            for name in slots(text) {
+                assert!(PLACEHOLDERS.contains(&name), "{}: placeholder {{{name}}} is not allowed", r.id);
+                with_slot += 1;
+            }
+        }
+    }
+    assert_eq!(with_slot, 3, "only the repeat and contract-rule rows carry slots");
+}
