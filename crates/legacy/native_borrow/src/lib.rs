@@ -597,19 +597,28 @@ pub fn unsigned_shared(
     };
     let bands = opt_bands(request)?;
     let mut walk = CfgWalk::new(bands, run_cfg).with_signed_leaf(leaf.signed);
-    let b3_atlas_ref = match leaf.b3_atlas {
-        native_synthesis::AtlasRequest::Fixed(id) => native_synthesis::atlas_by_id(id),
-        native_synthesis::AtlasRequest::Auto => &b3_atlas::ATLASES[3],
-    };
-    calls
+    let raw_counts = calls
         .iter()
         .map(|&(x, z, controlled)| {
             if x.min(z) == 0 || x.max(z) > d.work {
                 return Err("unsigned hybrid rectangle out of range".into());
             }
-            let counts = walk.call_child(x, z, false, false, controlled, None)?;
-            charge_shared_with(&counts, shared, b3_atlas_ref)
+            walk.call_child(x, z, false, false, controlled, None)
         })
+        .collect::<Result<Vec<_>>>()?;
+    let b3_atlas_ref = match leaf.b3_atlas {
+        native_synthesis::AtlasRequest::Fixed(id) => native_synthesis::atlas_by_id(id),
+        native_synthesis::AtlasRequest::Auto => {
+            let sites: u64 = raw_counts
+                .iter()
+                .map(|c| c.kick_sites.saturating_mul(u64::from(d.x)))
+                .sum();
+            select_run_b3_atlas(sites, delta, leaf.b3_atlas)?
+        }
+    };
+    raw_counts
+        .iter()
+        .map(|counts| charge_shared_with(counts, shared, b3_atlas_ref))
         .collect()
 }
 
@@ -872,7 +881,27 @@ pub fn arithmetic_ct_shared(
     let total = ct_census(&bands, run_cfg, leaf, width, t)?;
     let b3_atlas_ref = match leaf.b3_atlas {
         native_synthesis::AtlasRequest::Fixed(id) => native_synthesis::atlas_by_id(id),
-        native_synthesis::AtlasRequest::Auto => &b3_atlas::ATLASES[3],
+        native_synthesis::AtlasRequest::Auto => {
+            let mut walk = CfgWalk::new(bands.clone(), run_cfg).with_signed_leaf(leaf.signed);
+            let mut run_sites = total.kick_sites;
+            for (x, z, count, controlled) in [
+                (d.data + 1, d.work + 1, d.x, true),
+                (d.data + 2, d.work + 1, d.x, true),
+                (d.work + 1, d.data + 2, d.x, false),
+                (d.work + 1, d.scratch + 1, 2 * d.x, false),
+                (d.data + 1, 0, 2 * d.x, false),
+                (d.work, 0, 2 * d.x, false),
+                (d.scratch, 0, 4 * d.x, false),
+            ] {
+                let c = if z == 0 {
+                    walk.qft(x)?
+                } else {
+                    walk.call_child(x, z, false, false, controlled, None)?
+                };
+                run_sites = run_sites.saturating_add(c.kick_sites.saturating_mul(u64::from(count)));
+            }
+            select_run_b3_atlas(run_sites, delta, leaf.b3_atlas)?
+        }
     };
     let (base, rotations) = charge_shared_with(&total, shared, b3_atlas_ref)?;
     let workspace = 2 + u64::from(cfg.external_borrow);

@@ -448,8 +448,8 @@
       }
     },
     "expect": {
-      "pp": {"verdict": "refused", "code": "unpriced_leaf"},
-      "ptp": {"verdict": "refused", "code": "unpriced_leaf"}
+      "pp": {"verdict": "refused", "code": "measure_under_control"},
+      "ptp": {"verdict": "refused", "code": "measure_under_control"}
     },
     "oracle": null,
     "lean": null,

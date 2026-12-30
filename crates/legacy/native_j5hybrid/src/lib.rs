@@ -584,7 +584,15 @@ fn lower(
             Some(p)
         }
     };
-    let costs = native_borrow::unsigned_shared(request, geo, &rectangles, delta, kick)
+    let mut shared_req;
+    let shared_request = if let Some(atlas) = plan.as_ref().and_then(|p| p.b3_atlas) {
+        shared_req = request.clone();
+        shared_req["b3_atlas"] = json!(native_synthesis::atlas_id_str(atlas.id));
+        &shared_req
+    } else {
+        request
+    };
+    let costs = native_borrow::unsigned_shared(shared_request, geo, &rectangles, delta, kick)
         .map_err(|_| "unsigned AF census")?;
     if costs.len() != rectangles.len() {
         return Err("incomplete AF census");
@@ -668,7 +676,7 @@ fn lower(
             json!({"signed_extended_iqft": d.rounds}),
         );
         let (base, rot, peak) =
-            native_borrow::arithmetic_ct_shared(request, geo, d.rounds, d.rounds, delta, kick)
+            native_borrow::arithmetic_ct_shared(shared_request, geo, d.rounds, d.rounds, delta, kick)
                 .map_err(|_| "IQFT census")?;
         // The walk's ledger kicks on its own catalyst; beside the hybrid's
         // rectangles the exponent's CT kicks on the hybrid's shared one.

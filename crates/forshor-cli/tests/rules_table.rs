@@ -134,7 +134,18 @@ fn rankable_iff_lean_and_build_sha() {
     assert!(rules_table_invariants_of(&good).is_ok());
     // Every option row is unranked unless its Lean theorem and kernel build digest are recorded.
     assert!(RULES.iter().all(|r| {
-        if matches!(r.id, "V120PoolDelta" | "pool-delta-factor-one/v1") {
+        if matches!(
+            r.id,
+            "V120PoolDelta"
+                | "adder"
+                | "budget_rule"
+                | "leaf_form"
+                | "negation_method"
+                | "pool-delta-factor-one/v1"
+                | "pp_input_policy"
+                | "readout_route"
+                | "unknown_comparator"
+        ) {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
         } else {
             !r.rankable && r.s4_build_sha256.is_none()
@@ -143,6 +154,9 @@ fn rankable_iff_lean_and_build_sha() {
     assert_eq!(rule("leaf.uniform").lean, Some("node_sound_ptp_leaf_uniform"));
     assert_eq!(rule("product.controlled").lean, Some("node_sound_ppLeafCtrl,node_sound_ptp_ctrl"));
     assert_eq!(rule("shave.adder.gidney").lean, Some("node_sound_shave_gidney"));
+    assert_eq!(rule("quotient_stream").lean, Some("node_sound_quotientStream"));
+    assert_eq!(rule("split_step_compare").lean, Some("node_sound_splitCompare"));
+    assert_eq!(rule("tap_merge").lean, Some("node_sound_tapMerge"));
 }
 
 #[test]
