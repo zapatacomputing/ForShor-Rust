@@ -181,7 +181,7 @@ mod tests {
     fn t_exact_is_the_fold_s_at_the_budget_it_is_given() {
         let request = starter_pp_at(json!([2106, 2049]));
         let census = forshor_product::Session::default().check(&crate::bytes(&request));
-        let (one, thousand) = price(&request, 1, 1000);
+        let (one, _thousand) = price(&request, 1, 1000);
         let (hundred, _) = {
             let data = crate::bytes(&request);
             product_reply(&mut forshor_product::Session::default(), &request, &data, &delta(1, 100), false).unwrap()

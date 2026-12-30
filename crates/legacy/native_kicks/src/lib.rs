@@ -23,11 +23,6 @@ fn count(v: &Value) -> Result<u64> {
     v.as_u64().ok_or("missing integer component")
 }
 
-pub(crate) fn geometry() -> Result<forshor_schema::OrderFindingGeometry> {
-    let n = u32::try_from(native_grow::modulus().bits()).map_err(|_| "board width")?;
-    forshor_schema::OrderFindingGeometry::for_n(n).map_err(|_| "board width")
-}
-
 // A small bounded set of pre-classified bins per step. Cache canonical
 // inputs as bytes, not cloned input trees. No total prices or decisions.
 struct Entry {

@@ -91,7 +91,7 @@ fn scan(text: &str) -> BTreeSet<String> {
 }
 
 fn registered(code: &str) -> bool {
-    RULES.binary_search_by(|r| r.id.cmp(code)).is_ok()
+    find_rule(code).is_some()
 }
 
 #[test]

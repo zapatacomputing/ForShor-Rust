@@ -2586,7 +2586,7 @@ mod tests {
                     let compose = native_j5param::walk::Walk::new(bands)
                         .expect("compose bands")
                         .with_signed_leaf()
-                        .with_gidney(gidney)
+                        .with_adder(forshor_schema::PricedAdder::from_bool(gidney))
                         .signed(x, z)
                         .expect("compose walk");
                     let (base, rotations) = compose.charge().expect("compose charge");

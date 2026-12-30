@@ -567,6 +567,11 @@ fn grow_census(
             peak[i] = leaf_need_rect(&graph[i].widths, triple);
         }
     }
+    if root_widths.windows(2).all(|w| w[0] == w[1])
+        && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH
+    {
+        reconcile_equal_root_dag(req, graph, order, &node_scratch, &peak)?;
+    }
     let _ = max_scratch;
     let tail = 0u64;
     let base_regs: u64 = root_widths.iter().map(|&w| u64::from(w)).sum();
@@ -787,7 +792,32 @@ fn build_grow_extended(
         .collect();
 
     if equal_root && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH {
-        reconcile_equal_root_dag(req, &graph, &order, &node_scratch, &peak)?;
+        let g_nodes: Vec<Node> = graph
+            .iter()
+            .map(|n| Node {
+                width: n.widths[0],
+                signed: true,
+                offset: n.offset,
+                band: n.band,
+                common: n.common[0],
+                children: n.children.iter().copied().map(Some).collect(),
+                proposal: n.band.map(|b| (b, n.common[0])),
+                targets: n.children.iter().map(|&c| (graph[c].widths[0], true)).collect(),
+            })
+            .collect();
+        let units = vec![1u64; g_nodes.len()];
+        let mut sub_vals = vec![BigUint::zero(); g_nodes.len()];
+        for &i in order.iter().rev() {
+            let mut s = BigUint::one();
+            for &j in &graph[i].children {
+                s += &sub_vals[j];
+            }
+            sub_vals[i] = s;
+        }
+        let digits: Vec<Vec<u32>> = sub_vals.iter().map(BigUint::to_u32_digits).collect();
+        if !guard::reconciles(&g_nodes, &units, &digits) {
+            return Err(Error::Disagreement);
+        }
     }
 
     let mut resources = json!({

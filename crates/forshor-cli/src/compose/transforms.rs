@@ -709,8 +709,10 @@ impl Selection {
         if let Some(mult) = self.multiplier() {
             let empty_fourier = json!({});
             let f = self.fourier.as_ref().unwrap_or(&empty_fourier);
-            if let Some(ledger) = through_slot(&mult.profile, roles, n, w, spec, tail, f, true) {
-                return ledger;
+            if !self.needs_extended_scratch(roles) {
+                if let Some(ledger) = through_slot(&mult.profile, roles, n, w, spec, tail, f, true) {
+                    return ledger;
+                }
             }
             return if mult.is_quotient_stream() {
                 assemble_quotient_stream_ext(roles, mult, n.into(), w.into(), spec, tail, f, true)
@@ -729,7 +731,11 @@ impl Selection {
         }
         match (&self.comparator, &self.hrs_spec) {
             (Some(comp), Some(hrs)) => {
-                if hrs.is_plain_native() && !self.has_extended_roles && self.fourier.is_none() {
+                if hrs.is_plain_native()
+                    && !self.has_extended_roles
+                    && self.fourier.is_none()
+                    && self.leaf.is_none()
+                {
                     native_compare12::assemble_multi(roles, comp, n.into(), w.into(), spec, tail)
                         .map_err(|_| "hrs_geometry_or_limit")
                 } else {
@@ -803,10 +809,12 @@ impl Selection {
         if let Some(mult) = self.multiplier() {
             let empty_fourier = json!({});
             let f = self.fourier.as_ref().unwrap_or(&empty_fourier);
-            if let Some(ledger) =
-                through_slot(&mult.profile, roles, n, w, &single_spec, tail, f, false)
-            {
-                return ledger;
+            if !self.needs_extended_scratch(roles) {
+                if let Some(ledger) =
+                    through_slot(&mult.profile, roles, n, w, &single_spec, tail, f, false)
+                {
+                    return ledger;
+                }
             }
             return if mult.is_quotient_stream() {
                 assemble_quotient_stream_ext(
@@ -834,7 +842,11 @@ impl Selection {
         }
         match (&self.comparator, &self.hrs_spec) {
             (Some(comp), Some(hrs)) => {
-                if hrs.is_plain_native() && !self.has_extended_roles && self.fourier.is_none() {
+                if hrs.is_plain_native()
+                    && !self.has_extended_roles
+                    && self.fourier.is_none()
+                    && self.leaf.is_none()
+                {
                     native_compare12::assemble(roles, comp, n.into(), w.into(), m.into(), tail)
                         .map_err(|_| "hrs_geometry_or_limit")
                 } else {

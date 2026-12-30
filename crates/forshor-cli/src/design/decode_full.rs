@@ -253,16 +253,27 @@ pub fn ledger_of(req: &Value) -> Result<Value, Refusal> {
     if request["overflow"] == "shave" {
         return Err(option_unavailable("an ancilla-free walk has no design tree yet"));
     }
+    let geo = crate::accounting::sizes_geometry(req.get("sizes"))
+        .or_else(|_| {
+            let n = request["widths"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_u64)
+                .and_then(|w| u32::try_from(w).ok())
+                .unwrap_or(2048);
+            OrderFindingGeometry::for_n(n).map_err(|_| "width_out_of_range")
+        })
+        .map_err(|e| malformed(format!("this run has no geometry ({e})")))?;
     if request["sliced_add"] == true {
         let mut unsliced = request.clone();
         if let Some(obj) = unsliced.as_object_mut() {
             obj.remove("sliced_add");
         }
-        if native_census::derive(&unsliced).is_ok() {
+        if native_census::derive(&unsliced, &geo).is_ok() {
             return Err(option_unavailable("a sliced walk is priced as a legacy block"));
         }
     }
-    native_census::derive(request).map_err(|e| {
+    native_census::derive(request, &geo).map_err(|e| {
         if e.starts_with("census requires") {
             option_unavailable("this design's options have no component ledger yet")
         } else {
@@ -331,13 +342,13 @@ mod tests {
                 {"site": "balanced_phase_product", "xw": 2348, "zw": 4399, "count": 8, "base": 80, "rotations": 16},
                 {"site": "qft", "xw": 2049, "zw": 0, "count": 8, "base": 8, "rotations": 8},
                 {"site": "qft", "xw": 2347, "zw": 0, "count": 8, "base": 8, "rotations": 8},
-                {"site": "qft", "xw": 4095, "zw": 0, "count": 1, "base": 7, "rotations": 3},
+                {"site": "qft", "xw": 4096, "zw": 0, "count": 1, "base": 7, "rotations": 3},
                 {"site": "qft", "xw": 4398, "zw": 0, "count": 16, "base": 16, "rotations": 16},
                 {"site": "own", "xw": null, "zw": null, "count": 1, "base": 5, "rotations": 0}
             ],
             "iqft": 6,
-            "widths": {"xW": 4095, "yW": 2048, "workW": 2347, "scratchW": 4398},
-            "base_registers": 4095 + 2048 + 1 + 2347 + 4398 + 1,
+            "widths": {"xW": 4096, "yW": 2048, "workW": 2347, "scratchW": 4398},
+            "base_registers": 4096 + 2048 + 1 + 2347 + 4398 + 1,
             "measured_extra": 529, "coherent_extra": 529, "iqft_extra": 311
         })
     }
@@ -373,7 +384,7 @@ mod tests {
         let Tree::Conn { conn: Connector::Repeat { count }, children: tail } = &walk[6] else {
             panic!("the readout tail repeats one feedback rotation per round")
         };
-        assert_eq!(*count, 4094);
+        assert_eq!(*count, 4095);
         let Tree::Node(n) = &tail[0] else { panic!() };
         assert!(!n.coherent, "the feedback tail is measured");
         assert_eq!(n.params["rotations"], json!(1));

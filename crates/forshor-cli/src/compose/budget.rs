@@ -454,6 +454,7 @@ pub(crate) fn legacy_compose_part_sums(_parts: &[Value]) -> Result<(Nat, Nat)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "trap-legacy-fold")]
     use super::*;
 
     #[cfg(feature = "trap-legacy-fold")]

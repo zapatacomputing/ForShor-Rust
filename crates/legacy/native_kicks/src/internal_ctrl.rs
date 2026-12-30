@@ -811,14 +811,8 @@ fn screen_with_instance(
         .charge(num_rounds as u128)
         .and_then(|()| budget.charge_product(chunks.len() as u64, rounds.len() as u64))
         .map_err(|()| "census_budget_exceeded")?;
-    let workers = if rounds.len() >= 12 && chunks.len() >= 4 {
-        3
-    } else {
-        1
-    };
-    let counts = if workers == 1 {
-        screen_rounds(&chunks, &rounds, params)?
-    } else {
+    let counts = if rounds.len() >= 12 && chunks.len() >= 4 {
+        let workers = 3usize;
         std::thread::scope(|scope| -> Result<[Counts; 33]> {
             let mut slice_iter = rounds.chunks(rounds.len().div_ceil(workers));
             let first = slice_iter.next().unwrap();

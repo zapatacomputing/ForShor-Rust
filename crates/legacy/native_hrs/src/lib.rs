@@ -560,7 +560,7 @@ fn compose(
         result["changes"] = Value::Object(changes);
     }
     if options.signed {
-        result["leaf_items"] = Value::Array(leaf::signed_leaf_items(request, &run.attribution)?);
+        result["leaf_items"] = Value::Array(leaf::signed_leaf_items(request, d, &run.attribution)?);
     }
     Ok(result)
 }

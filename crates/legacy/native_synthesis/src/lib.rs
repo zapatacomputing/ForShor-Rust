@@ -1178,9 +1178,9 @@ mod tests {
 
     #[test]
     fn out_of_panel_site_is_priced_at_the_constructive_bound_not_refused() {
-        // 2*eps = 1e-16 is finer than every row: 4*ceil(log2(1e16)) + 10 = 226.
-        assert_eq!(price(16, "fallback"), 226.0);
-        assert_eq!(price(16, "mixed_fallback"), 226.0);
+        // 2*eps = 1e-16 is finer than every row: 4*ceil(log2(1e16 / 2)) + 10 = 222.
+        assert_eq!(price(16, "fallback"), 222.0);
+        assert_eq!(price(16, "mixed_fallback"), 222.0);
     }
 
     fn k2_band() -> V {

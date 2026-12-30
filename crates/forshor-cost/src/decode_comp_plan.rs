@@ -117,6 +117,7 @@ fn decode_node(
     node: &CompNode,
     env: &BTreeMap<String, i64>,
     depth: usize,
+    in_ctrl: bool,
 ) -> Result<(Tree, bool), Refusal> {
     if depth > 64 {
         return Err(Refusal::new(
@@ -135,6 +136,7 @@ fn decode_node(
             sym_cost,
             controlled_t_delta,
             pre_controlled,
+            rotation_gate,
             ..
         } => {
             if id.is_empty() {
@@ -153,7 +155,7 @@ fn decode_node(
             }
             let ands = substitute_sym_expr(&sym_cost.ands, params).eval_u128(env)?;
             let toff = substitute_sym_expr(&sym_cost.toffoli, params).eval_u128(env)?;
-            let rots = substitute_sym_expr(&sym_cost.rotations, params).eval_u128(env)?;
+            let mut rots = substitute_sym_expr(&sym_cost.rotations, params).eval_u128(env)?;
             let live_q = eval_u64(&substitute_sym_expr(&sym_cost.live_q, params), env, "live_q")?;
             let disjoint_q = eval_u64(
                 &substitute_sym_expr(&sym_cost.disjoint_q, params),
@@ -164,10 +166,25 @@ fn decode_node(
                 Some(e) => substitute_sym_expr(e, params).eval_u128(env)?,
                 None => ty.cost.clifford_1q,
             };
-            let c2 = match &sym_cost.clifford_2q {
+            let mut c2 = match &sym_cost.clifford_2q {
                 Some(e) => substitute_sym_expr(e, params).eval_u128(env)?,
                 None => ty.cost.clifford_2q,
             };
+            if in_ctrl && !*pre_controlled && rots > 0 {
+                let kind = match rotation_gate {
+                    forshor_schema::RotationGate::Rz => {
+                        forshor_schema::rotation_pricing::ControlledKind::Rz
+                    }
+                    forshor_schema::RotationGate::Phase => {
+                        forshor_schema::rotation_pricing::ControlledKind::Phase
+                    }
+                };
+                let cr = forshor_schema::rotation_pricing::controlled_rotation(kind, rots)?;
+                rots = cr.words;
+                c2 = c2
+                    .checked_add(cr.cnots)
+                    .ok_or_else(|| overflow_err("ctrl clifford_2q overflow"))?;
+            }
             let mx = match &sym_cost.meas_mx {
                 Some(e) => substitute_sym_expr(e, params).eval_u128(env)?,
                 None => ty.cost.meas_mx,
@@ -231,7 +248,7 @@ fn decode_node(
             let mut kids = Vec::with_capacity(children.len());
             let mut all_ctrl = true;
             for ch in children {
-                let (t, c) = decode_node(ch, env, depth + 1)?;
+                let (t, c) = decode_node(ch, env, depth + 1, in_ctrl)?;
                 all_ctrl &= c;
                 kids.push(t);
             }
@@ -261,7 +278,7 @@ fn decode_node(
             let mut kids = Vec::with_capacity(children.len());
             let mut all_ctrl = true;
             for ch in children {
-                let (t, c) = decode_node(ch, env, depth + 1)?;
+                let (t, c) = decode_node(ch, env, depth + 1, in_ctrl)?;
                 all_ctrl &= c;
                 kids.push(t);
             }
@@ -295,7 +312,7 @@ fn decode_node(
                 ));
             }
             let k_u64 = k_u128 as u64;
-            let (inner, already_ctrl) = decode_node(body, env, depth + 1)?;
+            let (inner, already_ctrl) = decode_node(body, env, depth + 1, in_ctrl)?;
             let (mult, extra_ws) = resolve_pebble(id, k_u64, pebble)?;
             let rep = Tree::Conn {
                 conn: Connector::Repeat { count: mult },
@@ -329,7 +346,7 @@ fn decode_node(
                     format!("Ctrl {id:?} must declare at least 1 control pin"),
                 ));
             }
-            let (inner, already_ctrl) = decode_node(body, env, depth + 1)?;
+            let (inner, already_ctrl) = decode_node(body, env, depth + 1, true)?;
             let k = controls.len() as u64;
             let fanin = if already_ctrl { k } else { k.saturating_sub(1) };
             let extra_q = k.checked_add(fanin).ok_or_else(|| overflow_err("ctrl qubit overflow"))?;
@@ -357,7 +374,7 @@ fn decode_node(
                     "CompNode id must be non-empty",
                 ));
             }
-            let (inner, already_ctrl) = decode_node(body, env, depth + 1)?;
+            let (inner, already_ctrl) = decode_node(body, env, depth + 1, in_ctrl)?;
             Ok((
                 Tree::Conn {
                     conn: Connector::Adj,
@@ -405,7 +422,7 @@ pub fn decode_comp_plan(ir: &CompPlanIR) -> Result<DesignTree, Refusal> {
             format!("schema must be {COMP_PLAN_SCHEMA:?}"),
         ));
     }
-    let (root, _) = decode_node(&ir.root, &ir.env, 0)?;
+    let (root, _) = decode_node(&ir.root, &ir.env, 0, false)?;
     let tree = DesignTree {
         schema: DESIGN_TREE_SCHEMA.to_owned(),
         geometry: None,

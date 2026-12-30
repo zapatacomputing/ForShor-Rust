@@ -102,6 +102,7 @@ fn leaf(
         fixed_torus_unit: false,
         controlled_t_delta,
         pre_controlled,
+        rotation_gate: Default::default(),
     }
 }
 
@@ -157,12 +158,12 @@ fn comp_plan_reports_byte_identical() {
 
     let report = compile_comp_plan(&ir).expect("compile_comp_plan");
     // Repeat count=3 with pebble doubles to 6x:
-    // seq has and_pairs=15, toffoli=3, rot=12, ctrl_t_delta=12 -> *6 = and=90, toff=18, rot=72, ctrl_t_delta=72
+    // seq has and_pairs=15, toffoli=3, rot=(3*8+4)=28 under Ctrl, ctrl_t_delta=12 -> *6 = and=90, toff=18, rot=168, ctrl_t_delta=72
     // Ctrl with 2 controls adds fanin=1 and_pair, extra_q=3: and=91, live_q = 16 + 4 (pebble) + 3 (ctrl) = 23
-    // Par with l3 (and=7, toff=0, rot=2, live_q=8): total and=98, toff=18, rot=74, live_q = 23 + 8 = 31
+    // Par with l3 (and=7, toff=0, rot=2, live_q=8): total and=98, toff=18, rot=170, live_q = 23 + 8 = 31
     assert_eq!(report.compiled_ty.cost.and_pairs, 98);
     assert_eq!(report.compiled_ty.cost.toffoli_ccx, 18);
-    assert_eq!(report.compiled_ty.cost.rotations, 74);
+    assert_eq!(report.compiled_ty.cost.rotations, 170);
     assert_eq!(report.compiled_ty.cost.live_q, 31);
     assert_eq!(report.t_arith, 98 * 4 + 18 * 4 + 72);
     assert_eq!(

@@ -145,7 +145,11 @@ fn checked_roles(
                     native_borrow::parse_node_cfg(&req).map_err(|_| "invalid_or_unsupported_kernel")?;
                 let honoured = native_borrow::NodeCfg {
                     tap_merge: req["overflow"] == "shave" && cfg.tap_merge,
-                    gidney: req["overflow"] == "shave" && cfg.gidney,
+                    adder: if req["overflow"] == "shave" {
+                        cfg.adder
+                    } else {
+                        forshor_schema::PricedAdder::Cuccaro
+                    },
                     ..native_borrow::NodeCfg::default()
                 };
                 if cfg != honoured {
@@ -1234,7 +1238,10 @@ fn fixed_seed_rounding(value: &Value, pool_declared: bool) -> Option<Value> {
             return None;
         }
         let exact = &inst["error"]["exact"];
-        let mut total = units(&exact["total_units"])?;
+        let mut total = Nat::zero();
+        for item in exact["items"].as_array()? {
+            total += units(&item["units"])?;
+        }
         let det = units(&ev["rounding_units60"])?;
         if !pool_declared {
             let pool = exact["items"]

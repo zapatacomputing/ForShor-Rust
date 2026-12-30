@@ -401,18 +401,23 @@ pub(super) fn precheck(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &Pool
     let Ok(plan) = Design::parse(sub, cfg) else {
         return Ok(());
     };
+    let Ok(geom) = RowGeometry::from_row(row) else {
+        return Ok(());
+    };
     if !plan.step_cutoffs.is_empty() {
         return Ok(());
     }
+    let (yw, ww, sw) = (geom.y_w, geom.work_w, geom.scratch_w);
+    let side = ww + 1;
     let mut row_patched = row.clone();
     if let Some(parts) = row["parts"].as_array() {
         let mut phase_changes = serde_json::Map::new();
         for p in parts {
             let name = match (p["site"].as_str(), p["xw"].as_u64(), p["zw"].as_u64()) {
-                (Some("balanced_cphase_product"), Some(2049), Some(2348)) => "step1",
-                (Some("balanced_cphase_product"), Some(2050), Some(2348)) => "step5",
-                (Some("balanced_phase_product"), Some(2348), Some(2050)) => "step2",
-                (Some("balanced_phase_product"), Some(2348), Some(4399)) => "step4",
+                (Some("balanced_cphase_product"), Some(a), Some(b)) if a == yw + 1 && b == side => "step1",
+                (Some("balanced_cphase_product"), Some(a), Some(b)) if a == yw + 2 && b == side => "step5",
+                (Some("balanced_phase_product"), Some(a), Some(b)) if a == side && b == yw + 2 => "step2",
+                (Some("balanced_phase_product"), Some(a), Some(b)) if a == side && b == sw + 1 => "step4",
                 _ => continue,
             };
             if plan.replacements.contains_key(name) {
@@ -432,7 +437,7 @@ pub(super) fn precheck(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &Pool
         }
         row_patched["phase_changes"] = V::Object(phase_changes);
     }
-    let Ok(mut sites) = census(&row_patched, &plan, cfg) else {
+    let Ok(mut sites) = census(&row_patched, &plan, cfg, &geom) else {
         return Ok(());
     };
     let driver_claim = if let Some(driver) = sub.get("submitted_aqft_driver") {

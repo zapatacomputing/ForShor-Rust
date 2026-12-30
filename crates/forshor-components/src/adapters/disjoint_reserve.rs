@@ -266,6 +266,7 @@ mod tests {
                     plan_sha256: "1".repeat(64),
                     notes: vec![],
                 },
+                tree: None,
             })
         }
     }

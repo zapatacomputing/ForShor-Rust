@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adder_choice;
+pub mod anf_lookup;
 pub mod budget;
 pub mod circuit_ir;
 pub mod comp_plan;

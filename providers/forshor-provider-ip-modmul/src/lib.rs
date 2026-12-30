@@ -91,6 +91,8 @@ impl AdderSlot for CuccaroAdderSlot {
             op_kind: QuantumOpKind::CuccaroAdd,
             toffoli_and_per_add: tof,
             ancilla_qubits: anc,
+            borrowed_dirty_qubits: 0,
+            toffoli_variant: None,
             rotations_per_add: 0,
             rot_t_per_rot: 0,
         })
@@ -134,6 +136,8 @@ impl AdderSlot for GidneyAdderSlot {
             op_kind: QuantumOpKind::GidneyAdd,
             toffoli_and_per_add: ands,
             ancilla_qubits: anc,
+            borrowed_dirty_qubits: 0,
+            toffoli_variant: None,
             rotations_per_add: 0,
             rot_t_per_rot: 0,
         })

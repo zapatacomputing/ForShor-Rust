@@ -1,7 +1,7 @@
-//! Task 7: Unit-weighted exact ledger and one `BudgetRule` (b-lite).
+//! Unit-weighted exact ledger and one `BudgetRule`.
 //!
 //! Tests:
-//! - `blite_step4_alone_now_prices`: b3 on step4 only (S = 2,027,025,000, standalone atlas, delta = 1e-2, other claims < 4.95e-4) -> priced, phase_T == 2_310_828_770_250, and the ledger item unit == "half_diamond".
+//! - `blite_step4_alone_now_prices`: b3 on step4 only (S = 2,027,520,000, standalone atlas, delta = 1e-2, other claims < 4.95e-4) -> priced, phase_T == 2_311_393_075_200, and the ledger item unit == "half_diamond".
 //! - `blite_exact_boundary_refuses`: items op=[x] (OperatorNorm), hd=[y] (HalfDiamond) with x + y/2 == 1/200 exactly -> exact_ledger::fits(weighted_total, BudgetRule::V111BLite.pool()) == false. The refusal text from the binary names the bound 1/100 and "atlas-2^-41 fits".
 //! - `op_only_rows_unchanged`: for every ledger without half-diamond items, the V111BLite verdict and allocation equal v1.1.0's exact_budget::allocate (property over the board fixtures).
 //! - `pp_b3_row_half_weight`: PP board, S = 63,750 -> the hd item units == ceil(63750*10^60/allowance_den), and the row's T is <= its v1.1.0 T.
@@ -91,8 +91,8 @@ fn blite_step4_alone_now_prices() {
     let reply = run_json(&full_req);
     assert_eq!(reply["ok"], true, "expected step4-only b3 to price under b-lite: {reply}");
     let b3 = &reply["bill"]["attribution"]["B3"];
-    assert_eq!(b3["sites"], 2_027_025_000u64);
-    assert_eq!(b3["phase_T"], 2_310_828_770_250u64);
+    assert_eq!(b3["sites"], 2_027_520_000u64);
+    assert_eq!(b3["phase_T"], 2_311_393_075_200u64);
     assert_eq!(b3["error_unit"], "half_diamond");
 
     // Also check compose exact_ledger evidence when adaptive-b3 is used on compose:
@@ -181,7 +181,7 @@ fn blite_exact_boundary_refuses() {
 #[test]
 fn op_only_rows_unchanged() {
     // For every ledger without half-diamond items, the V111BLite verdict and allocation equal v1.1.0's exact_budget::allocate.
-    for name in ["af_n2048.json", "catalytic_cutoff16_n2048.json", "hrs_n64.json"] {
+    for name in ["af_n2048.json", "catalytic_cutoff16_n2048.json", "hrs_n128.json"] {
         let req_bytes = std::fs::read(ws_dir().join("oracle/fixtures").join(name)).expect("fixture");
         let req: Value = serde_json::from_slice(&req_bytes).unwrap();
         let reply = run_json(&req);

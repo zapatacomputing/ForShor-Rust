@@ -18,4 +18,3 @@ hrs_signed_leaf = { path = "../../kernel/hrs_signed_leaf" }
 forshor-schema = { path = "../../forshor-schema" }
 borrow_primitive = { path = "../../kernel/borrow_primitive" }
 method_rules = { path = "../../kernel/method_rules" }
-forshor-schema = { path = "../../forshor-schema" }

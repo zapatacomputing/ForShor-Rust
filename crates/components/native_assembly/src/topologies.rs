@@ -1,8 +1,8 @@
 //! Assemblers for `quotient_stream` and `split_step_compare` multiplier topologies,
 //! shared by the modular providers and the out-of-geometry fallback.
 
-use super::{own_cost, quotient_census, template_gidney, Tail};
-use forshor_schema::ExponentSpec;
+use super::{own_cost, quotient_census, template_adder, Tail};
+use forshor_schema::{ExponentSpec, PricedAdder};
 use native_driver12::{parse as decode_driver, transforms::Scale, Choice};
 use native_j5param::walk::Walk as ShaveWalk;
 use native_param::{
@@ -373,11 +373,8 @@ impl ExtKernel {
                 let bands = clean["bands"]
                     .as_array()
                     .ok_or("invalid_or_unsupported_kernel")?;
-                let gidney = match clean.get("adder").map(Value::as_str) {
-                    None | Some(Some("cuccaro")) => false,
-                    Some(Some("gidney")) => true,
-                    _ => return Err("invalid_or_unsupported_kernel"),
-                };
+                let adder = PricedAdder::priced(clean.get("adder"))
+                    .ok_or("invalid_or_unsupported_kernel")?;
                 let tap_merge = clean
                     .get("tap_merge")
                     .and_then(Value::as_bool)
@@ -385,7 +382,7 @@ impl ExtKernel {
                     .unwrap_or(false);
                 let mut walk = ShaveWalk::new(bands)
                     .map_err(|_| "invalid_or_unsupported_kernel")?
-                    .with_gidney(gidney)
+                    .with_adder(adder)
                     .with_tap_merge(tap_merge);
                 if request["leaf_method"] == "signed" {
                     walk = walk.with_signed_leaf();
@@ -506,14 +503,14 @@ fn bind_unit(unit: &mut ExtUnit, request: &Value, x: u64, z: u64, controlled: bo
     }
 }
 
-fn own_scratch_unit(n: u64, scratch: u64, roles: &Value) -> ExtUnit {
-    let (base, peak, reference) = own_cost(n, scratch, template_gidney(roles));
-    ExtUnit {
+fn own_scratch_unit(n: u64, scratch: u64, roles: &Value) -> TopoResult<ExtUnit> {
+    let (base, peak, reference) = own_cost(n, scratch, template_adder(roles)?);
+    Ok(ExtUnit {
         base,
         peak,
         reference,
         ..ExtUnit::default()
-    }
+    })
 }
 
 fn transform_native(kernel: &mut ExtKernel, width: u64) -> TopoResult<(ExtUnit, u64)> {
@@ -1369,7 +1366,7 @@ pub fn assemble_split_step_compare(
     }
     parts.push(scratch_qft);
 
-    let mut own = own_scratch_unit(n, scratch, roles);
+    let mut own = own_scratch_unit(n, scratch, roles)?;
     let own_peak = own.peak;
     own.base += Nat::from(4 * (split_hi + 2));
     own.reference["topology"] = json!("split_step_compare");

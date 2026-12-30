@@ -1,6 +1,6 @@
-//! Integration tests for Task 11 (`b3_refusal_text.rs`):
-//! - `kick_b3_atlas_names_scopes`: whole run with `atlas:"standalone"` -> `fix` contains `"qft.scratch.backend = catalytic"` (6,446,807,640 sites) and `"atlas 2^-41"`.
-//! - `leaf_no_site_wording`: everything-catalytic design -> `R:leaf-no-site` with `"adaptive-b3 owns no rotation in this design"`.
+//! Integration tests for adaptive-b3 refusal text (`b3_refusal_text.rs`):
+//! - `kick_b3_atlas_names_scopes`: whole run with `atlas:"standalone"` -> `fix` contains `"qft.scratch.backend = catalytic"` (6,448,381,952 sites) and `"atlas 2^-41"`.
+//! - `leaf_no_site_wording`: everything-catalytic design -> `"adaptive-b3 owns no rotation in this design"`.
 //! - `refusal_text_has_no_internal_ids`: regex scan over emitted `forshor rules --json` returns 0 hits.
 //! - `kick_b3_atlas_under_one_second`: fixture whole-run request completes in under 1 s.
 
@@ -79,7 +79,7 @@ fn kick_b3_atlas_names_scopes() {
     let reply = run_json(&req);
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["reason"], "kick_b3_atlas");
-    assert_eq!(reply["kick_sites"], 12_158_719_300u64);
+    assert_eq!(reply["kick_sites"], 12_161_688_394u64);
     assert_eq!(reply["atlas_max_sites"], 2_249_999_999u64);
 
     let ref_obj = &reply["refusal_object"];
@@ -89,8 +89,8 @@ fn kick_b3_atlas_names_scopes() {
         "fix should name qft.scratch.backend = catalytic: {fix}"
     );
     assert!(
-        fix.contains("6446807640"),
-        "fix should state scratch's 6,446,807,640 sites: {fix}"
+        fix.contains("6448381952"),
+        "fix should state scratch's 6,448,381,952 sites: {fix}"
     );
     assert!(
         fix.contains("atlas 2^-41"),
@@ -102,7 +102,7 @@ fn kick_b3_atlas_names_scopes() {
         .expect("refusal_object.facts.scopes");
     assert!(!scopes.is_empty());
     assert_eq!(scopes[0]["scope"], "scratch");
-    assert_eq!(scopes[0]["sites"], 6_446_807_640u64);
+    assert_eq!(scopes[0]["sites"], 6_448_381_952u64);
     assert_eq!(scopes[0]["removable_by"], "qft_family_backend");
     assert_eq!(ref_obj["facts"]["fits_with_atlas"], "2^-41");
 }

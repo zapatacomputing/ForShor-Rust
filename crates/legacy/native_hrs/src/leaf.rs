@@ -737,12 +737,8 @@ impl ShapeWalker {
     }
 }
 
-fn cma_rows(w: u64, g: u64) -> u64 {
-    hrs_signed_leaf::cma_rows(w as u32, g as u32)
-}
-
-pub(crate) fn signed_leaf_items(request: &Value, attribution: &[Value]) -> Result<Vec<Value>> {
-    let mut walker = ShapeWalker::new(request)?;
+pub(crate) fn signed_leaf_items(request: &Value, d: &Dims, attribution: &[Value]) -> Result<Vec<Value>> {
+    let mut walker = ShapeWalker::new(request, d)?;
     let mut total_shapes: Shapes = BTreeMap::new();
     for charge in attribution {
         if charge.get("signed_shell").is_none() {

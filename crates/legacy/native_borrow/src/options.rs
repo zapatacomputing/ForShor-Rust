@@ -851,7 +851,7 @@ impl CfgWalk {
         }
         let mut c = OptCounts::default();
         let (dx, tx) = plan_row(r, fx);
-        let sx_ev = eval_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+        let sx_ev = eval_side(xl, fx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
         let z_width: u32 = supp.iter().map(|&j| zl[j]).sum();
         c.tof = c.tof.checked_add(sx_ev.tof).ok_or("shave TOF overflow")?;
         c.ands = c.ands.checked_add(sx_ev.ands).ok_or("shave AND overflow")?;
@@ -881,7 +881,7 @@ impl CfgWalk {
             }
         }
         let (dz, tz) = plan_row(r, fz);
-        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
         c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
         c.adder_need = c.adder_need.max(sz_ev.peak);
@@ -923,7 +923,7 @@ impl CfgWalk {
         }
         let mut c = OptCounts::default();
         let (dz, tz) = plan_row(r, fz);
-        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+        let sz_ev = eval_side(zl, fz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
         c.tof = c.tof.checked_add(sz_ev.tof).ok_or("shave TOF overflow")?;
         c.ands = c.ands.checked_add(sz_ev.ands).ok_or("shave AND overflow")?;
         c.adder_need = c.adder_need.max(sz_ev.peak);
@@ -1039,11 +1039,11 @@ impl CfgWalk {
                     continue;
                 }
                 let (dx, tx) = plan_row(&r, &gx);
-                let sx = eval_side(&xl, &gx, dx, &tx, self.cfg.external_borrow, self.cfg.gidney);
+                let sx = eval_side(&xl, &gx, dx, &tx, self.cfg.external_borrow, self.cfg.adder);
                 let (dy, ty) = plan_row(&r, &gy);
-                let sy = eval_side(&yl, &gy, dy, &ty, self.cfg.external_borrow, self.cfg.gidney);
+                let sy = eval_side(&yl, &gy, dy, &ty, self.cfg.external_borrow, self.cfg.adder);
                 let (dz, tz) = plan_row(&r, &gz);
-                let sz = eval_side(&zl, &gz, dz, &tz, self.cfg.external_borrow, self.cfg.gidney);
+                let sz = eval_side(&zl, &gz, dz, &tz, self.cfg.external_borrow, self.cfg.adder);
                 let mut side_c = OptCounts::default();
                 side_c.tof = sx.tof + sy.tof + sz.tof;
                 side_c.ands = sx.ands + sy.ands + sz.ands;

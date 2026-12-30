@@ -9,3 +9,4 @@ path = "src/lib.rs"
 
 [dependencies]
 product_kernel = { path = "../product_kernel" }
+vstd = "=0.0.0-2026-12-13-1030"

@@ -155,7 +155,7 @@ struct Design<'a> {
     sides: usize,
     scratch_negation: bool,
     sliced_add: bool,
-    gidney: bool,
+    adder: forshor_schema::PricedAdder,
     built: usize,
 }
 
@@ -196,7 +196,7 @@ impl Design<'_> {
                             ("width".to_owned(), json!(w)),
                             ("shift".to_owned(), op.get(4).cloned().unwrap_or(json!(0))),
                             ("sliced".to_owned(), json!(self.sliced_add)),
-                            ("gidney".to_owned(), json!(self.gidney)),
+                            ("gidney".to_owned(), json!(self.adder.is_gidney())),
                         ]),
                     )),
                     _ => (),
@@ -317,7 +317,7 @@ pub fn tree_from_product(
         sides,
         scratch_negation: request.get("scratch_negation") == Some(&Value::Bool(true)),
         sliced_add: request.get("sliced_add") == Some(&Value::Bool(true)),
-        gidney: request.get("adder") == Some(&json!("gidney")),
+        adder: forshor_schema::PricedAdder::from_bool(request.get("adder") == Some(&json!("gidney"))),
         built: 0,
     };
     let product_tree = design.build(0, 0)?;

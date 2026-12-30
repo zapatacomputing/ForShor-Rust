@@ -335,7 +335,7 @@ impl SubroutineIrEmit for DefaultSubroutineIrEmitter {
                             .checked_add(wz64)
                             .and_then(|s| s.checked_sub(2))
                             .ok_or_else(|| cost_overflow("ptp rot"))?;
-                        let q = tariffs::triple_leaf_need(*wx, *wy, *wz);
+                        let q = tariffs::triple_leaf_need(*wx, *wy, *wz, false);
                         (prod, fold, r, q)
                     }
                     _ => {

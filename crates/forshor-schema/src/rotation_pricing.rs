@@ -2466,8 +2466,14 @@ mod seed_policy_tests {
             mixed_mode(20, true),
         ];
         for mode in modes {
+            let site_t = match mode {
+                RotationPricingMode::MixedRoundingB1 { catalyst_bits, .. } => {
+                    Some(catalyst_bits * 4)
+                }
+                _ => None,
+            };
             for r in [0u128, 1, 7, 1_000_000] {
-                let plain = price_rotations(mode, r, &eps_n, &eps_d).unwrap();
+                let plain = price_rotations_sited(mode, r, &eps_n, &eps_d, site_t).unwrap();
                 let seeded =
                     price_rotations_seeded(mode, &SeedPolicy::FreshPerSiteShot, r, &eps_n, &eps_d).unwrap();
                 assert_eq!(serde_json::to_vec(&plain).unwrap(), serde_json::to_vec(&seeded).unwrap());
@@ -2504,7 +2510,7 @@ mod seed_policy_tests {
         // T is the same circuit: identical price.
         let eps_n = BigUint::from(1u32);
         let eps_d = BigUint::from(1_000u32);
-        let fresh = price_rotations(mixed_mode(b, true), 2, &eps_n, &eps_d).unwrap();
+        let fresh = price_rotations_sited(mixed_mode(b, true), 2, &eps_n, &eps_d, Some(128)).unwrap();
         let shared = price_rotations_seeded(mixed_mode(b, false), &fixed(), 2, &eps_n, &eps_d).unwrap();
         assert_eq!(fresh.total_t_num, shared.total_t_num);
         assert_eq!(fresh.total_t_den, shared.total_t_den);
@@ -2543,7 +2549,7 @@ mod seed_policy_tests {
         // fresh quadratic bound 5/2^24 ~ 2.98e-7 fits.
         let eps_n = BigUint::from(1u32);
         let eps_d = BigUint::from(10_000u32);
-        assert!(price_rotations(mixed_mode(12, true), 2, &eps_n, &eps_d).is_ok());
+        assert!(price_rotations_sited(mixed_mode(12, true), 2, &eps_n, &eps_d, Some(128)).is_ok());
         let r = price_rotations_seeded(mixed_mode(12, false), &fixed(), 2, &eps_n, &eps_d).unwrap_err();
         assert_eq!(r.code, "seed_not_fresh");
         assert_eq!(r.class, RefusalClass::Rejection);

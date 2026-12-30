@@ -165,9 +165,9 @@ pub fn phase_t(sites: u64, a: &Atlas) -> (t: u128)
     }
     let m: u128 = num - 1;
     let q: u128 = m / den;
-    let r: u128 = m % den;
-    assert(q * den + r == m && r < den) by (nonlinear_arith)
-        requires q == m / den, r == m % den, den > 0;
+    let _r: u128 = m % den;
+    assert(q * den + _r == m && _r < den) by (nonlinear_arith)
+        requires q == m / den, _r == m % den, den > 0;
     assert(q <= q * den) by (nonlinear_arith) requires den >= 1, q >= 0;
     assert(((q + 1) as int) * (den as int) == (q as int) * (den as int) + (den as int))
         by (nonlinear_arith);
@@ -360,16 +360,16 @@ pub const ATLASES: [Atlas; 4] = [
 pub fn atlases_pinned() -> (ok: bool)
     ensures ok,
 {
-    let t = ATLASES;
-    assert(t[0].allowance_den == 225_000_000_000 && t[0].t_num == 114_001 && t[0].t_den == 100);
-    assert(t[1].allowance_den == 1_099_511_627_776 && t[1].t_num == 120_101 && t[1].t_den == 100);
-    assert(t[2].allowance_den == 2_199_023_255_552 && t[2].t_num == 138_401 && t[2].t_den == 100);
-    assert(t[3].allowance_den == 35_184_372_088_832 && t[3].t_num == 150_101 && t[3].t_den == 100);
-    assert(t[0].t_num < t[1].t_num && t[1].t_num < t[2].t_num && t[2].t_num < t[3].t_num);
-    assert(0 < t[0].allowance_den <= MAX_ALLOWANCE_DEN);
-    assert(0 < t[1].allowance_den <= MAX_ALLOWANCE_DEN);
-    assert(0 < t[2].allowance_den <= MAX_ALLOWANCE_DEN);
-    assert(0 < t[3].allowance_den <= MAX_ALLOWANCE_DEN);
+    let _t = ATLASES;
+    assert(_t[0].allowance_den == 225_000_000_000 && _t[0].t_num == 114_001 && _t[0].t_den == 100);
+    assert(_t[1].allowance_den == 1_099_511_627_776 && _t[1].t_num == 120_101 && _t[1].t_den == 100);
+    assert(_t[2].allowance_den == 2_199_023_255_552 && _t[2].t_num == 138_401 && _t[2].t_den == 100);
+    assert(_t[3].allowance_den == 35_184_372_088_832 && _t[3].t_num == 150_101 && _t[3].t_den == 100);
+    assert(_t[0].t_num < _t[1].t_num && _t[1].t_num < _t[2].t_num && _t[2].t_num < _t[3].t_num);
+    assert(0 < _t[0].allowance_den <= MAX_ALLOWANCE_DEN);
+    assert(0 < _t[1].allowance_den <= MAX_ALLOWANCE_DEN);
+    assert(0 < _t[2].allowance_den <= MAX_ALLOWANCE_DEN);
+    assert(0 < _t[3].allowance_den <= MAX_ALLOWANCE_DEN);
     true
 }
 
