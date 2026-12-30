@@ -14,6 +14,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
 b2u_kick = { path = "../../kernel/b2u_kick" }
+census_budget = { path = "../../kernel/census_budget" }
+forshor-schema = { path = "../../forshor-schema" }
 method_rules = { path = "../../kernel/method_rules" }
 native_borrow = { path = "../native_borrow" }
 native_grow = { path = "../native_grow" }

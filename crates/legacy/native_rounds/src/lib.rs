@@ -4,10 +4,11 @@
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Zero};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
+use census_budget::Budget;
+use forshor_schema::OrderFindingGeometry;
 
-const ROUNDS: u64 = 4096;
-const SIDE: u64 = 2348;
+static ROUND_CACHE: Mutex<Vec<((u8, usize), Vec<(BigInt, BigUint)>)>> = Mutex::new(Vec::new());
 
 // evaluation/export_v2/data/board_instance.json, instance.a, 2ed81b01.
 const BASE: &str = concat!(
@@ -21,18 +22,25 @@ const BASE: &str = concat!(
     "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
 );
 
+/// The board geometry at the pinned modulus's width.
+fn geometry() -> Result<OrderFindingGeometry, String> {
+    let n = u32::try_from(native_grow::modulus().bits()).map_err(|_| "board width")?;
+    OrderFindingGeometry::for_n(n).map_err(|_| "board width".into())
+}
+
 // E1 has already evaluated the reserve guard. Either shape has one
 // sub-product at the original angle, with the work register on the right.
-fn expansion(part: &Value, step: u8) -> Result<(u64, u64), String> {
-    let x = match step {
-        1 => 2049u64,
-        5 => 2050u64,
+fn expansion(part: &Value, step: u8, geometry: &OrderFindingGeometry) -> Result<(u64, u64), String> {
+    let (x, side) = match step {
+        1 => geometry.step1_dims,
+        5 => geometry.step5_dims,
         _ => return Err("controlled factors require step 1 or 5".into()),
     };
+    let rounds = geometry.x_w;
     if part["site"] != "balanced_cphase_product"
         || part["xw"] != x
-        || part["zw"] != SIDE
-        || part["count"] != ROUNDS
+        || part["zw"] != side
+        || part["count"] != rounds
     {
         return Err("controlled step/part mismatch".into());
     }
@@ -42,17 +50,17 @@ fn expansion(part: &Value, step: u8) -> Result<(u64, u64), String> {
     };
     let width = sub["xw"].as_u64().ok_or("missing controlled width")?;
     if sub["site"] != "cphase_product"
-        || (width != x && width != SIDE)
-        || sub["zw"] != SIDE
+        || (width != x && width != side)
+        || sub["zw"] != side
         || sub["count"] != 1
     {
         return Err("invalid controlled square or rectangle expansion".into());
     }
     let rotations = part["rotations"].as_u64().ok_or("missing E1 rotations")?;
-    if rotations == 0 || rotations % ROUNDS != 0 {
+    if rotations == 0 || rotations % rounds != 0 {
         return Err("invalid E1 rotation count".into());
     }
-    Ok((width, rotations / ROUNDS))
+    Ok((width, rotations / rounds))
 }
 
 // #397 leaf_census.round_r. For step 5, inversion commutes with squaring
@@ -95,13 +103,29 @@ pub fn factors(
     part: &Value,
     step: u8,
 ) -> Result<(Vec<(BigInt, BigUint, u64, u64, u64)>, Vec<(BigInt, BigUint)>), String> {
-    let start = Instant::now();
-    let (width, sites) = expansion(part, step)?;
+    let geometry = geometry()?;
+    let (width, sites) = expansion(part, step, &geometry)?;
     let paths = native_grow::signed_paths(request, width, sites)?;
     let base = BigUint::parse_bytes(BASE.as_bytes(), 16).ok_or("invalid board base")?;
-    let rounds = multipliers(&base, &native_grow::modulus(), step, ROUNDS as usize)?;
-    if start.elapsed() >= Duration::from_secs(15) {
-        return Err("controlled census time limit".into());
+    // One operation per round multiplier, paid before computing them.
+    let (_, side) = if step == 1 { geometry.step1_dims } else { geometry.step5_dims };
+    let cap = census_budget::census_cap(sites, geometry.x_w, side).unwrap_or(u128::MAX);
+    let mut budget = Budget::new(cap);
+    budget
+        .charge(u128::from(geometry.x_w))
+        .map_err(|()| census_budget::exceeded(&budget))?;
+    let count = usize::try_from(geometry.x_w).map_err(|_| "round count")?;
+    if let Ok(cache) = ROUND_CACHE.lock() {
+        if let Some((_, cached)) = cache.iter().find(|((s, c), _)| *s == step && *c == count) {
+            return Ok((paths, cached.clone()));
+        }
+    }
+    let rounds = multipliers(&base, &native_grow::modulus(), step, count)?;
+    if let Ok(mut cache) = ROUND_CACHE.lock() {
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(((step, count), rounds.clone()));
     }
     Ok((paths, rounds))
 }

@@ -35,9 +35,11 @@ borrow_primitive = { path = "../kernel/borrow_primitive" }
 method_rules = { path = "../kernel/method_rules" }
 tariffs = { path = "../kernel/tariffs" }
 exact_budget = { path = "../kernel/exact_budget" }
+census_budget = { path = "../kernel/census_budget" }
 native_guards = { path = "../kernel/native_guards" }
 order_finding_s5 = { path = "../kernel/order_finding_s5" }
 b3_atlas = { path = "../kernel/b3_atlas" }
+pebble = { path = "../kernel/pebble" }
 gadget_dag_core = { path = "../kernel/gadget_dag_core" }
 rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
 f2_phase_verus = { path = "../kernel/f2_phase_verus" }
@@ -74,5 +76,8 @@ forshor-provider-phase-baseline = { path = "../../providers/forshor-provider-pha
 forshor-provider-phase-ext = { path = "../../providers/forshor-provider-phase-ext" }
 forshor-provider-f2-phase-trace = { path = "../../providers/forshor-provider-f2-phase-trace" }
 forshor-provider-mb-linear-qft = { path = "../../providers/forshor-provider-mb-linear-qft" }
+forshor-provider-multiplier-reference = { path = "../../providers/forshor-provider-multiplier-reference" }
+forshor-provider-multiplier-split = { path = "../../providers/forshor-provider-multiplier-split" }
+forshor-provider-multiplier-quotient = { path = "../../providers/forshor-provider-multiplier-quotient" }
 forshor-cost = { path = "../forshor-cost" }
 forshor-receipt = { path = "../forshor-receipt" }

@@ -669,7 +669,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         } else {
             let base_cma_claim = &cma_claim / &cfg.s_factor;
             let (cma_plan, shift) =
-                cma::choose_by_total_bits(&shapes_by_n, cma_cutoff.is_some(), &base_cma_claim)?;
+                cma::choose_by_total_bits(&shapes_by_n, cma_cutoff.is_some(), &base_cma_claim, 0)?;
             let row_t = cma_plan
                 .ands
                 .checked_mul(4)

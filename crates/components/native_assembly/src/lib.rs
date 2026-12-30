@@ -7,6 +7,8 @@
 mod fourier;
 mod frame;
 pub mod plan;
+pub mod quotient_census;
+pub mod topologies;
 pub use frame::{Readout, ReadoutMulti};
 
 mod arithmetic;
@@ -147,7 +149,16 @@ impl Kernel {
                     Some(Some("gidney")) => true,
                     _ => return Err("adder".into()),
                 };
-                Ok(Self::Internal(Walk::new(bands)?.with_gidney(gidney)))
+                let tap_merge = request
+                    .get("tap_merge")
+                    .and_then(Value::as_bool)
+                    .or_else(|| request.get("u4_merge").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                Ok(Self::Internal(
+                    Walk::new(bands)?
+                        .with_gidney(gidney)
+                        .with_tap_merge(tap_merge),
+                ))
             }
             _ => Err("expected grow or shave".into()),
         }
@@ -546,13 +557,7 @@ fn bind(unit: &mut Unit, request: &Value, x: u64, z: u64, controlled: bool) -> R
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Tail {
-    Split,
-    Feedback,
-    // A separate unconditional-word circuit uses the existing exponent bits.
-    External,
-}
+pub use forshor_schema::Tail;
 
 /// One shot before synthesis. All part charges include multiplicity. Policy
 /// dimensions have H1's 2^20 envelope (measured rounds are a multiplicity,

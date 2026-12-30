@@ -110,3 +110,33 @@ jobs:
           name: forshor-build
           path: ${{ runner.temp }}/out/build.json
           if-no-files-found: ignore
+
+      - name: upload built forshor binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: forshor-bin
+          path: ${{ runner.temp }}/out/forshor
+
+  parity:
+    name: PP/PTP parity gate
+    needs: against-binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install test deps
+        run: python3 -m pip install --quiet pytest numpy
+      - name: download built forshor binary
+        uses: actions/download-artifact@v4
+        with:
+          name: forshor-bin
+          path: ${{ runner.temp }}/bin
+      - name: run parity gate
+        env:
+          FORSHOR_BIN: ${{ runner.temp }}/bin/forshor
+        run: |
+          chmod +x "$FORSHOR_BIN"
+          python3 -B tools/check_pp_ptp_parity.py --bin "$FORSHOR_BIN"
+          python3 -m pytest tools/test_check_pp_ptp_parity.py -q

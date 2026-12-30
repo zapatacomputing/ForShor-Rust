@@ -262,3 +262,85 @@ def test_gradient_only_members_are_the_same_under_both_adders(route):
     _, cu = _hybrid(route, None)
     _, gi = _hybrid(route, "gidney")
     assert (cu["per_call_base"], cu["workspace"]) == (gi["per_call_base"], gi["workspace"])
+
+
+# ----------------------------------------------------------------- PTP signed_product leaf
+
+STARTER_PTP_BAND = {
+    "k": 4, "threshold": 520,
+    "points": [[False, 0], [False, 1], [False, -1], [True, 0], [True, 2],
+               [True, -2], [False, 2], [False, -2], [False, -4], [False, 4]],
+    "ops": [[3, 2, 0, 0, 0], [3, 1, 3, 0, 0], [3, 1, 2, 0, 0], [2, 2], [0, 2, 1],
+            [3, 2, 1, 0, 0], [2, 2], [4, 0], [4, 1], [4, 2], [4, 3], [2, 2],
+            [3, 2, 1, 0, 0], [3, 2, 3, 1, 2], [3, 2, 3, 0, 0], [3, 1, 0, 0, 1],
+            [3, 1, 0, 0, 0], [0, 1, 1], [3, 1, 2, 0, 0], [0, 2, 1], [3, 2, 3, 0, 1],
+            [3, 2, 3, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0], [4, 1], [4, 2], [2, 2],
+            [3, 2, 1, 0, 0], [1, 2, 2], [3, 1, 2, 0, 2], [3, 1, 2, 0, 1], [0, 2, 2],
+            [3, 2, 0, 1, 4], [3, 2, 0, 0, 0], [3, 1, 3, 0, 4], [3, 1, 3, 1, 0],
+            [1, 1, 1], [3, 1, 0, 1, 4], [3, 1, 0, 0, 0], [0, 2, 1], [3, 2, 1, 1, 0],
+            [4, 1], [4, 2], [0, 2, 1], [3, 2, 1, 0, 2], [3, 2, 1, 0, 1], [1, 2, 3],
+            [0, 1, 1], [3, 1, 2, 1, 2], [3, 1, 2, 0, 0], [0, 1, 2], [3, 1, 0, 0, 1],
+            [3, 1, 0, 0, 0], [3, 2, 3, 0, 3], [3, 2, 3, 0, 2], [0, 2, 2],
+            [3, 2, 0, 1, 2], [3, 2, 0, 0, 0], [3, 1, 3, 0, 5], [3, 1, 3, 0, 4],
+            [2, 1], [4, 1], [4, 2], [2, 1], [3, 1, 2, 0, 0], [1, 1, 3],
+            [3, 2, 1, 1, 2], [3, 2, 0, 1, 0], [1, 2, 4], [3, 1, 3, 1, 4]],
+}
+
+
+def _starter_ptp():
+    return {
+        "mode": "PhaseTripleProduct",
+        "exact_widths": True,
+        "scratch_negation": False,
+        "overflow": "grow",
+        "bands": [copy.deepcopy(STARTER_PTP_BAND)],
+    }
+
+
+def test_ptp_signed_product_leaf_prices():
+    plain = _priced(_run({"board": "ptp", "request": _starter_ptp()}))
+    signed = _priced(_run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {"submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA}},
+    }))
+    a = signed["attribution"]
+    # 100 leaves of width 138: each signed shell saves 56*w - 32 = 7696 T and 2*w - 1 = 275 Q.
+    assert a["shapes"] == {"138": 100}
+    assert a["shell_saving_T"] == 100 * (56 * 138 - 32)
+    assert signed["Q"] == plain["Q"] - (9 * 138 - (7 * 138 + 1))
+    assert abs((plain["T"] - signed["T"]) - a["shell_saving_T"]) < 1e-6
+
+
+def test_ptp_signed_with_aqft_driver_refused():
+    reply = _run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {
+            "submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA},
+            "submitted_aqft_driver": {
+                "schema": "forshor.aqft-driver/v1",
+                "exponent": {"driver": "arithmetic_ct", "t": 16},
+            },
+        },
+    })
+    assert reply["ok"] is False
+
+
+def test_ptp_signed_with_catalytic_step_refused():
+    reply = _run({
+        "board": "ptp",
+        "request": _starter_ptp(),
+        "submitted": {
+            "submitted_phase_leaf": {"form": "signed_product", "schema": SCHEMA},
+            "submitted_full_run": {
+                "schema": "forshor.full-run-selection/v1",
+                "design": {
+                    "schema": "forshor.design-local/v1",
+                    "qft": {},
+                    "phase_product": {"step2": {"backend": "catalytic", "max_error": "1e-6"}},
+                },
+            },
+        },
+    })
+    assert reply["ok"] is False

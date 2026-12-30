@@ -337,8 +337,8 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
         let mut change = if matches!(step, 1 | 5) {
             let (leaves, rounds) = native_rounds::factors(request, &parts[idx], step).map_err(
                 |e| {
-                    if e.contains("time limit") {
-                        "component_timeout"
+                    if e.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "controlled_census_scope"
                     }
@@ -350,8 +350,8 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             catalytic::controlled(&leaves, &rounds, amount, cutoff)?
         } else {
             let leaves = native_grow::leaves(request, &parts[idx], step).map_err(|e| {
-                if e.contains("time limit") {
-                    "component_timeout"
+                if e.starts_with(census_budget::EXCEEDED) {
+                    "census_budget_exceeded"
                 } else {
                     "grow leaf expansion"
                 }
@@ -429,11 +429,13 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
         let step_sites = rot_by_part[idx];
         let (terms, leaves_per_call, min_res, taps_per_call) = if internal {
             if idx < 2 {
-                let x = if step == 1 { 2048 } else { 2049 };
+                let geom = crate::geometry()?;
+                let x = if step == 1 { geom.n } else { geom.n + 1 };
+                let z = u32::try_from(geom.work_w).map_err(|_| "board width")?;
                 let (t, ccp, _) = internal_ctrl::screen_internal_controlled(
                     request,
                     x,
-                    2347,
+                    z,
                     step,
                     true,
                     cap,
@@ -461,8 +463,8 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             let bins =
                 native_controlled::bins(request, &parts[idx], step, eff_rot_grow, rate_elig)
                     .map_err(|reason| {
-                        if reason.contains("time limit") {
-                            "component_timeout"
+                        if reason.starts_with(census_budget::EXCEEDED) {
+                            "census_budget_exceeded"
                         } else {
                             "controlled_census_scope"
                         }
@@ -490,8 +492,8 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
             (t, Some(leaves / calls), None, None)
         } else {
             let leaves = native_grow::leaves(request, &parts[idx], step).map_err(|e| {
-                if e.contains("time limit") {
-                    "component_timeout"
+                if e.starts_with(census_budget::EXCEEDED) {
+                    "census_budget_exceeded"
                 } else {
                     "grow leaf expansion"
                 }
@@ -1140,8 +1142,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
             let mut change = if matches!(step, 1 | 5) {
                 let (leaves, rounds) =
                     native_rounds::factors(request, &syn_part, step).map_err(|e| {
-                        if e.contains("time limit") {
-                            "component_timeout"
+                        if e.starts_with(census_budget::EXCEEDED) {
+                            "census_budget_exceeded"
                         } else {
                             "controlled_census_scope"
                         }
@@ -1149,8 +1151,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                 catalytic::controlled(&leaves, &rounds, choice.text, choice.cutoff)?
             } else {
                 let leaves = native_grow::leaves(request, &syn_part, step).map_err(|e| {
-                    if e.contains("time limit") {
-                        "component_timeout"
+                    if e.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "grow leaf expansion"
                     }
@@ -1515,8 +1517,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     rate_elig,
                 )
                 .map_err(|reason| {
-                    if reason.contains("time limit") {
-                        "component_timeout"
+                    if reason.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "controlled_census_scope"
                     }
@@ -1557,8 +1559,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     }]
                 });
                 let leaves = native_grow::leaves(request, &syn_part, 2).map_err(|e| {
-                    if e.contains("time limit") {
-                        "component_timeout"
+                    if e.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "grow leaf expansion"
                     }
@@ -1585,8 +1587,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
                     }]
                 });
                 let leaves_a = native_grow::leaves(request, &syn_part, 2).map_err(|e| {
-                    if e.contains("time limit") {
-                        "component_timeout"
+                    if e.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "grow leaf expansion"
                     }
@@ -1596,8 +1598,8 @@ pub fn derive_hybrid(binding: &Value, _reference: &Value, _plan: &Value) -> Resu
 
                 let x_arg = if fits { SIDE } else { DATA as u64 + 2 };
                 let paths = native_grow::signed_paths(request, x_arg, per_rot).map_err(|e| {
-                    if e.contains("time limit") {
-                        "component_timeout"
+                    if e.starts_with(census_budget::EXCEEDED) {
+                        "census_budget_exceeded"
                     } else {
                         "grow leaf expansion"
                     }

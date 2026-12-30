@@ -702,8 +702,20 @@ fn screen_with_instance(
         cutoff,
         rate,
     };
+    let sites_per_call = expected_rotations / (num_rounds as u64).max(1);
+    let cap = census_budget::census_cap(
+        sites_per_call,
+        num_rounds as u64,
+        u64::from(x.max(z)),
+    )
+    .unwrap_or(u128::MAX);
+    let mut budget = census_budget::Budget::new(cap);
     let rounds = multipliers(base, modulus, step, num_rounds)?;
     let chunks = build_chunks(census.groups, modulus);
+    budget
+        .charge(num_rounds as u128)
+        .and_then(|()| budget.charge_product(chunks.len() as u64, num_rounds as u64))
+        .map_err(|()| "census_budget_exceeded")?;
     let workers = if num_rounds >= 12 && chunks.len() >= 4 {
         3
     } else {

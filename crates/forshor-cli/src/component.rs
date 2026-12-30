@@ -11,7 +11,8 @@
 //!   {"board":"component","component":"leaf","form":"product"|"signed"|"triple"|"hwp"|
 //!    "load_free_leaf_p","wx":..,"wz":..,"wy":..,"controlled":b,"adder":..,"r_cap":..,"b":..}
 //! Reply: {"ok":true,"component","toffoli","and","rotations","ancilla_peak","T","circuit"}
-//! with T = 4*(toffoli+and) (rotations are priced separately by synthesis).
+//! with T = 4*(toffoli+and) (rotations are priced separately by synthesis); a
+//! `load_free_leaf_p` leaf also reports any bare T gates as "t_gates", included in T.
 
 use crate::json::{self, Result};
 use serde_json::{json, Map, Value};
@@ -132,9 +133,10 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                     Ok(reply("leaf", tof, ands + ctrl_ands(rot), rot, ctrl_q(need, wx + wz), circuit))
                 }
                 "signed" => {
-                    let rot = wx + wz;
-                    let need = tariffs::leaf_need(wx as u32, wz as u32, true);
-                    Ok(reply("leaf", 4 * wx * wz, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
+                    // The one shell law, as both shave walks charge it.
+                    let (tof, rot, need) =
+                        tariffs::signed_shell(wx as u32, wz as u32).ok_or("component_width")?;
+                    Ok(reply("leaf", tof, ctrl_ands(rot), rot, ctrl_q(need, wx + wz), "signed-shell/gidney"))
                 }
                 "triple" => {
                     let wy = width(obj, "wy")?;
@@ -160,18 +162,24 @@ pub fn evaluate(data: &Value) -> Result<Value> {
                 }
                 "load_free_leaf_p" => {
                     let b = json::opt_u64(obj, "b")?.ok_or("catalyst_bits")?;
-                    if !(3..=64).contains(&b) {
-                        return Err("catalyst_bits");
-                    }
-                    // The product leaf, then one b-bit gradient kick per product bit
-                    // instead of a rotation; one site's b - 2 carries run while the
-                    // product register is held, and the b-bit gradient stays live.
+                    let b = u32::try_from(b).map_err(|_| "catalyst_bits")?;
+                    // The product leaf, then one site kick per product bit instead of a
+                    // rotation (`tariffs::load_free_site`, deterministic rounding). The kicks
+                    // run while the product register is held, one site's carries at a time;
+                    // the catalyst wires stay live throughout.
+                    let (ands, site_t, resident, transient) =
+                        tariffs::load_free_site(b, false).ok_or("catalyst_bits")?;
                     let (t, a, _) = forshor_product::leaf_tariff_rect(&[wx as u32, wz as u32], false);
                     let sites = wx + wz;
-                    let kick = b.saturating_sub(2);
                     let leaf_need = forshor_product::leaf_need_rect(&[wx as u32, wz as u32], false);
-                    let need = leaf_need.max(sites + kick) + b;
-                    Ok(reply("leaf", t, a + sites * kick + ctrl_ands(sites), 0, need, "load-free-leaf/b1-constkickback"))
+                    let need = leaf_need.max(sites + transient) + resident;
+                    let mut r = reply("leaf", t, a + sites * ands + ctrl_ands(sites), 0, need,
+                                      "load-free-leaf/site-kick");
+                    // Any T the site law charges beyond its ANDs is reported as bare T gates.
+                    let t_gates = sites * (site_t - 4 * ands);
+                    r["t_gates"] = json!(t_gates);
+                    r["T"] = json!(4 * (t + a + sites * ands + ctrl_ands(sites)) + t_gates);
+                    Ok(r)
                 }
                 _ => Err("leaf_form"),
             }
@@ -198,9 +206,10 @@ mod tests {
         }))
         .unwrap();
         let leaf_need = product["ancilla_peak"].as_u64().unwrap();
-        let sites_plus_carries = (6 + 9) + (32 - 2);
+        let (_, _, resident, transient) = tariffs::load_free_site(32, false).unwrap();
+        let sites_plus_carries = (6 + 9) + transient;
         assert!(sites_plus_carries > leaf_need);
-        assert_eq!(got["ancilla_peak"], json!(sites_plus_carries + 32));
+        assert_eq!(got["ancilla_peak"], json!(sites_plus_carries + resident));
     }
 
     fn hwp(wx: u64, wz: u64, measured: bool) -> serde_json::Value {
@@ -232,5 +241,8 @@ mod tests {
             assert_eq!(got["toffoli"], json!(tree), "{got}");
             assert_eq!(got["and"], json!(cells), "{got}");
         }
+        let row = crate::rules_table::find_rule("leaf.hwp.measured_uncompute").expect("measured hwp row");
+        assert_eq!(row.class, forshor_schema::VerdictClass::Wait);
+        assert!(!row.rankable);
     }
 }

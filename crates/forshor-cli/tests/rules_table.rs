@@ -137,9 +137,12 @@ fn rankable_iff_lean_and_build_sha() {
         if matches!(r.id, "V120PoolDelta" | "pool-delta-factor-one/v1") {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
         } else {
-            !r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none()
+            !r.rankable && r.s4_build_sha256.is_none()
         }
     }));
+    assert_eq!(rule("leaf.uniform").lean, Some("node_sound_ptp_leaf_uniform"));
+    assert_eq!(rule("product.controlled").lean, Some("node_sound_ppLeafCtrl,node_sound_ptp_ctrl"));
+    assert_eq!(rule("shave.adder.gidney").lean, Some("node_sound_shave_gidney"));
 }
 
 #[test]
@@ -148,7 +151,11 @@ fn wait_class_serializes_and_binary_never_emits_it() {
     assert_eq!(serde_json::to_string(&VerdictClass::Rule).unwrap(), "\"rule\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Limit).unwrap(), "\"limit\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Fault).unwrap(), "\"fault\"");
-    assert!(RULES.iter().all(|r| r.class != VerdictClass::Wait || !r.applies_to.contains(&Layer::Binary)));
+    // The one binary wait row is a parameter the release does not offer yet; it names the release.
+    for r in RULES.iter().filter(|r| r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary)) {
+        assert_eq!(r.id, "design_tree_pebble_wait");
+        assert!(r.message.contains("arrives in v1.2.0"), "{}", r.message);
+    }
     for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
         let req = std::fs::read_to_string(format!("{}/tests/data/probes/{p}.json", manifest_dir())).unwrap();
         for mode in [&["--clean"][..], &["--clean", "--envelope-v2"][..]] {
@@ -218,6 +225,26 @@ fn required_rows_are_registered() {
     for id in ["R:pp-input-missing", "R:duplicate-own", "R:duplicate-published", "R:delta-preset", "R:aqft-budget"] {
         assert!(rule(id).applies_to.iter().all(|l| *l != Layer::Binary), "{id}");
     }
+}
+
+#[test]
+fn option_refusal_rows_are_registered_hosted_only_and_unranked() {
+    for id in [
+        "split_step_compare_not_offered", "compose_ancilla_free_not_offered", "tap_merge_not_offered",
+        "delta_not_preset",
+    ] {
+        let r = rule(id);
+        assert_eq!(r.class, VerdictClass::Rule, "{id}");
+        assert!(r.applies_to.iter().all(|l| *l != Layer::Binary), "{id}");
+        assert!(!r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none(), "{id}");
+    }
+    assert!(rule("shave_options").applies_to.contains(&Layer::Intake));
+    assert!(rule("shave_options").fix.contains("gidney"));
+    assert_eq!(rule("module_node_option_ignored").class, VerdictClass::Fault);
+    assert_eq!(rule("ancilla_free_census_mismatch").class, VerdictClass::Fault);
+    let budget = rule("census_budget_exceeded");
+    assert_eq!(budget.class, VerdictClass::Limit);
+    assert!(budget.message.contains("operations"), "{}", budget.message);
 }
 
 /// The class the envelope gives a refusal, as the refusal object spells it.
@@ -675,4 +702,19 @@ fn every_placeholder_is_an_allowed_slot() {
         }
     }
     assert_eq!(with_slot, 3, "only the repeat and contract-rule rows carry slots");
+}
+
+#[test]
+fn design_tree_pebble_wait_row() {
+    let r = rule("design_tree_pebble_wait");
+    assert_eq!(r.class, VerdictClass::Wait);
+    assert_eq!(r.applies_to, &[Layer::Binary]);
+    assert!(!r.rankable && r.value.is_none());
+    assert!(r.message.contains("arrives in v1.2.0"), "{}", r.message);
+    assert_eq!(r.fix, "Remove the `pebble` parameter from the design tree.");
+    let listed = rules_json("test");
+    let doc: Value = serde_json::from_str(&listed).unwrap();
+    let row = doc["rules"].as_array().unwrap().iter().find(|x| x["id"] == "design_tree_pebble_wait").unwrap();
+    assert_eq!(row["class"], "wait");
+    assert_eq!(row["applies_to"], serde_json::json!(["binary"]));
 }

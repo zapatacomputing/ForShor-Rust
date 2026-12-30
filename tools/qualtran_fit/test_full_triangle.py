@@ -1302,15 +1302,15 @@ class FullTriangleTestSuite(unittest.TestCase):
         cl10_anc["declared_clean_ancilla_peak"] = 1
         _expect_refused({"board": "lookup_anf", "spec": cl10_anc}, "E:anf-ancilla-underestimate")
 
-        and_sep = copy.deepcopy(anf_base)
-        and_sep["equivalence_cert"] = {"kind": "unverified_external_model"}
-        and_sep["monomial_dag"] = []
-        and_sep["output_xor_masks"] = []
-        and_sep["declared_and_nodes"] = 0
-        and_sep["claimed_assurance"] = "S2"
-        _expect_refused({"board": "lookup_anf", "spec": and_sep}, "E:anf-and-separation")
+        cl10_sep = copy.deepcopy(anf_base)
+        cl10_sep["equivalence_cert"] = {"kind": "unverified_external_model"}
+        cl10_sep["monomial_dag"] = []
+        cl10_sep["output_xor_masks"] = []
+        cl10_sep["declared_and_nodes"] = 0
+        cl10_sep["claimed_assurance"] = "S2"
+        _expect_refused({"board": "lookup_anf", "spec": cl10_sep}, "E:anf-cl10-and-separation")
 
-        cl10_promo = copy.deepcopy(and_sep)
+        cl10_promo = copy.deepcopy(cl10_sep)
         cl10_promo["declared_and_nodes"] = 2
         cl10_promo["claimed_assurance"] = "S5"
         _expect_refused({"board": "lookup_anf", "spec": cl10_promo}, "E:assurance-promotion")

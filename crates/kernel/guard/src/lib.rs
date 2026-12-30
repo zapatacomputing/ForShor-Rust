@@ -19,19 +19,20 @@ pub use layout::*;
 
 verus! {
 
+// The standard engine's own scope: exact widths and no PhaseTripleProduct
+// tree (that walk is the extended engine's). Which options a board offers is
+// decided once in `method_rules`; a shave walk reaches here with the fields
+// `method_rules::canonical_shave_fields` drops already dropped.
 pub fn compatible(exact: bool, triple: bool, tree: bool, scratch: bool, sliced: bool, shave: bool)
     -> (status: u8)
     ensures
         status <= 4,
-        (status == 0) <==> exact && !(triple && tree) && !(scratch && sliced)
-            && !(shave && (scratch || sliced)),
+        (status == 0) <==> exact && !(triple && tree) && !(shave && (scratch || sliced)),
         (status == 1) <==> !exact,
         (status == 2) <==> exact && triple && tree,
-        (status == 3) <==> exact && !(triple && tree) && scratch && sliced,
 {
     if !exact { 1 }
     else if triple && tree { 2 }
-    else if scratch && sliced { 3 }
     else if shave && (scratch || sliced) { 4 }
     else { 0 }
 }

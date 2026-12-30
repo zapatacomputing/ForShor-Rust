@@ -127,8 +127,11 @@ from .phase_triple_product import (
     NttFermatPtpBandBloq,
     PhaseTripleProductBloq,
     PhaseTripleProductTreeBloq,
+    PtpCmaLeafBloq,
+    PtpTreeNodeBloq,
     ShavePtpTreeBloq,
     SignedProductPtpLeafBloq,
+    SignedTripleShellBloq,
     ToomCookPtpLevelBloq,
 )
 from .windowed import (
@@ -337,6 +340,8 @@ __all__ = [
     "PhaseTripleProductBloq",
     "PhaseTripleProductTreeBloq",
     "PpClassBundleAdapter",
+    "PtpCmaLeafBloq",
+    "PtpTreeNodeBloq",
     "QftFamilyBloq",
     "QualtranBloqIrEmitter",
     "RegisterLivenessWalker",
@@ -352,6 +357,7 @@ __all__ = [
     "ShavePtpTreeBloq",
     "SignedProductPpLeafBloq",
     "SignedProductPtpLeafBloq",
+    "SignedTripleShellBloq",
     "SquarerA2zBloq",
     "StandardQrom",
     "SubroutineDagBloq",

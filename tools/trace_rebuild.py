@@ -34,13 +34,16 @@ import build_plan as bp
 
 VERUS_WRAP_CRATES = {
     "borrow_primitive",
+    "census_budget",
     "column_check",
     "dispatch",
     "exact_budget",
     "guard",
     "method_rules",
     "native_guards",
+    "pebble",
     "product_kernel",
+    "quotient_width",
     "tariffs",
     "wide_check",
 }
@@ -52,6 +55,13 @@ EXPECTED_TRACE_B_PKGS = [
     "forshor-consumer-ctrl-modmul",
     "forshor-consumer-qft-readout",
     "forshor-provider-f2-phase-trace",
+    "forshor-provider-ip-modmul",
+    "forshor-provider-lookup-anf",
+    "forshor-provider-mb-linear-qft",
+    "forshor-provider-merged-window",
+    "forshor-provider-multiplier-quotient",
+    "forshor-provider-multiplier-reference",
+    "forshor-provider-multiplier-split",
     "forshor-provider-phase-baseline",
     "forshor-provider-phase-ext",
 ]

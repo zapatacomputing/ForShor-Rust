@@ -545,6 +545,9 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     if !changes.is_empty() {
         result["changes"] = Value::Object(changes);
     }
+    if options.signed {
+        result["leaf_items"] = Value::Array(leaf::signed_leaf_items(request, &run.attribution)?);
+    }
     Ok(result)
 }
 

@@ -106,7 +106,13 @@ pub(super) fn replace(
                 let (terms, ccp_per_call, by_bits) = native_kicks::screen_internal_controlled(
                     request, x, WORK, step_num, false, cap, step_rot, budget_rot, rate,
                 )
-                .map_err(|_| "hybrid controlled CCP expansion")?;
+                .map_err(|e| {
+                    if e == "census_budget_exceeded" {
+                        "census_budget_exceeded"
+                    } else {
+                        "hybrid controlled CCP expansion"
+                    }
+                })?;
                 let removed = terms.removed();
                 let kept = step_rot.checked_sub(removed).ok_or("hybrid tap count")?;
                 let new_base = step_base

@@ -73,8 +73,8 @@ fn grid(
     signed_wide: bool,
 ) -> HrsResult<(Value, u64, u64)> {
     let census_error = |e: String| {
-        if e.contains("time limit") {
-            "component_timeout"
+        if e.starts_with(census_budget::EXCEEDED) {
+            "census_budget_exceeded"
         } else if step == 2 {
             "grow_leaf_scope"
         } else {

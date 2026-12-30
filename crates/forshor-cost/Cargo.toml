@@ -22,3 +22,4 @@ rns_arith_s5_core = { path = "../kernel/rns_arith_s5_core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
 sha2 = "0.10"
+tariffs = { path = "../kernel/tariffs" }

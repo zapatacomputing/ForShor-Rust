@@ -458,8 +458,12 @@ pub fn price_mixed_rounding_b1_exact(
     if eps_den * 5u32 >= (eps_num << ((2 * precision_bits) as usize)) {
         return Err("E:mixed-rounding-eps".into());
     }
-    // Unified conservative B1 ConstKickback T-cost = `4 * precision_bits` matching `rotation_pricing.rs`.
-    let per_rot = 4u128 * u128::from(precision_bits);
+    // Every rotation is one catalytic site kick: the one site law prices it.
+    let per_rot = u32::try_from(catalyst_bits)
+        .ok()
+        .and_then(|b| tariffs::load_free_site(b, true))
+        .map(|(_, t, _, _)| u128::from(t))
+        .ok_or("E:mixed-rounding-catalyst")?;
     let prep_t = u128::from(catalyst_bits - 3) * (4 * u128::from(k_bits) + 10) + 1;
     let total_t = per_rot
         .checked_mul(u128::from(rotations))
@@ -916,7 +920,8 @@ fn answer_in(
     } else {
         &cfg.pool - share
     };
-    Ok(json!({
+    let leaf_items = attribution.get("leaf_items").cloned();
+    let mut out = json!({
         "Q": q, "T": t, "T_kind": if expected {"expected"} else {"deterministic"},
         "delta": cfg.delta_label, "attribution": attribution,
         "assumptions": {
@@ -932,7 +937,11 @@ fn answer_in(
             "per_use_down":per_use,
             "unallocated": unused, "reserved_before_rotations": cfg.amount(&reserved)
         }
-    }))
+    });
+    if let Some(items) = leaf_items {
+        out["leaf_items"] = items;
+    }
+    Ok(out)
 }
 fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
     if let Some(p) = sub.get("submitted_primitive") {
@@ -970,11 +979,11 @@ fn leaf_method<'a>(sub: &'a V, triple: bool) -> Result<Option<&'a str>> {
             fields(leaf, &["schema", "form"])?;
             Ok(Some(B2))
         }
-        Some(SIGNED) if !triple => {
+        Some(SIGNED) => {
             fields(leaf, &["schema", "form"])?;
             Ok(Some(SIGNED))
         }
-        Some("cma") if !triple => {
+        Some("cma") => {
             fields(
                 leaf,
                 &["schema", "form", "max_error", "max_leaf_bits", "rest"],
@@ -1399,6 +1408,23 @@ mod tests {
                 json!({"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "cma", "max_error": "25e-5"}}),
             ] {
                 let binding = json!({"board": "pp", "request": req, "submitted": sub});
+                let mut product = product.clone();
+                // An ancilla-free signed leaf is priced by the one shave walk,
+                // whose base, rotations and workspace the caller puts in
+                // `resources`; without them there is nothing to report here.
+                if overflow == "shave" && sub["submitted_phase_leaf"]["form"] == "signed_product" {
+                    assert_eq!(
+                        derive(&binding, &product, None).unwrap_err(),
+                        "missing signed shell walk"
+                    );
+                    product["resources"]["base"] = json!(20_000_000);
+                    product["resources"]["counts"]["rotation"] = json!(1_500_000);
+                    product["resources"]["Q"] = json!(4096 + 53);
+                    product["resources"]["signed_shell"] =
+                        json!({"extra_Q": 53, "leaf_need": 53, "adder_need": 0,
+                               "leaf_calls": 6561, "leaf_census": {"13x13": 6561},
+                               "walk": "one_shave_walk"});
+                }
                 let res = derive(&binding, &product, None)
                     .unwrap_or_else(|e| panic!("pp ({overflow},{sliced},{scratch}) {sub}: {e}"));
                 assert!(res["T"].as_f64().unwrap() > 0.0);
@@ -1592,7 +1618,7 @@ mod tests {
         let mr = price_mixed_rounding_b1_exact(1_000, 24, 24, true, &one, &eps_1e12).unwrap();
         assert_eq!(mr["cost_basis"], "BOUND");
         assert_eq!(mr["max_assurance"], "S4");
-        assert_eq!(mr["per_rot_t"], "96");
+        assert_eq!(mr["per_rot_t"], tariffs::load_free_site(24, true).unwrap().1.to_string());
         assert_eq!(
             price_mixed_rounding_b1_exact(1_000, 24, 24, false, &one, &eps_1e12).unwrap_err(),
             "E:seed-not-fresh"
@@ -1709,5 +1735,53 @@ mod tests {
         assert!(r_s4["attribution"]["bits"].as_u64().unwrap() > r_s1["attribution"]["bits"].as_u64().unwrap());
         assert!(r_s4["Q"].as_u64().unwrap() > r_s1["Q"].as_u64().unwrap());
         let _ = req;
+    }
+
+    #[test]
+    fn single_q_model_matches_tariffs() {
+        for (board, triple, w, count, base_q, base_t, rots) in [
+            ("pp", false, 30u64, 625u64, 4300u64, "12051200", "37500"),
+            ("ptp", true, 138u64, 100u64, 7578u64, "95563180", "41200"),
+        ] {
+            let mode = if triple { "PhaseTripleProduct" } else { "PhaseProduct" };
+            let (mut req, mut product) = dummy_pp_product("grow", false, false);
+            req["mode"] = json!(mode);
+            product["mode"] = json!(mode);
+            product["nodes"] = json!([[w, -1, 0, count]]);
+            product["graph"] = json!([{"width": w, "band": null, "common": 0, "children": []}]);
+            product["resources"] = json!({
+                "Q": base_q,
+                "base_T": base_t,
+                "rotations": rots
+            });
+            let binding = json!({
+                "board": board,
+                "request": req,
+                "submitted": {
+                    "submitted_phase_leaf": {
+                        "schema": "forshor.phase-leaf/v1",
+                        "form": "signed_product"
+                    }
+                }
+            });
+            let bill = derive(&binding, &product, None).unwrap();
+            let items = bill["leaf_items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            let want_peak = if triple {
+                tariffs::triple_leaf_need(w as u32, w as u32, w as u32, true)
+            } else {
+                tariffs::leaf_need(w as u32, w as u32, true)
+            };
+            let plain_peak = if triple {
+                tariffs::triple_leaf_need(w as u32, w as u32, w as u32, false)
+            } else {
+                tariffs::leaf_need(w as u32, w as u32, false)
+            };
+            assert_eq!(items[0]["peak"], want_peak);
+            assert_eq!(
+                bill["Q"].as_u64().unwrap(),
+                base_q + want_peak - plain_peak
+            );
+        }
     }
 }

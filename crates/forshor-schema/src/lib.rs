@@ -18,6 +18,7 @@ pub mod ingress;
 pub mod ip_modmul;
 pub mod mb_linear_qft;
 pub mod merged_window;
+pub mod pebble;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
@@ -37,8 +38,8 @@ pub use circuit_ir::{
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, RotationGate, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
-    SymExpr, WireBinding, COMP_PLAN_SCHEMA,
+    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, RotationGate,
+    SymCostSpec, SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
     AssuranceGrade, BoardMetadata, CostBasis, EnvelopeRefusal, EnvelopeV2, GadgetBudgetSpec,
@@ -64,11 +65,12 @@ pub use rns_types::{
     RNS_MODEXP_SCHEMA,
 };
 pub use rotation_pricing::{
-    ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
+    ceil_log2_inv, certified_pp_bundle_lower_bound_milli, constructive_bound_t_per_rot, log2_upper,
     lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
-    constructive_bound_t_per_rot, price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
-    RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
-    APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
+    price_rotations, price_rotations_sited, ross_selinger_t_per_rot, sampled_mean_t,
+    ApprovedPpClassBundle, BigRat, RotationMode, RotationPriceResult, RotationPricingMode,
+    SampledMean, SampledMeanRow, APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA,
+    SAMPLED_MEAN_TABLE_JSON,
 };
 pub use sampler::{
     draw_bits_for, klmpp_mixed_row, klmpp_mixed_rows, lookup_draw_bits, lookup_klmpp_mixed,
@@ -88,6 +90,15 @@ use serde_json::{json, Value};
 pub const MAX_REGISTERS: usize = 64;
 pub const MAX_TOTAL_ROUNDS: u64 = 1 << 20;
 pub const MAX_CATALYTIC_ROUNDS: u64 = 65_536;
+
+/// How an order-finding run ends after its last controlled multiplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tail {
+    Split,
+    Feedback,
+    // A separate unconditional-word circuit uses the existing exponent bits.
+    External,
+}
 
 /// Participant-selectable readout topology over `d >= 1` exponent registers.
 #[derive(Clone, Debug, PartialEq, Eq)]

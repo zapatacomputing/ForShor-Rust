@@ -11,6 +11,12 @@ pub use lookup_encoding_slot::*;
 pub mod modmul_slot;
 pub use modmul_slot::*;
 
+pub mod multiplier_slot;
+pub use multiplier_slot::{
+    slot_refusal, validate_multiplier_output, MultiplierSlotOutput, MultiplierSlotRequest,
+    MultiplierTopologyProvider, MultiplierTopologyRegistry,
+};
+
 pub mod node_cost;
 pub use node_cost::{Ctx, NodeCostProvider, NodePrice, NodeShape, Registry};
 

@@ -992,6 +992,21 @@ pub fn price_rotations(
     eps_num: &BigUint,
     eps_den: &BigUint,
 ) -> Result<RotationPriceResult, Refusal> {
+    price_rotations_sited(mode, rotations, eps_num, eps_den, None)
+}
+
+/// [`price_rotations`] with the T of one catalytic site kick. `MixedRoundingB1` turns
+/// every rotation into one site kick against its `catalyst_bits` catalyst; the site's
+/// price is the kernel site law (`tariffs::load_free_site`), which this layer cannot
+/// call, so the caller supplies it. Without it a mixed-rounding rotation has no price
+/// and is refused.
+pub fn price_rotations_sited(
+    mode: RotationPricingMode,
+    rotations: u128,
+    eps_num: &BigUint,
+    eps_den: &BigUint,
+    site_t: Option<u64>,
+) -> Result<RotationPriceResult, Refusal> {
     // Always validate 0 < eps_num <= eps_den unconditionally (even when rotations == 0).
     if eps_num.is_zero() || eps_den.is_zero() || eps_num > eps_den {
         return Err(Refusal::new(
@@ -1107,18 +1122,18 @@ pub fn price_rotations(
             })
         }
         RotationPricingMode::MixedRoundingB1 {
-            precision_bits,
+            precision_bits: _,
             catalyst_bits,
             fresh_rng: _,
         } => {
             let k_bits = ceil_log2_inv(eps_num, eps_den)?;
-            let per_int = (precision_bits as u128).checked_mul(4).ok_or_else(|| {
+            let per_int = u128::from(site_t.ok_or_else(|| {
                 Refusal::new(
-                    "E:rot-pricing-overflow",
+                    "E:rot-pricing-site-law",
                     RefusalClass::Limit,
-                    "mixed_rounding_b1 per-rotation T overflow",
+                    "mixed_rounding_b1 rotations are site kicks: price them with the site law",
                 )
-            })?;
+            })?);
             let prep_t = ((catalyst_bits - 3) as u128)
                 .checked_mul((k_bits as u128) * 4 + 10)
                 .and_then(|v| v.checked_add(1))
@@ -1548,18 +1563,20 @@ mod tests {
         );
 
         // 2. mixed_rounding_b1 -> quadratic bound S4/BOUND + too-small catalyst & stale RNG refused
-        let mr = price_rotations(
-            RotationPricingMode::MixedRoundingB1 {
-                precision_bits: 24,
-                catalyst_bits: 24,
-                fresh_rng: true,
-            },
-            1_000,
-            &one,
-            &eps_1e12,
-        )
-        .expect("mixed rounding b1");
+        let mr24 = RotationPricingMode::MixedRoundingB1 {
+            precision_bits: 24,
+            catalyst_bits: 24,
+            fresh_rng: true,
+        };
+        // The site's T is the caller's (the kernel site law); this layer only adds it up.
+        let mr = price_rotations_sited(mr24, 1_000, &one, &eps_1e12, Some(77)).expect("mixed rounding b1");
         assert_eq!(mr.basis, Some(CostBasis::Bound));
+        assert_eq!(mr.per_rot_t_num, "77");
+        // Without the site law a mixed-rounding rotation has no price.
+        assert_eq!(
+            price_rotations(mr24, 1_000, &one, &eps_1e12).unwrap_err().code,
+            "E:rot-pricing-site-law"
+        );
         // fresh_rng=false MUST fail closed with E:seed-not-fresh.
         assert_eq!(
             price_rotations(
@@ -1702,7 +1719,7 @@ mod tests {
         let five = BigUint::from(5u32);
         let den_2_20 = BigUint::from(1u32) << 20usize;
         assert_eq!(
-            price_rotations(boundary_mode(), 3_028, &five, &den_2_20)
+            price_rotations_sited(boundary_mode(), 3_028, &five, &den_2_20, Some(82))
                 .unwrap_err()
                 .code,
             "E:mixed-rounding-eps"
@@ -1710,10 +1727,11 @@ mod tests {
         // One unit above the boundary (eps = (5 * 2^10 + 1) / 2^30) is accepted.
         let above_num = BigUint::from(5u32 * 1024 + 1);
         let den_2_30 = BigUint::from(1u32) << 30usize;
-        price_rotations(boundary_mode(), 3_028, &above_num, &den_2_30)
+        price_rotations_sited(boundary_mode(), 3_028, &above_num, &den_2_30, Some(82))
             .expect("eps strictly above 5/2^(2p) accepted");
-        // honest precision_bits=23, catalyst_bits=23, fresh_rng=true at eps=2^-42 passes with 4*23=92 T/rot, max S4.
-        let mr_ok = price_rotations(
+        // honest precision_bits=23, catalyst_bits=23, fresh_rng=true at eps=2^-42 passes with the
+        // caller's site T per rotation, max S4.
+        let mr_ok = price_rotations_sited(
             RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 23,
                 catalyst_bits: 23,
@@ -1722,9 +1740,10 @@ mod tests {
             3_028,
             &one,
             &eps_2_42,
+            Some(82),
         )
         .expect("honest mixed_rounding_b1");
-        assert_eq!(mr_ok.per_rot_t_num, "92");
+        assert_eq!(mr_ok.per_rot_t_num, "82");
         assert_eq!(
             RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 23,

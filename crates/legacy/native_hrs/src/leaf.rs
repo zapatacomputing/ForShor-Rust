@@ -739,6 +739,41 @@ fn cma_rows(w: u64, g: u64) -> u64 {
     hrs_signed_leaf::cma_rows(w as u32, g as u32)
 }
 
+pub(crate) fn signed_leaf_items(request: &Value, attribution: &[Value]) -> Result<Vec<Value>> {
+    let mut walker = ShapeWalker::new(request)?;
+    let mut total_shapes: Shapes = BTreeMap::new();
+    for charge in attribution {
+        if charge.get("signed_shell").is_none() {
+            continue;
+        }
+        let slot = charge["slot"].as_str().ok_or("slot")?;
+        let calls = int(&charge["calls"])?;
+        let source = &charge["source"];
+        let (shapes, _) = walker.slot_shapes(slot, source)?;
+        for (shape, cnt) in shapes {
+            *total_shapes.entry(shape).or_default() += cnt * calls;
+        }
+    }
+    Ok(total_shapes
+        .into_iter()
+        .map(|((lx, lz), count)| {
+            let shell_t = 16 * lx * lz;
+            let saving_t = 16 * (lx + lz) - 8 * lx.max(lz) - 16;
+            let pk = tariffs::leaf_need(lx as u32, lz as u32, true);
+            let plain_pk = tariffs::leaf_need(lx as u32, lz as u32, false);
+            json!({
+                "shape": [lx, lz],
+                "form": "signed_product",
+                "count": count,
+                "t_exact": format!("{shell_t}/1"),
+                "board_t": shell_t + saving_t,
+                "peak": pk,
+                "charge": pk.saturating_sub(plain_pk),
+            })
+        })
+        .collect())
+}
+
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct CmaPlan {
     ands: u64,
@@ -794,7 +829,7 @@ fn choose_cma(
     for width in 4..=256u64 {
         if best
             .as_ref()
-            .is_some_and(|old| total_cnt.saturating_mul(cma_rows(width, 0)) >= old.ands)
+            .is_some_and(|old| total_cnt.saturating_mul(tariffs::cma_rows(width, 0)) >= old.ands)
         {
             break;
         }
@@ -814,7 +849,7 @@ fn choose_cma(
                 if min_u.as_ref().is_some_and(|m| units >= *m) {
                     continue;
                 }
-                let ands = cma_rows(width, g)
+                let ands = tariffs::cma_rows(width, g)
                     .checked_mul(*cnt)
                     .ok_or("hybrid count overflow")?;
                 min_u = Some(units.clone());

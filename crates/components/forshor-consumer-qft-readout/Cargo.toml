@@ -9,3 +9,4 @@ forshor-components = { path = "../../forshor-components" }
 forshor-schema = { path = "../../forshor-schema" }
 num-bigint = "0.4"
 serde_json = { version = "1", features = ["raw_value", "arbitrary_precision"] }
+tariffs = { path = "../../kernel/tariffs" }

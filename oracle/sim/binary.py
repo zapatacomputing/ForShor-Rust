@@ -71,6 +71,9 @@ def require_component(reply, fields=("toffoli", "and", "rotations", "ancilla_pea
         raise AssertionError(
             f"component probe reply is missing {missing}; got keys {sorted(reply)}")
     out = {f: reply[f] for f in fields}
-    out["T"] = 4 * (int(reply["toffoli"]) + int(reply["and"]))
+    # Bare T gates (a load-free site's eighth turns) are reported beside the ANDs; the
+    # tests compare that total with the circuit's own count.
+    out["t_gates"] = int(reply.get("t_gates", 0))
+    out["T"] = 4 * (int(reply["toffoli"]) + int(reply["and"])) + out["t_gates"]
     out["circuit"] = reply.get("circuit", "<none declared>")
     return out

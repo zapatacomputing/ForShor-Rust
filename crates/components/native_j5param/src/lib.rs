@@ -52,7 +52,24 @@ fn checked_walk(request: &Value) -> Result<Walk> {
         .as_array()
         .filter(|b| (1..=4096).contains(&b.len()) && b.iter().all(Value::is_object))
         .ok_or("expected 1..=4096 named bands")?;
-    let bytes = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+    let tap_merge = match (request.get("tap_merge"), request.get("u4_merge")) {
+        (Some(a), Some(b)) => {
+            let av = a.as_bool().ok_or("tap_merge")?;
+            let bv = b.as_bool().ok_or("u4_merge")?;
+            if av != bv {
+                return Err("conflicting_tap_merge".into());
+            }
+            av
+        }
+        (Some(a), None) | (None, Some(a)) => a.as_bool().ok_or("tap_merge")?,
+        (None, None) => false,
+    };
+    let mut b15_req = request.clone();
+    if let Some(obj) = b15_req.as_object_mut() {
+        obj.remove("tap_merge");
+        obj.remove("u4_merge");
+    }
+    let bytes = serde_json::to_vec(&b15_req).map_err(|e| e.to_string())?;
     let evidence = forshor_product::Session::default().check(&bytes);
     if evidence["ok"] != true || evidence["state"] != "structural" {
         let reason = evidence["reason"].as_str().unwrap_or("missing structural evidence");
@@ -66,7 +83,7 @@ fn checked_walk(request: &Value) -> Result<Walk> {
         Some(Some("gidney")) => true,
         _ => return Err("adder".into()),
     };
-    Ok(Walk::new(bands)?.with_gidney(gidney))
+    Ok(Walk::new(bands)?.with_gidney(gidney).with_tap_merge(tap_merge))
 }
 
 /// A single signed rectangular product, not the unsigned macro-site strip.

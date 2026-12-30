@@ -197,6 +197,7 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
 
     let mut providers = Vec::with_capacity(table.len());
     let mut shapes = Vec::with_capacity(table.len());
+    let mut shapes_controlled = Vec::with_capacity(table.len());
     for node in &table {
         let p = reg.get(&node.provider).ok_or_else(|| {
             Refusal::new(
@@ -206,6 +207,7 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
             )
         })?;
         shapes.push(p.shape(node)?);
+        shapes_controlled.push(p.shape_in(node, true)?);
         providers.push(p);
     }
 
@@ -216,8 +218,8 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
         *slot = slot.checked_add(add).ok_or_else(|| overflow(format!("{name} count overflow")))?;
         Ok(())
     };
-    for (t, &(node, _, _)) in keys.iter().enumerate() {
-        let shape = &shapes[node as usize];
+    for (t, &(node, controlled, _)) in keys.iter().enumerate() {
+        let shape = if controlled { &shapes_controlled[node as usize] } else { &shapes[node as usize] };
         tally("rotations", occ[t], shape.rotations)?;
         for (name, each) in &shape.counts {
             tally(name, occ[t], *each)?;
@@ -225,8 +227,8 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
     }
 
     let mut rotation_groups: BTreeMap<String, u128> = BTreeMap::new();
-    for (t, &(node, _, _)) in keys.iter().enumerate() {
-        let shape = &shapes[node as usize];
+    for (t, &(node, controlled, _)) in keys.iter().enumerate() {
+        let shape = if controlled { &shapes_controlled[node as usize] } else { &shapes[node as usize] };
         if let Some(g) = &shape.group {
             let add = occ[t].checked_mul(shape.rotations).ok_or_else(|| overflow("rotation count overflow"))?;
             let slot = rotation_groups.entry(g.clone()).or_insert(0);
@@ -296,7 +298,12 @@ pub fn price_census(tree: &DesignTree, reg: &Registry, delta: &Rational) -> Resu
                 occurrences: occ[t],
             });
         }
-        leaf_items.extend(p.leaf);
+        if let Some(mut item) = p.leaf {
+            if let Ok(occ_u64) = u64::try_from(occ[t]) {
+                item.count = item.count.saturating_mul(occ_u64);
+            }
+            leaf_items.push(item);
+        }
     }
     let cost = Cost {
         t_exact: Rational::new(BigUint::from(out.t_num), BigUint::from(t_den)).map_err(|_| malformed())?,

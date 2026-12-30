@@ -13,11 +13,23 @@ use super::overlays::{
 };
 use crate::json::{object, Object, Result};
 use crate::size::algebra::{nat, small};
-use forshor_schema::ExponentSpec;
+use forshor_components::{MultiplierSlotRequest, MultiplierTopologyRegistry};
+use forshor_schema::{AssuranceGrade, ExponentSpec, OrderFindingGeometry};
 use native_assembly::Tail;
+use std::sync::OnceLock;
 use num_bigint::BigUint as Nat;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
+
+/// A component census that spent its operation budget is refused as such;
+/// any other component failure keeps its own code.
+fn census_or(error: &str, other: &'static str) -> &'static str {
+    if error.contains(census_budget::EXCEEDED) {
+        "census_budget_exceeded"
+    } else {
+        other
+    }
+}
 
 fn integer(v: &Value) -> Result<u64> {
     v.as_u64().ok_or("transform_integer")
@@ -37,6 +49,64 @@ fn positive(v: &Value) -> Result<Nat> {
         return Err("instance_integer");
     }
     text.parse().map_err(|_| "instance_integer")
+}
+
+/// The profile a request without a `multiplier` selector gets.
+const DEFAULT_PROFILE: &str = "reference";
+
+/// Every multiplier topology behind the slot; one line per provider.
+fn multiplier_topologies() -> &'static MultiplierTopologyRegistry {
+    static REGISTRY: OnceLock<MultiplierTopologyRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = MultiplierTopologyRegistry::new();
+        registry.register(Box::new(
+            forshor_provider_multiplier_reference::ReferenceMultiplierProvider,
+        ));
+        registry.register(Box::new(
+            forshor_provider_multiplier_split::SplitMultiplierProvider,
+        ));
+        registry.register(Box::new(
+            forshor_provider_multiplier_quotient::QuotientMultiplierProvider,
+        ));
+        registry
+    })
+}
+
+/// Assemble through the multiplier slot when a provider takes `profile` and the
+/// widths form an order-finding geometry; `None` leaves the request to the
+/// in-crate path. The geometry carries the standard `2n` exponent width; the
+/// request's own exponent travels in `exponent`. A provider refusal keeps the
+/// code the rule table registers.
+#[allow(clippy::too_many_arguments)]
+fn through_slot(
+    profile: &str,
+    roles: &Value,
+    n: u32,
+    w: u32,
+    spec: &ExponentSpec,
+    tail: Tail,
+    fourier: &Value,
+    multi_mode: bool,
+) -> Option<Result<Value>> {
+    let provider = multiplier_topologies().find(profile)?;
+    let work_extra = u64::from(w).checked_sub(u64::from(n))?;
+    let geom = OrderFindingGeometry::for_n_with(n, work_extra, u64::from(n).checked_mul(2)?).ok()?;
+    let req = MultiplierSlotRequest {
+        profile: profile.to_string(),
+        geom,
+        roles: roles.clone(),
+        exponent: spec.clone(),
+        tail,
+        fourier: fourier.clone(),
+        multi_mode,
+        ancilla_free: false,
+        claimed_assurance: AssuranceGrade::S0,
+    };
+    Some(provider.evaluate_multiplier(&req).map(|out| out.ledger).map_err(|refusal| {
+        crate::rules_table::find_rule(&refusal.code)
+            .map(|rule| rule.id)
+            .unwrap_or("assembly_geometry_or_count_limit")
+    }))
 }
 
 fn extended(req: &Value) -> bool {
@@ -339,6 +409,12 @@ impl Selection {
         self.multiplier.as_ref().filter(|m| !m.is_reference())
     }
 
+    fn profile(&self) -> &str {
+        self.multiplier
+            .as_ref()
+            .map_or(DEFAULT_PROFILE, |m| m.profile.as_str())
+    }
+
     pub fn uses_custom_multiplier(&self) -> bool {
         self.multiplier().is_some()
     }
@@ -635,6 +711,9 @@ impl Selection {
         if let Some(mult) = self.multiplier() {
             let empty_fourier = json!({});
             let f = self.fourier.as_ref().unwrap_or(&empty_fourier);
+            if let Some(ledger) = through_slot(&mult.profile, roles, n, w, spec, tail, f, true) {
+                return ledger;
+            }
             return if mult.is_quotient_stream() {
                 assemble_quotient_stream_ext(roles, mult, n.into(), w.into(), spec, tail, f, true)
             } else {
@@ -680,6 +759,17 @@ impl Selection {
                         self.fourier.as_ref().unwrap_or(&json!({})),
                         true,
                     )
+                } else if let Some(ledger) = through_slot(
+                    self.profile(),
+                    roles,
+                    n,
+                    w,
+                    spec,
+                    tail,
+                    self.fourier.as_ref().unwrap_or(&json!({})),
+                    true,
+                ) {
+                    ledger
                 } else {
                     native_assembly::assemble_multi(
                         roles,
@@ -715,6 +805,11 @@ impl Selection {
         if let Some(mult) = self.multiplier() {
             let empty_fourier = json!({});
             let f = self.fourier.as_ref().unwrap_or(&empty_fourier);
+            if let Some(ledger) =
+                through_slot(&mult.profile, roles, n, w, &single_spec, tail, f, false)
+            {
+                return ledger;
+            }
             return if mult.is_quotient_stream() {
                 assemble_quotient_stream_ext(
                     roles,
@@ -769,6 +864,17 @@ impl Selection {
                         self.fourier.as_ref().unwrap_or(&json!({})),
                         false,
                     )
+                } else if let Some(ledger) = through_slot(
+                    self.profile(),
+                    roles,
+                    n,
+                    w,
+                    &single_spec,
+                    tail,
+                    self.fourier.as_ref().unwrap_or(&json!({})),
+                    false,
+                ) {
+                    ledger
                 } else {
                     native_assembly::assemble_selected(
                         roles,
@@ -937,10 +1043,10 @@ impl Selection {
                         bound["base"] = json!(a.to_string());
                     }
                     native_kick12::apply(roles, &bound, selection, original)
-                        .map_err(|_| "kick_census_or_limit")?
+                        .map_err(|e| census_or(&e, "kick_census_or_limit"))?
                 } else {
                     native_catalyst12::from_current_assembly(roles, &baseline, selection, original)
-                        .map_err(|_| "catalyst_census_or_limit")?
+                        .map_err(|e| census_or(&e, "catalyst_census_or_limit"))?
                 }
             } else if kick {
                 apply_kick_ext(
@@ -1252,8 +1358,24 @@ pub fn validate_multiplier_topology(
     if ledger["registers"] != expected_regs {
         return Err("multiplier_partition");
     }
+    let checked = if mult.is_quotient_stream() {
+        json!(["disjoint_partition", "register_widths", "multiplier_topology"])
+    } else {
+        let parts = ledger["parts"].as_array().ok_or("multiplier_partition")?;
+        if !parts.iter().any(|p| p["role"] == "step4") || !parts.iter().any(|p| p["role"] == "own") {
+            return Err("multiplier_partition");
+        }
+        json!([
+            "ordered_site_widths",
+            "control_and_owner_binding",
+            "kernel_identity",
+            "multiplicity",
+            "reserve_capacity",
+            "readout_dependency"
+        ])
+    };
     Ok(json!({
-        "checked": ["disjoint_partition", "register_widths", "multiplier_topology"],
+        "checked": checked,
         "topology": mult.topology_name(),
         "profile": mult.profile,
         "scratch_eliminated": mult.is_quotient_stream(),

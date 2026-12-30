@@ -114,6 +114,7 @@ impl Counts {
 pub struct Walk {
     signed_leaf: bool,
     gidney: bool,
+    tap_merge: bool,
     bands: Vec<Band>,
     products: BTreeMap<(u32, u32), Counts>,
     transforms: BTreeMap<u32, Counts>,
@@ -124,16 +125,17 @@ impl Walk {
         Ok(Self {
             signed_leaf: false,
             gidney: false,
+            tap_merge: false,
             bands: bands.iter().map(Band::parse).collect::<Result<_>>()?,
             products: BTreeMap::new(),
             transforms: BTreeMap::new(),
         })
     }
 
-    /// Replace every grid leaf's phase taps by the `signed_product` shell
-    /// (oracle CIRCUITS.md (b)): 4·x·z Toffoli-class units (16·x·z T),
-    /// x+z rotations and min(x+3z, z+3x)+1 clean ancillas. The walk's leaf is
-    /// the signed product of its operands, which is what the shell computes.
+    /// Replace every grid leaf's phase taps by the `signed_product` shell,
+    /// priced by the one shell law (`tariffs::signed_shell`, oracle CIRCUITS.md
+    /// (b)). The walk's leaf is the signed product of its operands, which is
+    /// what the shell computes.
     pub fn with_signed_leaf(mut self) -> Self {
         self.signed_leaf = true;
         self
@@ -144,6 +146,16 @@ impl Walk {
     pub fn with_gidney(mut self, gidney: bool) -> Self {
         self.gidney = gidney;
         self
+    }
+
+    /// Merge static phase taps across the rows of each band (`tap_merge` / `u4_merge`).
+    pub fn with_tap_merge(mut self, tap_merge: bool) -> Self {
+        self.tap_merge = tap_merge;
+        self
+    }
+
+    pub fn tap_merge(&self) -> bool {
+        self.tap_merge
     }
 
     fn child(&mut self, x: u32, z: u32, signed: bool) -> Result<Counts> {
@@ -174,6 +186,12 @@ impl Walk {
         // A non-fitting first match is a leaf, not a later band. Otherwise
         // both operands strictly shrink: the common low width is positive.
         if let Some(band) = band.filter(|b| b.k <= x.min(z)) {
+            if self.tap_merge {
+                let nb = band.merged_static_bits(x, z);
+                let z64 = u64::from(z);
+                let lin = if nb > 0 && z64 > 0 { nb + z64 } else { 0 };
+                counts.phase((nb * z64, lin))?;
+            }
             let rows: Vec<_> = band.rows(x, z, self.gidney).collect();
             for (left, right) in rows {
                 if left.signed != right.signed {
@@ -181,7 +199,14 @@ impl Walk {
                 }
                 // Ordered departures: x sees all of z, z sees the x residue.
                 // These charges survive even when the child vanishes.
-                counts.phase(taps(left.blocks(), z))?;
+                if self.tap_merge {
+                    let nadd = u64::from(left.adders);
+                    let z64 = u64::from(z);
+                    let lin = if nadd > 0 && z64 > 0 { nadd } else { 0 };
+                    counts.phase((nadd * z64, lin))?;
+                } else {
+                    counts.phase(taps(left.blocks(), z))?;
+                }
                 counts.phase(taps(right.blocks(), left.child))?;
                 let arithmetic = Counts {
                     tof: left.tof + right.tof,
@@ -194,10 +219,10 @@ impl Walk {
                 counts.include(self.child(left.child, right.child, left.signed)?, 1)?;
             }
         } else if self.signed_leaf {
-            let (xx, zz) = (u64::from(x), u64::from(z));
-            counts.tof = 4 * xx * zz;
-            counts.rz = xx + zz;
-            counts.need = (xx + 3 * zz).min(zz + 3 * xx) + 1;
+            let (tof, rz, need) = tariffs::signed_shell(x, z).ok_or("signed shell width")?;
+            counts.tof = tof;
+            counts.rz = rz;
+            counts.need = need;
             counts.nl = 1;
         } else {
             counts.phase(taps(x, z))?;

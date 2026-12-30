@@ -10,8 +10,8 @@ import subprocess
 
 import pytest
 
-from sim.rsim import Circ, bits, value
-from sim.shave import TERMS, term_cost
+from sim.rsim import Circ, bits, twos, value
+from sim.shave import TERMS, signed_leaf_node, signed_leaf_node_cost, term_cost
 
 
 @pytest.mark.parametrize("a,adder", [(a, ad) for a in range(1, 6) for ad in TERMS])
@@ -43,6 +43,36 @@ def test_shave_term(a, adder):
     c = C.counts()
     assert (c["toffoli"], c["and"], c["ancilla_peak"]) == term_cost(a, adder)
     assert c["rotations"] == 1
+
+
+@pytest.mark.parametrize("a,c,cz,adder",
+                         [(a, c, c, ad) for a in range(2, 5) for c in range(1, a + 1)
+                          for ad in TERMS]
+                         + [(4, 3, 2, ad) for ad in TERMS] + [(4, 1, 3, ad) for ad in TERMS])
+def test_shave_signed_leaf_circuit(a, c, cz, adder):
+    """The shave node whose child leaf is the signed_product shell, built gate by
+    gate, checked on every input and both borrowed-bit values, then counted.
+
+    The phase is the node's own carry tap plus the shell's product of the two
+    residues (square, and rectangular with ``cz != c``), the operands come back,
+    and the measured T, rotations and ancilla peak are the one-walk law
+    (`signed_leaf_node_cost`): the shell's 16*c*cz T and c+cz rotations beside
+    the node's adders, with ONE peak (max, never a sum)."""
+    C, A, B, cin = signed_leaf_node(a, c, adder, cz=cz)
+    for X, Y, borrowed in itertools.product(range(1 << a), range(1 << a), (0, 1)):
+        init = dict(zip(A, bits(X, a)))
+        init.update(zip(B, bits(Y, a)))
+        init[cin] = borrowed
+        st, phase = C.run(init)
+        assert (value(st, A), value(st, B), st[cin]) == (X, Y, borrowed), "not restored"
+        assert len(st) == 2 * a + 1, "ancilla leaked"
+        carry = int(X + Y + borrowed >= 1 << a)
+        departed = (X + Y + borrowed) % (1 << a)
+        want = carry + twos(X & ((1 << c) - 1), c) * twos(departed & ((1 << cz) - 1), cz)
+        assert phase == want, (a, c, cz, adder, X, Y, borrowed, phase, want)
+    counted = C.counts()
+    assert (counted["T"], counted["rotations"], counted["ancilla_peak"]) == \
+        signed_leaf_node_cost(a, c, adder, cz=cz)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -120,3 +150,19 @@ def test_compose_ancilla_free_step_follows_the_adder_law():
     assert int(gi["base_T"]) < int(cu["base_T"])
     assert int(cu["phase_extra"]) == 1 < int(gi["phase_extra"])
     assert q["gidney"] > q["cuccaro"]
+
+
+def test_shave_with_sliced_add_is_priced_and_matches_rsim():
+    _, module = _af_module()
+    plain = _run({"board": "pp", "request": copy.deepcopy(module)})
+    sliced = _run({"board": "pp", "request": dict(copy.deepcopy(module), sliced_add=True)})
+    assert plain["ok"] is True and sliced["ok"] is True
+    assert sliced["bill"] == plain["bill"]
+
+
+def test_contradictory_combination_keeps_its_own_code():
+    _, module = _af_module()
+    bad = dict(copy.deepcopy(module), tap_merge=True, u4_merge=False)
+    reply = _run({"board": "pp", "request": bad})
+    assert reply["ok"] is False
+    assert reply["reason"] != "shave_options"

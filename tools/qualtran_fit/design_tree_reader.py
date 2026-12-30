@@ -566,7 +566,7 @@ def _build(tree: Any, ctx: NodeCtx, schema: DesignSchema, depth: int) -> Built:
         arity = _count_field(payload, arity_field)
         if arity < 2:
             raise _refuse("design_tree_arity", "a tree node branches into at least two")
-        if len(children) != 2 * arity:
+        if len(children) not in (arity, 2 * arity):
             raise _refuse("design_tree_arity",
                           f"{arity_field} {arity} needs {2 * arity} children, got {len(children)}")
     elif len(children) != 1:

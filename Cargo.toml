@@ -15,7 +15,7 @@ members = [
     "crates/forshor-schema",
     "crates/product/borrow_cost",
     "crates/product/forshor_product",
-    # Layer-1 Verus kernels: product, guards, order finding & atlases (12)
+    # Layer-1 Verus kernels: product, guards, order finding, atlases & pebbling (13)
     "crates/kernel/dispatch",
     "crates/kernel/product_kernel",
     "crates/kernel/tariffs",
@@ -28,6 +28,7 @@ members = [
     "crates/kernel/native_guards",
     "crates/kernel/order_finding_s5",
     "crates/kernel/b3_atlas",
+    "crates/kernel/pebble",
     # Layer-2 order-finding components (14)
     "crates/components/native_words",
     "crates/components/native_channel14",
@@ -57,7 +58,7 @@ members = [
     "crates/legacy/native_hrs",
     "crates/legacy/native_sliced",
     "crates/legacy/native_j5hybrid",
-    # Layer-1 modular & S5 Verus kernels (17)
+    # Layer-1 modular & S5 Verus kernels (19)
     "crates/kernel/design_fold",
     "crates/kernel/design_decode",
     "crates/kernel/exact_ledger",
@@ -65,6 +66,8 @@ members = [
     "crates/kernel/b2u_kick",
     "crates/kernel/hrs_signed_leaf",
     "crates/kernel/expander_check",
+    "crates/kernel/census_budget",
+    "crates/kernel/quotient_width",
     "crates/kernel/gadget_dag_core",
     "crates/kernel/rns_arith_s5_core",
     "crates/kernel/f2_phase_verus",
@@ -88,6 +91,10 @@ members = [
     "providers/forshor-provider-lookup-anf",
     "providers/forshor-provider-mb-linear-qft",
     "providers/forshor-provider-merged-window",
+    # Layer-2 multiplier-topology providers (3)
+    "providers/forshor-provider-multiplier-reference",
+    "providers/forshor-provider-multiplier-split",
+    "providers/forshor-provider-multiplier-quotient",
     # Layer-4 receipt & persistent cache (1)
     "crates/forshor-receipt",
     # Layer-5 unified CLI binary (1)

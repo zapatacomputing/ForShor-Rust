@@ -21,7 +21,7 @@ pub fn accept(bands:&[InputBand], ks:&[u8], ts:&[u64], tree:&[u32], explicit:boo
               exact:bool, triple:bool, scratch:bool, sliced:bool, shave:bool,
               graph:&[Node], ends:&[usize], starts:&[Vec<usize>], parents:&[(usize,usize)]) -> (ok:bool)
     ensures ok ==> ({
-        &&& exact && !(triple && explicit) && !(scratch && sliced) && !(shave && (scratch || sliced))
+        &&& exact && !(triple && explicit) && !(shave && (scratch || sliced))
         &&& 1 <= bands.len() == ks.len() == ts.len() <= 4096
         &&& forall |i:int| 0 <= i < bands.len() ==> bound(&bands[i],ks[i],triple,explicit)
         &&& forall |i:int| 1 <= i < ts.len() ==> ts[i-1] > #[trigger] ts[i]

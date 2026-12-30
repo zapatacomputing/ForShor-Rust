@@ -10,9 +10,11 @@ mod component;
 mod compose;
 mod design;
 mod envelope_v2;
+mod hosted_rules;
 mod json;
 mod methods;
 mod modular_boards;
+mod pebbling;
 mod program_digest;
 mod reference;
 mod refine;
@@ -97,6 +99,8 @@ struct Session {
     fs_cache: Option<forshor_receipt::Fs5DagCache>,
     catalog_overlay: BTreeMap<String, Value>,
     edition: String,
+    /// `--hosted-rules`: also apply the rows hosted intake applies and the raw binary does not.
+    hosted_rules: bool,
 }
 
 fn compute_edition() -> String {
@@ -118,7 +122,7 @@ fn provenance_json(edition: &str) -> Value {
         "repo": FORSHOR_REPO,
         "s5_kernels": 6,
         "version": FORSHOR_VERSION,
-        "verus_crates": 29,
+        "verus_crates": 32,
     })
 }
 
@@ -220,14 +224,13 @@ fn product_options(submitted: &Value) -> Value {
 }
 
 fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
-    {
-        let o = input.as_object_mut().ok_or("request_object")?;
-        o.entry("exact_widths").or_insert(json!(true));
-        o.entry("scratch_negation").or_insert(json!(false));
-        o.entry("overflow").or_insert(json!("grow"));
-        if o.get("sliced_add") == Some(&Value::Bool(false)) {
-            o.remove("sliced_add");
-        }
+    let o = input.as_object_mut().ok_or("request_object")?;
+    o.entry("exact_widths").or_insert(json!(true));
+    o.entry("scratch_negation").or_insert(json!(false));
+    o.entry("overflow").or_insert(json!("grow"));
+    canonical_shave_fields(o);
+    if o.get("sliced_add") == Some(&Value::Bool(false)) {
+        o.remove("sliced_add");
     }
     Ok(input)
 }
@@ -238,12 +241,57 @@ fn normalized_request(mut input: Value) -> Result<Value> {
     Ok(input)
 }
 
-fn set_identity(row: &Value) -> Result<Value> {
+/// One spelling per circuit: a walk that shaves every node drops
+/// `sliced_add` and `scratch_negation` (`method_rules::canonical_shave_fields`)
+/// and a tree that spells the band walk (`method_rules::canonical_shave_tree`).
+/// Returns the fields it dropped, in a fixed order.
+fn canonical_shave_fields(o: &mut serde_json::Map<String, Value>) -> Vec<&'static str> {
+    let all_shave = match o.get("overflow") {
+        Some(Value::String(mode)) => mode == "shave",
+        Some(Value::Array(modes)) => !modes.is_empty() && modes.iter().all(|m| m == "shave"),
+        _ => false,
+    };
+    let scratch = o.get("scratch_negation") == Some(&Value::Bool(true));
+    let sliced = o.get("sliced_add") == Some(&Value::Bool(true));
+    let (keep_scratch, keep_sliced) = method_rules::canonical_shave_fields(all_shave, scratch, sliced);
+    let mut dropped = Vec::new();
+    if sliced && !keep_sliced {
+        o.remove("sliced_add");
+        dropped.push("sliced_add");
+    }
+    if scratch && !keep_scratch {
+        o.insert("scratch_negation".into(), json!(false));
+        dropped.push("scratch_negation");
+    }
+    if all_shave && o.contains_key("tree") {
+        let spells = serde_json::to_vec(&Value::Object(o.clone()))
+            .is_ok_and(|raw| forshor_product::tree_spells_band_walk(&raw));
+        if !method_rules::canonical_shave_tree(all_shave, spells) {
+            o.remove("tree");
+            dropped.push("tree");
+        }
+    }
+    dropped
+}
+
+/// The fields `normalized_request` drops from a submitted request.
+fn canonicalised_fields(raw: Option<&Value>) -> Vec<&'static str> {
+    match raw.and_then(Value::as_object) {
+        Some(o) => canonical_shave_fields(&mut o.clone()),
+        None => Vec::new(),
+    }
+}
+
+fn row_request(row: &Value) -> Value {
     let mut product = row["request"].clone();
     if row["methods"]["adder"] == "sliced" {
         product["sliced_add"] = json!(true);
     }
-    normalized_request(product)
+    product
+}
+
+fn set_identity(row: &Value) -> Result<Value> {
+    normalized_request(row_request(row))
 }
 
 fn lookup_by_id(overlay: &BTreeMap<String, Value>, id: &str) -> Result<Value> {
@@ -1961,6 +2009,7 @@ impl Session {
             fs_cache: active_fs,
             catalog_overlay,
             edition,
+            hosted_rules: false,
         }
     }
 
@@ -2068,25 +2117,17 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
-        let norm_req = |v: Value| {
-            if kind == 2 {
-                normalized_request_fields_only(v)
-            } else {
-                normalized_request(v)
-            }
-        };
-        let set_id_req = |r: &Value| {
-            let mut product = r["request"].clone();
-            if r["methods"]["adder"] == "sliced" {
-                product["sliced_add"] = json!(true);
-            }
-            norm_req(product)
-        };
-        let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_id_req(r)?,
-            (_, Some(v), _) => norm_req(v.clone())?,
-            (_, _, Some(p)) => set_id_req(p)?,
+        let submitted_request = match (record, msg.get("request"), parent) {
+            (Some(r), _, _) => row_request(r),
+            (_, Some(v), _) => v.clone(),
+            (_, _, Some(p)) => row_request(p),
             _ => return Err("missing_product"),
+        };
+        let canonicalised = canonicalised_fields(Some(&submitted_request));
+        let request = if kind == 2 {
+            normalized_request_fields_only(submitted_request)?
+        } else {
+            normalized_request(submitted_request)?
         };
         let mut choices = match record {
             Some(r) if kind == 2 => r["submitted"].clone(),
@@ -2295,6 +2336,9 @@ impl Session {
                     .push(json!("G1:coherent_descending_experiment"));
             }
         }
+        if !canonicalised.is_empty() {
+            plan["canonicalised"] = json!(canonicalised);
+        }
         if structural_only {
             plan["admission_limits"]
                 .as_array_mut()
@@ -2357,9 +2401,11 @@ impl Session {
                 Err("readout_contract") => return Err("readout_contract"),
                 Err("invalid_delta") => return Err("invalid_delta"),
                 Err("direct_precision_unavailable") => return Err("direct_precision_unavailable"),
+                // Two engines disagreeing on one circuit is a fault, not an unpriced choice.
+                Err(UNPRICED_RESULT) => return Err(UNPRICED_RESULT),
                 Err(reason @ ("kick_b3_atlas" | "R:leaf-no-site" | "phase_leaf_beside_kick_form"
                     | "j5_hybrid_kick_form")) => return Err(reason),
-                Err(reason @ ("component_timeout" | "component_worker_error")) => {
+                Err(reason @ ("component_timeout" | "census_budget_exceeded" | "component_worker_error")) => {
                     return Err(reason)
                 }
                 Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
@@ -2534,6 +2580,8 @@ impl Session {
             Ok(mut v) => {
                 if let Err(refusal) = json::validate_and_strip_schema_version(&mut v) {
                     refusal
+                } else if let Some(code) = self.hosted_rules.then(|| hosted_rules::refusal(&v)).flatten() {
+                    json!({"ok":false,"stage":"methods","state":"refused","reason":code})
                 } else if v["board"] == "cache_stats" {
                     match object(&v, &["board"]) {
                         Ok(_) => self.receipt_cache.stats_json(),
@@ -2567,8 +2615,8 @@ impl Session {
                         _ => {
                             let mut reply = match self.plan(&v) {
                                 Ok(reply) => reply,
-                                Err("component_timeout") => {
-                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":"component_timeout"})
+                                Err(reason @ ("census_budget_exceeded" | "component_timeout")) => {
+                                    json!({"ok":false,"state":"resource_limit","stage":"pricing","reason":reason})
                                 }
                                 Err("component_worker_error") => {
                                     json!({"ok":false,"state":"execution_error","stage":"pricing","reason":"component_worker_error"})
@@ -3077,6 +3125,7 @@ fn main() -> io::Result<()> {
     let mut cache_enabled = true;
     let mut clean_forced = false;
     let mut envelope_v2_mode = false;
+    let mut hosted_rules_mode = false;
     let mut cache_dir_path: Option<std::path::PathBuf> = None;
     let mut catalog_path: Option<std::path::PathBuf> = None;
     let mut remaining_args: Vec<std::ffi::OsString> = Vec::new();
@@ -3092,6 +3141,9 @@ fn main() -> io::Result<()> {
             if !clean_forced {
                 cache_enabled = true;
             }
+            arg_i += 1;
+        } else if a_os == "--hosted-rules" {
+            hosted_rules_mode = true;
             arg_i += 1;
         } else if a_os == "--envelope-v2" {
             envelope_v2_mode = true;
@@ -3170,6 +3222,7 @@ fn main() -> io::Result<()> {
         catalog_overlay.clone(),
         overlay_sha.as_deref(),
     );
+    session.hosted_rules = hosted_rules_mode;
     if !remaining_args.is_empty() {
         let mut raw = Vec::new();
         input.take(LIMIT as u64 + 1).read_to_end(&mut raw)?;
@@ -3291,7 +3344,7 @@ mod review_regressions {
         assert_eq!(prov["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
         assert_eq!(prov["version"], FORSHOR_VERSION);
         assert_eq!(prov["edition"], ed);
-        assert_eq!(prov["verus_crates"], 29);
+        assert_eq!(prov["verus_crates"], 32);
         assert_eq!(prov["s5_kernels"], 6);
         assert_eq!(prov["boards"], 15);
 
@@ -3952,7 +4005,8 @@ mod review_regressions {
         assert_eq!(h2_cp_s2["assurance_grade"], "S2");
         assert_eq!(h2_cp_s2["max_assurance"], "S2");
 
-        // mixed_rounding_b1 catalyst charges catalyst_bits ancilla into live_q, disjoint_q, and catalytic_resident.
+        // mixed_rounding_b1 turns every rotation into one site kick: the site law's resident
+        // catalyst wires and its transient carries go into live_q, disjoint_q and the ancilla census.
         let h3_mr = sess.check(&bytes(&make_cp(
             forshor_schema::RotationPricingMode::MixedRoundingB1 {
                 precision_bits: 24,
@@ -3963,9 +4017,30 @@ mod review_regressions {
             "1000000000000",
         )));
         assert_eq!(h3_mr["ok"], true, "mixed_rounding catalyst: {h3_mr}");
-        assert_eq!(h3_mr["report"]["compiled_ty"]["ancilla"]["catalytic_resident"], 24);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["live_q"], 40);
-        assert_eq!(h3_mr["report"]["compiled_ty"]["cost"]["disjoint_q"], 40);
+        let (site_ands, site_t, resident, transient) = tariffs::load_free_site(24, true).unwrap();
+        let cp = &h3_mr["report"]["compiled_ty"];
+        assert_eq!(cp["ancilla"]["catalytic_resident"], resident);
+        assert_eq!(cp["ancilla"]["clean_peak"], transient);
+        assert_eq!(cp["cost"]["live_q"], 16 + resident + transient);
+        assert_eq!(cp["cost"]["disjoint_q"], 16 + resident + transient);
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_num"], site_t.to_string());
+        assert_eq!(h3_mr["report"]["rotation_price"]["per_rot_t_den"], "1");
+
+        // The same site on the compose path (`load_free_leaf_p`, same 24-bit catalyst): the same
+        // T and ANDs per site, and the same resident + transient qubits on top of the product.
+        let lf_row = by_id("67ce04c6c1f78e299902904a8f2642865d9b3c22").unwrap();
+        let lf = sess.check(&bytes(&json!({
+            "board": "pp",
+            "request": set_identity(&lf_row).unwrap(),
+            "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p",
+                          "catalyst_bits": 24, "mixed_rounding": true, "fresh_rng": true}}
+        })));
+        assert_eq!(lf["ok"], true, "load_free compose: {lf}");
+        let lf_ev = &lf["bill"]["attribution"]["leaf"];
+        assert_eq!(lf_ev["t_per_site"], site_t);
+        assert_eq!(lf_ev["kick_ands_per_site"], site_ands);
+        let lf_extra = lf["bill"]["Q"].as_u64().unwrap() - lf["bill"]["attribution"]["product"]["Q"].as_u64().unwrap();
+        assert_eq!(lf_extra, cp["cost"]["live_q"].as_u64().unwrap() - 16);
 
         // --catalog rejects builtin head shadowing, duplicate keys, and $serde_json::private::*.
         let builtin_id = "67ce04c6c1f78e299902904a8f2642865d9b3c22";
@@ -4810,7 +4885,9 @@ mod scoring_rules {
         let ev = &bill["attribution"]["leaf"];
         assert_eq!(ev["kind"], "load_free_leaf_p");
         assert_eq!(n(&bill["rotations"]), u128::from(b - 3));
-        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + (b - 2) + b);
+        let (_, site_t, resident, transient) = tariffs::load_free_site(b as u32, false).unwrap();
+        assert_eq!(bill["Q"].as_u64().unwrap(), q0 + resident + transient);
+        assert_eq!(ev["t_per_site"], site_t);
         assert_eq!(n(&ev["sites"]), rot0);
         assert_eq!(bill["error_budget"]["reserved_before_rotations"],
                    json!(format!("{}/1000000000", ev["rounding_ppb_ceil"].as_u64().unwrap())));
