@@ -455,7 +455,7 @@ pub fn price_mixed_rounding_b1_exact(
         return Err("E:mixed-rounding-precision".into());
     }
     let k_bits = ceil_log2_inv_exact(eps_num, eps_den)?;
-    if eps_den * 5u32 > (eps_num << ((2 * precision_bits) as usize)) {
+    if eps_den * 5u32 >= (eps_num << ((2 * precision_bits) as usize)) {
         return Err("E:mixed-rounding-eps".into());
     }
     // Unified conservative B1 ConstKickback T-cost = `4 * precision_bits` matching `rotation_pricing.rs`.
@@ -1598,6 +1598,18 @@ mod tests {
             "E:seed-not-fresh"
         );
         assert!(price_mixed_rounding_b1_exact(1_000, 18, 18, true, &one, &eps_1e12).is_err());
+
+        // Strict bound: eps = 5/2^(2p) exactly is refused; one unit above is accepted.
+        let five = N::from(5u32);
+        let den_2_20 = N::from(1u32) << 20usize;
+        assert_eq!(
+            price_mixed_rounding_b1_exact(1_000, 10, 64, true, &five, &den_2_20).unwrap_err(),
+            "E:mixed-rounding-eps"
+        );
+        let above = N::from(5u32 * 1024 + 1);
+        let den_2_30 = N::from(1u32) << 30usize;
+        price_mixed_rounding_b1_exact(1_000, 10, 64, true, &above, &den_2_30)
+            .expect("eps strictly above 5/2^(2p) accepted");
 
         // per_turn_exact_angle unified with rotation_pricing.rs (1-to-1 coverage + S2/MODEL ceiling)
         let pt = price_per_turn_exact_angle(4, &[1, 2, 4, 8], &one, &eps_1e12).unwrap();
