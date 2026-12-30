@@ -13,6 +13,7 @@
 'ForShor2.BorrowPrimBridge.s5_borrow_split_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ForShor2.BorrowPrimBridge.s5_borrow_residue_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ForShor2.BorrowPrimBridge.s5_borrow_term_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ForShor2.BorrowPrimBridge.s5_borrow_term_adders_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ForShor2.BorrowPrimBridge.s5_borrow_taps_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ForShor2.BorrowPrimBridge.s5_borrow_compensation_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ForShor2.BorrowPrimBridge.s5_borrow_triple_grid_spec' depends on axioms: [propext, Classical.choice, Quot.sound]

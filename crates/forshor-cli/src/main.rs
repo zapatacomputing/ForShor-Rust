@@ -34,7 +34,7 @@ static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
 const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
 const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
-    None => "1.1.0",
+    None => "1.1.1",
 };
 const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
@@ -219,14 +219,22 @@ fn product_options(submitted: &Value) -> Value {
     product
 }
 
-fn normalized_request(mut input: Value) -> Result<Value> {
-    let o = input.as_object_mut().ok_or("request_object")?;
-    o.entry("exact_widths").or_insert(json!(true));
-    o.entry("scratch_negation").or_insert(json!(false));
-    o.entry("overflow").or_insert(json!("grow"));
-    if o.get("sliced_add") == Some(&Value::Bool(false)) {
-        o.remove("sliced_add");
+fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
+    {
+        let o = input.as_object_mut().ok_or("request_object")?;
+        o.entry("exact_widths").or_insert(json!(true));
+        o.entry("scratch_negation").or_insert(json!(false));
+        o.entry("overflow").or_insert(json!("grow"));
+        if o.get("sliced_add") == Some(&Value::Bool(false)) {
+            o.remove("sliced_add");
+        }
     }
+    Ok(input)
+}
+
+fn normalized_request(mut input: Value) -> Result<Value> {
+    input = normalized_request_fields_only(input)?;
+    forshor_product::normalize_tree_in_value(&mut input);
     Ok(input)
 }
 
@@ -282,6 +290,7 @@ fn bound_parent(parent: &Value, request: &Value, choices: &Value) -> Result<()> 
     // The adder circuit is a pricing choice of this evaluation (like delta),
     // not part of the parent's policy: bind the policy without it.
     let mut request = request.clone();
+    forshor_product::normalize_tree_in_value(&mut request);
     for r in [&mut pp, &mut request] {
         if let Some(o) = r.as_object_mut() {
             o.remove("adder");
@@ -2059,10 +2068,24 @@ impl Session {
             .map(|pid| lookup_by_id(&self.catalog_overlay, pid))
             .transpose()?;
         let parent = parent_row.as_ref();
+        let norm_req = |v: Value| {
+            if kind == 2 {
+                normalized_request_fields_only(v)
+            } else {
+                normalized_request(v)
+            }
+        };
+        let set_id_req = |r: &Value| {
+            let mut product = r["request"].clone();
+            if r["methods"]["adder"] == "sliced" {
+                product["sliced_add"] = json!(true);
+            }
+            norm_req(product)
+        };
         let request = match (record, msg.get("request"), parent) {
-            (Some(r), _, _) => set_identity(r)?,
-            (_, Some(v), _) => normalized_request(v.clone())?,
-            (_, _, Some(p)) => set_identity(p)?,
+            (Some(r), _, _) => set_id_req(r)?,
+            (_, Some(v), _) => norm_req(v.clone())?,
+            (_, _, Some(p)) => set_id_req(p)?,
             _ => return Err("missing_product"),
         };
         let mut choices = match record {
@@ -2264,7 +2287,7 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4095, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(4096, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
@@ -3429,11 +3452,74 @@ mod review_regressions {
             assert_eq!(row["id"], id);
         }
 
+        // Ancilla-free (shave) Cuccaro row charges +1 clean helper qubit at its dirty-target
+        // Toffoli sites where no idle clean qubit exists (pp Q 4096 -> 4097; full coherent Q
+        // 12891 registers + 3 peak_extra = 12894 at 2n = 4096 rounds, as the 3-qubit template
+        // phase covers the 2+1 Fourier/adder peak), while grow-route Cuccaro rows with idle clean
+        // qubits keep ΔQ = 0.
+        {
+            let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
+            let shave_req = json!({
+                "mode": "PhaseProduct",
+                "bands": [{
+                    "threshold": 81,
+                    "k": 3,
+                    "points": [[false, 0], [false, 1], [true, 0], [false, -1], [false, -2]],
+                    "ops": [
+                        [4, 0], [3, 0, 1, 0, 0], [3, 0, 2, 0, 0], [4, 0],
+                        [3, 0, 2, 1, 0], [3, 0, 1, 1, 0], [4, 2], [3, 0, 1, 1, 0],
+                        [3, 0, 2, 0, 0], [4, 0], [3, 0, 2, 1, 0], [3, 0, 1, 0, 0],
+                        [3, 0, 1, 1, 1], [3, 0, 2, 0, 2], [4, 0], [3, 0, 2, 1, 2],
+                        [3, 0, 1, 0, 1]
+                    ]
+                }],
+                "exact_widths": true,
+                "overflow": "shave",
+                "scratch_negation": false
+            });
+            let pp_out = sess.check(&bytes(&json!({
+                "board": "pp",
+                "request": shave_req,
+                "submitted": {},
+            })));
+            assert_eq!(pp_out["ok"], true, "shave pp: {pp_out}");
+            assert_eq!(pp_out["bill"]["Q"], 4097);
+            assert_eq!(pp_out["bill"]["base"], 697728u64);
+            let pp_t = pp_out["bill"]["T"].as_f64().unwrap();
+            let exp_pp_t = 284352171.1491191f64;
+            assert!((pp_t - exp_pp_t).abs() / exp_pp_t <= 1e-12, "pp T changed: {pp_t} vs {exp_pp_t}");
+
+            let full_out = sess.check(&bytes(&json!({
+                "board": "full",
+                "request": shave_req,
+                "submitted": {"submitted_readout": "coherent"},
+                "experiment": true,
+            })));
+            assert_eq!(full_out["ok"], true, "shave full: {full_out}");
+            assert_eq!(full_out["bill"]["registers"], 12891);
+            assert_eq!(full_out["bill"]["peak_extra"], 3);
+            assert_eq!(full_out["bill"]["Q"], 12894);
+            assert_eq!(full_out["bill"]["base_T"], 186372483584u64);
+            assert_eq!(full_out["bill"]["rotations"], 358270388612u64);
+            assert_eq!(full_out["bill"]["T"].as_f64().unwrap().to_bits(), 51200600842367.98f64.to_bits());
+
+            // Grow-route Cuccaro row with idle clean workspace keeps ΔQ = 0 (4454).
+            let grow_row = by_id("1f05d77cfbd3406be8d3547e9b6b1a7bb8faa360").unwrap();
+            let grow_req = set_identity(&grow_row).unwrap();
+            let grow_pp = sess.check(&bytes(&json!({
+                "board": "pp",
+                "request": grow_req,
+                "submitted": {},
+            })));
+            assert_eq!(grow_pp["ok"], true, "grow pp: {grow_pp}");
+            assert_eq!(grow_pp["bill"]["Q"], 4454);
+        }
+
         // Archived full-board entries with literal phaseProductEntry succeed with exact Q, T.
         let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
         for (id, exp_q, exp_t) in [
-            ("a8d83fa7c5d6443ce18b4aad1aceb89bea8da111", 9346u64, 640177861905.3152f64),
-            ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635708942295.0261f64),
+            ("a8d83fa7c5d6443ce18b4aad1aceb89bea8da111", 9346u64, 640336263763.5514f64),
+            ("5f7edd5bafc3360b081c3287adff78557bd5a716", 9346u64, 635866247402.1423f64),
         ] {
             let row = by_id(id).unwrap();
             let mut req = set_identity(&row).unwrap();
@@ -3539,20 +3625,20 @@ mod review_regressions {
                 "9331f8d3f47485fb3bcc0115f69e8a979e8d5586",
                 "full",
                 &[
-                    ("1e-2", 13384, 4130954319741.2246),
-                    ("3e-4", 13394, 4398590685115.559),
-                    ("1e-4", 13396, 4452117958292.23),
-                    ("1e-6", 13410, 4826808870065.332),
+                    ("1e-2", 13384, 4131963069966.2246),
+                    ("3e-4", 13394, 4399664790320.559),
+                    ("1e-4", 13396, 4453205134493.23),
+                    ("1e-6", 13410, 4827987543238.332),
                 ],
             ),
             (
                 "e90b15ac514107f15e7463a464c61355f1b0f334",
                 "full",
                 &[
-                    ("1e-2", 9292, 4184355812831.851),
-                    ("3e-4", 9302, 4451983947328.91),
-                    ("1e-4", 9304, 4505509581547.724),
-                    ("1e-6", 9318, 4880188964569.703),
+                    ("1e-2", 9292, 4185377633547.093),
+                    ("3e-4", 9302, 4453071122899.709),
+                    ("1e-4", 9304, 4506609828091.3955),
+                    ("1e-6", 9318, 4881380707909.805),
                 ],
             ),
         ];
@@ -3841,6 +3927,7 @@ mod review_regressions {
                     fixed_torus_unit: false,
                     controlled_t_delta: None,
                     pre_controlled: false,
+                    rotation_gate: Default::default(),
                 },
             };
             let mut v = serde_json::to_value(&ir).unwrap();
@@ -4702,12 +4789,14 @@ mod scoring_rules {
             assert_eq!(n(&ev["replaced_rotations"]), rot0);
             assert_eq!(b["error_budget"]["reserved_before_rotations"], "0");
             assert!(b["T_num"].is_string() && b["T_den"].is_string());
-            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per HW Toffoli.
+            // Measured uncompute is allowed on the uncontrolled product: 4 T, not 8, per AND
+            // (cells and weight tree); the coherent site pays the uncompute Toffoli too.
             let measured = run(&req("pp", &pp,
                 leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), delta));
             assert_complete(&measured);
             let saved = n(&b["base_T"]) - n(&measured["bill"]["base_T"]);
-            assert_eq!(saved, 4 * n(&ev["hw_toffolis"]));
+            assert_eq!(saved, 4 * (n(&ev["hw_toffolis"]) + n(&ev["cell_ands"])));
+            assert_eq!(ev["t_per_cell_and"], 8);
             assert_eq!(measured["bill"]["Q"], b["Q"]);
         }
 
@@ -4750,13 +4839,14 @@ mod scoring_rules {
             assert_eq!(reply["state"], "native_synthesis");
         }
         // The standalone PhaseTripleProduct is uncontrolled too: measured uncompute saves 4 T per
-        // HW Toffoli, and mixed rounding prices an expected T under a MODEL basis.
+        // AND, and mixed rounding prices an expected T under a MODEL basis.
         let coherent = run(&req("ptp", &ptp, leaf(json!({"form": "hwp", "r_cap": 8})), "1e-2"));
         let measured = run(&req("ptp", &ptp,
             leaf(json!({"form": "hwp", "r_cap": 8, "measured_uncompute": true})), "1e-2"));
         assert_complete(&measured);
         assert_eq!(n(&coherent["bill"]["base_T"]) - n(&measured["bill"]["base_T"]),
-                   4 * n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"]));
+                   4 * (n(&coherent["bill"]["attribution"]["leaf"]["hw_toffolis"])
+                        + n(&coherent["bill"]["attribution"]["leaf"]["cell_ands"])));
         let ptp_mixed = leaf(json!({"form": "load_free_leaf_p", "catalyst_bits": 32, "mixed_rounding": true,
                                     "fresh_rng": true}));
         let reply = run(&req("ptp", &ptp, ptp_mixed.clone(), "1e-2"));
@@ -4770,6 +4860,158 @@ mod scoring_rules {
                                "submitted": leaf(json!({"form": "hwp"}))}));
         assert_eq!(full["ok"], false, "{full}");
         assert_eq!(full["reason"], "leaf_not_offered", "{full}");
+    }
+
+    #[test]
+    fn order_finding_readout_rounds_are_2n_matching_top_range_modulus() {
+        let pp = json!({"mode": "PhaseProduct", "bands": [pp_band(false)], "exact_widths": true,
+                        "overflow": "grow", "scratch_negation": false});
+        let top_n = (num_bigint::BigUint::from(1u32) << 2048usize) - 1u32;
+        assert_eq!(top_n.bits(), 2048);
+        assert_eq!((2u32 * &top_n * &top_n).bits() - 1, 4096);
+        let semi = run(&json!({
+            "board": "full", "experiment": true, "request": pp,
+            "submitted": {"submitted_readout": "semiclassical"}
+        }));
+        assert_complete(&semi);
+        assert_eq!(semi["resolved"]["order_finding"]["schedule"]["rounds"], 4096);
+        assert_eq!(semi["resolved"]["order_finding"]["schedule"]["feedback_rotations"], 4095);
+        assert_eq!(semi["bill"]["registers"], 8796);
+        let coh = run(&json!({
+            "board": "full", "experiment": true, "request": pp,
+            "submitted": {"submitted_readout": "coherent"}
+        }));
+        assert_complete(&coh);
+        assert_eq!(coh["resolved"]["order_finding"]["schedule"]["rounds"], 4096);
+        assert_eq!(coh["bill"]["registers"], 12891);
+        let comp = run(&json!({
+            "board": "compose", "contract_version": 1,
+            "modules": {"m": "leaf"}, "use": {"default": "m"},
+            "readout": "semiclassical",
+            "sizes": [{"n": 2048, "work": 2347, "rounds": 4096}],
+            "transforms": {"modulus": top_n.to_string(), "base": "2",
+                           "selective_kick": {"step1": {"max_gradient_bits": 24}}}
+        }));
+        assert_eq!(comp["ok"], true, "{comp}");
+        assert_eq!(comp["evaluations"][0]["order_finding_board"], true);
+    }
+
+    #[test]
+    fn nonshrinking_tree_nodes_collapse_to_leaf_on_pp_and_compose() {
+        // Band 0 (k=2) shrinks down to width 14; at width <= 14 it has common_width >= width (non-shrinking).
+        // Band 1 (k=2) has a temporary 32-bit shift so it is non-shrinking at width <= 32,
+        // while shrinking on an unbalanced rectangle whose top limb exceeds 32.
+        let b0 = pp_band(false);
+        let b1 = json!({
+            "threshold": 12, "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [
+                [0, 0, 26], [1, 0, 26],
+                [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                [3, 0, 1, 1, 0]
+            ]
+        });
+
+        // Build a 7-level k=2 tree reaching width <= 23 at its deepest leaf, then compare:
+        //   (0) collapsed leaf `0`
+        //   (1) 1-level non-shrinking node `[2, 1, 3, 0, 0, 0]`
+        //   (2) 2-level non-shrinking node `[2, 1, 3, 0, 0, 2, 1, 3, 0, 0, 0]`
+        //   (3) non-shrinking node followed by 4-level k=2 cascade
+        fn chain_with_tail(depth: usize, tail: &[u32]) -> Vec<u32> {
+            if depth == 0 {
+                return tail.to_vec();
+            }
+            let mut v = vec![2, 0, 3, 0, 0];
+            v.extend(chain_with_tail(depth - 1, tail));
+            v
+        }
+        fn k2_cascade(depth: usize, band: u32) -> Vec<u32> {
+            if depth == 0 {
+                return vec![0];
+            }
+            let mut v = vec![2, band, 3];
+            for _ in 0..3 {
+                v.extend(k2_cascade(depth - 1, band));
+            }
+            v
+        }
+
+        let tree_leaf = chain_with_tail(7, &[0]);
+        let tree_row1 = chain_with_tail(7, &[2, 1, 3, 0, 0, 0]);
+        let tree_row2 = chain_with_tail(7, &[2, 1, 3, 0, 0, 2, 1, 3, 0, 0, 0]);
+        let mut tail_row3 = vec![2, 1, 3, 0, 0];
+        tail_row3.extend(k2_cascade(4, 0));
+        let tree_row3 = chain_with_tail(7, &tail_row3);
+
+        let mod_for = |tr: &[u32]| {
+            json!({
+                "mode": "PhaseProduct",
+                "exact_widths": true,
+                "overflow": "grow",
+                "scratch_negation": false,
+                "sliced_add": true,
+                "bands": [b0, b1],
+                "tree": tr
+            })
+        };
+
+        // 1. Standalone `pp` board parity across all 4 trees.
+        let pp_base = run(&json!({"board": "pp", "request": mod_for(&tree_leaf), "submitted": {}}));
+        assert_complete(&pp_base);
+        for tr in [&tree_row1, &tree_row2, &tree_row3] {
+            let pp_ns = run(&json!({"board": "pp", "request": mod_for(tr), "submitted": {}}));
+            assert_complete(&pp_ns);
+            assert_eq!(pp_ns["bill"]["T"], pp_base["bill"]["T"]);
+            assert_eq!(pp_ns["bill"]["base_T"], pp_base["bill"]["base_T"]);
+            assert_eq!(pp_ns["bill"]["Q"], pp_base["bill"]["Q"]);
+            assert_eq!(pp_ns["bill"]["rotations"], pp_base["bill"]["rotations"]);
+            assert_eq!(pp_ns["product"]["plan"], pp_base["product"]["plan"]);
+            assert_eq!(pp_ns["product"]["design"], pp_base["product"]["design"]);
+        }
+
+        // 2. `compose` board parity (bothHRS and Scratch, with `leaf: {"form": "signed_product"}`)
+        // at the Order Finding board size (n=2048, work=2347, rounds=4096).
+        for hrs in [false, true] {
+            let make_compose = |tr: &[u32]| {
+                let mut c = json!({
+                    "board": "compose",
+                    "contract_version": 1,
+                    "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
+                    "modules": {"s": mod_for(tr), "l": "leaf"},
+                    "use": {"default": "l", "step1": "s", "step2": "s", "step4": "s", "step5": "s"},
+                    "readout": "semiclassical",
+                    "power_order": "descending",
+                    "sizes": [{"n": 2048, "work": 2347, "rounds": 4096}]
+                });
+                if hrs {
+                    c["comparator"] = json!({"kind": "hrs", "step3": "flag_carry"});
+                }
+                c
+            };
+            let base = run(&make_compose(&tree_leaf));
+            assert_eq!(base["ok"], true, "{base}");
+            assert!(base["circuit_ir"].is_object(), "{base}");
+            let b_inst = &base["evaluations"][0]["instances"][0];
+            for tr in [&tree_row1, &tree_row2, &tree_row3] {
+                let ns = run(&make_compose(tr));
+                assert_eq!(ns["ok"], true, "{ns}");
+                assert!(ns["circuit_ir"].is_object(), "{ns}");
+                let n_inst = &ns["evaluations"][0]["instances"][0];
+                assert_eq!(n_inst["charges"]["base_T"], b_inst["charges"]["base_T"], "hrs={hrs}");
+                assert_eq!(n_inst["charges"]["rotations"], b_inst["charges"]["rotations"], "hrs={hrs}");
+                assert_eq!(n_inst["price"]["T_model"], b_inst["price"]["T_model"], "hrs={hrs}");
+                assert_eq!(n_inst["Q_live"], b_inst["Q_live"], "hrs={hrs}");
+                assert_eq!(n_inst["Q"], b_inst["Q"], "hrs={hrs}");
+                assert_eq!(n_inst["error"], b_inst["error"], "hrs={hrs}");
+                assert_eq!(ns["plan_sha256"], base["plan_sha256"], "hrs={hrs}");
+                assert_eq!(
+                    ns["plan"]["modules"]["s"]["program_sha256"],
+                    base["plan"]["modules"]["s"]["program_sha256"],
+                    "hrs={hrs}"
+                );
+            }
+        }
     }
 }
 

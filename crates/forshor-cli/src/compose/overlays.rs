@@ -2978,6 +2978,9 @@ fn apply_design_wide_leaf(
         let mut total_hwp_rot = Nat::zero();
         let mut total_replaced_rot = Nat::zero();
         let mut max_hwp_scratch = 0u64;
+        // Every AND of the site (its cells and its weight tree) costs one 4-T Toffoli to compute.
+        // A measured site undoes it by measurement (0 T); a coherent site undoes it with a
+        // second Toffoli, so it pays compute plus uncompute (oracle/sim/hwp.py).
         let hw_t_per_tof = if *measured_uncompute { 4u64 } else { 8u64 };
 
         if let Some(parts) = ledger["parts"].as_array_mut() {
@@ -3028,7 +3031,7 @@ fn apply_design_wide_leaf(
                 let old_unit_r = nat(&part["per_call"]["rotations"])?;
 
                 let hwp_base_call =
-                    &cell_ands_call * 4u32 + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
+                    &cell_ands_call * hw_t_per_tof + &hw_tof_call * hw_t_per_tof + &hwp_ctrl_rot_call * 4u32;
                 let base_without_leaves_unit =
                     &old_unit_b - take_nat(orig_leaf_base_call.clone(), &old_unit_b)?;
                 let new_unit_b = base_without_leaves_unit + &hwp_base_call;
@@ -3076,6 +3079,7 @@ fn apply_design_wide_leaf(
                 "r_cap": r_cap,
                 "measured_uncompute": measured_uncompute,
                 "t_per_hw_toffoli": hw_t_per_tof,
+                "t_per_cell_and": hw_t_per_tof,
                 "cell_ands": total_cell_ands.to_string(),
                 "hw_toffolis": total_hw_tof.to_string(),
                 "replaced_rotations": total_replaced_rot.to_string(),

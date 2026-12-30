@@ -246,7 +246,7 @@ theorem nv_tariffs_pos_and_neg :
 -- 3. Non-Vacuity Witness for `borrow_primitive` (`WB-11`, closes R-03..R-05)
 -- ============================================================================
 
-/-- Concrete positive & negative controls for all 6 `pub fn`s of `borrow_primitive` (R-03..R-05). -/
+/-- Concrete positive & negative controls for all 7 `pub fn`s of `borrow_primitive` (R-03..R-05). -/
 theorem nv_borrow_primitive_pos_and_neg :
     borrow_primitive.split 2048#u32 5#u32 = ok (409#u32, 412#u32) ∧
     borrow_primitive.split 4#u32 5#u32 = ok (0#u32, 0#u32) ∧
@@ -255,13 +255,16 @@ theorem nv_borrow_primitive_pos_and_neg :
     borrow_primitive.residue 8#u32 true true = ok (8#u32, true, 0#u32) ∧
     borrow_primitive.term 0#u32 true 16#u32 0#u32 = ok (0#u32, 0#u32, 0#u64, 0#u64) ∧
     borrow_primitive.term 4#u32 true 16#u32 0#u32 = ok (4#u32, 1#u32, 14#u64, 30#u64) ∧
+    borrow_primitive.term_adders 0#u32 false = ok (0#u64, 0#u64, 0#u32) ∧
+    borrow_primitive.term_adders 4#u32 false = ok (14#u64, 0#u64, 1#u32) ∧
+    borrow_primitive.term_adders 4#u32 true = ok (0#u64, 7#u64, 4#u32) ∧
     borrow_primitive.taps 3#u32 4#u32 = ok (12#u64, 7#u64) ∧
     borrow_primitive.taps 0#u32 4#u32 = ok (0#u64, 0#u64) ∧
     borrow_primitive.compensation 8#u32 false = ok (14#u64, 16#u64) ∧
     borrow_primitive.compensation 8#u32 true = ok (0#u64, 0#u64) ∧
     borrow_primitive.triple_grid 2#u32 = ok (16#u64, 8#u64) ∧
     borrow_primitive.triple_grid 2049#u32 = ok (0#u64, 0#u64) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨r, hr, _, hin⟩ := s5_borrow_split_spec 2048#u32 5#u32
     rw [hr]; congr 1
     obtain ⟨h1, h2, _, _, _⟩ := hin ⟨by decide, by decide⟩
@@ -317,6 +320,22 @@ theorem nv_borrow_primitive_pos_and_neg :
     exact Prod.ext (UScalar.eq_of_val_eq (by rw [ha]; decide))
       (Prod.ext (UScalar.eq_of_val_eq (by rw [hm]; decide))
         (Prod.ext (UScalar.eq_of_val_eq (by rw [ht]; decide)) (UScalar.eq_of_val_eq (by rw [hc]; decide))))
+  · obtain ⟨r, hr, hz, _⟩ := s5_borrow_term_adders_spec 0#u32 false
+    rw [hr, hz (by decide)]
+  · obtain ⟨r, hr, _, hpos⟩ := s5_borrow_term_adders_spec 4#u32 false
+    rw [hr]; congr 1; rcases r with ⟨t, a, q⟩
+    have h4 : (4#u32 : Std.U32).val = 4 := by decide
+    simp only [h4, Bool.false_eq_true, ↓reduceIte] at hpos
+    obtain ⟨ht, ha, hq⟩ := hpos (by decide)
+    exact Prod.ext (UScalar.eq_of_val_eq (by rw [ht]; decide))
+      (Prod.ext (UScalar.eq_of_val_eq (by rw [ha]; decide)) (UScalar.eq_of_val_eq (by rw [hq]; decide)))
+  · obtain ⟨r, hr, _, hpos⟩ := s5_borrow_term_adders_spec 4#u32 true
+    rw [hr]; congr 1; rcases r with ⟨t, a, q⟩
+    have h4 : (4#u32 : Std.U32).val = 4 := by decide
+    simp only [h4, ↓reduceIte] at hpos
+    obtain ⟨ht, ha, hq⟩ := hpos (by decide)
+    exact Prod.ext (UScalar.eq_of_val_eq (by rw [ht]; decide))
+      (Prod.ext (UScalar.eq_of_val_eq (by rw [ha]; decide)) (UScalar.eq_of_val_eq (by rw [hq]; decide)))
   · obtain ⟨r, hr, h1, h2⟩ := s5_borrow_taps_spec 3#u32 4#u32
     rw [hr]; congr 1; rcases r with ⟨a, b⟩
     exact Prod.ext (UScalar.eq_of_val_eq (by rw [h1]; decide)) (UScalar.eq_of_val_eq (by rw [h2]; decide))

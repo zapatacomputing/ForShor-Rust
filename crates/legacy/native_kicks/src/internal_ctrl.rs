@@ -38,7 +38,7 @@ const BASE: &str = concat!(
     "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
 );
 
-const ROUNDS: usize = 4095;
+const ROUNDS: usize = 4096;
 const MAX_CP: u64 = 20_000_000;
 const LIMBS: usize = 32;
 const GRID_SHIFT: u64 = 1u64 << MAX_BITS;

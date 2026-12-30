@@ -21,7 +21,9 @@ pub mod merged_window;
 pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
+pub mod sampler;
 pub mod subroutine_ty;
+pub mod toffoli;
 
 pub use anf_lookup::*;
 pub use budget::{BudgetRule, ErrorUnit, PrimitiveAtlas, Weight};
@@ -35,7 +37,7 @@ pub use circuit_ir::{
 };
 
 pub use comp_plan::{
-    CoercionEdgeRecord, CompNode, CompPlanIR, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
+    CoercionEdgeRecord, CompNode, CompPlanIR, RotationGate, CompPlanReport, CtrlPin, PebbleSpec, SymCostSpec,
     SymExpr, WireBinding, COMP_PLAN_SCHEMA,
 };
 pub use envelope::{
@@ -63,9 +65,15 @@ pub use rns_types::{
 };
 pub use rotation_pricing::{
     ceil_log2_inv, certified_pp_bundle_lower_bound_milli, log2_upper,
-    lookup_approved_pp_class_bundle, price_rotations, ross_selinger_t_per_rot,
-    ApprovedPpClassBundle, BigRat, RotationPriceResult, RotationPricingMode,
-    APPROVED_PP_CLASS_BUNDLES,
+    lookup_approved_pp_class_bundle, lookup_sampled_mean, parse_sampled_mean_table,
+    constructive_bound_t_per_rot, price_rotations, ross_selinger_t_per_rot, sampled_mean_t, ApprovedPpClassBundle, BigRat,
+    RotationMode, RotationPriceResult, RotationPricingMode, SampledMean, SampledMeanRow,
+    APPROVED_PP_CLASS_BUNDLES, SAMPLED_MEAN_SCHEMA, SAMPLED_MEAN_TABLE_JSON,
+};
+pub use sampler::{
+    draw_bits_for, klmpp_mixed_row, klmpp_mixed_rows, lookup_draw_bits, lookup_klmpp_mixed,
+    parse_klmpp_mixed_table, try_draw_bits_for, KlmppMixedRow, SamplerDecl, SamplerKind,
+    KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
 };
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,

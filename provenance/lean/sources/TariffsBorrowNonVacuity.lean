@@ -38,7 +38,7 @@ theorem nv_tariffs_negation_table_and_2048 :
     exact ⟨t, hok, by rw [hv]; decide +kernel⟩
 
 theorem nv_borrow_term_adders_2048 :
-    (∃ r, borrow_primitive.term_adders 2048#u32 false = ok r ∧ r.1.val = 8190 ∧ r.2.1.val = 0 ∧ r.2.2.val = 0) ∧
+    (∃ r, borrow_primitive.term_adders 2048#u32 false = ok r ∧ r.1.val = 8190 ∧ r.2.1.val = 0 ∧ r.2.2.val = 1) ∧
     (∃ r, borrow_primitive.term_adders 2048#u32 true = ok r ∧ r.1.val = 0 ∧ r.2.1.val = 4095 ∧ r.2.2.val = 2048) := by
   constructor
   · obtain ⟨r, hok, _, hpos⟩ := s5_borrow_term_adders_spec 2048#u32 false

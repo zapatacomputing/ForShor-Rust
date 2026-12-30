@@ -133,6 +133,161 @@ pub fn build_product_tree(radices: &[u8], tree: &[u32], triple: bool) -> Outcome
     built[0].take().ok_or(Error::Disagreement)
 }
 
+/// Collapse any explicit recursion tree node whose proposed step does not shrink
+/// (`common_width >= width` on a grow node, or `limb == 0` on a shave node) into a
+/// leaf (`0`), matching the evaluation semantics of `TreeRun._step`.
+pub fn collapse_nonshrinking_tokens(
+    triple: bool,
+    shave: bool,
+    exact_widths: bool,
+    tables: &[Rc<Table>],
+    toks: &[u32],
+    root_widths: &[u32],
+) -> Outcome<Vec<u32>> {
+    if toks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let radices: Vec<u8> = tables.iter().map(|t| t.k).collect();
+    let (children, _, _) = parse_tree_nodes(&radices, toks, triple)?;
+    let sides = if triple { 3usize } else { 2usize };
+    let default_root = vec![2048u32; sides];
+    let r_ws = if root_widths.len() == sides {
+        root_widths
+    } else {
+        default_root.as_slice()
+    };
+    let mut memo: BTreeMap<(usize, u32, u32, bool), (u32, Vec<u32>)> = BTreeMap::new();
+    let mut out = Vec::with_capacity(toks.len());
+    let mut stack: Vec<(usize, Vec<u32>, Option<u32>)> = vec![(0, r_ws.to_vec(), None)];
+    while let Some((pos, ws, emitted)) = stack.pop() {
+        if let Some(tok) = emitted {
+            out.push(tok);
+            continue;
+        }
+        match toks[pos] {
+            0 => out.push(0),
+            1 => out.push(1),
+            2 => {
+                let bi = toks[pos + 1] as usize;
+                let arity = toks[pos + 2];
+                let table = &tables[bi];
+                let k = u32::from(table.k);
+                let min_w = ws.iter().copied().min().unwrap_or(0);
+                let limb = min_w / k;
+                if limb == 0 {
+                    out.push(0);
+                    continue;
+                }
+                if shave {
+                    for &cpos in children[pos].iter().rev() {
+                        let idx = children[pos].iter().position(|&x| x == cpos).unwrap();
+                        let (dest, single) = table.shave_rows[idx];
+                        let top = dest + 1 == k as usize;
+                        let child_ws: Vec<u32> = ws
+                            .iter()
+                            .map(|&w| {
+                                let reg = if top { w - limb * (k - 1) } else { limb };
+                                reg.saturating_sub(u32::from(!single))
+                            })
+                            .collect();
+                        stack.push((cpos, child_ws, None));
+                    }
+                    stack.push((pos, Vec::new(), Some(arity)));
+                    stack.push((pos, Vec::new(), Some(toks[pos + 1])));
+                    stack.push((pos, Vec::new(), Some(2)));
+                } else {
+                    let mut commons = Vec::with_capacity(sides);
+                    let mut narrows = Vec::with_capacity(sides);
+                    for &w in &ws {
+                        let top = w - limb * (k - 1);
+                        let key = (bi, limb, top, exact_widths);
+                        let (c, nvec) = memo
+                            .entry(key)
+                            .or_insert_with(|| {
+                                if exact_widths {
+                                    table.widths_rect(limb, top)
+                                } else {
+                                    table.scan_widths_rect(limb, top)
+                                }
+                            })
+                            .clone();
+                        commons.push(c);
+                        narrows.push(nvec);
+                    }
+                    let shrinks = commons.iter().zip(&ws).all(|(&c, &w)| c > 0 && c < w);
+                    if !shrinks {
+                        out.push(0);
+                        continue;
+                    }
+                    for (j, &cpos) in children[pos].iter().enumerate().rev() {
+                        let cw: Vec<u32> = (0..sides).map(|s| narrows[s][j]).collect();
+                        stack.push((cpos, cw, None));
+                    }
+                    stack.push((pos, Vec::new(), Some(arity)));
+                    stack.push((pos, Vec::new(), Some(toks[pos + 1])));
+                    stack.push((pos, Vec::new(), Some(2)));
+                }
+            }
+            _ => return Err(Error::Refused("tree")),
+        }
+    }
+    Ok(out)
+}
+
+/// Normalize all explicit tree / forest fields of `req` in place by collapsing
+/// non-shrinking nodes (`common_width >= width`) to leaf `0`.
+pub fn normalize_request_trees(req: &mut Request, tables: &[Rc<Table>]) -> Outcome<()> {
+    if req.has_mixed_overflow() {
+        return Ok(());
+    }
+    let root_widths = resolve_widths(req)?;
+    let triple = req.triple();
+    let shave = req.shave();
+    let exact = req.exact_widths;
+    let collapse = |toks: &[u32]| {
+        collapse_nonshrinking_tokens(triple, shave, exact, tables, toks, &root_widths)
+    };
+    match &mut req.tree {
+        Some(TreeInput::Single(toks)) => {
+            *toks = collapse(toks)?;
+        }
+        Some(TreeInput::Forest(list)) => {
+            let mut next = Vec::with_capacity(list.len());
+            for toks in list.iter() {
+                next.push(collapse(toks)?);
+            }
+            *list = next;
+        }
+        None => (),
+    }
+    if let Some(list) = &mut req.forest {
+        let mut next = Vec::with_capacity(list.len());
+        for toks in list.iter() {
+            next.push(collapse(toks)?);
+        }
+        *list = next;
+    }
+    if let Some(named) = &mut req.trees {
+        match named {
+            NamedForest::List(list) => {
+                let mut next = Vec::with_capacity(list.len());
+                for toks in list.iter() {
+                    next.push(collapse(toks)?);
+                }
+                *list = next;
+            }
+            NamedForest::Map(map) => {
+                let mut next = BTreeMap::new();
+                for (k, toks) in map.iter() {
+                    next.insert(k.clone(), collapse(toks)?);
+                }
+                *map = next;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn big_to_json(n: &BigUint) -> Value {
     n.to_u64()
         .map_or_else(|| Value::String(n.to_string()), Value::from)
@@ -1568,10 +1723,12 @@ fn finalize_shave_receipt(
     widths: &[u32],
     slice_meta: Option<Value>,
 ) -> Outcome<Value> {
-    // A Gidney adder's carries are clean qubits live only while it runs, so the
-    // widest one adds to the board's live peak (0 for Cuccaro adders).
-    let dirty_q = u64::from(cfg.external_borrow)
-        + u64::from(primary.adder_peak.max(slices.adder_peak));
+    // A Gidney adder's carries (or a Cuccaro adder's 1-qubit Toffoli helper) are
+    // clean qubits live only while the adder runs, so the widest one adds to the
+    // board's live peak; under a kick form its carries (or B3 probe) are idle
+    // during the node's additions and lend that helper.
+    let adder_q = u64::from(primary.adder_peak.max(slices.adder_peak));
+    let dirty_q = u64::from(cfg.external_borrow) + adder_q;
     let adder_ands = &primary.ands + &slices.ands;
     let ctrl_q = if control_wires > 0 {
         u64::from(control_wires) + u64::from(control_wires.saturating_sub(1)) + if masked {
@@ -1596,6 +1753,7 @@ fn finalize_shave_receipt(
         let total_sites = &primary.kick_sites + &slices.kick_sites;
         let base_tof = &tof + &kick_ands * 2u32;
         let base_t = (&base_tof + &adder_ands) * 4u32;
+        let borrow_q = u64::from(cfg.external_borrow);
         let (q_total, t_total, t_kind, kick_block) = match cfg.kick_form {
             KickForm::B2u => {
                 let b = if total_sites.is_zero() {
@@ -1608,7 +1766,7 @@ fn finalize_shave_receipt(
                 let prep_rate = kick_prep_rate(slots, cfg);
                 let prep_t = (slots as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
-                let q = base_q + dirty_q + ctrl_q + transient_q + 2 * slots;
+                let q = base_q + borrow_q + ctrl_q + slots + (transient_q + slots).max(adder_q);
                 (
                     q,
                     t,
@@ -1636,7 +1794,7 @@ fn finalize_shave_receipt(
                 let prep_t = ((w - 3) as f64) * prep_rate + 1.0;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY) + prep_t;
                 let carries = if reg_map.is_empty() { w - 3 } else { w - 2 };
-                let q = base_q + dirty_q + ctrl_q + transient_q + w + carries;
+                let q = base_q + borrow_q + ctrl_q + w + (transient_q + carries).max(adder_q);
                 (
                     q,
                     t,
@@ -1674,7 +1832,7 @@ fn finalize_shave_receipt(
                 let atlas = &b3_atlas::ATLASES[0];
                 let phase_t = (&total_sites * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
-                let q = base_q + dirty_q + ctrl_q + transient_q + 1;
+                let q = base_q + borrow_q + ctrl_q + (transient_q + 1).max(adder_q);
                 (
                     q,
                     t,

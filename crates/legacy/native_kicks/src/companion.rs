@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-const ROUNDS: u64 = 4095;
+const ROUNDS: u64 = 4096;
 const DATA: usize = 2048;
 const WORK: usize = 2347;
 const SIDE: u64 = WORK as u64 + 1;
@@ -198,7 +198,7 @@ pub fn derive_companion(binding: &Value, reference: &Value, plan: &Value) -> Res
     let qft_specs: [(usize, &str, &str, usize, u64); 4] = [
         (4, "data", "dataCarry", 2049, 2 * ROUNDS),
         (5, "work", "work", 2347, 2 * ROUNDS),
-        (6, "exponent", "exponent", 4095, 1),
+        (6, "exponent", "exponent", ROUNDS as usize, 1),
         (7, "scratch", "scratch", 4398, 4 * ROUNDS),
     ];
     for (idx, fam_name, drv_role, width, calls) in qft_specs {

@@ -886,6 +886,11 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
     let mut spec = msg.clone();
     spec.remove("sizes");
     spec.remove("plan_sha256");
+    if let Some(mods) = spec.get_mut("modules").and_then(Value::as_object_mut) {
+        for m in mods.values_mut() {
+            forshor_product::normalize_tree_in_value(m);
+        }
+    }
     let language = if msg.contains_key("contract_version") {
         "ForShor-Rust/component-v1"
     } else {
@@ -943,7 +948,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                 // that board only when this is true.
                 value["order_finding_board"] = json!(input["n"] == 2048
                     && input["work"] == 2347
-                    && input["rounds"] == 4095);
+                    && input["rounds"] == 4096);
                 results.push(value)
             }
             Ok((value, false)) => {
@@ -1068,7 +1073,7 @@ mod slot3_tests {
 
         // Steps 3 + 4 are the verified W1 lowering: no Step-4 product pair, `own` = 4 (step3UB + step4UB) T per round
         // with clean peak 2 + indexWidth(w), at a small size and at the board's n = 2048, w = 2347.
-        for (n, w, rounds) in [(16u64, 24u64, 8u64), (2048, 2347, 4095)] {
+        for (n, w, rounds) in [(16u64, 24u64, 8u64), (2048, 2347, 4096)] {
             let req = json!({
                 "board": "compose", "contract_version": 1, "multiplier": "quotient_stream",
                 "modules": {"m": pp_k2_module("grow")}, "use": {"default": "m"}, "readout": "semiclassical",

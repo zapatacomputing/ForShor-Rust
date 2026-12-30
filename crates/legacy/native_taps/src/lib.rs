@@ -196,8 +196,8 @@ pub fn taps(request: &Value, part: &Value, step: u8) -> Result<Vec<Tap>> {
 
 pub fn stream(request: &Value, part: &Value, step: u8) -> Result<impl Iterator<Item = Tap>> {
     let (z, count, scale) = match step {
-        2 => (2049u32, 4095u64, 2347 + 2049),
-        4 => (4398, 8190, 4398),
+        2 => (2049u32, 4096u64, 2347 + 2049),
+        4 => (4398, 8192, 4398),
         _ => return Err("J5 CP step must be 2 or 4".into()),
     };
     if !supported(request)

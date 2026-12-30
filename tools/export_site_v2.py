@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Drop-in `ForShor-Rust` -> `forshor-site` v2 (`forshor.publish/v2`) adapter.
+"""Drop-in `ForShor-Rust` -> site v2 (`forshor.publish/v2`) adapter.
 
 Runs the live `forshor --clean --envelope-v2` CLI binary across the required
-`forshor-site` error-budget presets (`DELTA_KEYS = ["1e-2", "3e-4", "1e-4", "1e-6"]`,
+The site's error-budget presets (`DELTA_KEYS = ["1e-2", "3e-4", "1e-4", "1e-6"]`,
 or strictly `["1e-2"]` for `shave` / `hybrid` (full) / `leaf` submissions per
 `parsePublishRequest`), builds exact `forshor.policy/v2` `PolicyPanel`
 documents and a `forshor.publish/v2` request, and strictly firewalls `z.strictObject`
@@ -162,7 +162,7 @@ DEFAULT_MODEL: dict[str, Any] = {
     },
 }
 
-# Pinned current readout pair in forshor-site/src/contracts/results-v2.ts:300-305.
+# Pinned current readout pair in the site's src/contracts/results-v2.ts:300-305.
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
@@ -170,7 +170,7 @@ REFERENCE_READOUT: dict[str, str] = {
     "verifierPin": "418d77d2540f070c0623e456d160221189027275",
 }
 
-# Native `forshor-rust-v1` (forshor-site v2.1 `forshorRustModelSchema`) constants.
+# Native `forshor-rust-v1` (site v2.1 `forshorRustModelSchema`) constants.
 FORSHOR_RUST_REPO = "https://github.com/zapatacomputing/ForShor-Rust"
 FORSHOR_RUST_MODEL_ID = "forshor-rust-v1"
 FORSHOR_RUST_VERIFICATION_SCHEMA = "forshor-rust.verification/v1"
@@ -213,7 +213,7 @@ PEAK_RULE = (
     "plus the largest extra workspace any step needs (exact ForShor-Rust live-peak accounting)."
 )
 
-# Fields strictly firewalled from forshor-site v2 z.strictObject payloads (stored in sidecar only).
+# Fields strictly firewalled from site v2 z.strictObject payloads (stored in sidecar only).
 FORSHOR_RUST_FIREWALL_KEYS: frozenset[str] = frozenset({
     "c_post",
     "T_num",
@@ -263,7 +263,7 @@ def epoch_of(model: dict[str, Any]) -> str:
 
 
 def assert_firewall_clean(obj: Any, path: str = "$") -> None:
-    """Raise ValueError if ANY ForShor-Rust provenance key leaks into forshor-site v2 JSON."""
+    """Raise ValueError if ANY ForShor-Rust provenance key leaks into site v2 JSON."""
     if isinstance(obj, dict):
         for k, v in obj.items():
             # Native `forshor-rust-v1` officially defines `edition` inside `forshorRust` schema blocks.
@@ -3220,6 +3220,79 @@ def _step_synth_method(spec: Any) -> str | None:
     return None
 
 
+_SAMPLED_MEAN_CACHE: Optional[list[dict[str, Any]]] = None
+
+
+def _load_sampled_mean_rows() -> list[dict[str, Any]]:
+    global _SAMPLED_MEAN_CACHE
+    if _SAMPLED_MEAN_CACHE is not None:
+        return _SAMPLED_MEAN_CACHE
+    here = Path(__file__).resolve().parent
+    p = here.parent / "data" / "synthesis" / "sampled_mean_v1.json"
+    if p.is_file():
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        rows = []
+        for r in raw.get("rows") or []:
+            eps_n, eps_d = r["eps"].split("/")
+            mt_n, mt_d = r["mean_T"].split("/")
+            rows.append({
+                "mode": r["mode"],
+                "k": int(r["k"]),
+                "eps": Fraction(int(eps_n), int(eps_d)),
+                "mean_T": Fraction(int(mt_n), int(mt_d)),
+            })
+        _SAMPLED_MEAN_CACHE = rows
+        return rows
+    _SAMPLED_MEAN_CACHE = []
+    return []
+
+
+def _rat_to_f64(num: int, den: int) -> float:
+    shift = 62 + den.bit_length() - num.bit_length()
+    if shift >= 0:
+        a, b = num << shift, den
+    else:
+        a, b = num, den << (-shift)
+    q = a // b
+    if a % b != 0:
+        q |= 1
+    return float(q) * (2.0 ** (-shift))
+
+
+def _sampled_or_linear_rate(
+    eps_op: Fraction,
+    method: str,
+    linear_rate: float,
+    *,
+    overlay_bill: Optional[dict[str, Any]] = None,
+) -> float:
+    rows = _load_sampled_mean_rows()
+    mode = "fallback" if method == "fallback" else "mixed"
+    diamond = 2 * Fraction(eps_op)
+    mode_rows = [r for r in rows if r["mode"] == mode and r["eps"] <= diamond]
+    if mode_rows:
+        best = max(mode_rows, key=lambda r: r["eps"])
+        mt: Fraction = best["mean_T"]
+        sampled_val = _rat_to_f64(mt.numerator, mt.denominator)
+        cand = max(sampled_val, linear_rate)
+    elif rows:
+        num, den = diamond.numerator, diamond.denominator
+        q = (den + num - 1) // num
+        k_bits = (q - 1).bit_length() if q > 1 else 0
+        cand = max(float(4 * k_bits + 10), linear_rate)
+    else:
+        cand = linear_rate
+    if isinstance(overlay_bill, dict):
+        attr = overlay_bill.get("attribution")
+        if isinstance(attr, list):
+            for srec in attr:
+                if isinstance(srec, dict) and srec.get("method") == method and isinstance(srec.get("rate"), (int, float)):
+                    sr = float(srec["rate"])
+                    if sr > 0:
+                        return cand if abs(sr - cand) < abs(sr - linear_rate) else linear_rate
+    return cand
+
+
 def _build_synthesis_blocks(
     design: dict[str, Any],
     f_baseline: dict[str, Any],
@@ -3426,7 +3499,8 @@ def _build_synthesis_blocks(
         elif m in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[m]
             eps_dia = 2.0 * base_eps
-            r_val = a * math.log2(1.0 / eps_dia) + b
+            lin_val = a * math.log2(1.0 / eps_dia) + b
+            r_val = _sampled_or_linear_rate(eps_exact, m, lin_val, overlay_bill=overlay_bill)
             rate_of[m] = r_val
             methods_out[m] = {
                 "kind": "law",
@@ -3494,7 +3568,9 @@ def _build_synthesis_blocks(
         elif global_method in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[global_method]
             eps_p = float(p_eps_exact)
-            p_new = p_rots * (a * math.log2(1.0 / (2.0 * eps_p)) + b) + 1.0
+            lin_p = a * math.log2(1.0 / (2.0 * eps_p)) + b
+            r_p = _sampled_or_linear_rate(p_eps_exact, global_method, lin_p, overlay_bill=overlay_bill)
+            p_new = p_rots * r_p + 1.0
         else:
             p_new = p_base
         cat_prep = {
@@ -3833,7 +3909,9 @@ def _build_leaf_block(
                 }
             else:
                 a_law, b_law = SYNTHESIS_LAWS[method]
-                m_rate = a_law * math.log2(1.0 / (2.0 * af_eps)) + b_law
+                lin_rate = a_law * math.log2(1.0 / (2.0 * af_eps)) + b_law
+                eps_op_rat = (Fraction(1, 2) * DELTA_EXACT[delta]) / af_rots
+                m_rate = _sampled_or_linear_rate(eps_op_rat, method, lin_rate, overlay_bill=leaf_bill)
                 rate_params = {
                     "rateKind": "law",
                     "lawA": a_law,
@@ -4733,10 +4811,10 @@ def _build_af_hybrid_block(
         pool = Fraction(1, 200)
         synth_budget = pool - tot_err
         cut_ledger = {
-            "allowance": "2*PI_UP * ctBound per cut slot over 4095 rounds",
-            "formula": "total = 4095 * sum_slot perRound * bound(w, t)",
+            "allowance": "2*PI_UP * ctBound per cut slot over 4096 rounds",
+            "formula": "total = 4096 * sum_slot perRound * bound(w, t)",
             "perRound": format_fraction(per_round_err),
-            "rounds": 4095,
+            "rounds": 4096,
             "total": format_fraction(tot_err),
             "totalBound": float(tot_err),
             "pool": "1/200",
@@ -4751,7 +4829,7 @@ def _build_af_hybrid_block(
     if not math.isclose(total_t, float(hyb_bill["T"]), rel_tol=1e-5):
         raise RuntimeError(f"afHybrid T mismatch: derived={total_t} vs forshor={hyb_bill['T']}")
 
-    tl_base = 4399 if measured else 8493
+    tl_base = 4399 if measured else 8494
     tl_peak = 0 if measured else 2
     qubits = tl_base + tl_peak
     if qubits != int(hyb_bill["Q"]):
@@ -4814,7 +4892,7 @@ def _build_af_hybrid_block(
         "qubitsMixedFallback": qubits + 1,
         "qubitsStrictMixedFallback": qubits + 2,
         "windows": [["hybrid core", qubits, True]],
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
         "qubitsRule": "Ancilla-free internal-borrow HRS-PP-hybrid live-qubit peak",
         "widths": {"yW": d, "workW": w, "xW": x_w},
         "censusTrust": "ForShor-Rust native_j5_hybrid ancilla-free census",
@@ -4960,7 +5038,7 @@ def _build_af_driver_block(
         "readoutTBase": int(base["TBase"]),
         "readoutRotations": int(base["rotations"]),
         "roles": roles_out,
-        "release": "ForShor-Rust v1.1.0",
+        "release": "ForShor-Rust v1.1.1",
         "budget": {
             "delta": "1e-2",
             "pool": "1/200",
@@ -4985,7 +5063,7 @@ def _build_af_driver_block(
             for r in roles_out
         ],
         "allowanceUpper": allow_upper_str,
-        "release": "ForShor-Rust v1.1.0",
+        "release": "ForShor-Rust v1.1.1",
         "certificate": cert,
         "peakTheorem": peak_thm,
     }
@@ -5375,7 +5453,7 @@ def _build_shave_block(
             "certificate": cert,
             "certificateStatus": "ForShor-Rust internal-borrow HRS-PP-hybrid verification",
             "proofs": {"full": j5_proof_kernel, "hybrid": hyb_proof},
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
             "circuit": "hybrid",
             "readout": readout_str,
             "comparator": "HRS-PP-hybrid",
@@ -5465,7 +5543,7 @@ def _build_shave_block(
                 },
             },
             "aqftDriver": shave_driver_summary,
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
             "circuit": "j5",
         }
         if measured:
@@ -5546,7 +5624,7 @@ def _build_shave_block(
         "certificate": cert,
         "certificateStatus": "ForShor-Rust internal-borrow J5 full order-finding verification",
         "proofs": {"full": j5_proof},
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": 4096, "registerWidth": 1 if measured else 4096},
         "circuit": "j5",
     }
     if measured:
@@ -6011,7 +6089,7 @@ def build_forshor_rust_model(
         "id": FORSHOR_RUST_MODEL_ID,
         "forshorRust": {
             "repo": FORSHOR_RUST_REPO,
-            "version": str(prov.get("version") or "1.1.0"),
+            "version": str(prov.get("version") or "1.1.1"),
             "commit": commit,
             "binarySha256": sha256_file(binary),
             "edition": str(prov["edition"]),
@@ -7187,7 +7265,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--submitted-at", default="2026-12-22T12:00:00Z")
     ap.add_argument("--evaluated-at", default="2026-12-22T12:01:00Z")
     ap.add_argument("--boards", default=None, help="Comma-separated board list override (e.g. pp,full)")
-    ap.add_argument("--mode", default="sto-site-v3", choices=["sto-site-v3", "forshor-rust-v1"], help="Target forshor-site model mode")
+    ap.add_argument("--mode", default="sto-site-v3", choices=["sto-site-v3", "forshor-rust-v1"], help="Target site model mode")
     ap.add_argument("--forshor-rust-commit", default=None, help="40-hex ForShor-Rust commit SHA (required for --mode forshor-rust-v1)")
     args = ap.parse_args(argv)
 

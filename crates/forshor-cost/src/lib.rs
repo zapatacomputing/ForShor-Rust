@@ -10,6 +10,7 @@ pub mod decode_comp_plan;
 pub mod design;
 pub mod exact_ledger;
 pub mod legacy_fit;
+pub mod toffoli;
 
 pub use circuit_ir::{
     ceil_div_u128_to_u64, emit_board_circuit_ir, emit_circuit_ir_from_bill,

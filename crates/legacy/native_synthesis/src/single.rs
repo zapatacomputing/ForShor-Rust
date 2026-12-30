@@ -222,9 +222,10 @@ pub(super) fn price(req: &V, p: &V, sub: &V, m: &str, triple: bool, cfg: &PoolCf
             let phase = b3_phase_t(r, atlas)?;
             let total = base.checked_add(phase).ok_or("B3 range")?;
             let atlas_doc = atlas_descriptor_json(atlas);
+            let base_operands = (if triple { 3 } else { 2 }) * nat(&p["width"])?;
             let mut res = answer_in(
                 cfg,
-                q + 1,
+                q.max(base_operands + 1),
                 total as f64,
                 true,
                 json!({
@@ -252,7 +253,8 @@ pub(super) fn price(req: &V, p: &V, sub: &V, m: &str, triple: bool, cfg: &PoolCf
             let slots = bits - 3;
             let phase = r.checked_mul(4 * slots + 1).ok_or("B2 range")?;
             let prep_allow = prep_t_in(cfg, bits, &half, RS)?;
-            let qubits = q + 2 * slots;
+            let base_operands = (if triple { 3 } else { 2 }) * nat(&p["width"])?;
+            let qubits = slots + q.max(base_operands + slots);
             if let Some(prep) = data::pinned_b2_prep(&cfg.delta_num, &cfg.delta_den, bits) {
                 if prep as f64 > prep_allow {
                     return Err("B2 preparation above allowance".into());
@@ -306,9 +308,10 @@ pub(super) fn price(req: &V, p: &V, sub: &V, m: &str, triple: bool, cfg: &PoolCf
         if m == SIGNED {
             let shapes = shave_census(p)?;
             let extra = shapes.keys().map(|&w| 2 * w + 1).max().unwrap_or(0);
+            let base_operands = (if triple { 3 } else { 2 }) * nat(&p["width"])?;
             return answer_in(
                 cfg,
-                q + extra,
+                q.max(base_operands + extra),
                 t,
                 false,
                 json!({

@@ -855,3 +855,19 @@ pub fn node_cfg_json(cfg: NodeCfg) -> Value {
         "adder": if cfg.gidney { "gidney" } else { "cuccaro" }
     })
 }
+
+#[cfg(test)]
+mod controlled_rotation_tests {
+    use super::*;
+
+    #[test]
+    fn a_controlled_rotation_books_two_words_into_the_error_pool() {
+        let plain = OptCounts { rz: 5, ..OptCounts::default() };
+        let controlled = OptCounts { crz: 5, ..OptCounts::default() };
+        assert_eq!(plain.charge().unwrap().1, 5);
+        assert_eq!(controlled.charge().unwrap().1, 10);
+        let mut total = OptCounts::default();
+        total.include(&controlled, 3).unwrap();
+        assert_eq!(total.charge().unwrap().1, 30);
+    }
+}

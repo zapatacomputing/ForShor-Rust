@@ -7,7 +7,7 @@ import Mathlib.Tactic
 Proves FULL totality + exact mathematical specifications directly over EVERY `pub fn`
 (`7 / 7`) of the Charon/Aeneas-extracted shipped Layer-1 Verus kernel `BorrowPrimCore.lean`
 (`crates/kernel/borrow_primitive/src/lib.rs`,
-SHA-256 `8b1365cef0daa48a932546b713a4740b2535ad7f32dd12d9f4b66d173a2f33a5`):
+SHA-256 `fe6f886db093e6ed67a42320cbf58bcde62071ae28e5b49292921933a9ee0121`):
 
   1. `split`        — width conservation & strict child shrinkage on `2 ≤ k ≤ w` + `(0,0)` guard
   2. `residue`      — borrowed-carry width conservation & sign collapse
@@ -219,7 +219,7 @@ theorem s5_borrow_term_adders_spec (a : Std.U32) (gidney : Bool) :
         if gidney then
           r.1.val = 0 ∧ r.2.1.val = 2 * a.val - 1 ∧ r.2.2.val = a.val
         else
-          r.1.val = 4 * a.val - 2 ∧ r.2.1.val = 0 ∧ r.2.2.val = 0) :=
+          r.1.val = 4 * a.val - 2 ∧ r.2.1.val = 0 ∧ r.2.2.val = 1) :=
   wp_to_exists (by
     unfold borrow_primitive.term_adders
     have hu64 := u64_max_val
@@ -232,7 +232,7 @@ theorem s5_borrow_term_adders_spec (a : Std.U32) (gidney : Bool) :
       have hapos : 0 < a.val := by scalar_tac
       have hacast : (UScalar.cast .U64 a).val = a.val := by scalar_tac
       have h0u64 : (0#u64 : Std.U64).val = 0 := by decide
-      have h0u32 : (0#u32 : Std.U32).val = 0 := by decide
+      have h1u32 : (1#u32 : Std.U32).val = 1 := by decide
       have h1 : (1#u64 : Std.U64).val = 1 := by decide
       have h2 : (2#u64 : Std.U64).val = 2 := by decide
       have h4 : (4#u64 : Std.U64).val = 4 := by decide
@@ -252,7 +252,7 @@ theorem s5_borrow_term_adders_spec (a : Std.U32) (gidney : Bool) :
         rw [WP.spec_ok]
         refine ⟨fun hz => absurd hz (by omega), fun _ => ?_⟩
         simp only
-        exact ⟨by rw [hi2, hi1, h4, hacast, h2], h0u64, h0u32⟩)
+        exact ⟨by rw [hi2, hi1, h4, hacast, h2], h0u64, h1u32⟩)
 
 /-- 5. `borrow_primitive::taps`: Overflow-free flush pricing for all `u32` inputs. -/
 theorem s5_borrow_taps_spec (blocks partners : Std.U32) :

@@ -296,14 +296,14 @@ fn sliced_reference(
         .get_mut("parts")
         .and_then(Value::as_array_mut)
         .ok_or("missing reference parts")?;
-    let rounds = if measured { 4095 } else { 1 };
+    let rounds = if measured { 4096 } else { 1 };
     if parts.len() != 9
         || reference["readout_rounds"] != rounds
         || reference["T_kind"] != "FIT"
         || reference["delta"] != "1e-2"
         || reference.get("slicedAdd").is_some()
         || reference.get("sliced_reconciliation").is_some()
-        || reference["widths"] != json!({"xW":4095,"yW":2048,"workW":2347,"scratchW":4398})
+        || reference["widths"] != json!({"xW":4096,"yW":2048,"workW":2347,"scratchW":4398})
     {
         return Err("requires plain 2048 reference with matching readout".into());
     }
@@ -311,8 +311,8 @@ fn sliced_reference(
     let mut base = 0;
     let mut rotations = 0;
     let mut per_part = Vec::new();
-    let readout_count = if measured { 4094 } else { 1 };
-    let expected = [4095, 4095, 4095, 8190, 8190, 8190, readout_count, 16380, 1];
+    let readout_count = if measured { 4095 } else { 1 };
+    let expected = [4096, 4096, 4096, 8192, 8192, 8192, readout_count, 16384, 1];
     for (index, part) in parts.iter_mut().enumerate() {
         let before = counts.saved[0];
         let count = number(&part["count"])?;
@@ -354,15 +354,15 @@ fn sliced_reference(
             };
             if !coords
                 || part["site"] != "feedback"
-                || part["count"] != 4094
+                || part["count"] != 4095
                 || part["base"] != 0
-                || part["rotations"] != 4094
+                || part["rotations"] != 4095
             {
                 return Err("sliced feedback".into());
             }
-            counts.qft(tables, root, 4095, 1, 4095)?;
+            counts.qft(tables, root, 4096, 1, 4096)?;
         } else if index < 8 {
-            let width = [2049, 2347, 4095, 4398][index - 4];
+            let width = [2049, 2347, 4096, 4398][index - 4];
             if part["site"] != "qft" || part["xw"] != width {
                 return Err("sliced QFT".into());
             }
@@ -410,7 +410,7 @@ fn check_reference(reference: &Value, row: &Value, measured: bool) -> Result<()>
     } else {
         "coherent_extra"
     };
-    let registers = if measured { 8796 } else { 12890 };
+    let registers = if measured { 8796 } else { 12891 };
     if reference["registers"] != registers || reference["Q"] != registers + number(&row[extra])? {
         return Err("sliced reference peak mismatch".into());
     }
@@ -840,7 +840,7 @@ fn compose_hybrid(
                     let w = match slot.as_str() {
                         "cmpWide" => DATA + 2,
                         "qft2" | "cmpCarry" | "cmpAccum" => DATA + 1,
-                        "exponent" => 4095,
+                        "exponent" => 4096,
                         _ => WORK,
                     };
                     counts.qft(tables, root, w, calls, t)?;
@@ -1290,12 +1290,12 @@ mod tests {
         let row = native_census::derive(req).unwrap();
         let mut parts = row["parts"].as_array().unwrap().clone();
         if measured {
-            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": 4094, "base": 0, "rotations": 4094});
+            parts[6] = json!({"site": "feedback", "xw": 1, "zw": 0, "count": 4095, "base": 0, "rotations": 4095});
         }
         let base: u64 = parts.iter().map(|p| p["base"].as_u64().unwrap()).sum();
         let rots: u64 = parts.iter().map(|p| p["rotations"].as_u64().unwrap()).sum();
         let extra = row[if measured { "measured_extra" } else { "coherent_extra" }].as_u64().unwrap();
-        let regs = if measured { 8796 } else { 12890 };
+        let regs = if measured { 8796 } else { 12891 };
         let rate = 3.075 * (rots as f64 / 0.005).log2() + 0.86;
         json!({
             "Q": regs + extra,
@@ -1309,7 +1309,7 @@ mod tests {
             "registers": regs,
             "peak_extra": extra,
             "readout": if measured { "semiclassical" } else { "coherent" },
-            "readout_rounds": if measured { 4095 } else { 1 },
+            "readout_rounds": if measured { 4096 } else { 1 },
             "T_kind": "FIT"
         })
     }
@@ -1325,7 +1325,7 @@ mod tests {
         let load_b = h_census["extra"]["load"][0].as_u64().unwrap();
         let sub_b = h_census["extra"]["subtract"][0].as_u64().unwrap();
         let s3_b = h_census["extra"]["site3"][0].as_u64().unwrap();
-        let q_base = load_b * 4095 + sub_b * 4095 + sub_b * 4 * 4095 + s3_b * 4095;
+        let q_base = load_b * 4096 + sub_b * 4096 + sub_b * 4 * 4096 + s3_b * 4096;
         let hybrid_bill = json!({
             "Q": 5500,
             "T": q_base as f64 + 1e11,
@@ -1337,11 +1337,11 @@ mod tests {
             "measured_ancilla": 0,
             "component_source": "computed",
             "attribution": [
-                {"slot": "load", "calls": 4095, "per_call_base": load_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "subtract", "calls": 4095, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "site4Low", "calls": 16380, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
-                {"slot": "site3", "calls": 4095, "per_call_base": s3_b, "source": "PP(2,2050)"},
-                {"slot": "toffoli", "calls": 8190, "per_call_base": 4, "source": "skeleton"}
+                {"slot": "load", "calls": 4096, "per_call_base": load_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "subtract", "calls": 4096, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "site4Low", "calls": 16384, "per_call_base": sub_b, "source": {"hybrid_pool_caps": h_census["pool_caps"]}},
+                {"slot": "site3", "calls": 4096, "per_call_base": s3_b, "source": "PP(2,2050)"},
+                {"slot": "toffoli", "calls": 8192, "per_call_base": 4, "source": "skeleton"}
             ]
         });
         let b_hyb = json!({

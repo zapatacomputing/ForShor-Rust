@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Live end-to-end test suite for `tools/export_site_v2.py` against the REAL
-`forshor-site` v2 JSON Schemas AND TypeScript Zod `parsePublishRequest` / `checkPanel`.
+the site's v2 JSON Schemas AND TypeScript Zod `parsePublishRequest` / `checkPanel`.
 
 Builds a temporary `forshor` binary inside a `tempfile.TemporaryDirectory()`
 (unless `--binary` is provided), runs live `forshor --clean --envelope-v2` across ALL 3
 ForShor.ai challenges (`pp`, `ptp`, `full`) and overlays (`readout`, `hybrid`, `leaf`,
 `shave`, `readoutQft`, `synthesis`, `kick`), validates EVERY payload against:
-  1. `$FORSHOR_SITE_REPO/contracts/v2/publish-request.schema.json` + `policy-panel.schema.json`
-     (both Python `jsonschema` Draft 2020-12 AND `forshor-site`'s `Ajv2020`), AND
+  1. `$SITE_REPO/contracts/v2/publish-request.schema.json` + `policy-panel.schema.json`
+     (both Python `jsonschema` Draft 2020-12 AND the site's `Ajv2020`), AND
   2. The REAL TypeScript `parsePublishRequest`, `checkPanel`, and `verifyEpoch` in
-     `$FORSHOR_SITE_REPO/src/contracts/results-v2.ts` executed strictly read-only via
-     `$FORSHOR_SITE_REPO/node_modules/.bin/tsx` using a temporary script outside `forshor-site`.
+     `$SITE_REPO/src/contracts/results-v2.ts` executed strictly read-only via
+     `$SITE_REPO/node_modules/.bin/tsx` using a temporary script outside the site checkout.
 Also runs adversarial negative controls (smuggled `c_post`/`T_num`/`T_den`, non-`1e-2`
 deltas on `shave`/`hybrid`/`leaf`, tampered level sums, and sidecar signature checks),
 and cleans up the temporary binary directory afterward.
@@ -51,12 +51,12 @@ def resolve_site_repo(override: Path | None = None) -> Path:
     if override is not None:
         p = override.expanduser().resolve()
     else:
-        raw = os.environ.get("FORSHOR_SITE_REPO", "").strip()
+        raw = os.environ.get("SITE_REPO", "").strip()
         if not raw:
-            raise RuntimeError("set FORSHOR_SITE_REPO or pass --site-repo <path>")
+            raise RuntimeError("set SITE_REPO to the site checkout or pass --site-repo <path>")
         p = Path(raw).expanduser().resolve()
     if not p.is_dir():
-        raise RuntimeError(f"forshor-site repo not found at {p}")
+        raise RuntimeError(f"site repo not found at {p}")
     return p
 
 
@@ -82,7 +82,7 @@ def _find_site_node_modules(site_repo: Path) -> Path:
 
 
 def prepare_readonly_v21_site_view(site_repo: Path, td_path: Path) -> Path:
-    """Return a strictly read-only directory containing the v2.1 `forshor-site` contract + `node_modules`.
+    """Return a strictly read-only directory containing the v2.1 site contract + `node_modules`.
 
     Never modifies `site_repo`. If `site_repo`'s checked-out branch predates `forshorRustModelSchema`
     but the repo has `refs/remotes/vm/feat/forshor-rust-v21-epoch` or `feat/forshor-rust-v21-epoch-v2`,
@@ -370,7 +370,7 @@ process.stdout.write(JSON.stringify({ results, bundleCheck }, null, 2) + "\n");
 def run_live_site_tsx_validator(
     cases: list[dict[str, Any]], bundle_requests: list[dict[str, Any]], site_repo: Path
 ) -> dict[str, Any]:
-    """Run the REAL `forshor-site` TypeScript validator read-only via `tempfile.TemporaryDirectory()`."""
+    """Run the REAL site TypeScript validator read-only via `tempfile.TemporaryDirectory()`."""
     with tempfile.TemporaryDirectory(prefix="forshor_rust_site_v2_tsx_") as td:
         td_path = Path(td)
         site_view = prepare_readonly_v21_site_view(site_repo, td_path)
@@ -1825,7 +1825,7 @@ def _run_suite_with_view(binary: Path, site_repo: Path, schema_site_view: Path) 
         generated["full_semiclassical_4delta"][0],
     ]
 
-    # Run ALL positive, negative & full-bundle cases LIVE through forshor-site's REAL tsx validator!
+    # Run ALL positive, negative & full-bundle cases LIVE through the site's REAL tsx validator!
     tsx_out = run_live_site_tsx_validator(tsx_batch, bundle_requests, schema_site_view)
     tsx_results = tsx_out["results"]
     bundle_check = tsx_out["bundleCheck"]
@@ -1884,7 +1884,7 @@ def _run_suite_with_view(binary: Path, site_repo: Path, schema_site_view: Path) 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--binary", type=Path, default=None, help="Existing `forshor` binary (if omitted, builds in a temp dir and cleans up)")
-    ap.add_argument("--site-repo", type=Path, default=None, help="Path to local read-only `forshor-site` repo (defaults to $FORSHOR_SITE_REPO)")
+    ap.add_argument("--site-repo", type=Path, default=None, help="Path to local read-only site checkout (defaults to $SITE_REPO)")
     args = ap.parse_args(argv)
 
     site_repo = resolve_site_repo(args.site_repo)
@@ -1897,7 +1897,7 @@ def main(argv: list[str] | None = None) -> int:
             f"({summary['positive_panels_checkPanel_passed']} PolicyPanels) + full BundleV2 "
             f"({summary['bundle_v2_check']['boards']} boards, {summary['bundle_v2_check']['charts']} charts, "
             f"{summary['bundle_v2_check']['panels']} panels, {summary['bundle_v2_check']['schemasValidated']}/6 JSON Schemas) "
-            f"passed REAL forshor-site Ajv2020 + jsonschema + TypeScript parsePublishRequest/checkPanel/parseBundleV2; "
+            f"passed REAL site Ajv2020 + jsonschema + TypeScript parsePublishRequest/checkPanel/parseBundleV2; "
             f"{summary['negative_controls_rejected']}/{summary['negative_controls_rejected']} negative controls rejected."
         )
         return 0
