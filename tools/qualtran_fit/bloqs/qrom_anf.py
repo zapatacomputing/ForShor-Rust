@@ -31,6 +31,7 @@ from qualtran.bloqs.basic_gates import CNOT, MeasureX, Toffoli, XGate
 from qualtran.bloqs.mcmt import And
 from qualtran.resource_counting import BloqCountDictT, SympySymbolAllocator
 
+from .leaf_forms import unary_iteration
 from .subroutine_ir_v2 import (
     BloqIrContract,
     MAX_SUBROUTINE_WIDTH_BITS,
@@ -95,40 +96,6 @@ def _xor_table_oracle_matrix(addr_bits: int, data_bits: int, table: Tuple[int, .
         for y in range(n_data):
             u[(x << data_bits) | (y ^ val), (x << data_bits) | y] = 1.0
     return u
-
-
-def _apply_mct_clean(
-    bb: BloqBuilder,
-    ctrls: List[SoquetT],
-    target: SoquetT,
-) -> Tuple[List[SoquetT], SoquetT]:
-    """Clean reversible multi-controlled X (`len(ctrls) >= 1`) allocating/freeing clean ancillas."""
-    k = len(ctrls)
-    cs = list(ctrls)
-    if k == 1:
-        cs[0], target = bb.add(CNOT(), ctrl=cs[0], target=target)
-        return cs, target
-    if k == 2:
-        [cs[0], cs[1]], target = bb.add(Toffoli(), ctrl=[cs[0], cs[1]], target=target)
-        return cs, target
-    # k >= 3: ladder of k - 2 clean ancillas
-    ancs: List[SoquetT] = [bb.allocate(1) for _ in range(k - 2)]
-    [cs[0], cs[1]], ancs[0] = bb.add(Toffoli(), ctrl=[cs[0], cs[1]], target=ancs[0])
-    for i in range(1, k - 2):
-        [ancs[i - 1], cs[i + 1]], ancs[i] = bb.add(
-            Toffoli(), ctrl=[ancs[i - 1], cs[i + 1]], target=ancs[i]
-        )
-    [ancs[k - 3], cs[k - 1]], target = bb.add(
-        Toffoli(), ctrl=[ancs[k - 3], cs[k - 1]], target=target
-    )
-    for i in range(k - 3, 0, -1):
-        [ancs[i - 1], cs[i + 1]], ancs[i] = bb.add(
-            Toffoli(), ctrl=[ancs[i - 1], cs[i + 1]], target=ancs[i]
-        )
-    [cs[0], cs[1]], ancs[0] = bb.add(Toffoli(), ctrl=[cs[0], cs[1]], target=ancs[0])
-    for a in reversed(ancs):
-        bb.free(a)
-    return cs, target
 
 
 # =============================================================================
@@ -196,38 +163,48 @@ class UnaryQromBloq(VerifiedBloqBase):
         val = self.table[addr] if addr < len(self.table) else 0
         return {"addr": addr, "out": out ^ val}
 
+    @property
+    def tree_pairs(self) -> int:
+        """Pairs of selector nodes that need a conjunction: every level but the first."""
+        return max(0, (1 << self.address_bits) - 2)
+
+    @property
+    def selector_ancillas(self) -> int:
+        """Selector wires alive at once: one per level below the first."""
+        return max(0, self.address_bits - 1)
+
     def build_composite_bloq(
         self, bb: BloqBuilder, addr: SoquetT, out: SoquetT
     ) -> Dict[str, SoquetT]:
+        """Unary iteration over the address space, writing the table at each leaf.
+
+        The first address bit selects its own half, so the conjunctions are the pairs at
+        the second level and below. Clean, each is a Toffoli undone by a second Toffoli;
+        measured, each is an `And` undone by measurement.
+        """
         a = self.address_bits
         b = self.data_bits
         if a > 4 or b > 4:
             raise DecomposeTypeError(f"{self} uses call_graph for address_bits > 4 or data_bits > 4")
-        addr_lsb = list(reversed(list(bb.split(addr)))) if a > 1 else [addr]
+        addr_msb = list(bb.split(addr)) if a > 1 else [addr]
         out_lsb = list(reversed(list(bb.split(out)))) if b > 1 else [out]
+        state: Dict[str, Any] = {"out": out_lsb}
+        measured = self.uncompute_mode != "clean_reversible_bennett"
 
-        sel = bb.allocate(1)
-        for idx, val in enumerate(self.table):
-            if val == 0:
-                continue
-            # Flip 0-bits of idx so sel = (addr == idx)
-            for bit in range(a):
-                if ((idx >> bit) & 1) == 0:
-                    addr_lsb[bit] = bb.add(XGate(), q=addr_lsb[bit])
-            addr_lsb, sel = _apply_mct_clean(bb, addr_lsb, sel)
+        def write(builder: BloqBuilder, sel: SoquetT, address: int) -> SoquetT:
+            val = self.table[address] if address < len(self.table) else 0
+            bits = state["out"]
             for j in range(b):
                 if (val >> j) & 1:
-                    sel, out_lsb[j] = bb.add(CNOT(), ctrl=sel, target=out_lsb[j])
-            addr_lsb, sel = _apply_mct_clean(bb, addr_lsb, sel)
-            for bit in range(a):
-                if ((idx >> bit) & 1) == 0:
-                    addr_lsb[bit] = bb.add(XGate(), q=addr_lsb[bit])
-        bb.free(sel)
+                    sel, bits[j] = builder.add(CNOT(), ctrl=sel, target=bits[j])
+            state["out"] = bits
+            return sel
+
+        unary_iteration(bb, addr_msb, 0, None, write, measured=measured)
+        out_lsb = state["out"]
 
         addr_out = (
-            bb.join(np.array(list(reversed(addr_lsb)), dtype=object), dtype=QUInt(a))
-            if a > 1
-            else addr_lsb[0]
+            bb.join(np.array(addr_msb, dtype=object), dtype=QUInt(a)) if a > 1 else addr_msb[0]
         )
         out_out = (
             bb.join(np.array(list(reversed(out_lsb)), dtype=object), dtype=QUInt(b))
@@ -237,17 +214,18 @@ class UnaryQromBloq(VerifiedBloqBase):
         return {"addr": addr_out, "out": out_out}
 
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        n_entries = len(self.table)
+        """The tally of the walk above: `2^a - 2` conjunctions, however they are undone."""
+        pairs = self.tree_pairs
         cnot_hw = sum(val.bit_count() for val in self.table)
         counts: Counter = Counter()
-        if self.uncompute_mode == "clean_reversible_bennett":
-            if n_entries > 1:
-                counts[Toffoli()] += 2 * (n_entries - 1)
-        else:
-            if n_entries > 1:
-                counts[And()] += n_entries - 1
-                counts[And().adjoint()] += n_entries - 1
-                counts[MeasureX()] += n_entries - 1
+        if pairs:
+            if self.uncompute_mode == "clean_reversible_bennett":
+                counts[Toffoli()] += 2 * pairs
+            else:
+                counts[And()] += pairs
+                counts[And().adjoint()] += pairs
+            counts[CNOT()] += 2 * pairs
+        counts[XGate()] += 2
         if cnot_hw > 0:
             counts[CNOT()] += cnot_hw
         return counts
@@ -360,8 +338,8 @@ class UnaryQromBloq(VerifiedBloqBase):
         return res
 
     def to_verified_ir(self) -> Dict[str, Any]:
-        anc = max(1, self.address_bits)
-        n_entries = len(self.table)
+        anc = max(1, self.selector_ancillas)
+        pairs = self.tree_pairs
         cnot_hw = max(1, sum(val.bit_count() for val in self.table))
         nodes: List[Dict[str, Any]] = [
             {
@@ -386,7 +364,7 @@ class UnaryQromBloq(VerifiedBloqBase):
                     "ctrl_a": 0,
                     "ctrl_b": 1,
                     "target": 10,
-                    "count": max(1, 2 * max(1, n_entries - 1)),
+                    "count": max(1, 2 * pairs),
                 },
             })
             seq_children.append(len(nodes) - 1)
@@ -401,7 +379,7 @@ class UnaryQromBloq(VerifiedBloqBase):
                     "target": 10,
                     "cv_a": 1,
                     "cv_b": 1,
-                    "count": max(1, n_entries - 1),
+                    "count": max(1, pairs),
                 },
             })
             seq_children.append(len(nodes) - 1)
@@ -415,7 +393,7 @@ class UnaryQromBloq(VerifiedBloqBase):
                     "target": 10,
                     "cv_a": 1,
                     "cv_b": 1,
-                    "count": max(1, n_entries - 1),
+                    "count": max(1, pairs),
                     "under_coherent_control": False,
                 },
             })
