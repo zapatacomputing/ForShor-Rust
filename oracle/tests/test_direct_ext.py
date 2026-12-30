@@ -44,8 +44,12 @@ def test_floor_is_exact_at_1e_60(price):
     r = _qft(price, "1e-60")
     assert r["ok"] is False
     assert r["reason"] == "direct_below_floor"
-    assert r["detail"] == ("per-rotation precision is finer than 1e-60. "
-                           "Fix: raise delta or use fallback or mixed_fallback.")
+    assert r["detail"] == (
+        "The per-rotation precision this design needs is finer than 1e-60, "
+        "the floor of the direct rotation bound. Raise delta, or use `fallback` "
+        "or `mixed_fallback` instead of `direct`."
+    )
+    assert r["refusal_object"]["class"] == "limit"
     assert "direct_precision_unavailable" not in json.dumps(r)
 
 

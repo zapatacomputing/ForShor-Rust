@@ -26,10 +26,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::circuit_ir::{sha256_hex_pure, write_canonical_json};
+pub use crate::circuit_ir::MAX_OP_WIDTH_BITS;
 use crate::envelope::{Refusal, RefusalClass};
 
-pub const SUBROUTINE_IR_SCHEMA: &str = "forshor.subroutine_circuit_ir/v2";
-pub const MAX_SUBROUTINE_WIDTH_BITS: u64 = 1_048_576;
+pub const SUBROUTINE_IR_SCHEMA: &str = "forshor.subroutine_ir/v2";
+pub const SUBROUTINE_IR_LEGACY_SCHEMA: &str = "forshor.subroutine_circuit_ir/v2";
+pub const MAX_SUBROUTINE_WIDTH_BITS: u64 = MAX_OP_WIDTH_BITS;
 pub const MAX_SUBROUTINE_NODES: usize = 262_144;
 pub const MAX_SUBROUTINE_LABEL_LEN: usize = 128;
 pub const MAX_SUBROUTINE_DEPTH: usize = 128;
@@ -37,6 +39,338 @@ pub const MAX_SUBROUTINE_DEPTH: usize = 128;
 pub const ORDERED_CTRL_SENSE_NONE: u8 = 0;
 pub const ORDERED_CTRL_SENSE_STANDARD_C0_C1: u8 = 1;
 pub const ORDERED_CTRL_SENSE_SWAPPED_C1_C0: u8 = 2;
+
+/// Gate-level operation emitted from a [`crate::design_tree::DesignTree`] (`forshor.subroutine_ir/v2`).
+///
+/// Generated strictly from the `DesignTree` (output only, never priced from).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum IrOp {
+    Toffoli {
+        width_bits: u64,
+        count: u64,
+        #[serde(default)]
+        controls: u32,
+    },
+    AndPair {
+        width_bits: u64,
+        count: u64,
+        #[serde(default)]
+        under_coherent_control: bool,
+    },
+    Rotation {
+        width_bits: u64,
+        count: u64,
+        #[serde(default)]
+        group: String,
+    },
+    Workspace {
+        live_q: u64,
+        peak_q: u64,
+    },
+    Measure {
+        width_bits: u64,
+        count: u64,
+        #[serde(default)]
+        under_coherent_control: bool,
+    },
+    OrderedTwoCtrl {
+        width_bits: u64,
+        ctrl0: u32,
+        ctrl1: u32,
+        sense: u8,
+        ops: Vec<IrOp>,
+    },
+    Seq {
+        ops: Vec<IrOp>,
+    },
+    Ctrl {
+        controls: u32,
+        ops: Vec<IrOp>,
+    },
+    Adj {
+        ops: Vec<IrOp>,
+    },
+    Repeat {
+        repeat_count: u64,
+        ops: Vec<IrOp>,
+    },
+    Par {
+        branches: Vec<Vec<IrOp>>,
+    },
+    TreeNode {
+        arity: u8,
+        frame: u64,
+        children: Vec<Vec<IrOp>>,
+    },
+    WindowStep {
+        windows: u64,
+        ops: Vec<IrOp>,
+    },
+    Module {
+        slot: String,
+        ops: Vec<IrOp>,
+    },
+    Overlay {
+        scope: String,
+        form: String,
+        ops: Vec<IrOp>,
+    },
+}
+
+/// Top-level `forshor.subroutine_ir/v2` document emitted from a `DesignTree`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubroutineIrV2 {
+    pub schema: String,
+    pub ops: Vec<IrOp>,
+    pub subroutine_ir_v2_sha256: String,
+}
+
+#[derive(Serialize)]
+struct SubroutineIrV2HashPayload<'a> {
+    ops: &'a [IrOp],
+    schema: &'a str,
+}
+
+/// Compute canonical SHA-256 over `(schema, ops)` of a [`SubroutineIrV2`].
+pub fn compute_subroutine_ir_v2_sha256(ops: &[IrOp]) -> String {
+    let payload = SubroutineIrV2HashPayload {
+        ops,
+        schema: SUBROUTINE_IR_SCHEMA,
+    };
+    let val = serde_json::to_value(&payload).expect("SubroutineIrV2HashPayload serializes");
+    let mut buf = Vec::new();
+    write_canonical_json(&val, &mut buf);
+    sha256_hex_pure(&buf)
+}
+
+impl SubroutineIrV2 {
+    pub fn build(ops: Vec<IrOp>) -> Result<Self, Refusal> {
+        let sha = compute_subroutine_ir_v2_sha256(&ops);
+        let ir = Self {
+            schema: SUBROUTINE_IR_SCHEMA.to_string(),
+            ops,
+            subroutine_ir_v2_sha256: sha,
+        };
+        ir.validate()?;
+        Ok(ir)
+    }
+
+    pub fn validate(&self) -> Result<(), Refusal> {
+        if self.schema != SUBROUTINE_IR_SCHEMA {
+            return Err(Refusal::new(
+                "E:subroutine-ir-schema",
+                RefusalClass::Rejection,
+                format!("unexpected schema `{}` (expected `{SUBROUTINE_IR_SCHEMA}`)", self.schema),
+            ));
+        }
+        if self.ops.is_empty() {
+            return Err(Refusal::new(
+                "E:subroutine-ir-invalid",
+                RefusalClass::Rejection,
+                "SubroutineIrV2 ops must be non-empty",
+            ));
+        }
+        for op in &self.ops {
+            Self::validate_op(op, false, 0)?;
+        }
+        let expected = compute_subroutine_ir_v2_sha256(&self.ops);
+        if self.subroutine_ir_v2_sha256 != expected {
+            return Err(Refusal::new(
+                "E:subroutine-ir-sha256-mismatch",
+                RefusalClass::Rejection,
+                format!(
+                    "subroutine_ir_v2_sha256 mismatch: declared={}, computed={expected}",
+                    self.subroutine_ir_v2_sha256
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_width(w: u64) -> Result<(), Refusal> {
+        if w == 0 || w > MAX_OP_WIDTH_BITS {
+            return Err(Refusal::new(
+                "E:op-width",
+                RefusalClass::Limit,
+                format!("operation width_bits={w} outside 1..={MAX_OP_WIDTH_BITS}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_op(op: &IrOp, in_ctrl: bool, depth: usize) -> Result<(), Refusal> {
+        if depth > MAX_SUBROUTINE_DEPTH {
+            return Err(Refusal::new(
+                "E:subroutine-ir-depth",
+                RefusalClass::Limit,
+                "SubroutineIrV2 nesting depth exceeds limit",
+            ));
+        }
+        match op {
+            IrOp::Toffoli { width_bits, .. } | IrOp::Rotation { width_bits, .. } => {
+                Self::check_width(*width_bits)
+            }
+            IrOp::AndPair {
+                width_bits,
+                count,
+                under_coherent_control,
+            } => {
+                Self::check_width(*width_bits)?;
+                if *count > 0 && (*under_coherent_control || in_ctrl) {
+                    return Err(Refusal::new(
+                        "E:measure-under-control",
+                        RefusalClass::Rejection,
+                        "AndPair / gidney_add uses mid-circuit measurement and is forbidden under coherent control",
+                    ));
+                }
+                Ok(())
+            }
+            IrOp::Measure {
+                width_bits,
+                count,
+                under_coherent_control,
+            } => {
+                Self::check_width(*width_bits)?;
+                if *count > 0 && (*under_coherent_control || in_ctrl) {
+                    return Err(Refusal::new(
+                        "E:measure-under-control",
+                        RefusalClass::Rejection,
+                        "Measure is forbidden under coherent control",
+                    ));
+                }
+                Ok(())
+            }
+            IrOp::Workspace { live_q, peak_q } => {
+                if *peak_q > MAX_OP_WIDTH_BITS || *live_q > *peak_q {
+                    return Err(Refusal::new(
+                        "E:op-width",
+                        RefusalClass::Limit,
+                        format!("Workspace live_q={live_q}, peak_q={peak_q} invalid or exceeds MAX_OP_WIDTH_BITS"),
+                    ));
+                }
+                Ok(())
+            }
+            IrOp::OrderedTwoCtrl {
+                width_bits,
+                ctrl0,
+                ctrl1,
+                sense,
+                ops,
+            } => {
+                Self::check_width(*width_bits)?;
+                if *ctrl0 == *ctrl1 || *sense != ORDERED_CTRL_SENSE_STANDARD_C0_C1 {
+                    return Err(Refusal::new(
+                        "E:circuit-ir-ordered-ctrl-swapped",
+                        RefusalClass::Rejection,
+                        format!("OrderedTwoCtrl invalid sense={sense} or aliased controls ({ctrl0}, {ctrl1})"),
+                    ));
+                }
+                for child in ops {
+                    Self::validate_op(child, true, depth + 1)?;
+                }
+                Ok(())
+            }
+            IrOp::Seq { ops }
+            | IrOp::Adj { ops }
+            | IrOp::WindowStep { ops, .. }
+            | IrOp::Module { ops, .. } => {
+                if ops.is_empty() {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "composite IrOp must have non-empty ops",
+                    ));
+                }
+                for child in ops {
+                    Self::validate_op(child, in_ctrl, depth + 1)?;
+                }
+                Ok(())
+            }
+            IrOp::Ctrl { controls, ops } => {
+                if *controls == 0 || ops.is_empty() {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "Ctrl IrOp requires controls >= 1 and non-empty ops",
+                    ));
+                }
+                for child in ops {
+                    Self::validate_op(child, true, depth + 1)?;
+                }
+                Ok(())
+            }
+            IrOp::Repeat { repeat_count, ops } => {
+                if *repeat_count == 0 || ops.is_empty() {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "Repeat IrOp requires repeat_count >= 1 and non-empty ops",
+                    ));
+                }
+                for child in ops {
+                    Self::validate_op(child, in_ctrl, depth + 1)?;
+                }
+                Ok(())
+            }
+            IrOp::Par { branches } => {
+                if branches.is_empty() || branches.iter().any(Vec::is_empty) {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "Par IrOp requires non-empty branches",
+                    ));
+                }
+                for b in branches {
+                    for child in b {
+                        Self::validate_op(child, in_ctrl, depth + 1)?;
+                    }
+                }
+                Ok(())
+            }
+            IrOp::TreeNode {
+                arity,
+                frame,
+                children,
+            } => {
+                if *arity < 2 || children.len() != usize::from(*arity) || *frame > MAX_OP_WIDTH_BITS {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "TreeNode IrOp invalid arity/children/frame",
+                    ));
+                }
+                for ch in children {
+                    for child in ch {
+                        Self::validate_op(child, in_ctrl, depth + 1)?;
+                    }
+                }
+                Ok(())
+            }
+            IrOp::Overlay { scope, form, ops } => {
+                if scope.is_empty() || form.is_empty() || ops.is_empty() {
+                    return Err(Refusal::new(
+                        "E:subroutine-ir-invalid",
+                        RefusalClass::Rejection,
+                        "Overlay IrOp requires non-empty scope, form, and ops",
+                    ));
+                }
+                if in_ctrl && matches!(form.as_str(), "b3" | "kick") {
+                    return Err(Refusal::new(
+                        "E:measure-under-control",
+                        RefusalClass::Rejection,
+                        "measured overlay cannot sit under coherent control",
+                    ));
+                }
+                for child in ops {
+                    Self::validate_op(child, in_ctrl, depth + 1)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
 
 /// Semantic role of a declared persistent or dynamically allocated quantum register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -528,7 +862,7 @@ impl SubroutineIr {
     /// matched `RegisterAlloc`/`RegisterFree` liveness balance, ordered two-control sense,
     /// recursive `E:measure-under-control` propagation, and canonical SHA-256 verification.
     pub fn validate_structure(&self) -> Result<(), Refusal> {
-        if self.schema_version != SUBROUTINE_IR_SCHEMA {
+        if self.schema_version != SUBROUTINE_IR_SCHEMA && self.schema_version != SUBROUTINE_IR_LEGACY_SCHEMA {
             return Err(Refusal::new(
                 "E:subroutine-ir-schema",
                 RefusalClass::Rejection,

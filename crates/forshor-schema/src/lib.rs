@@ -23,6 +23,7 @@ pub mod rational;
 pub mod rns_types;
 pub mod rotation_pricing;
 pub mod sampler;
+pub mod subroutine_ir;
 pub mod subroutine_ty;
 pub mod toffoli;
 pub mod windowed;
@@ -79,6 +80,7 @@ pub use sampler::{
     parse_klmpp_mixed_table, try_draw_bits_for, KlmppMixedRow, SamplerDecl, SamplerKind,
     SeedPolicy, KLMPP_MIXED_SCHEMA, KLMPP_MIXED_TABLE_JSON,
 };
+pub use subroutine_ir::*;
 pub use subroutine_ty::{
     AncillaDiscipline, AssuranceCert, CostAlgebra, ErrorChannel, ErrorScope, ExactRat,
     MetricBasis, MetricBasisVec, RegisterPin, RegisterSig, SubroutineCert, SubroutineTy,

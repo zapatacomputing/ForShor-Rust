@@ -163,6 +163,11 @@ impl IpModMulSpec {
     /// Validate operand width, `ExtReg` disjointness, exact rational error budget,
     /// control/adjoint/dirty-adder bridge soundness, and anti-promotion bounds.
     pub fn validate(&self) -> Result<(), Refusal> {
+        self.validate_with_small_witness(false)
+    }
+
+    /// Validate with optional small-witness width allowance (`2..=16_384`).
+    pub fn validate_with_small_witness(&self, allow_small: bool) -> Result<(), Refusal> {
         if self.schema != IP_MODMUL_SCHEMA {
             return Err(Refusal::new(
                 "E:parse-unknown-field",
@@ -173,13 +178,14 @@ impl IpModMulSpec {
                 ),
             ));
         }
-        if !(MIN_IP_MODMUL_WIDTH..=MAX_IP_MODMUL_WIDTH).contains(&self.operand_width_n) {
+        let min_w = if allow_small { 2 } else { MIN_IP_MODMUL_WIDTH };
+        if !(min_w..=MAX_IP_MODMUL_WIDTH).contains(&self.operand_width_n) {
             return Err(Refusal::new(
                 "E:ip-modmul-width-range",
                 RefusalClass::Limit,
                 format!(
                     "operand_width_n {} outside allowed range {}..={}",
-                    self.operand_width_n, MIN_IP_MODMUL_WIDTH, MAX_IP_MODMUL_WIDTH
+                    self.operand_width_n, min_w, MAX_IP_MODMUL_WIDTH
                 ),
             ));
         }

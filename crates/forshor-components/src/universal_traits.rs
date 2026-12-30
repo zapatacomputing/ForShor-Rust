@@ -592,3 +592,15 @@ pub trait TraceVerifierProvider: Send + Sync {
         data: &serde_json::Value,
     ) -> Result<TraceVerificationCert, Refusal>;
 }
+
+// ============================================================================
+// 7. SubroutineIrEmit (Gate-level SubroutineIr v2 emitter from DesignTree)
+// ============================================================================
+
+pub trait SubroutineIrEmit: Send + Sync {
+    fn emit_v2(
+        &self,
+        node: &forshor_schema::design_tree::Node,
+        geom: &forshor_schema::OrderFindingGeometry,
+    ) -> Result<Vec<forshor_schema::IrOp>, Refusal>;
+}
