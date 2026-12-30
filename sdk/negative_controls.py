@@ -31,7 +31,7 @@ def _product(board: str, tweak: dict | None = None, leaf: dict | None = None, th
 def _compose(leaf: dict, **kw) -> dict:
     return dict({
         "board": "compose", "contract_version": 1, "leaf": leaf, "modules": {"m": "leaf"},
-        "use": {"default": "m"}, "readout": "semiclassical", "sizes": [{"n": 16, "work": 24, "rounds": 8}],
+        "use": {"default": "m"}, "readout": "semiclassical", "sizes": [{"n": 128, "work": 427, "rounds": 8}],
     }, **kw)
 
 
@@ -43,7 +43,7 @@ def controls() -> list[tuple[str, bytes, str]]:
     """(id, canonical request bytes, expected refusal code)."""
     stale = _leaf("load_free_leaf_p", catalyst_bits=32, mixed_rounding=True, fresh_rng=False)
     over_share = _leaf("load_free_leaf_p", catalyst_bits=4, mixed_rounding=False, fresh_rng=True)
-    hwp_measured = {"form": "hwp", "r_cap": 8, "measured_uncompute": True}
+    hwp_measured = _leaf("hwp", r_cap=8, measured_uncompute=True)
     pp_k = json.loads(PP_REQUEST)["bands"][0]["k"]
     rows = [
         ("NEG-qft-semiclassical-exponent-params", {"board": "qft", "width": 32, "driver": "classic", "m": 16,
@@ -55,7 +55,7 @@ def controls() -> list[tuple[str, bytes, str]]:
         ("NEG-compose-measured-uncompute-under-control", _compose(hwp_measured), "measure_under_control"),
         ("NEG-compose-measured-uncompute-hrs-comparator",
          _compose(hwp_measured, comparator={"kind": "hrs"}), "measure_under_control"),
-        ("NEG-pp-shave-with-sliced-add", _product("pp", {"overflow": "shave", "sliced_add": True}), "shave_options"),
+        ("NEG-pp-shave-exact-widths-false", _product("pp", {"overflow": "shave", "exact_widths": False}), "shave_options"),
         ("NEG-pp-shave-uncovered", _product("pp", {"overflow": "shave"}, threshold=5000), "uncovered_shave"),
         ("NEG-ptp-shave-uncovered", _product("ptp", {"overflow": "shave"}, threshold=5000), "uncovered_shave"),
         ("NEG-pp-tree-wrong-arity", _product("pp", {"tree": _tree(3 * pp_k - 2)}), "tree"),
@@ -71,24 +71,26 @@ def controls() -> list[tuple[str, bytes, str]]:
         ("NEG-ptp-ctrl-load-free-stale-rng",
          _product("ptp", {"controlled": True}, leaf=stale), "seed_not_fresh"),
         ("NEG-pp-takahashi-dirty-missing-variant",
-         _product("pp", {"adder": "takahashi_dirty"}), "invalid adder"),
+         _product("pp", {"adder": "takahashi_dirty"}), "toffoli_variant_required"),
         ("NEG-full-windowed-anf-exhaustive-truth-table",
-         {"board": "full", "request": json.loads(PP_REQUEST), "submitted": {"submitted_modexp": {
-             "schema": "forshor.windowed/v1", "n": 2048, "runs": [[14, 27], [143, 26]],
-             "lookup": {"kind": "anf", "family": {"kind": "exhaustive_truth_table", "target_table_sha256": "a" * 64}},
-             "sites": {"u1": {"source": "pinned", "id": "ptp_signed_grow"},
-                       "u2": {"source": "pinned", "id": "pp_signed_grow"},
-                       "u5": {"source": "pinned", "id": "ptp_signed_grow"}},
-             "readout": "semiclassical", "synthesis": "ross_selinger"
+         {"board": "full", "submitted": {"submitted_modexp": {
+             "schema": "forshor.windowed/v1", "n": 2048,
+             "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+             "lookup": {"anf": {"family": {"exhaustive_truth_table": {"target_table_sha256": "a" * 64}}}},
+             "sites": {"u1": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+                       "u2": {"pinned": {"id": "native-u2-2106x2049"}},
+                       "u5": {"pinned": {"id": "native-u1u5-2049x2048x2106"}}},
+             "shifted_add": False, "readout": "semiclassical", "synthesis": "ross_selinger"
          }}}, "anf_n_dependent"),
         ("NEG-full-windowed-anf-selective-skip",
-         {"board": "full", "request": json.loads(PP_REQUEST), "submitted": {"submitted_modexp": {
-             "schema": "forshor.windowed/v1", "n": 2048, "runs": [[14, 27], [143, 26]],
-             "lookup": {"kind": "anf", "family": {"kind": "selective_skip"}},
-             "sites": {"u1": {"source": "pinned", "id": "ptp_signed_grow"},
-                       "u2": {"source": "pinned", "id": "pp_signed_grow"},
-                       "u5": {"source": "pinned", "id": "ptp_signed_grow"}},
-             "readout": "semiclassical", "synthesis": "ross_selinger"
+         {"board": "full", "submitted": {"submitted_modexp": {
+             "schema": "forshor.windowed/v1", "n": 2048,
+             "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+             "lookup": {"anf": {"family": "selective_skip"}},
+             "sites": {"u1": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+                       "u2": {"pinned": {"id": "native-u2-2106x2049"}},
+                       "u5": {"pinned": {"id": "native-u1u5-2049x2048x2106"}}},
+             "shifted_add": False, "readout": "semiclassical", "synthesis": "ross_selinger"
          }}}, "anf_n_dependent"),
     ]
     return [(cid, _canon(copy.deepcopy(obj)), code) for cid, obj, code in rows]

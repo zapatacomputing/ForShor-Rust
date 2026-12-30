@@ -160,11 +160,6 @@
  "readout": "semiclassical",
  "sizes": [
   {
-   "n": 16,
-   "work": 24,
-   "rounds": 8
-  },
-  {
    "n": 128,
    "work": 160,
    "rounds": 255
@@ -172,7 +167,7 @@
   {
    "n": 2048,
    "work": 2347,
-   "rounds": 4095
+   "rounds": 4096
   }
  ]
 }

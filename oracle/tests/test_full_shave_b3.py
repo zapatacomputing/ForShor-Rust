@@ -61,19 +61,19 @@ def test_prices_with_finest_atlas():
     bill = reply["bill"]
     prim = bill["primitive"]
     assert prim["realized_as"] == "adaptive B3 kick at every tap site of the ancilla-free run"
-    assert bill["kick_sites"] == prim["kick_sites"] == 177_466_931_907
+    assert bill["kick_sites"] == prim["kick_sites"] == 177_510_263_246
     assert bill["atlas"]["id"] == prim["atlas"]["id"] == "2^-45"
-    assert bill["phase_T"] == prim["phase_T"] == 266_379_639_461_727
+    assert bill["phase_T"] == prim["phase_T"] == 266_444_680_234_879
     assert bill["error_unit"] == prim["error_unit"] == "half_diamond"
     assert bill["T_kind"] == "expected"
 
-    # Explicit atlas "2^-41" cannot carry 177,466,931,907 sites at delta = 1e-2 -> kick_b3_atlas.
+    # Explicit atlas "2^-41" cannot carry 177,510,263,246 sites at delta = 1e-2 -> kick_b3_atlas.
     req_2_41 = copy.deepcopy(req)
     req_2_41["submitted"]["submitted_primitive"]["atlas"] = "2^-41"
     refused = _run(req_2_41)
     assert refused.get("ok") is False
     assert refused.get("reason") == "kick_b3_atlas"
-    assert int(refused["kick_sites"]) == 177_466_931_907
+    assert int(refused["kick_sites"]) == 177_510_263_246
 
 
 def test_full_shave_b3_old_bill_is_declared_reprice():
@@ -100,4 +100,4 @@ def test_full_shave_b3_old_bill_is_declared_reprice():
     a2 = _run(b3_req)
     assert a1 == a2, "A -> B -> A determinism check failed"
     assert (a1["bill"]["Q"], a1["bill"]["T"]) != (b["bill"]["Q"], b["bill"]["T"])
-    assert a1["bill"]["kick_sites"] == 177_466_931_907 > 0
+    assert a1["bill"]["kick_sites"] == 177_510_263_246 > 0

@@ -59,6 +59,13 @@ pub fn price(
     if request.get("ptp_squarer_a2z") == Some(&Value::Bool(true)) {
         return Err("a2z_not_phase_triple_product");
     }
+    let mut module_req = request.clone();
+    if let Some(obj) = module_req.as_object_mut() {
+        for k in ["controlled", "control", "masked", "widths", "operand_widths"] {
+            obj.remove(k);
+        }
+    }
+    let request = &module_req;
     let part_controlled =
         plain["control_wires"].as_u64().unwrap_or(0) > 0 && plain["masked"] != true;
     let q = plain["Q"].as_u64().filter(|&q| q > 0).ok_or("leaf_product_bill")?;

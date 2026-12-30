@@ -102,7 +102,7 @@ def test_pinned_requests_cover_both_overflows_both_readouts_and_the_slot_widths(
     assert seen["overflow"] == {"grow", "shave"}
     assert seen["readout"] == {"coherent", "semiclassical"}
     # widths inside the order-finding geometry go through the slot, the rest stay in-crate
-    assert {128, 2048} <= seen["n"] and min(seen["n"]) < 128
+    assert {128, 2048} <= seen["n"] and min(seen["n"]) >= 128
     assert seen["multi"]
 
 

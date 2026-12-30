@@ -3256,15 +3256,19 @@ fn apply_design_wide_leaf(
                 let old_b = nat(&part["base_T"])?;
                 let add_t = &r * t_per_site;
                 let add_u = &unit_r * t_per_site;
-                // A controlled product bill included 4 * r T for leaf-level controlled rotations;
+                let role = part["role"].as_str().unwrap_or("");
+                let req = roles.get(role).unwrap_or(&Value::Null);
+                let is_shave = strip_leaf_overlay(req)["overflow"] == "shave";
+                // A controlled grow product bill included 4 * r T for leaf-level controlled rotations;
                 // the load-free kickback replaces those rotations with its own kick ANDs (at 0 T
                 // extra for the exact global phase / S fixup), so subtract that 4 * r surcharge.
-                let ctrl_sub_tot = if part["reference"]["controlled"] == true {
+                // (An ancilla-free shave walk uses CP/CCP taps without leaf-level 4*r surcharge.)
+                let ctrl_sub_tot = if part["reference"]["controlled"] == true && !is_shave {
                     take_nat(&r * 4u32, &old_b)?
                 } else {
                     Nat::zero()
                 };
-                let ctrl_sub_unit = if part["reference"]["controlled"] == true {
+                let ctrl_sub_unit = if part["reference"]["controlled"] == true && !is_shave {
                     take_nat(&unit_r * 4u32, &unit_b)?
                 } else {
                     Nat::zero()

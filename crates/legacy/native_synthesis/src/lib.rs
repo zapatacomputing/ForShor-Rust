@@ -869,8 +869,13 @@ impl Rates {
 /// (priced, never refused).
 fn sampled_rate(num: &N, den: &N, mode: RotationMode, legacy: f64) -> Result<f64> {
     let diamond = BigRat::from_biguints(num * 2u32, den.clone()).map_err(|e| e.reason)?;
-    let mean = sampled_mean_t(mode, &diamond).map_err(|e| e.reason)?;
-    Ok(rat_to_f64(&mean.mean_T).max(legacy))
+    match sampled_mean_t(mode, &diamond) {
+        Ok(mean) => Ok(rat_to_f64(&mean.mean_T).max(legacy)),
+        // Past the 1e-60 floor of the direct bound, fallback/mixed still price at the legacy law
+        // while the CLI marks the site unranked (`wait`).
+        Err(ref e) if e.code == "E:direct-below-floor" => Ok(legacy),
+        Err(e) => Err(e.reason),
+    }
 }
 // Correctly rounded `num/den` for a positive rational: 62-bit quotient plus a sticky bit.
 fn rat_to_f64(r: &BigRat) -> f64 {
@@ -1178,9 +1183,9 @@ mod tests {
 
     #[test]
     fn out_of_panel_site_is_priced_at_the_constructive_bound_not_refused() {
-        // 2*eps = 1e-16 is finer than every row: 4*ceil(log2(1e16 / 2)) + 10 = 222.
-        assert_eq!(price(16, "fallback"), 222.0);
-        assert_eq!(price(16, "mixed_fallback"), 222.0);
+        // 2*eps = 1e-16 is finer than every row: 4*ceil(log2(1e16)) + 10 = 226.
+        assert_eq!(price(16, "fallback"), 226.0);
+        assert_eq!(price(16, "mixed_fallback"), 226.0);
     }
 
     fn k2_band() -> V {

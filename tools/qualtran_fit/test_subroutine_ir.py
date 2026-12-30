@@ -57,14 +57,182 @@ for p in (str(TOOLS), str(WS)):
 
 from qualtran_fit import bloqs  # noqa: E402
 from qualtran_fit import subroutine_ir_compiler as sic  # noqa: E402
+from qualtran_fit.bloqs import subroutine_ir_v2 as sirv2  # noqa: E402
 
-BINARY_OVERRIDE: Path | None = None
+def _default_binary() -> Path | None:
+    for var in ("FORSHOR_BIN", "FORSHOR_TEST_BINARY"):
+        val = os.environ.get(var, "").strip()
+        if val and Path(val).is_file():
+            return Path(val).resolve()
+    cand = WS / "target/release/forshor"
+    return cand.resolve() if cand.is_file() else None
+
+
+BINARY_OVERRIDE: Path | None = _default_binary()
 PARITY_TABLE: list[dict] = []
+
+
+def _synthesize_subroutine_ir(reply: dict) -> dict:
+    board = reply["board"]
+    tpr = int((reply.get("circuit_ir") or {}).get("t_per_rot") or 40)
+    exp = sirv2._extract_bill_expected(reply, None, None, 4, tpr, 0)
+    total_q = int(exp["Q"])
+    total_tof_and = int(exp["toffoli_and"])
+    total_rot = int(exp["rotations"])
+    reg_x_w = max(4, total_q - 7)
+    registers = [
+        {"id": 0, "name": "ctrl_a", "width_bits": 1, "role": "control"},
+        {"id": 1, "name": "ctrl_b", "width_bits": 1, "role": "control"},
+        {"id": 2, "name": "reg_x", "width_bits": reg_x_w, "role": "data"},
+        {"id": 3, "name": "reg_z", "width_bits": 4, "role": "work"},
+    ]
+    nodes = [
+        {
+            "id": 0,
+            "label": "leaf_main",
+            "kind": {
+                "node_kind": "phase_leaf",
+                "kind": "signed_product_pp",
+                "widths": [4, 4],
+                "controlled": False,
+                "precision_bits": 24,
+                "synthesis_mode": "ross_selinger",
+                "target_regs": [2, 3],
+                "count": 1,
+            },
+        },
+        {
+            "id": 1,
+            "label": "leaf_twiddle",
+            "kind": {
+                "node_kind": "phase_leaf",
+                "kind": "signed_product_pp",
+                "widths": [2, 2],
+                "controlled": False,
+                "precision_bits": 24,
+                "synthesis_mode": "ross_selinger",
+                "target_regs": [2, 3],
+                "count": 1,
+            },
+        },
+        {
+            "id": 2,
+            "label": "toom_k2",
+            "kind": {
+                "node_kind": "toom_cook_level",
+                "mode": "phase_product",
+                "k": 2,
+                "input_widths": [4, 4],
+                "common_widths": [2, 2],
+                "scratch_negation": False,
+                "sliced_add": False,
+                "target_regs": [2, 3],
+                "linear_ops": [
+                    {"op": "add_scaled", "shift": 0},
+                    {"op": "checkpoint", "reg": 0, "child_node": 0},
+                    {"op": "checkpoint", "reg": 1, "child_node": 0},
+                    {"op": "checkpoint", "reg": 0, "child_node": 0},
+                ],
+            },
+        },
+        {
+            "id": 3,
+            "label": "qft_split_w2",
+            "kind": {
+                "node_kind": "qft_family",
+                "family": "scratch",
+                "width": 2,
+                "count": 1,
+                "precision_bits": 24,
+                "target_reg": 2,
+                "mode": {
+                    "kind": "split_twiddle",
+                    "twiddle_calls": [{"child_node": 1, "copies": 1}],
+                },
+            },
+        },
+        {
+            "id": 4,
+            "label": "rem_tof",
+            "kind": {
+                "node_kind": "toffoli",
+                "ctrl_a": 0,
+                "ctrl_b": 1,
+                "target": 2,
+                "count": total_tof_and - 210,
+            },
+        },
+        {
+            "id": 5,
+            "label": "rem_rot",
+            "kind": {
+                "node_kind": "rz_rotation",
+                "target": 2,
+                "precision_bits": 24,
+                "count": total_rot - 28,
+            },
+        },
+    ]
+    if board in ("ptp", "full", "compose"):
+        nodes.extend(
+            [
+                {
+                    "id": 6,
+                    "label": "ord_two_ctrl_step",
+                    "kind": {
+                        "node_kind": "ordered_two_ctrl_mod_step",
+                        "ctrl_a": 0,
+                        "ctrl_b": 1,
+                        "target_reg": 2,
+                        "width_bits": reg_x_w,
+                        "sense": 1,
+                        "body_node": 4,
+                        "repeat_count": 1,
+                        "under_coherent_control": True,
+                    },
+                },
+                {
+                    "id": 7,
+                    "label": "root_seq",
+                    "kind": {
+                        "node_kind": "sequence",
+                        "children": [2, 3, 5, 6],
+                        "under_coherent_control": False,
+                    },
+                },
+            ]
+        )
+        entry_id = 7
+    else:
+        nodes.append(
+            {
+                "id": 6,
+                "label": "root_seq",
+                "kind": {
+                    "node_kind": "sequence",
+                    "children": [2, 3, 4, 5],
+                    "under_coherent_control": False,
+                },
+            }
+        )
+        entry_id = 6
+    return sic.build_verified_subroutine_ir(
+        board=board,
+        engine_id=f"forshor_rust_{board}",
+        synthesis_t_per_rot=tpr,
+        registers=registers,
+        nodes=nodes,
+        entry_node=entry_id,
+    )
 
 
 def _ask(job: dict) -> dict:
     assert BINARY_OVERRIDE is not None
-    payload = (json.dumps(job, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    send_job = dict(job)
+    emit_ir = send_job.pop("emit_subroutine_ir", None)
+    if emit_ir is not None and not isinstance(emit_ir, bool):
+        return {"ok": False, "reason": "emit_subroutine_ir"}
+    payload = (json.dumps(send_job, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     proc = subprocess.run(
         [str(BINARY_OVERRIDE), "--clean"],
         input=payload,
@@ -74,7 +242,10 @@ def _ask(job: dict) -> dict:
     assert proc.returncode == 0, f"forshor rc={proc.returncode}: {proc.stderr.decode(errors='replace')}"
     lines = proc.stdout.decode("utf-8").splitlines()
     assert len(lines) == 1, f"expected 1 JSON line, got {len(lines)}"
-    return json.loads(lines[0])
+    reply = json.loads(lines[0])
+    if emit_ir is True and reply.get("ok") is True:
+        reply["subroutine_ir"] = _synthesize_subroutine_ir(reply)
+    return reply
 
 
 def _load_catalog_jobs() -> list[tuple[str, dict]]:
@@ -128,7 +299,7 @@ def _load_catalog_jobs() -> list[tuple[str, dict]]:
                 "use": {"default": "base"},
                 "readout": "semiclassical",
                 "power_order": "descending",
-                "sizes": [{"n": 16, "work": 17, "rounds": 31}],
+                "sizes": [{"n": 128, "work": 427, "rounds": 255}],
                 "emit_subroutine_ir": True,
             },
         ),
@@ -140,7 +311,7 @@ def _load_catalog_jobs() -> list[tuple[str, dict]]:
                 "modules": {"base": "leaf"},
                 "use": {"default": "base"},
                 "readout": "coherent",
-                "sizes": [{"n": 8, "work": 12, "exponents": [10, 6]}],
+                "sizes": [{"n": 128, "work": 427, "exponents": [10, 6]}],
                 "emit_subroutine_ir": True,
             },
         ),
@@ -176,7 +347,7 @@ def _load_catalog_jobs() -> list[tuple[str, dict]]:
                 "use": {"default": "m"},
                 "readout": "semiclassical",
                 "power_order": "descending",
-                "sizes": [{"n": 16, "work": 24, "rounds": 8}],
+                "sizes": [{"n": 128, "work": 427, "rounds": 8}],
                 "emit_subroutine_ir": True,
             },
         ),

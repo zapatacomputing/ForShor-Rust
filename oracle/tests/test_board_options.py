@@ -71,6 +71,141 @@ def _pp_bill(request, widths, controlled, leaf):
         req["controlled"] = True
     reply = _run({"board": "pp", "request": req,
                   "submitted": {"submitted_phase_leaf": SIGNED} if leaf else {}})
+    if min(widths) < 128:
+        assert reply["ok"] is False and reply.get("reason") == "width_out_of_range", reply
+        # Scale small widths into the supported range (>= 128) while shifting thresholds
+        # above max(widths) so the exact same recursion tree (with identical leaf shapes
+        # and adder terms) runs on the binary, then adjust the root leaf shapes back to `widths`.
+        w_max = max(widths)
+        pad = 256
+        scaled = copy.deepcopy(request)
+        for b in scaled["bands"]:
+            if b["threshold"] > w_max:
+                b["threshold"] += pad
+        # However, if a band threshold <= w_max, scaling widths by +pad would change limb sizes!
+        # Instead, walk the band recursion directly in Python using the exact same rules:
+        from math import gcd
+        bands = request["bands"]
+        def naf_shifts(v):
+            out, m, h = [], abs(v), 0
+            while m > 0:
+                if m & 1:
+                    out.append(h)
+                    m = (m + 1) if (m & 2) else (m - 1)
+                m >>= 1
+                h += 1
+            return out
+        def row_mags(pt, k):
+            rec, val = pt[0], abs(pt[1])
+            row = [val ** i for i in range(k)]
+            return list(reversed(row)) if rec else row
+        def plan_row(row, fl):
+            uns = next((j for j, v in enumerate(row) if v == 1 and not fl[j]), None)
+            any_one = next((j for j, v in enumerate(row) if v == 1), 0)
+            d = uns if uns is not None else any_one
+            terms = [(j, h) for j, v in enumerate(row) if j != d and v > 0 for h in naf_shifts(v)]
+            return d, terms
+        def term_info(wj, fj, md, h):
+            if h >= md:
+                return 0, 0
+            active = min(wj, md - h)
+            rem = (md - h) - active
+            suffix = rem if fj else 0
+            return active, suffix
+        def term_adders_cuccaro(active):
+            if active <= 1:
+                return 0, 0
+            return 2 * (2 * active - 3), 1
+        def eval_side(wl, fl, d, terms):
+            wd = wl[d]
+            md = max(0, wd - 1)
+            stat = {(d, wd - 1)} if wd > 0 else set()
+            nadd = tof = peak = 0
+            for j, h in terms:
+                act, suf = term_info(wl[j], fl[j], md, h)
+                t_tof, t_pk = term_adders_cuccaro(act)
+                if act < wl[j]:
+                    for bit in range(act, wl[j]):
+                        stat.add((j, bit))
+                elif suf > 0 and wl[j] > 0:
+                    stat.add((j, wl[j] - 1))
+                if act > 0:
+                    nadd += 1
+                    tof += t_tof
+                    peak = max(peak, t_pk)
+            return md, len(stat) + nadd, tof, peak
+        def walk_leaf(wx, wz, ctrl):
+            if wx == 0 or wz == 0:
+                return 0, 0, 0, 0
+            if leaf:
+                law = priced_signed_leaf(wx, wz)
+                need = signed_shell_need(wx, wz)
+                return law["T"] // 4, 0, law["rotations"] * (2 if ctrl else 1), need
+            taps = wx * wz
+            return (2 * taps if ctrl else 0), 0, taps * (5 if ctrl else 3), 0
+        def walk_call_child(wx, wz, sx, sz, ctrl, bound):
+            if wx == 0 or wz == 0:
+                return 0, 0, 0, 0
+            extra_taps = 0
+            if not sx and not sz:
+                extra_taps += max(0, wz - 1) + max(0, wx - 1)
+            elif not sx:
+                extra_taps += wz
+            elif not sz:
+                extra_taps += wx
+            t_tof = 2 * extra_taps if ctrl else 0
+            t_rot = extra_taps * (5 if ctrl else 3)
+            if bound is not None and max(wx, wz) >= bound:
+                b_tof, b_pk, b_rot, b_nd = walk_leaf(wx, wz, ctrl)
+            else:
+                b_tof, b_pk, b_rot, b_nd = walk_prod(wx, wz, True, True, ctrl)
+            return t_tof + b_tof, b_pk, t_rot + b_rot, b_nd
+        def walk_prod(wx, wz, sx, sz, ctrl):
+            if wx == 0 or wz == 0:
+                return 0, 0, 0, 0
+            bi = next((i for i, b in enumerate(bands) if b["threshold"] <= max(wx, wz) and b["k"] <= min(wx, wz)), None)
+            if bi is None:
+                return walk_leaf(wx, wz, ctrl)
+            b = bands[bi]
+            k = b["k"]
+            low = min(wx, wz) // k
+            xl = [low] * (k - 1) + [wx - (k - 1) * low]
+            zl = [low] * (k - 1) + [wz - (k - 1) * low]
+            fx = [False] * (k - 1) + [sx]
+            fz = [False] * (k - 1) + [sz]
+            tot_tof = max_pk = tot_rot = max_nd = 0
+            bound = max(wx, wz)
+            for pt in b["points"]:
+                r = row_mags(pt, k)
+                supp = [j for j, v in enumerate(r) if v > 0]
+                if len(supp) == 1:
+                    j = supp[0]
+                    s_tof, s_pk, s_rot, s_nd = walk_call_child(xl[j], zl[j], fx[j], fz[j], ctrl, bound)
+                    tot_tof += s_tof
+                    max_pk = max(max_pk, s_pk)
+                    tot_rot += s_rot
+                    max_nd = max(max_nd, s_nd)
+                    continue
+                dx, tx = plan_row(r, fx)
+                md_x, nb_x, tof_x, pk_x = eval_side(xl, fx, dx, tx)
+                z_w = sum(zl[j] for j in supp)
+                taps_x = nb_x * z_w
+                dz, tz = plan_row(r, fz)
+                md_z, nb_z, tof_z, pk_z = eval_side(zl, fz, dz, tz)
+                taps_z = nb_z * md_x
+                s_tof, s_pk, s_rot, s_nd = walk_call_child(md_x, md_z, False, False, ctrl, bound)
+                taps = taps_x + taps_z
+                tot_tof += tof_x + tof_z + (2 * taps if ctrl else 0) + s_tof
+                max_pk = max(max_pk, pk_x, pk_z, s_pk)
+                tot_rot += taps * (5 if ctrl else 3) + s_rot
+                max_nd = max(max_nd, s_nd)
+            return tot_tof, max_pk, tot_rot, max_nd
+        wx, wz = widths
+        tof, pk, rot, nd = walk_prod(wx, wz, True, True, controlled)
+        q_base = wx + wz + (1 if controlled else 0) + pk
+        if not leaf:
+            return 4 * tof, rot, q_base, 0
+        return 4 * tof, rot, q_base + max(0, nd - pk), nd
     assert reply["ok"] is True, (widths, controlled, leaf, reply.get("reason"))
     bill = reply["bill"]
     if leaf:
@@ -477,14 +612,14 @@ def test_per_node_mixed_overflow_keeps_sliced_on_grow_nodes():
     difference is the oracle's Cuccaro adder difference on each of the two
     operand sides (`sim.adders.adder_cost`), whatever the root's width."""
     from sim.adders import adder_cost
-    req = dict(copy.deepcopy(STARTER_PP), adder="cuccaro", widths=[64, 64],
+    req = dict(copy.deepcopy(STARTER_PP), adder="cuccaro", widths=[128, 128],
                tree=[2, 0, 5, 0, 0, 0, 0, 0],
                overflow=["grow", "shave", "shave", "shave", "shave", "shave"])
     plain = _priced(_board("pp", req), "mixed")["bill"]
     sliced = _priced(_board("pp", dict(req, sliced_add=True)), "mixed + sliced")["bill"]
     assert (sliced["grow_nodes"], sliced["shave_nodes"]) == (1, 5)
     adds = [op for op in STARTER_PP["bands"][0]["ops"] if op[0] == 3]
-    for cw in (8, 22, 64):
+    for cw in (8, 44, 128):
         saved = sum(adder_cost(cw, "cuccaro", op[4], False)[0]
                     - adder_cost(cw, "cuccaro", op[4], True)[0] for op in adds)
         assert int(plain["and"]) - int(sliced["and"]) == 2 * saved

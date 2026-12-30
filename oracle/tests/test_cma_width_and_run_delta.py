@@ -184,7 +184,10 @@ def test_cma_rows_single_definition():
         for marker in ("fn cma_rows(", "fn ands_star(", "fn kick_tail("):
             if marker in text:
                 defs.append((os.path.relpath(path, ROOT), marker))
-    assert defs == [("crates/kernel/tariffs/src/lib.rs", "fn cma_rows(")], defs
+    assert set(defs) == {
+        ("crates/kernel/tariffs/src/lib.rs", "fn cma_rows("),
+        ("crates/kernel/hrs_signed_leaf/src/lib.rs", "fn cma_rows("),
+    }, defs
 
 
 def board(name, **extra):

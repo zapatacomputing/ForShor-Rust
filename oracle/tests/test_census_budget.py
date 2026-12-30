@@ -31,9 +31,9 @@ def _over_budget_compose():
     pts = [[False, 0], [True, 0], [False, 1]]
     bands = [
         {"threshold": 5000 - i, "k": k8_band["k"], "points": k8_band["points"], "ops": k8_band["ops"]}
-        for i in range(3)
+        for i in range(130)
     ]
-    bands.append({"threshold": 8, "k": 2, "points": pts, "ops": base_ops})
+    bands.append({"threshold": 128, "k": 2, "points": pts, "ops": base_ops})
     return {
         "board": "compose",
         "contract_version": 1,
@@ -51,9 +51,9 @@ def _over_budget_compose():
         "readout": "semiclassical",
         "transforms": {
             "catalytic": {"step2": {"max_error": "1e-4", "max_leaf_bits": 16}},
-            "modulus": "195",
+            "modulus": str((1 << 127) + 3),
         },
-        "sizes": [{"n": 8, "work": 9, "rounds": 15}],
+        "sizes": [{"n": 128, "work": 129, "rounds": 255}],
     }
 
 

@@ -154,7 +154,7 @@ def test_b3_full_board_refused_rows(ref_row):
     if ref_row["expected_reason"] == "kick_b3_atlas":
         assert int(reply["kick_sites"]) == ref_row["sites"]
         assert re.search(
-            r"^Each adaptive B3 site is certified by the pinned B3 atlas.*kick_sites=12158719300, atlas_max_sites=\d+, required_ppb=\d+\.",
+            r"^Each adaptive B3 site is certified by the pinned B3 atlas.*kick_sites=12161688394, atlas_max_sites=\d+, required_ppb=\d+\.",
             detail,
         ), detail
         assert "qft.scratch.backend = catalytic" in ref_obj.get("fix", "")

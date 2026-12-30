@@ -1,1 +1,1929 @@
-{"binding":{"board":"compose","contract_version":1,"modules":{"g":{"bands":[{"k":2,"ops":[[4,0],[2,1],[3,0,1,0,0],[4,0],[2,1],[3,0,1,0,0],[3,0,1,0,0],[4,0],[3,0,1,1,0]],"points":[[false,0],[false,-1],[false,1]],"threshold":8}],"mode":"PhaseProduct","overflow":"grow"},"s":{"bands":[{"k":2,"ops":[[4,0],[2,1],[3,0,1,0,0],[4,0],[2,1],[3,0,1,0,0],[3,0,1,0,0],[4,0],[3,0,1,1,0]],"points":[[false,0],[false,-1],[false,1]],"threshold":8}],"mode":"PhaseProduct","overflow":"shave"}},"multiplier":"reference","readout":"semiclassical","sizes":[{"n":16,"rounds":8,"work":24},{"n":128,"rounds":255,"work":160},{"n":2048,"rounds":4095,"work":2347}],"use":{"default":"g","step2":"s","step4":"s"}},"binding_sha256":"0e0f4cbf2b5967f2444401d7044e514cb6d10f9cad494ffa232f025ad0d30496","board":"compose","circuit_ir":{"circuit_ir_sha256":"b960de7e613d38c9965f308ef732243f718fe970bfcf0f002ae1fa5676572e5c","engine_id":"forshor_rust_compose","live_qubits":140,"ops":[{"ctrl0_reg":0,"ctrl1_reg":1,"label":"compose_modmul_phase_product","live_ancilla_peak":108,"op_code":11,"op_kind":"ordered_two_ctrl_mod_step","ordered_ctrl_sense":1,"repeat_count":1,"rotations_each":133151,"target_reg":2,"toffoli_and_each":736920,"under_coherent_control":false,"width_bits":16},{"ctrl0_reg":0,"ctrl1_reg":0,"label":"compose_semiclassical_iqft","live_ancilla_peak":0,"op_code":8,"op_kind":"semiclassical_qft","ordered_ctrl_sense":0,"repeat_count":1,"rotations_each":0,"target_reg":3,"toffoli_and_each":0,"under_coherent_control":false,"width_bits":16}],"peak_ancilla_qubits":108,"persistent_qubits":32,"schema_version":"forshor.circuit_ir/v1","t_per_rot":77,"toffoli_to_t":4,"total_rotations":133151,"total_t_per_shot":13200307,"total_toffoli_and":736920},"circuit_ir_check":{"bill_T":13161649.625062183,"ir_T":13200307,"ok":true,"rotations_equal":true,"t_rule":"bill_T <= ir_T <= bill_T + rotations (whole T per rotation; base_T below a multiple of 4 is carried per rotation)","toffoli_and_equal":true},"derived_pool_ppb":4999999,"edition":"3a3d63ee1388500041d12c13e06f64686c4f6b242778cd23da82b0956edeedae","evaluations":[{"additional_loss_ceiling_ppb":4999999,"additional_loss_exact_units60":"4999999000000000000000000000000000000000000000000000000000","derived_pool_ppb":4999999,"input":{"n":16,"rounds":8,"work":24},"instances":[{"Q":212,"Q_live":140,"charges":{"base_T":"2947680","rotations":"133151"},"contracts":{"base_capacity":{"data":40,"exponent":0,"scratch":53,"work":32},"historical_eligibility":"not_inferred","logical_ledger":"calculated","pricing":"model_only","reserve_claims":{"data":{"data":11,"step1":40,"step2":1,"step5":39},"exponent":{},"scratch":{"scratch":53,"step4":1},"work":{"step1":32,"step2":1,"step4":1,"step5":32,"work":24}},"scope":"selected comparator owner maxima before static floors and additional transform windows","transform_evidence":null,"whole_program_proof":"open"},"dimensions":{"n":16,"rounds":8,"work":24},"error":{"checked_iqft_units":"0","combined_ceiling_ppb":4999999,"conditional_residual_ppb":4999999,"conditional_transform_ppb":0,"exact":{"items":[{"ceiling_ppb":4999999,"item":"rotation_pool","units":"4999999000000000000000000000000000000000000000000000000000"}],"rule":"triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds","strictly_below_5e-3":true,"total_units":"4999999000000000000000000000000000000000000000000000000000","unit":"10^-60"},"iqft_ceiling_ppb":0,"limit_ppb":null,"scope":"conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.","unit":"2^-128","within_limit":null},"ledger":{"Q_disjoint":212,"Q_live":140,"disjoint_extra":126,"disjoint_half_open":{"data":[0,17],"data_reserve":[86,126],"exponent":[85,86],"exponent_reserve":[211,211],"flag":[84,85],"scratch":[41,84],"scratch_reserve":[158,211],"serial_temporaries":[211,212],"work":[17,41],"work_reserve":[126,158]},"live_extra":54,"parts":[{"base_T":"273152","count":8,"per_call":{"base_T":"34144","rotations":"324"},"phase_extra":54,"reference":{"available":[39,31],"candidate":{"copies":1,"padding_wide_narrow":[0,8],"reserve_wide_narrow":[23,23],"side":25,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":34144,"count":1,"rotations":324,"xw":25,"zw":25}],"kernel":"grow","nominal_extra":54,"owners":["data","work"],"placement":"balanced","plain_reserve":[39,31],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":54,"xw":17,"zw":25},"role":"step1","rotations":"2592"},{"base_T":"273152","count":8,"per_call":{"base_T":"34144","rotations":"324"},"phase_extra":53,"reference":{"available":[39,31],"candidate":{"copies":1,"padding_wide_narrow":[0,7],"reserve_wide_narrow":[23,23],"side":25,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":34144,"count":1,"rotations":324,"xw":25,"zw":25}],"kernel":"grow","nominal_extra":53,"owners":["data","work"],"placement":"balanced","plain_reserve":[38,31],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":53,"xw":18,"zw":25},"role":"step5","rotations":"2592"},{"base_T":"4608","count":8,"per_call":{"base_T":"576","rotations":"1875"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":304,"CP":625,"LIN":330,"NL":12,"TOF":144},"kernel":"internal_borrow","owners":["work","data"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[24,17],"xw":25,"zw":18},"role":"step2","rotations":"15000"},{"base_T":"37888","count":16,"per_call":{"base_T":"2368","rotations":"5157"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":1248,"CP":1719,"LIN":974,"NL":26,"TOF":592},"kernel":"internal_borrow","owners":["work","scratch"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[24,43],"xw":25,"zw":44},"role":"step4","rotations":"82512"},{"base_T":"109568","count":16,"per_call":{"base_T":"6848","rotations":"125"},"phase_extra":39,"reference":{"controlled":false,"half_reserves":[6,5],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":16,"workspace":11,"xw":17,"zw":0},"role":"data","rotations":"2000"},{"base_T":"238080","count":16,"per_call":{"base_T":"14880","rotations":"240"},"phase_extra":40,"reference":{"controlled":false,"half_reserves":[12,12],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":23,"workspace":24,"xw":24,"zw":0},"role":"work","rotations":"3840"},{"base_T":"0","count":7,"per_call":{"base_T":"0","rotations":"1"},"phase_extra":0,"reference":{"kernel":"one_rotation","recycled_control":true},"role":"feedback","rotations":"7"},{"base_T":"1920512","count":32,"per_call":{"base_T":"60016","rotations":"769"},"phase_extra":47,"reference":{"controlled":false,"half_reserves":[27,26],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":42,"workspace":53,"xw":43,"zw":0},"role":"scratch","rotations":"24608"},{"base_T":"90720","count":8,"per_call":{"base_T":"11340","rotations":"0"},"phase_extra":3,"reference":{"adder":"cuccaro","adders":"363","kernel":"template","negate_toffoli":"412","negations":6,"scratch_width":43},"role":"own","rotations":"0"}],"register_convention":"data includes carry; additional reserves; excludes synthesis ancilla","registers":86,"reserve_need":{"data":40,"exponent":0,"scratch":53,"work":32},"scratch":43},"price":{"T_model":13161649.625062183,"aggregation":"deterministic_model","assumption":"residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings.","kind":"model_only","pool_ppb":4999999,"role_prices":{"data":{"T_model":153419.34533067243,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"2000"},"feedback":{"T_model":536.9677086573535,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"7"},"scratch":{"T_model":1887671.6249485936,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"24608"},"step1":{"T_model":198831.47154855146,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"2592"},"step2":{"T_model":1150645.0899800432,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"15000"},"step4":{"T_model":6329468.510962222,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"82512"},"step5":{"T_model":198831.47154855146,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"2592"},"work":{"T_model":294565.14303489105,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/133151000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":76.70967266533621,"rotations":"3840"}},"shared_rotations":"133151","unassigned_ppb":0,"used_ppb":4999999},"refinement":{"active_end_exclusive":true,"application":"conditional","checked":["ordered_site_widths","control_and_owner_binding","kernel_identity","multiplicity","reserve_capacity","readout_dependency"],"direction_scope":"required consumer labels; not proofs of emitted forward, controlled or adjoint operations","dyadic_precision_guard":false,"leaf_core_geometry":false,"open":["clean initialized quantum basis and spare wires","operator identity, restoration and ancilla cleanup of each selected arithmetic lowerer","selected schedule and decoder realize the reference order event","aligned per-occurrence synthesis errors and full-state norm premises"],"owner_intervals":"partition_checked","power_index":"e=m-1-i","power_rule":"a^(2^e) mod N, 0<=i<m","registers":{"data":{"active":[0,16],"capacity":41,"reserve_segments":[[16,17],[86,126]]},"exponent":{"active":[85,86],"capacity":0,"reserve_segments":[[211,211]]},"flag":84,"scratch":{"active":[41,84],"capacity":53,"reserve_segments":[[158,211]]},"work":{"active":[17,41],"capacity":32,"reserve_segments":[[126,158]]}},"whole_lowering_verified":false},"synthesis_ancilla":false,"synthesis_half_open":[212,212],"workspace":{"convention":"Q_live retains the conservative candidate floor; selected_site_Q excludes rejected product proposals only where separable","policy_floor_Q":140,"rejected_larger_candidates":[],"selected_site_Q":140}}],"order_finding_board":false,"verified_factor_bound":null},{"additional_loss_ceiling_ppb":4999999,"additional_loss_exact_units60":"4999999000000000000000000000000000000000000000000000000000","derived_pool_ppb":4999999,"input":{"n":128,"rounds":255,"work":160},"instances":[{"Q":1540,"Q_live":680,"charges":{"base_T":"3395497380","rotations":"123411329"},"contracts":{"base_capacity":{"data":256,"exponent":0,"scratch":477,"work":224},"historical_eligibility":"not_inferred","logical_ledger":"calculated","pricing":"model_only","reserve_claims":{"data":{"data":95,"step1":256,"step2":1,"step5":255},"exponent":{},"scratch":{"scratch":477,"step4":1},"work":{"step1":224,"step2":1,"step4":1,"step5":224,"work":224}},"scope":"selected comparator owner maxima before static floors and additional transform windows","transform_evidence":null,"whole_program_proof":"open"},"dimensions":{"n":128,"rounds":255,"work":160},"error":{"checked_iqft_units":"0","combined_ceiling_ppb":4999999,"conditional_residual_ppb":4999999,"conditional_transform_ppb":0,"exact":{"items":[{"ceiling_ppb":4999999,"item":"rotation_pool","units":"4999999000000000000000000000000000000000000000000000000000"}],"rule":"triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds","strictly_below_5e-3":true,"total_units":"4999999000000000000000000000000000000000000000000000000000","unit":"10^-60"},"iqft_ceiling_ppb":0,"limit_ppb":null,"scope":"conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.","unit":"2^-128","within_limit":null},"ledger":{"Q_disjoint":1540,"Q_live":680,"disjoint_extra":958,"disjoint_half_open":{"data":[0,129],"data_reserve":[582,838],"exponent":[581,582],"exponent_reserve":[1539,1539],"flag":[580,581],"scratch":[289,580],"scratch_reserve":[1062,1539],"serial_temporaries":[1539,1540],"work":[129,289],"work_reserve":[838,1062]},"live_extra":98,"parts":[{"base_T":"252144000","count":255,"per_call":{"base_T":"988800","rotations":"8748"},"phase_extra":98,"reference":{"available":[255,223],"candidate":{"copies":1,"padding_wide_narrow":[0,32],"reserve_wide_narrow":[223,223],"side":161,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":988800,"count":1,"rotations":8748,"xw":161,"zw":161}],"kernel":"grow","nominal_extra":98,"owners":["data","work"],"placement":"balanced","plain_reserve":[255,223],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":98,"xw":129,"zw":161},"role":"step1","rotations":"2230740"},{"base_T":"252144000","count":255,"per_call":{"base_T":"988800","rotations":"8748"},"phase_extra":97,"reference":{"available":[255,223],"candidate":{"copies":1,"padding_wide_narrow":[0,31],"reserve_wide_narrow":[223,223],"side":161,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":988800,"count":1,"rotations":8748,"xw":161,"zw":161}],"kernel":"grow","nominal_extra":97,"owners":["data","work"],"placement":"balanced","plain_reserve":[254,223],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":97,"xw":130,"zw":161},"role":"step5","rotations":"2230740"},{"base_T":"8918880","count":255,"per_call":{"base_T":"34976","rotations":"65697"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":17944,"CP":21899,"LIN":10204,"NL":130,"TOF":8744},"kernel":"internal_borrow","owners":["work","data"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[160,129],"xw":161,"zw":130},"role":"step2","rotations":"16752735"},{"base_T":"42921600","count":510,"per_call":{"base_T":"84160","rotations":"145353"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":43536,"CP":48451,"LIN":24676,"NL":386,"TOF":21040},"kernel":"internal_borrow","owners":["work","scratch"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[160,291],"xw":161,"zw":292},"role":"step4","rotations":"74130030"},{"base_T":"172449360","count":510,"per_call":{"base_T":"338136","rotations":"3303"},"phase_extra":57,"reference":{"controlled":false,"half_reserves":[48,47],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":128,"workspace":95,"xw":129,"zw":0},"role":"data","rotations":"1684530"},{"base_T":"358868640","count":510,"per_call":{"base_T":"703664","rotations":"7324"},"phase_extra":60,"reference":{"controlled":false,"half_reserves":[112,112],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":159,"workspace":224,"xw":160,"zw":0},"role":"work","rotations":"3735240"},{"base_T":"0","count":254,"per_call":{"base_T":"0","rotations":"1"},"phase_extra":0,"reference":{"kernel":"one_rotation","recycled_control":true},"role":"feedback","rotations":"254"},{"base_T":"2287729440","count":1020,"per_call":{"base_T":"2242872","rotations":"22203"},"phase_extra":67,"reference":{"controlled":false,"half_reserves":[239,238],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":290,"workspace":477,"xw":291,"zw":0},"role":"scratch","rotations":"22647060"},{"base_T":"20321460","count":255,"per_call":{"base_T":"79692","rotations":"0"},"phase_extra":3,"reference":{"adder":"cuccaro","adders":"2571","kernel":"template","negate_toffoli":"2892","negations":6,"scratch_width":291},"role":"own","rotations":"0"}],"register_convention":"data includes carry; additional reserves; excludes synthesis ancilla","registers":582,"reserve_need":{"data":256,"exponent":0,"scratch":477,"work":224},"scratch":291},"price":{"T_model":16602666187.60747,"aggregation":"deterministic_model","assumption":"residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings.","kind":"model_only","pool_ppb":4999999,"role_prices":{"data":{"T_model":180274147.04754546,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"1684530"},"feedback":{"T_model":27182.438632779795,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"254"},"scratch":{"T_model":2423631175.838118,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"22647060"},"step1":{"T_model":238728162.03026456,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"2230740"},"step2":{"T_model":1792835397.908355,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"16752735"},"step4":{"T_model":7933208627.248524,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"74130030"},"step5":{"T_model":238728162.03026456,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"2230740"},"work":{"T_model":399735953.0657653,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/123411329000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":107.01747493220391,"rotations":"3735240"}},"shared_rotations":"123411329","unassigned_ppb":0,"used_ppb":4999999},"refinement":{"active_end_exclusive":true,"application":"conditional","checked":["ordered_site_widths","control_and_owner_binding","kernel_identity","multiplicity","reserve_capacity","readout_dependency"],"direction_scope":"required consumer labels; not proofs of emitted forward, controlled or adjoint operations","dyadic_precision_guard":false,"leaf_core_geometry":false,"open":["clean initialized quantum basis and spare wires","operator identity, restoration and ancilla cleanup of each selected arithmetic lowerer","selected schedule and decoder realize the reference order event","aligned per-occurrence synthesis errors and full-state norm premises"],"owner_intervals":"partition_checked","power_index":"e=m-1-i","power_rule":"a^(2^e) mod N, 0<=i<m","registers":{"data":{"active":[0,128],"capacity":257,"reserve_segments":[[128,129],[582,838]]},"exponent":{"active":[581,582],"capacity":0,"reserve_segments":[[1539,1539]]},"flag":580,"scratch":{"active":[289,580],"capacity":477,"reserve_segments":[[1062,1539]]},"work":{"active":[129,289],"capacity":224,"reserve_segments":[[838,1062]]}},"whole_lowering_verified":false},"synthesis_ancilla":false,"synthesis_half_open":[1540,1540],"workspace":{"convention":"Q_live retains the conservative candidate floor; selected_site_Q excludes rejected product proposals only where separable","policy_floor_Q":680,"rejected_larger_candidates":[],"selected_site_Q":680}}],"order_finding_board":false,"verified_factor_bound":null},{"additional_loss_ceiling_ppb":4999999,"additional_loss_exact_units60":"4999999000000000000000000000000000000000000000000000000000","derived_pool_ppb":4999999,"input":{"n":2048,"rounds":4095,"work":2347},"instances":[{"Q":24580,"Q_live":9195,"charges":{"base_T":"5306070418740","rotations":"164933410004"},"contracts":{"base_capacity":{"data":4096,"exponent":0,"scratch":7890,"work":3797},"historical_eligibility":"not_inferred","logical_ledger":"calculated","pricing":"model_only","reserve_claims":{"data":{"data":1535,"step1":4096,"step2":1,"step5":4095},"exponent":{},"scratch":{"scratch":7890,"step4":1},"work":{"step1":3797,"step2":1,"step4":1,"step5":3797,"work":3797}},"scope":"selected comparator owner maxima before static floors and additional transform windows","transform_evidence":null,"whole_program_proof":"open"},"dimensions":{"n":2048,"rounds":4095,"work":2347},"error":{"checked_iqft_units":"0","combined_ceiling_ppb":4999999,"conditional_residual_ppb":4999999,"conditional_transform_ppb":0,"exact":{"items":[{"ceiling_ppb":4999999,"item":"rotation_pool","units":"4999999000000000000000000000000000000000000000000000000000"}],"rule":"triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds","strictly_below_5e-3":true,"total_units":"4999999000000000000000000000000000000000000000000000000000","unit":"10^-60"},"iqft_ceiling_ppb":0,"limit_ppb":null,"scope":"conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.","unit":"2^-128","within_limit":null},"ledger":{"Q_disjoint":24580,"Q_live":9195,"disjoint_extra":15784,"disjoint_half_open":{"data":[0,2049],"data_reserve":[8796,12892],"exponent":[8795,8796],"exponent_reserve":[24579,24579],"flag":[8794,8795],"scratch":[4396,8794],"scratch_reserve":[16689,24579],"serial_temporaries":[24579,24580],"work":[2049,4396],"work_reserve":[12892,16689]},"live_extra":399,"parts":[{"base_T":"337895026560","count":4095,"per_call":{"base_T":"82514048","rotations":"708588"},"phase_extra":399,"reference":{"available":[4095,3796],"candidate":{"copies":1,"padding_wide_narrow":[0,299],"reserve_wide_narrow":[3796,3796],"side":2348,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":82514048,"count":1,"rotations":708588,"xw":2348,"zw":2348}],"kernel":"grow","nominal_extra":399,"owners":["data","work"],"placement":"balanced","plain_reserve":[4095,3796],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":399,"xw":2049,"zw":2348},"role":"step1","rotations":"2901667860"},{"base_T":"337895026560","count":4095,"per_call":{"base_T":"82514048","rotations":"708588"},"phase_extra":398,"reference":{"available":[4095,3796],"candidate":{"copies":1,"padding_wide_narrow":[0,298],"reserve_wide_narrow":[3796,3796],"side":2348,"wide_first":"z"},"controlled":true,"expansion":[{"base_T":82514048,"count":1,"rotations":708588,"xw":2348,"zw":2348}],"kernel":"grow","nominal_extra":398,"owners":["data","work"],"placement":"balanced","plain_reserve":[4094,3796],"request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","selected_extra":398,"xw":2050,"zw":2348},"role":"step5","rotations":"2901667860"},{"base_T":"14572434240","count":4095,"per_call":{"base_T":"3558592","rotations":"5802288"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":1818192,"CP":1934096,"LIN":914472,"NL":9759,"TOF":889648},"kernel":"internal_borrow","owners":["work","data"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[2347,2049],"xw":2348,"zw":2050},"role":"step2","rotations":"23760369360"},{"base_T":"57985200000","count":8190,"per_call":{"base_T":"7080000","rotations":"11496507"},"phase_extra":0,"reference":{"controlled":false,"counters":{"CCP":0,"CNOT":3624176,"CP":3832169,"LIN":1830412,"NL":21078,"TOF":1770000},"kernel":"internal_borrow","owners":["work","scratch"],"ratio":1,"request_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","unsigned_strip":[2347,4398],"xw":2348,"zw":4399},"role":"step4","rotations":"94156392330"},{"base_T":"292568487120","count":8190,"per_call":{"base_T":"35722648","rotations":"273783"},"phase_extra":81,"reference":{"controlled":false,"half_reserves":[768,767],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":2048,"workspace":1535,"xw":2049,"zw":0},"role":"data","rotations":"2242282770"},{"base_T":"606304717200","count":8190,"per_call":{"base_T":"74029880","rotations":"680155"},"phase_extra":91,"reference":{"controlled":false,"half_reserves":[1899,1898],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":2346,"workspace":3797,"xw":2347,"zw":0},"role":"work","rotations":"5570469450"},{"base_T":"0","count":4094,"per_call":{"base_T":"0","rotations":"1"},"phase_extra":0,"reference":{"kernel":"one_rotation","recycled_control":true},"role":"feedback","rotations":"4094"},{"base_T":"3653022260160","count":16380,"per_call":{"base_T":"223017232","rotations":"2039106"},"phase_extra":100,"reference":{"controlled":false,"half_reserves":[3945,3945],"kernel":"grow","request_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","signed_twiddles":4397,"workspace":7890,"xw":4398,"zw":0},"role":"scratch","rotations":"33400556280"},{"base_T":"5827266900","count":4095,"per_call":{"base_T":"1423020","rotations":"0"},"phase_extra":3,"reference":{"adder":"cuccaro","adders":"39267","kernel":"template","negate_toffoli":"52748","negations":6,"scratch_width":4398},"role":"own","rotations":"0"}],"register_convention":"data includes carry; additional reserves; excludes synthesis ancilla","registers":8796,"reserve_need":{"data":4096,"exponent":0,"scratch":7890,"work":3797},"scratch":4398},"price":{"T_model":28223381160576.395,"aggregation":"deterministic_model","assumption":"residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings.","kind":"model_only","pool_ppb":4999999,"role_prices":{"data":{"T_model":311562654345.8321,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"2242282770"},"feedback":{"T_model":568856.6687295361,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"4094"},"scratch":{"T_model":4640969511273.617,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"33400556280"},"step1":{"T_model":403183466682.746,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"2901667860"},"step2":{"T_model":3301476444043.219,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"23760369360"},"step4":{"T_model":13082924201376.416,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"94156392330"},"step5":{"T_model":403183466682.746,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"2901667860"},"work":{"T_model":774010428575.1469,"implementation_error":"requires per-occurrence evidence","method":"ross_selinger","owner":"shared","per_occurrence":"4999999/164933410004000000000","pricing":"model","rate_kind":"deterministic_fit","rate_model":138.94886876637423,"rotations":"5570469450"}},"shared_rotations":"164933410004","unassigned_ppb":0,"used_ppb":4999999},"refinement":{"active_end_exclusive":true,"application":"conditional","checked":["ordered_site_widths","control_and_owner_binding","kernel_identity","multiplicity","reserve_capacity","readout_dependency"],"direction_scope":"required consumer labels; not proofs of emitted forward, controlled or adjoint operations","dyadic_precision_guard":false,"leaf_core_geometry":false,"open":["clean initialized quantum basis and spare wires","operator identity, restoration and ancilla cleanup of each selected arithmetic lowerer","selected schedule and decoder realize the reference order event","aligned per-occurrence synthesis errors and full-state norm premises"],"owner_intervals":"partition_checked","power_index":"e=m-1-i","power_rule":"a^(2^e) mod N, 0<=i<m","registers":{"data":{"active":[0,2048],"capacity":4097,"reserve_segments":[[2048,2049],[8796,12892]]},"exponent":{"active":[8795,8796],"capacity":0,"reserve_segments":[[24579,24579]]},"flag":8794,"scratch":{"active":[4396,8794],"capacity":7890,"reserve_segments":[[16689,24579]]},"work":{"active":[2049,4396],"capacity":3797,"reserve_segments":[[12892,16689]]}},"whole_lowering_verified":false},"synthesis_ancilla":false,"synthesis_half_open":[24580,24580],"workspace":{"convention":"Q_live retains the conservative candidate floor; selected_site_Q excludes rejected product proposals only where separable","policy_floor_Q":9195,"rejected_larger_candidates":[],"selected_site_Q":9195}}],"order_finding_board":true,"verified_factor_bound":null}],"hosted_verdict":false,"input_sha256":"711bba850c18d9d01d5e87ebd84ed2e8b1efe83526cc18b3f4ed76ed738f0f43","ok":true,"plan":{"budget":{"checks_at_binding":"actual multiplicity, zero-use shares, direct grid, Fourier error and joint cap","limit_ppb":null,"metric":"per-occurrence aligned operator norm on normalized joint states, or a separately justified event-loss transfer for channels","pool_ppb":5000000,"roles":{"data":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"feedback":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"scratch":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"step1":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"step2":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"step4":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"step5":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"},"work":{"explicit_share_ppb":null,"method":"ross_selinger","tolerance_pool":"shared"}},"shared_ppb":5000000},"contract_version":1,"contracts":{"data":{"binding_sha256":"8080ccb5fc5bf0b846e40cc79ae5da85d103edc8311bd77a20da8b25c90d701f","consumer":{"control":false,"directions":"forward_and_adjoint","family":"split_fourier","multiplicity":"2m","operands":["data"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"data","version":1,"widths":["n+1"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"g","provider":{"family":"grow_bands","leaf_method":"ordinary","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scratch_negation":false,"sliced_add":false},"structural":"checked"},"scratch":{"binding_sha256":"3dcfe42d508b4cce526910ee40789f25aa1d3466372cce1394c71a96ed970ff4","consumer":{"control":false,"directions":"forward_and_adjoint","family":"split_fourier","multiplicity":"4m","operands":["scratch"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"scratch","version":1,"widths":["n+w+3"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"g","provider":{"family":"grow_bands","leaf_method":"ordinary","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scratch_negation":false,"sliced_add":false},"structural":"checked"},"step1":{"binding_sha256":"3bf29ad7c297c70623a6530118a27c5aaa5da9e620ad26230eb134475cf79e81","consumer":{"control":true,"directions":"forward","family":"phase_product","multiplicity":"m","operands":["data","work"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"step1","version":1,"widths":["n+1","w+1"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"g","provider":{"family":"grow_bands","leaf_method":"ordinary","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scratch_negation":false,"sliced_add":false},"structural":"checked"},"step2":{"binding_sha256":"5e5c7db9ed4640239126e76c06cdf92c6af343ba97659cb841ec4206f5d70e4f","consumer":{"control":false,"directions":"forward","family":"phase_product","multiplicity":"m","operands":["work","data"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"step2","version":1,"widths":["w+1","n+2"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"s","provider":{"family":"internal_borrow","leaf_method":"ordinary","program_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","scratch_negation":false,"sliced_add":false},"structural":"checked"},"step4":{"binding_sha256":"b12674f1a74642d8faf4419f1915c8f8994788c2870a81712fd9c957dc9cd667","consumer":{"control":false,"directions":"forward_and_adjoint","family":"phase_product","multiplicity":"2m","operands":["work","scratch"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"step4","version":1,"widths":["w+1","n+w+4"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"s","provider":{"family":"internal_borrow","leaf_method":"ordinary","program_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","scratch_negation":false,"sliced_add":false},"structural":"checked"},"step5":{"binding_sha256":"a6a2dc299dab5f99a45646b68c9f3b7b6a21cf49ceefbfb31a105846d34f1cbe","consumer":{"control":true,"directions":"adjoint","family":"phase_product","multiplicity":"m","operands":["data","work"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"step5","version":1,"widths":["n+2","w+1"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"g","provider":{"family":"grow_bands","leaf_method":"ordinary","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scratch_negation":false,"sliced_add":false},"structural":"checked"},"work":{"binding_sha256":"62d16823bc76f525de509d5d7504bca09d6e301f669c8b7b8be0a5cd71ba6634","consumer":{"control":false,"directions":"forward_and_adjoint","family":"split_fourier","multiplicity":"2m","operands":["work"],"requires":{"phase":"preserve relative phase on the joint state, including controls","restoration":"restore borrowed operands and release clean temporaries","workspace":"disjoint simultaneous owners; reuse only after last use and restoration"},"site":"work","version":1,"widths":["w"]},"formal":"local implementation and restoration obligations remain","geometry":"at_substitution","historical_eligibility":"not_inferred","owner":"g","provider":{"family":"grow_bands","leaf_method":"ordinary","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scratch_negation":false,"sliced_add":false},"structural":"checked"}},"domain":{"batch":"omit sizes or supply 1..16 entries","n":"2 <= n < work","substitution":"per-kernel count and placement guards checked at actual widths","widths":"n+work+4 and rounds <= 2^20; positive rounds"},"exponent":"causal_feedback","interfaces":{"data":"transform(n+1) and adjoint","layout":"disjoint static reserves plus sequential arithmetic and synthesis temporary budgets","own":"fixed one-qubit-scratch add/negate shell","rounds":"repeat body m times; use fresh control only after measurement and reset","scratch":"two transform(n+w+3) / adjoint pairs","step1":"controlled PP(n+1,w+1)","step2":"PP(w+1,n+2)","step4":"PP(w+1,n+w+4) twice","step5":"controlled PP(n+2,w+1)","work":"transform(w) and adjoint"},"modules":{"g":{"kernel":"grow_bands","program_sha256":"88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd","scope":"structural validation; implementation qualification separate","source":"inline"},"s":{"kernel":"internal_borrow","program_sha256":"e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a","scope":"structural validation; implementation qualification separate","source":"inline"}},"owners":{"data":"g","scratch":"g","step1":"g","step2":"s","step4":"s","step5":"g","work":"g"},"power_order":"descending","readout":"semiclassical","symbolic":{"body":[{"controlled":true,"per_round":1,"role":"step1","slot":"load","x":"n+1","z":"w+1"},{"controlled":false,"per_round":1,"role":"work","slot":"qft1","x":"w","z":"0"},{"controlled":false,"per_round":2,"role":"data","slot":"qft2","x":"n+1","z":"0"},{"controlled":false,"per_round":1,"role":"step2","slot":"subtract","x":"w+1","z":"n+2"},{"controlled":false,"per_round":4,"role":"scratch","slot":"scratchCT","x":"n+w+3","z":"0"},{"controlled":false,"per_round":2,"role":"step4","slot":"compare","x":"w+1","z":"n+w+4"},{"controlled":false,"per_round":1,"role":"work","slot":"qft5","x":"w","z":"0"},{"controlled":true,"per_round":1,"role":"step5","slot":"unload","x":"n+2","z":"w+1"}],"repeat":"m","scope":"grouped charge and placement expressions; not an emitted gate stream","tail_calls":1},"transforms":{"additional_synthesis_sites":[],"base":null,"budget_rule":"residual and preparation synthesis share the pool; add kick deviation, catalytic reservation and any IQFT ceiling outside that pool","catalytic":null,"comparator":{"kind":"scratch"},"fourier":null,"joint_semantics":"distinct gradient states, serial calls, no cross-family reuse; charges conditional on restoration","kick":null,"modulus":null}},"plan_sha256":"26af66011bf1c4dae2e1db8cd9a8d4ee210914e6424fca48a7b5e19bfd09f549","profile":"ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2","qualified":false,"state":"composition_evaluation"}
+{
+ "binding": {
+  "board": "compose",
+  "contract_version": 1,
+  "modules": {
+   "g": {
+    "bands": [
+     {
+      "k": 2,
+      "ops": [
+       [
+        4,
+        0
+       ],
+       [
+        2,
+        1
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        4,
+        0
+       ],
+       [
+        2,
+        1
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        4,
+        0
+       ],
+       [
+        3,
+        0,
+        1,
+        1,
+        0
+       ]
+      ],
+      "points": [
+       [
+        false,
+        0
+       ],
+       [
+        false,
+        -1
+       ],
+       [
+        false,
+        1
+       ]
+      ],
+      "threshold": 8
+     }
+    ],
+    "mode": "PhaseProduct",
+    "overflow": "grow"
+   },
+   "s": {
+    "bands": [
+     {
+      "k": 2,
+      "ops": [
+       [
+        4,
+        0
+       ],
+       [
+        2,
+        1
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        4,
+        0
+       ],
+       [
+        2,
+        1
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        3,
+        0,
+        1,
+        0,
+        0
+       ],
+       [
+        4,
+        0
+       ],
+       [
+        3,
+        0,
+        1,
+        1,
+        0
+       ]
+      ],
+      "points": [
+       [
+        false,
+        0
+       ],
+       [
+        false,
+        -1
+       ],
+       [
+        false,
+        1
+       ]
+      ],
+      "threshold": 8
+     }
+    ],
+    "mode": "PhaseProduct",
+    "overflow": "shave"
+   }
+  },
+  "multiplier": "reference",
+  "readout": "semiclassical",
+  "sizes": [
+   {
+    "n": 128,
+    "rounds": 255,
+    "work": 160
+   },
+   {
+    "n": 2048,
+    "rounds": 4096,
+    "work": 2347
+   }
+  ],
+  "use": {
+   "default": "g",
+   "step2": "s",
+   "step4": "s"
+  }
+ },
+ "binding_sha256": "92ffa8ccc87eee56f05ac05bddea6b3d80d49895a6137fca05a13420aa2a804a",
+ "board": "compose",
+ "circuit_ir": {
+  "circuit_ir_sha256": "5bc8a52134801830f62caba0e602e04744de7b3120c951cbf77462b91a63d834",
+  "engine_id": "forshor_rust_compose",
+  "live_qubits": 680,
+  "ops": [
+   {
+    "ctrl0_reg": 0,
+    "ctrl1_reg": 1,
+    "label": "compose_modmul_phase_product",
+    "live_ancilla_peak": 424,
+    "op_code": 11,
+    "op_kind": "ordered_two_ctrl_mod_step",
+    "ordered_ctrl_sense": 1,
+    "repeat_count": 1,
+    "rotations_each": 123411329,
+    "target_reg": 2,
+    "toffoli_and_each": 848874345,
+    "under_coherent_control": false,
+    "width_bits": 128
+   },
+   {
+    "ctrl0_reg": 0,
+    "ctrl1_reg": 0,
+    "label": "compose_semiclassical_iqft",
+    "live_ancilla_peak": 0,
+    "op_code": 8,
+    "op_kind": "semiclassical_qft",
+    "ordered_ctrl_sense": 0,
+    "repeat_count": 1,
+    "rotations_each": 0,
+    "target_reg": 3,
+    "toffoli_and_each": 0,
+    "under_coherent_control": false,
+    "width_bits": 128
+   }
+  ],
+  "peak_ancilla_qubits": 424,
+  "persistent_qubits": 256,
+  "schema_version": "forshor.circuit_ir/v1",
+  "t_per_rot": 108,
+  "toffoli_to_t": 4,
+  "total_rotations": 123411329,
+  "total_t_per_shot": 16723920912,
+  "total_toffoli_and": 848874345
+ },
+ "circuit_ir_check": {
+  "bill_T": 16602666187.60747,
+  "ir_T": 16723920912,
+  "ok": true,
+  "rotations_equal": true,
+  "t_rule": "bill_T <= ir_T <= bill_T + rotations (whole T per rotation; base_T below a multiple of 4 is carried per rotation)",
+  "toffoli_and_equal": true
+ },
+ "derived_pool_ppb": 4999999,
+ "edition": "53a8e3b793148fce94f8fc3227702a5d2b1fe677a57993c7bbaa4a82dc84edf5",
+ "evaluations": [
+  {
+   "additional_loss_ceiling_ppb": 4999999,
+   "additional_loss_exact_units60": "4999999000000000000000000000000000000000000000000000000000",
+   "derived_pool_ppb": 4999999,
+   "geometry_instance": false,
+   "input": {
+    "n": 128,
+    "rounds": 255,
+    "work": 160
+   },
+   "instances": [
+    {
+     "Q": 1540,
+     "Q_live": 680,
+     "charges": {
+      "base_T": "3395497380",
+      "rotations": "123411329"
+     },
+     "contracts": {
+      "base_capacity": {
+       "data": 256,
+       "exponent": 0,
+       "scratch": 477,
+       "work": 224
+      },
+      "historical_eligibility": "not_inferred",
+      "logical_ledger": "calculated",
+      "pricing": "model_only",
+      "reserve_claims": {
+       "data": {
+        "data": 95,
+        "step1": 256,
+        "step2": 1,
+        "step5": 255
+       },
+       "exponent": {},
+       "scratch": {
+        "scratch": 477,
+        "step4": 1
+       },
+       "work": {
+        "step1": 224,
+        "step2": 1,
+        "step4": 1,
+        "step5": 224,
+        "work": 224
+       }
+      },
+      "scope": "selected comparator owner maxima before static floors and additional transform windows",
+      "transform_evidence": null,
+      "whole_program_proof": "open"
+     },
+     "dimensions": {
+      "n": 128,
+      "rounds": 255,
+      "work": 160
+     },
+     "error": {
+      "checked_iqft_units": "0",
+      "combined_ceiling_ppb": 4999999,
+      "conditional_residual_ppb": 4999999,
+      "conditional_transform_ppb": 0,
+      "exact": {
+       "budget_rule": "pool-half-delta-hd-half/v1",
+       "items": [
+        {
+         "ceiling_ppb": 4999999,
+         "item": "rotation_pool",
+         "unit": "operator_norm",
+         "units": "4999999000000000000000000000000000000000000000000000000000"
+        }
+       ],
+       "rule": "triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds",
+       "strictly_below_5e-3": true,
+       "total_units": "4999999000000000000000000000000000000000000000000000000000",
+       "unit": "10^-60"
+      },
+      "iqft_ceiling_ppb": 0,
+      "limit_ppb": null,
+      "scope": "conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.",
+      "unit": "2^-128",
+      "within_limit": null
+     },
+     "ledger": {
+      "Q_disjoint": 1540,
+      "Q_live": 680,
+      "disjoint_extra": 958,
+      "disjoint_half_open": {
+       "data": [
+        0,
+        129
+       ],
+       "data_reserve": [
+        582,
+        838
+       ],
+       "exponent": [
+        581,
+        582
+       ],
+       "exponent_reserve": [
+        1539,
+        1539
+       ],
+       "flag": [
+        580,
+        581
+       ],
+       "scratch": [
+        289,
+        580
+       ],
+       "scratch_reserve": [
+        1062,
+        1539
+       ],
+       "serial_temporaries": [
+        1539,
+        1540
+       ],
+       "work": [
+        129,
+        289
+       ],
+       "work_reserve": [
+        838,
+        1062
+       ]
+      },
+      "live_extra": 98,
+      "parts": [
+       {
+        "base_T": "252144000",
+        "count": 255,
+        "per_call": {
+         "base_T": "988800",
+         "rotations": "8748"
+        },
+        "phase_extra": 98,
+        "reference": {
+         "available": [
+          255,
+          223
+         ],
+         "candidate": {
+          "copies": 1,
+          "padding_wide_narrow": [
+           0,
+           32
+          ],
+          "reserve_wide_narrow": [
+           223,
+           223
+          ],
+          "side": 161,
+          "wide_first": "z"
+         },
+         "controlled": true,
+         "expansion": [
+          {
+           "base_T": 988800,
+           "count": 1,
+           "rotations": 8748,
+           "xw": 161,
+           "zw": 161
+          }
+         ],
+         "kernel": "grow",
+         "nominal_extra": 98,
+         "owners": [
+          "data",
+          "work"
+         ],
+         "placement": "balanced",
+         "plain_reserve": [
+          255,
+          223
+         ],
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "selected_extra": 98,
+         "xw": 129,
+         "zw": 161
+        },
+        "role": "step1",
+        "rotations": "2230740"
+       },
+       {
+        "base_T": "252144000",
+        "count": 255,
+        "per_call": {
+         "base_T": "988800",
+         "rotations": "8748"
+        },
+        "phase_extra": 97,
+        "reference": {
+         "available": [
+          255,
+          223
+         ],
+         "candidate": {
+          "copies": 1,
+          "padding_wide_narrow": [
+           0,
+           31
+          ],
+          "reserve_wide_narrow": [
+           223,
+           223
+          ],
+          "side": 161,
+          "wide_first": "z"
+         },
+         "controlled": true,
+         "expansion": [
+          {
+           "base_T": 988800,
+           "count": 1,
+           "rotations": 8748,
+           "xw": 161,
+           "zw": 161
+          }
+         ],
+         "kernel": "grow",
+         "nominal_extra": 97,
+         "owners": [
+          "data",
+          "work"
+         ],
+         "placement": "balanced",
+         "plain_reserve": [
+          254,
+          223
+         ],
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "selected_extra": 97,
+         "xw": 130,
+         "zw": 161
+        },
+        "role": "step5",
+        "rotations": "2230740"
+       },
+       {
+        "base_T": "8918880",
+        "count": 255,
+        "per_call": {
+         "base_T": "34976",
+         "rotations": "65697"
+        },
+        "phase_extra": 1,
+        "reference": {
+         "controlled": false,
+         "counters": {
+          "ADDER_NEED": 1,
+          "CCP": 0,
+          "CNOT": 17944,
+          "CP": 21899,
+          "LIN": 10204,
+          "NL": 130,
+          "TOF": 8744
+         },
+         "kernel": "internal_borrow",
+         "owners": [
+          "work",
+          "data"
+         ],
+         "ratio": 1,
+         "request_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+         "unsigned_strip": [
+          160,
+          129
+         ],
+         "xw": 161,
+         "zw": 130
+        },
+        "role": "step2",
+        "rotations": "16752735"
+       },
+       {
+        "base_T": "42921600",
+        "count": 510,
+        "per_call": {
+         "base_T": "84160",
+         "rotations": "145353"
+        },
+        "phase_extra": 1,
+        "reference": {
+         "controlled": false,
+         "counters": {
+          "ADDER_NEED": 1,
+          "CCP": 0,
+          "CNOT": 43536,
+          "CP": 48451,
+          "LIN": 24676,
+          "NL": 386,
+          "TOF": 21040
+         },
+         "kernel": "internal_borrow",
+         "owners": [
+          "work",
+          "scratch"
+         ],
+         "ratio": 1,
+         "request_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+         "unsigned_strip": [
+          160,
+          291
+         ],
+         "xw": 161,
+         "zw": 292
+        },
+        "role": "step4",
+        "rotations": "74130030"
+       },
+       {
+        "base_T": "172449360",
+        "count": 510,
+        "per_call": {
+         "base_T": "338136",
+         "rotations": "3303"
+        },
+        "phase_extra": 57,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          48,
+          47
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 128,
+         "workspace": 95,
+         "xw": 129,
+         "zw": 0
+        },
+        "role": "data",
+        "rotations": "1684530"
+       },
+       {
+        "base_T": "358868640",
+        "count": 510,
+        "per_call": {
+         "base_T": "703664",
+         "rotations": "7324"
+        },
+        "phase_extra": 60,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          112,
+          112
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 159,
+         "workspace": 224,
+         "xw": 160,
+         "zw": 0
+        },
+        "role": "work",
+        "rotations": "3735240"
+       },
+       {
+        "base_T": "0",
+        "count": 254,
+        "per_call": {
+         "base_T": "0",
+         "rotations": "1"
+        },
+        "phase_extra": 0,
+        "reference": {
+         "kernel": "one_rotation",
+         "recycled_control": true
+        },
+        "role": "feedback",
+        "rotations": "254"
+       },
+       {
+        "base_T": "2287729440",
+        "count": 1020,
+        "per_call": {
+         "base_T": "2242872",
+         "rotations": "22203"
+        },
+        "phase_extra": 67,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          239,
+          238
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 290,
+         "workspace": 477,
+         "xw": 291,
+         "zw": 0
+        },
+        "role": "scratch",
+        "rotations": "22647060"
+       },
+       {
+        "base_T": "20321460",
+        "count": 255,
+        "per_call": {
+         "base_T": "79692",
+         "rotations": "0"
+        },
+        "phase_extra": 3,
+        "reference": {
+         "adder": "cuccaro",
+         "adders": "2571",
+         "kernel": "template",
+         "negate_toffoli": "2892",
+         "negations": 6,
+         "scratch_width": 291
+        },
+        "role": "own",
+        "rotations": "0"
+       }
+      ],
+      "register_convention": "data includes carry; additional reserves; excludes synthesis ancilla",
+      "registers": 582,
+      "reserve_need": {
+       "data": 256,
+       "exponent": 0,
+       "scratch": 477,
+       "work": 224
+      },
+      "scratch": 291
+     },
+     "price": {
+      "T_model": 16602666187.60747,
+      "aggregation": "deterministic_model",
+      "assumption": "residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings.",
+      "kind": "model_only",
+      "pool_ppb": 4999999,
+      "role_prices": {
+       "data": {
+        "T_model": 180274147.04754546,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "1684530"
+       },
+       "feedback": {
+        "T_model": 27182.438632779795,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "254"
+       },
+       "scratch": {
+        "T_model": 2423631175.838118,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "22647060"
+       },
+       "step1": {
+        "T_model": 238728162.03026456,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "2230740"
+       },
+       "step2": {
+        "T_model": 1792835397.908355,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "16752735"
+       },
+       "step4": {
+        "T_model": 7933208627.248524,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "74130030"
+       },
+       "step5": {
+        "T_model": 238728162.03026456,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "2230740"
+       },
+       "work": {
+        "T_model": 399735953.0657653,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/123411329000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 107.01747493220391,
+        "rotations": "3735240"
+       }
+      },
+      "shared_rotations": "123411329",
+      "unassigned_ppb": 0,
+      "used_ppb": 4999999
+     },
+     "refinement": {
+      "active_end_exclusive": true,
+      "application": "conditional",
+      "checked": [
+       "ordered_site_widths",
+       "control_and_owner_binding",
+       "kernel_identity",
+       "multiplicity",
+       "reserve_capacity",
+       "readout_dependency"
+      ],
+      "direction_scope": "required consumer labels; not proofs of emitted forward, controlled or adjoint operations",
+      "dyadic_precision_guard": false,
+      "leaf_core_geometry": false,
+      "open": [
+       "clean initialized quantum basis and spare wires",
+       "operator identity, restoration and ancilla cleanup of each selected arithmetic lowerer",
+       "selected schedule and decoder realize the reference order event",
+       "aligned per-occurrence synthesis errors and full-state norm premises"
+      ],
+      "owner_intervals": "partition_checked",
+      "power_index": "e=m-1-i",
+      "power_rule": "a^(2^e) mod N, 0<=i<m",
+      "registers": {
+       "data": {
+        "active": [
+         0,
+         128
+        ],
+        "capacity": 257,
+        "reserve_segments": [
+         [
+          128,
+          129
+         ],
+         [
+          582,
+          838
+         ]
+        ]
+       },
+       "exponent": {
+        "active": [
+         581,
+         582
+        ],
+        "capacity": 0,
+        "reserve_segments": [
+         [
+          1539,
+          1539
+         ]
+        ]
+       },
+       "flag": 580,
+       "scratch": {
+        "active": [
+         289,
+         580
+        ],
+        "capacity": 477,
+        "reserve_segments": [
+         [
+          1062,
+          1539
+         ]
+        ]
+       },
+       "work": {
+        "active": [
+         129,
+         289
+        ],
+        "capacity": 224,
+        "reserve_segments": [
+         [
+          838,
+          1062
+         ]
+        ]
+       }
+      },
+      "whole_lowering_verified": false
+     },
+     "synthesis_ancilla": false,
+     "synthesis_half_open": [
+      1540,
+      1540
+     ],
+     "workspace": {
+      "convention": "Q_live retains the conservative candidate floor; selected_site_Q excludes rejected product proposals only where separable",
+      "policy_floor_Q": 680,
+      "rejected_larger_candidates": [],
+      "selected_site_Q": 680
+     }
+    }
+   ],
+   "order_finding_board": false,
+   "verified_factor_bound": null
+  },
+  {
+   "additional_loss_ceiling_ppb": 4999999,
+   "additional_loss_exact_units60": "4999999000000000000000000000000000000000000000000000000000",
+   "derived_pool_ppb": 4999999,
+   "geometry_instance": true,
+   "input": {
+    "n": 2048,
+    "rounds": 4096,
+    "work": 2347
+   },
+   "instances": [
+    {
+     "Q": 24580,
+     "Q_live": 9195,
+     "charges": {
+      "base_T": "5307366162432",
+      "rotations": "164973686783"
+     },
+     "contracts": {
+      "base_capacity": {
+       "data": 4096,
+       "exponent": 0,
+       "scratch": 7890,
+       "work": 3797
+      },
+      "historical_eligibility": "not_inferred",
+      "logical_ledger": "calculated",
+      "pricing": "model_only",
+      "reserve_claims": {
+       "data": {
+        "data": 1535,
+        "step1": 4096,
+        "step2": 1,
+        "step5": 4095
+       },
+       "exponent": {},
+       "scratch": {
+        "scratch": 7890,
+        "step4": 1
+       },
+       "work": {
+        "step1": 3797,
+        "step2": 1,
+        "step4": 1,
+        "step5": 3797,
+        "work": 3797
+       }
+      },
+      "scope": "selected comparator owner maxima before static floors and additional transform windows",
+      "transform_evidence": null,
+      "whole_program_proof": "open"
+     },
+     "dimensions": {
+      "n": 2048,
+      "rounds": 4096,
+      "work": 2347
+     },
+     "error": {
+      "checked_iqft_units": "0",
+      "combined_ceiling_ppb": 4999999,
+      "conditional_residual_ppb": 4999999,
+      "conditional_transform_ppb": 0,
+      "exact": {
+       "budget_rule": "pool-half-delta-hd-half/v1",
+       "items": [
+        {
+         "ceiling_ppb": 4999999,
+         "item": "rotation_pool",
+         "unit": "operator_norm",
+         "units": "4999999000000000000000000000000000000000000000000000000000"
+        }
+       ],
+       "rule": "triangle inequality over the items; each item's bound rounded up once to the unit; total = exact sum of the item bounds",
+       "strictly_below_5e-3": true,
+       "total_units": "4999999000000000000000000000000000000000000000000000000000",
+       "unit": "10^-60"
+      },
+      "iqft_ceiling_ppb": 0,
+      "limit_ppb": null,
+      "scope": "conditional_residual_ppb includes only unresolved rotations; verified preparation ceilings, transform reservations and IQFT error are additive outside that pool. Algorithmic loss separate.",
+      "unit": "2^-128",
+      "within_limit": null
+     },
+     "ledger": {
+      "Q_disjoint": 24580,
+      "Q_live": 9195,
+      "disjoint_extra": 15784,
+      "disjoint_half_open": {
+       "data": [
+        0,
+        2049
+       ],
+       "data_reserve": [
+        8796,
+        12892
+       ],
+       "exponent": [
+        8795,
+        8796
+       ],
+       "exponent_reserve": [
+        24579,
+        24579
+       ],
+       "flag": [
+        8794,
+        8795
+       ],
+       "scratch": [
+        4396,
+        8794
+       ],
+       "scratch_reserve": [
+        16689,
+        24579
+       ],
+       "serial_temporaries": [
+        24579,
+        24580
+       ],
+       "work": [
+        2049,
+        4396
+       ],
+       "work_reserve": [
+        12892,
+        16689
+       ]
+      },
+      "live_extra": 399,
+      "parts": [
+       {
+        "base_T": "337977540608",
+        "count": 4096,
+        "per_call": {
+         "base_T": "82514048",
+         "rotations": "708588"
+        },
+        "phase_extra": 399,
+        "reference": {
+         "available": [
+          4095,
+          3796
+         ],
+         "candidate": {
+          "copies": 1,
+          "padding_wide_narrow": [
+           0,
+           299
+          ],
+          "reserve_wide_narrow": [
+           3796,
+           3796
+          ],
+          "side": 2348,
+          "wide_first": "z"
+         },
+         "controlled": true,
+         "expansion": [
+          {
+           "base_T": 82514048,
+           "count": 1,
+           "rotations": 708588,
+           "xw": 2348,
+           "zw": 2348
+          }
+         ],
+         "kernel": "grow",
+         "nominal_extra": 399,
+         "owners": [
+          "data",
+          "work"
+         ],
+         "placement": "balanced",
+         "plain_reserve": [
+          4095,
+          3796
+         ],
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "selected_extra": 399,
+         "xw": 2049,
+         "zw": 2348
+        },
+        "role": "step1",
+        "rotations": "2902376448"
+       },
+       {
+        "base_T": "337977540608",
+        "count": 4096,
+        "per_call": {
+         "base_T": "82514048",
+         "rotations": "708588"
+        },
+        "phase_extra": 398,
+        "reference": {
+         "available": [
+          4095,
+          3796
+         ],
+         "candidate": {
+          "copies": 1,
+          "padding_wide_narrow": [
+           0,
+           298
+          ],
+          "reserve_wide_narrow": [
+           3796,
+           3796
+          ],
+          "side": 2348,
+          "wide_first": "z"
+         },
+         "controlled": true,
+         "expansion": [
+          {
+           "base_T": 82514048,
+           "count": 1,
+           "rotations": 708588,
+           "xw": 2348,
+           "zw": 2348
+          }
+         ],
+         "kernel": "grow",
+         "nominal_extra": 398,
+         "owners": [
+          "data",
+          "work"
+         ],
+         "placement": "balanced",
+         "plain_reserve": [
+          4094,
+          3796
+         ],
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "selected_extra": 398,
+         "xw": 2050,
+         "zw": 2348
+        },
+        "role": "step5",
+        "rotations": "2902376448"
+       },
+       {
+        "base_T": "14575992832",
+        "count": 4096,
+        "per_call": {
+         "base_T": "3558592",
+         "rotations": "5802288"
+        },
+        "phase_extra": 1,
+        "reference": {
+         "controlled": false,
+         "counters": {
+          "ADDER_NEED": 1,
+          "CCP": 0,
+          "CNOT": 1818192,
+          "CP": 1934096,
+          "LIN": 914472,
+          "NL": 9759,
+          "TOF": 889648
+         },
+         "kernel": "internal_borrow",
+         "owners": [
+          "work",
+          "data"
+         ],
+         "ratio": 1,
+         "request_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+         "unsigned_strip": [
+          2347,
+          2049
+         ],
+         "xw": 2348,
+         "zw": 2050
+        },
+        "role": "step2",
+        "rotations": "23766171648"
+       },
+       {
+        "base_T": "57999360000",
+        "count": 8192,
+        "per_call": {
+         "base_T": "7080000",
+         "rotations": "11496507"
+        },
+        "phase_extra": 1,
+        "reference": {
+         "controlled": false,
+         "counters": {
+          "ADDER_NEED": 1,
+          "CCP": 0,
+          "CNOT": 3624176,
+          "CP": 3832169,
+          "LIN": 1830412,
+          "NL": 21078,
+          "TOF": 1770000
+         },
+         "kernel": "internal_borrow",
+         "owners": [
+          "work",
+          "scratch"
+         ],
+         "ratio": 1,
+         "request_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+         "unsigned_strip": [
+          2347,
+          4398
+         ],
+         "xw": 2348,
+         "zw": 4399
+        },
+        "role": "step4",
+        "rotations": "94179385344"
+       },
+       {
+        "base_T": "292639932416",
+        "count": 8192,
+        "per_call": {
+         "base_T": "35722648",
+         "rotations": "273783"
+        },
+        "phase_extra": 81,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          768,
+          767
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 2048,
+         "workspace": 1535,
+         "xw": 2049,
+         "zw": 0
+        },
+        "role": "data",
+        "rotations": "2242830336"
+       },
+       {
+        "base_T": "606452776960",
+        "count": 8192,
+        "per_call": {
+         "base_T": "74029880",
+         "rotations": "680155"
+        },
+        "phase_extra": 91,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          1899,
+          1898
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 2346,
+         "workspace": 3797,
+         "xw": 2347,
+         "zw": 0
+        },
+        "role": "work",
+        "rotations": "5571829760"
+       },
+       {
+        "base_T": "0",
+        "count": 4095,
+        "per_call": {
+         "base_T": "0",
+         "rotations": "1"
+        },
+        "phase_extra": 0,
+        "reference": {
+         "kernel": "one_rotation",
+         "recycled_control": true
+        },
+        "role": "feedback",
+        "rotations": "4095"
+       },
+       {
+        "base_T": "3653914329088",
+        "count": 16384,
+        "per_call": {
+         "base_T": "223017232",
+         "rotations": "2039106"
+        },
+        "phase_extra": 100,
+        "reference": {
+         "controlled": false,
+         "half_reserves": [
+          3945,
+          3945
+         ],
+         "kernel": "grow",
+         "request_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+         "signed_twiddles": 4397,
+         "workspace": 7890,
+         "xw": 4398,
+         "zw": 0
+        },
+        "role": "scratch",
+        "rotations": "33408712704"
+       },
+       {
+        "base_T": "5828689920",
+        "count": 4096,
+        "per_call": {
+         "base_T": "1423020",
+         "rotations": "0"
+        },
+        "phase_extra": 3,
+        "reference": {
+         "adder": "cuccaro",
+         "adders": "39267",
+         "kernel": "template",
+         "negate_toffoli": "52748",
+         "negations": 6,
+         "scratch_width": 4398
+        },
+        "role": "own",
+        "rotations": "0"
+       }
+      ],
+      "register_convention": "data includes carry; additional reserves; excludes synthesis ancilla",
+      "registers": 8796,
+      "reserve_need": {
+       "data": 4096,
+       "exponent": 0,
+       "scratch": 7890,
+       "work": 3797
+      },
+      "scratch": 4398
+     },
+     "price": {
+      "T_model": 28230452018324.164,
+      "aggregation": "deterministic_model",
+      "assumption": "residual gates require aligned operator-norm bounds on normalized joint inputs, including workspaces. Stochastic channels need independent event-loss and ancilla restoration proofs. Expected rates are not cost ceilings.",
+      "kind": "model_only",
+      "pool_ppb": 4999999,
+      "role_prices": {
+       "data": {
+        "T_model": 311641167478.7483,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "2242830336"
+       },
+       "feedback": {
+        "T_model": 569000.0533439701,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "4095"
+       },
+       "scratch": {
+        "T_model": 4642139025819.139,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "33408712704"
+       },
+       "step1": {
+        "T_model": 403285068067.46826,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "2902376448"
+       },
+       "step2": {
+        "T_model": 3302308409156.0317,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "23766171648"
+       },
+       "step4": {
+        "T_model": 13086221070729.748,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "94179385344"
+       },
+       "step5": {
+        "T_model": 403285068067.46826,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "2902376448"
+       },
+       "work": {
+        "T_model": 774205477573.5092,
+        "implementation_error": "requires per-occurrence evidence",
+        "method": "ross_selinger",
+        "owner": "shared",
+        "per_occurrence": "4999999/164973686783000000000",
+        "pricing": "model",
+        "rate_kind": "deterministic_fit",
+        "rate_model": 138.94995197654947,
+        "rotations": "5571829760"
+       }
+      },
+      "shared_rotations": "164973686783",
+      "unassigned_ppb": 0,
+      "used_ppb": 4999999
+     },
+     "refinement": {
+      "active_end_exclusive": true,
+      "application": "conditional",
+      "checked": [
+       "ordered_site_widths",
+       "control_and_owner_binding",
+       "kernel_identity",
+       "multiplicity",
+       "reserve_capacity",
+       "readout_dependency"
+      ],
+      "direction_scope": "required consumer labels; not proofs of emitted forward, controlled or adjoint operations",
+      "dyadic_precision_guard": false,
+      "leaf_core_geometry": false,
+      "open": [
+       "clean initialized quantum basis and spare wires",
+       "operator identity, restoration and ancilla cleanup of each selected arithmetic lowerer",
+       "selected schedule and decoder realize the reference order event",
+       "aligned per-occurrence synthesis errors and full-state norm premises"
+      ],
+      "owner_intervals": "partition_checked",
+      "power_index": "e=m-1-i",
+      "power_rule": "a^(2^e) mod N, 0<=i<m",
+      "registers": {
+       "data": {
+        "active": [
+         0,
+         2048
+        ],
+        "capacity": 4097,
+        "reserve_segments": [
+         [
+          2048,
+          2049
+         ],
+         [
+          8796,
+          12892
+         ]
+        ]
+       },
+       "exponent": {
+        "active": [
+         8795,
+         8796
+        ],
+        "capacity": 0,
+        "reserve_segments": [
+         [
+          24579,
+          24579
+         ]
+        ]
+       },
+       "flag": 8794,
+       "scratch": {
+        "active": [
+         4396,
+         8794
+        ],
+        "capacity": 7890,
+        "reserve_segments": [
+         [
+          16689,
+          24579
+         ]
+        ]
+       },
+       "work": {
+        "active": [
+         2049,
+         4396
+        ],
+        "capacity": 3797,
+        "reserve_segments": [
+         [
+          12892,
+          16689
+         ]
+        ]
+       }
+      },
+      "whole_lowering_verified": false
+     },
+     "synthesis_ancilla": false,
+     "synthesis_half_open": [
+      24580,
+      24580
+     ],
+     "workspace": {
+      "convention": "Q_live retains the conservative candidate floor; selected_site_Q excludes rejected product proposals only where separable",
+      "policy_floor_Q": 9195,
+      "rejected_larger_candidates": [],
+      "selected_site_Q": 9195
+     }
+    }
+   ],
+   "order_finding_board": true,
+   "verified_factor_bound": null
+  }
+ ],
+ "hosted_verdict": false,
+ "input_sha256": "85f1942bdabd07526b7f2288e144fb041a529c7eb87e93f9cb07fac36ff18ddf",
+ "ok": true,
+ "plan": {
+  "budget": {
+   "checks_at_binding": "actual multiplicity, zero-use shares, direct grid, Fourier error and joint cap",
+   "limit_ppb": null,
+   "metric": "per-occurrence aligned operator norm on normalized joint states, or a separately justified event-loss transfer for channels",
+   "pool_ppb": 5000000,
+   "roles": {
+    "data": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "feedback": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "scratch": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "step1": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "step2": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "step4": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "step5": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    },
+    "work": {
+     "explicit_share_ppb": null,
+     "method": "ross_selinger",
+     "tolerance_pool": "shared"
+    }
+   },
+   "shared_ppb": 5000000
+  },
+  "contract_version": 1,
+  "contracts": {
+   "data": {
+    "binding_sha256": "8080ccb5fc5bf0b846e40cc79ae5da85d103edc8311bd77a20da8b25c90d701f",
+    "consumer": {
+     "control": false,
+     "directions": "forward_and_adjoint",
+     "family": "split_fourier",
+     "multiplicity": "2m",
+     "operands": [
+      "data"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "data",
+     "version": 1,
+     "widths": [
+      "n+1"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "g",
+    "provider": {
+     "family": "grow_bands",
+     "leaf_method": "ordinary",
+     "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "scratch": {
+    "binding_sha256": "3dcfe42d508b4cce526910ee40789f25aa1d3466372cce1394c71a96ed970ff4",
+    "consumer": {
+     "control": false,
+     "directions": "forward_and_adjoint",
+     "family": "split_fourier",
+     "multiplicity": "4m",
+     "operands": [
+      "scratch"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "scratch",
+     "version": 1,
+     "widths": [
+      "n+w+3"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "g",
+    "provider": {
+     "family": "grow_bands",
+     "leaf_method": "ordinary",
+     "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "step1": {
+    "binding_sha256": "3bf29ad7c297c70623a6530118a27c5aaa5da9e620ad26230eb134475cf79e81",
+    "consumer": {
+     "control": true,
+     "directions": "forward",
+     "family": "phase_product",
+     "multiplicity": "m",
+     "operands": [
+      "data",
+      "work"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "step1",
+     "version": 1,
+     "widths": [
+      "n+1",
+      "w+1"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "g",
+    "provider": {
+     "family": "grow_bands",
+     "leaf_method": "ordinary",
+     "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "step2": {
+    "binding_sha256": "5e5c7db9ed4640239126e76c06cdf92c6af343ba97659cb841ec4206f5d70e4f",
+    "consumer": {
+     "control": false,
+     "directions": "forward",
+     "family": "phase_product",
+     "multiplicity": "m",
+     "operands": [
+      "work",
+      "data"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "step2",
+     "version": 1,
+     "widths": [
+      "w+1",
+      "n+2"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "s",
+    "provider": {
+     "family": "internal_borrow",
+     "leaf_method": "ordinary",
+     "program_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "step4": {
+    "binding_sha256": "b12674f1a74642d8faf4419f1915c8f8994788c2870a81712fd9c957dc9cd667",
+    "consumer": {
+     "control": false,
+     "directions": "forward_and_adjoint",
+     "family": "phase_product",
+     "multiplicity": "2m",
+     "operands": [
+      "work",
+      "scratch"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "step4",
+     "version": 1,
+     "widths": [
+      "w+1",
+      "n+w+4"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "s",
+    "provider": {
+     "family": "internal_borrow",
+     "leaf_method": "ordinary",
+     "program_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "step5": {
+    "binding_sha256": "a6a2dc299dab5f99a45646b68c9f3b7b6a21cf49ceefbfb31a105846d34f1cbe",
+    "consumer": {
+     "control": true,
+     "directions": "adjoint",
+     "family": "phase_product",
+     "multiplicity": "m",
+     "operands": [
+      "data",
+      "work"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "step5",
+     "version": 1,
+     "widths": [
+      "n+2",
+      "w+1"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "g",
+    "provider": {
+     "family": "grow_bands",
+     "leaf_method": "ordinary",
+     "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   },
+   "work": {
+    "binding_sha256": "62d16823bc76f525de509d5d7504bca09d6e301f669c8b7b8be0a5cd71ba6634",
+    "consumer": {
+     "control": false,
+     "directions": "forward_and_adjoint",
+     "family": "split_fourier",
+     "multiplicity": "2m",
+     "operands": [
+      "work"
+     ],
+     "requires": {
+      "phase": "preserve relative phase on the joint state, including controls",
+      "restoration": "restore borrowed operands and release clean temporaries",
+      "workspace": "disjoint simultaneous owners; reuse only after last use and restoration"
+     },
+     "site": "work",
+     "version": 1,
+     "widths": [
+      "w"
+     ]
+    },
+    "formal": "local implementation and restoration obligations remain",
+    "geometry": "at_substitution",
+    "historical_eligibility": "not_inferred",
+    "owner": "g",
+    "provider": {
+     "family": "grow_bands",
+     "leaf_method": "ordinary",
+     "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+     "scratch_negation": false,
+     "sliced_add": false
+    },
+    "structural": "checked"
+   }
+  },
+  "domain": {
+   "batch": "omit sizes or supply 1..16 entries",
+   "n": "2 <= n < work",
+   "substitution": "per-kernel count and placement guards checked at actual widths",
+   "widths": "n+work+4 and rounds <= 2^20; positive rounds"
+  },
+  "exponent": "causal_feedback",
+  "interfaces": {
+   "data": "transform(n+1) and adjoint",
+   "layout": "disjoint static reserves plus sequential arithmetic and synthesis temporary budgets",
+   "own": "fixed one-qubit-scratch add/negate shell",
+   "rounds": "repeat body m times; use fresh control only after measurement and reset",
+   "scratch": "two transform(n+w+3) / adjoint pairs",
+   "step1": "controlled PP(n+1,w+1)",
+   "step2": "PP(w+1,n+2)",
+   "step4": "PP(w+1,n+w+4) twice",
+   "step5": "controlled PP(n+2,w+1)",
+   "work": "transform(w) and adjoint"
+  },
+  "modules": {
+   "g": {
+    "kernel": "grow_bands",
+    "program_sha256": "88fe3bec736279ec730360b2355737d8b6803fc8c30bedce63bfd5404723abdd",
+    "scope": "structural validation; implementation qualification separate",
+    "source": "inline"
+   },
+   "s": {
+    "kernel": "internal_borrow",
+    "program_sha256": "e9049c0b20e3bf93e525ca2e13c9c328a05f072bd3af9dfd2e6b10b51d080b5a",
+    "scope": "structural validation; implementation qualification separate",
+    "source": "inline"
+   }
+  },
+  "owners": {
+   "data": "g",
+   "scratch": "g",
+   "step1": "g",
+   "step2": "s",
+   "step4": "s",
+   "step5": "g",
+   "work": "g"
+  },
+  "power_order": "descending",
+  "readout": "semiclassical",
+  "symbolic": {
+   "body": [
+    {
+     "controlled": true,
+     "per_round": 1,
+     "role": "step1",
+     "slot": "load",
+     "x": "n+1",
+     "z": "w+1"
+    },
+    {
+     "controlled": false,
+     "per_round": 1,
+     "role": "work",
+     "slot": "qft1",
+     "x": "w",
+     "z": "0"
+    },
+    {
+     "controlled": false,
+     "per_round": 2,
+     "role": "data",
+     "slot": "qft2",
+     "x": "n+1",
+     "z": "0"
+    },
+    {
+     "controlled": false,
+     "per_round": 1,
+     "role": "step2",
+     "slot": "subtract",
+     "x": "w+1",
+     "z": "n+2"
+    },
+    {
+     "controlled": false,
+     "per_round": 4,
+     "role": "scratch",
+     "slot": "scratchCT",
+     "x": "n+w+3",
+     "z": "0"
+    },
+    {
+     "controlled": false,
+     "per_round": 2,
+     "role": "step4",
+     "slot": "compare",
+     "x": "w+1",
+     "z": "n+w+4"
+    },
+    {
+     "controlled": false,
+     "per_round": 1,
+     "role": "work",
+     "slot": "qft5",
+     "x": "w",
+     "z": "0"
+    },
+    {
+     "controlled": true,
+     "per_round": 1,
+     "role": "step5",
+     "slot": "unload",
+     "x": "n+2",
+     "z": "w+1"
+    }
+   ],
+   "repeat": "m",
+   "scope": "grouped charge and placement expressions; not an emitted gate stream",
+   "tail_calls": 1
+  },
+  "transforms": {
+   "additional_synthesis_sites": [],
+   "base": null,
+   "budget_rule": "residual and preparation synthesis share the pool; add kick deviation, catalytic reservation and any IQFT ceiling outside that pool",
+   "catalytic": null,
+   "comparator": {
+    "kind": "scratch"
+   },
+   "fourier": null,
+   "joint_semantics": "distinct gradient states, serial calls, no cross-family reuse; charges conditional on restoration",
+   "kick": null,
+   "modulus": null
+  }
+ },
+ "plan_sha256": "26af66011bf1c4dae2e1db8cd9a8d4ee210914e6424fca48a7b5e19bfd09f549",
+ "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
+ "qualified": false,
+ "state": "composition_evaluation"
+}

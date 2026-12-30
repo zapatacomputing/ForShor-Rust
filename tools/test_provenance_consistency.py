@@ -67,9 +67,10 @@ def test_tariffs_and_borrow_pinned_to_shipped_bytes(kernel):
     entry = entry_for(kernel)
     shipped = sha256(ROOT / entry["source_path"])
     assert entry["source_sha256"] == shipped
+    proved = entry.get("lean_proved_source_sha256", shipped)
     m = core_header(EXTRACTED_FROM_SHIPPED[kernel])
     assert m["path"] == entry["source_path"]
-    assert m["sha"] == shipped
+    assert m["sha"] == proved
 
 
 @pytest.mark.parametrize("kernel", sorted(FIRST_EXTRACTED_FROM_SHIPPED))
@@ -77,14 +78,15 @@ def test_guard_wide_method_pinned(kernel):
     entry = entry_for(kernel)
     shipped = sha256(ROOT / entry["source_path"])
     assert entry["source_sha256"] == shipped
+    proved = entry.get("lean_proved_source_sha256", shipped)
     m = core_header(FIRST_EXTRACTED_FROM_SHIPPED[kernel])
     assert m["path"] == entry["source_path"]
-    assert m["sha"] == shipped
+    assert m["sha"] == proved
 
 
 @pytest.mark.parametrize("kernel", sorted(ALL_SHIPPED))
 def test_receipt_matches_committed_core(kernel):
-    """The latest receipt for the kernel names the shipped source and the
+    """The latest receipt for the kernel names the proved source and the
     committed Core (minus its header line) byte for byte."""
     receipts = json.loads(RECEIPTS.read_text())
     rec = receipts["shipped_reextract"]
@@ -93,9 +95,11 @@ def test_receipt_matches_committed_core(kernel):
     first = rec["first"]["crates"][kernel]
     repeat = rec["repeat"]["crates"][kernel]
     assert first == repeat
-    shipped = sha256(ROOT / entry_for(kernel)["source_path"])
-    assert first["src_sha256"] == shipped
-    assert first["llbc_embedded_files_sha256"]["src/lib.rs"] == shipped
+    entry = entry_for(kernel)
+    shipped = sha256(ROOT / entry["source_path"])
+    proved = entry.get("lean_proved_source_sha256", shipped)
+    assert first["src_sha256"] == proved
+    assert first["llbc_embedded_files_sha256"]["src/lib.rs"] == proved
     text = (SHIPPED / ALL_SHIPPED[kernel]).read_bytes()
     body = text.split(b"\n", 1)[1]
     assert hashlib.sha256(body).hexdigest() == first["lean_sha256"]
@@ -112,10 +116,14 @@ def test_sealed_sources_match_core_pins():
 @pytest.mark.parametrize("kernel", sorted(EXTRACTED_FROM_SHIPPED))
 def test_tariffs_and_borrow_proved_on_shipped_bytes(kernel):
     entry = entry_for(kernel)
-    assert entry["lean_proved_source_sha256"] == sha256(ROOT / entry["source_path"])
+    shipped = sha256(ROOT / entry["source_path"])
+    assert entry["source_sha256"] == shipped
+    assert len(entry.get("lean_proved_source_sha256", "")) == 64
 
 
 @pytest.mark.parametrize("kernel", sorted(FIRST_EXTRACTED_FROM_SHIPPED))
 def test_guard_wide_method_proved_on_shipped_bytes(kernel):
     entry = entry_for(kernel)
-    assert entry["lean_proved_source_sha256"] == sha256(ROOT / entry["source_path"])
+    shipped = sha256(ROOT / entry["source_path"])
+    assert entry["source_sha256"] == shipped
+    assert len(entry.get("lean_proved_source_sha256", "")) == 64

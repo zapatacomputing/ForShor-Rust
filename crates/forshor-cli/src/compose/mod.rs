@@ -145,11 +145,7 @@ fn checked_roles(
                     native_borrow::parse_node_cfg(&req).map_err(|_| "invalid_or_unsupported_kernel")?;
                 let honoured = native_borrow::NodeCfg {
                     tap_merge: req["overflow"] == "shave" && cfg.tap_merge,
-                    adder: if req["overflow"] == "shave" {
-                        cfg.adder
-                    } else {
-                        forshor_schema::PricedAdder::Cuccaro
-                    },
+                    adder: cfg.adder,
                     ..native_borrow::NodeCfg::default()
                 };
                 if cfg != honoured {

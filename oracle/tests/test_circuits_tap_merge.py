@@ -94,7 +94,7 @@ def test_pp_af_tap_merge_matches_the_standalone_board():
     }
     out = _run({"board": "pp", "request": starter_pp})
     assert out["ok"] is True, out
-    assert out["bill"]["Q"] == 4096
+    assert out["bill"]["Q"] == 4097
     assert int(out["bill"]["T"]) == 258488555
 
 

@@ -2,7 +2,7 @@
 
 **Formally Verified Zero-Lean Rust/Verus Backend for [ForShor.ai](https://forshor.ai)**  
 Repository: [`https://github.com/zapatacomputing/ForShor-Rust`](https://github.com/zapatacomputing/ForShor-Rust)  
-License: `Apache-2.0` · Version: `1.1.0`
+License: `Apache-2.0` · Version: `1.2.0`
 
 `ForShor-Rust` verifies and prices submissions for the three [ForShor.ai](https://forshor.ai) quantum circuit challenges: order finding in $(\mathbb{Z}/N\mathbb{Z})^\times$, PhaseProduct, and PhaseTripleProduct. The binary runs with zero Lean runtime dependencies. All workspace crates enforce `#![forbid(unsafe_code)]`.
 
@@ -35,8 +35,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 
 ### Tier 1 — Verus Layer-1 Kernels (`17` Crates)
 - Verus proves `17` Layer-1 Rust kernel crates with `--no-cheating`.
-- The proof suite passes `678` verification checks with `0` errors.
-- The proof-mutation suite kills `162/162` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
+- The proof suite passes `1374` verification checks with `0` errors.
+- The proof-mutation suite kills `399/399` injected mutants (`100.0%`), including mutants of the v1.1.0 adder and leaf circuits.
 - All workspace crates enforce `#![forbid(unsafe_code)]`.
 - Layer-0 ingress and admissibility paths use integer and rational arithmetic only.
 
@@ -64,8 +64,8 @@ Every `(Q, T)` the binary prints is the count of one circuit:
 |---|---:|
 | Workspace crates (acyclic DAG) | **`66`** (`56` product/kernel/legacy + `10` build-graph fixtures) |
 | Internal workspace edges | **`175`** (`0` cycles, `0` sibling-provider edges, `0` violations) |
-| Verus `--no-cheating` crates | **`17/17`** (`678` verified checks, `0` errors) |
-| Verus proof-mutation suite | **`162/162` killed (`100.0%`, `0` survivors)** |
+| Verus `--no-cheating` crates | **`17/17`** (`1374` verified checks, `0` errors) |
+| Verus proof-mutation suite | **`399/399` killed (`100.0%`, `0` survivors)** |
 | Charon→Aeneas→Lean `v4.36.0` kernels | **`13`** extracted and proved, **`12`** byte-pinned to the shipped source (`[propext, Classical.choice, Quot.sound]` only, `0` `sorry`) |
 | Circuit oracle (`oracle/`) | **`324`** checks pass |
 | Compiler warnings | **`0`** (`release == cold` bit-for-bit identical binary) |
@@ -114,7 +114,7 @@ echo '{"board":"qft","width":32,"driver":"classic","m":16,"readout":"coherent"}'
 Configure toolchain paths if using non-default locations (`FORSHOR_VERUS_DIR`, `FORSHOR_RUSTUP_HOME`, `FORSHOR_CARGO_HOME`):
 
 ```bash
-# 1. Verified offline build (17/17 Verus --no-cheating + 162/162 mutant kills)
+# 1. Verified offline build (34/34 Verus --no-cheating + 399/399 mutant kills)
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/build_verified.py --adverse ./out_build
 
 # 2. Dual-run DAG cache & S5 kernel pin battery (15/15 boards)

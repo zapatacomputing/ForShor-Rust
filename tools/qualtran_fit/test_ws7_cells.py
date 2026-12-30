@@ -105,7 +105,7 @@ class PtpParityBloqTests(unittest.TestCase):
         if bin_path is None:
             return
         ptp_tmpl = json.loads((TOOLS / "fixtures" / "ptp_submission.json").read_text(encoding="utf-8"))
-        for w in (2, 3):
+        for w in (128, 129):
             doc = json.loads(json.dumps(ptp_tmpl))
             doc["request"]["widths"] = [w, w, w]
             doc["submitted"] = {

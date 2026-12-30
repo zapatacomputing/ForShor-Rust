@@ -35,7 +35,7 @@ def _compose(multiplier):
             "use": {"default": "A"}, "readout": "semiclassical",
             "leaf": {"form": "signed_product", "schema": "forshor.phase-leaf/v1"},
             "multiplier": multiplier,
-            "sizes": [{"n": 8, "work": 9, "rounds": 15}]}
+            "sizes": [{"n": 128, "work": 137, "rounds": 15}]}
 
 
 def test_rankable_iff_lean_and_build_digest(rows):

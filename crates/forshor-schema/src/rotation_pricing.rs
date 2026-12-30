@@ -319,8 +319,8 @@ pub fn direct_ext_bound(eps_num: &BigUint, eps_den: &BigUint) -> Result<(u32, u6
     Ok((k, 4 * u64::from(k) + 10))
 }
 
-/// Legacy constructive-bound pricing mode only (concept: `4 * ceil(log2(1/eps)) + 10`, no halving); rotations
-/// below the sampled panel, of every mode, are priced by [`direct_ext_bound`], not this.
+/// Legacy constructive-bound pricing mode and the out-of-panel sampled-mean bound (`4 * ceil(log2(1/eps)) + 10`,
+/// where `sampled_mean_t` already receives diamond `eps = 2 * eps_op`).
 /// Constructive direct-synthesis upper bound `4 * ceil(log2(1/eps)) + 10` T per rotation,
 /// `ceil(log2(1/eps))` from [`ceil_log2_inv`] (integer bit-lengths, zero floating point).
 pub fn constructive_bound_t_per_rot(eps_num: &BigUint, eps_den: &BigUint) -> Result<u128, Refusal> {
@@ -1406,8 +1406,8 @@ impl RotationMode {
 ///
 /// `in_panel == true`: `row_eps` is the grid eps of the table row used and `mean_T` its sampled
 /// mean. `in_panel == false` (the site eps is finer than every row of the mode): `row_eps` is the
-/// site eps itself and `mean_T` is the upper estimate below the panel for every mode: [`direct_ext_bound`]
-/// (fallback and mixed keep this price until the extended table lands), so a caller that ignores the flag still
+/// site eps itself and `mean_T` is the constructive direct bound `4 * ceil(log2(1/eps)) + 10`
+/// ([`constructive_bound_t_per_rot`]), an upper estimate, so a caller that ignores the flag still
 /// never under-charges; the option built on it is not rankable.
 #[allow(non_snake_case)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1540,19 +1540,20 @@ pub fn lookup_sampled_mean(
     Ok(match at_or_finer {
         Some(r) => SampledMean { row_eps: r.eps.clone(), mean_T: r.mean_t.clone(), in_panel: true },
         None => {
-            let (_, t) = direct_ext_bound(eps.num.magnitude(), &eps.den).map_err(|e| match e {
-                DirectRefusal::Overflow => {
-                    Refusal::new("E:cost-overflow", RefusalClass::Limit, "direct bound bit count overflow")
-                }
-                _ => Refusal::new(
+            let eps_num = eps.num.magnitude();
+            let floor_den = BigUint::from(10u32).pow(DIRECT_FLOOR_DEN_EXP10);
+            if eps_num * &floor_den < &eps.den * DIRECT_FLOOR_NUM {
+                return Err(Refusal::new(
                     "E:direct-below-floor",
                     RefusalClass::Limit,
                     "per-rotation precision is finer than 1e-60",
-                ),
+                ));
+            }
+            let bound = constructive_bound_t_per_rot(eps_num, &eps.den).map_err(|_| {
+                Refusal::new("E:cost-overflow", RefusalClass::Limit, "direct bound bit count overflow")
             })?;
-            SampledMean { row_eps: eps.clone(), mean_T: BigRat::from_u128(u128::from(t), 1)?, in_panel: false }
+            SampledMean { row_eps: eps.clone(), mean_T: BigRat::from_u128(bound, 1)?, in_panel: false }
         }
-
     })
 }
 
@@ -2194,17 +2195,18 @@ mod sampled_mean_tests {
     #[test]
     fn sampled_mean_out_of_panel_flags() {
         for mode in [RotationMode::Direct, RotationMode::Fallback, RotationMode::Mixed] {
-            // finer than every row: every mode charges `direct_ext_bound` (k = ceil(log2(1/(2 eps))))
+            // finer than every row: the constructive direct bound 4*ceil(log2(1/eps)) + 10, never less,
             // and is flagged out of panel (unranked), never less than the finest row
             for (k, bits) in [(16u32, 54u128), (20, 67)] {
                 let fine = sampled_mean_t(mode, &pow10(k)).unwrap();
                 assert!(!fine.in_panel && !fine.rankable());
                 assert_eq!(fine.row_eps, pow10(k));
+                assert_eq!(fine.mean_T, BigRat::from_u128(4 * bits + 10, 1).unwrap());
                 let ten = BigUint::from(10u32).pow(k);
-                let (kk, t) = direct_ext_bound(&BigUint::one(), &ten).unwrap();
-                assert_eq!(u128::from(kk), bits - 1);
-                assert_eq!(fine.mean_T, BigRat::from_u128(u128::from(t), 1).unwrap());
-                assert_eq!(fine.mean_T, BigRat::from_u128(4 * (bits - 1) + 10, 1).unwrap());
+                assert_eq!(
+                    fine.mean_T,
+                    BigRat::from_u128(constructive_bound_t_per_rot(&BigUint::one(), &ten).unwrap(), 1).unwrap()
+                );
                 let finest = sampled_mean_t(mode, &pow10(15)).unwrap();
                 assert!(fine.mean_T.cmp_rat(&finest.mean_T) == Ordering::Greater);
             }
@@ -2220,7 +2222,7 @@ mod sampled_mean_tests {
     fn mixed_k20_is_priced_unranked_and_k12_ranks() {
         let fine = sampled_mean_t(RotationMode::Mixed, &pow10(20)).unwrap();
         assert!(!fine.rankable());
-        assert_eq!(fine.mean_T, BigRat::from_u128(4 * 66 + 10, 1).unwrap());
+        assert_eq!(fine.mean_T, BigRat::from_u128(4 * 67 + 10, 1).unwrap());
         assert!(sampled_mean_t(RotationMode::Mixed, &pow10(12)).unwrap().rankable());
         assert!(BELOW_PANEL_WAIT_MESSAGE.contains("Fix:") && BELOW_PANEL_WAIT_CLASS == "wait");
     }

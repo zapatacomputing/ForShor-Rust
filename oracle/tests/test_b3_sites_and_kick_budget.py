@@ -411,10 +411,10 @@ PARTNERS = {
 # run's own (the plain walk's) leaf rotations, so each partner's count is the one its own
 # catalytic-B2 bill reports; the figures below are those counts.
 GROW_SITES_AT_BOARD_DELTA = {
-    "catalytic_step1": 11_651_650_920,
-    "aqft_driver": 11_307_123_100,
-    "hrs_pp_hybrid": 13_102_010_740,
-    "global_fallback": 12_158_407_170,
+    "catalytic_step1": 11_654_496_256,
+    "aqft_driver": 11_309_884_234,
+    "hrs_pp_hybrid": 13_105_210_186,
+    "global_fallback": 12_161_376_256,
 }
 
 

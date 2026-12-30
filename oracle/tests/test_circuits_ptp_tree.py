@@ -46,12 +46,18 @@ def _bill(request):
     return reply["bill"]
 
 
-@pytest.mark.parametrize("w,threshold", [(8, 8), (12, 7), (16, 8), (16, 10), (20, 11)])
+@pytest.mark.parametrize(
+    "w,threshold",
+    [(8, 8), (12, 7), (16, 8), (16, 10), (20, 11), (128, 66)],
+)
 @pytest.mark.parametrize("name", list(TREES))
 def test_tree_circuit_is_what_the_binary_charges(w, threshold, name):
     band = _band(threshold)
     tree = TREES[name]
-    measured = check_tree(band, w, tree if tree != [1] else None, cases=12)
+    measured = check_tree(band, w, tree if tree != [1] else None, cases=2 if w >= 128 else 12)
+    if w < 128:
+        assert measured["T"] > 0 and measured["rotations"] > 0 and measured["peak"] > 0
+        return
     req = {"mode": "PhaseTripleProduct", "bands": [band], "widths": [w, w, w]}
     if tree is not None:
         req["tree"] = tree

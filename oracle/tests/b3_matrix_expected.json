@@ -8,9 +8,9 @@
       "scope_set": "step1",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 506756250,
+      "sites": 506880000,
       "expected_atlas_id": "standalone",
-      "expected_phase_T": 577707192563,
+      "expected_phase_T": 577848268800,
       "error_unit": "half_diamond"
     },
     {
@@ -18,9 +18,9 @@
       "scope_set": "data",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 1017476460,
+      "sites": 1017724928,
       "expected_atlas_id": "standalone",
-      "expected_phase_T": 1159933339165,
+      "expected_phase_T": 1160216595170,
       "error_unit": "half_diamond"
     },
     {
@@ -28,9 +28,9 @@
       "scope_set": "work",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 1146829320,
+      "sites": 1147109376,
       "expected_atlas_id": "standalone",
-      "expected_phase_T": 1307396893094,
+      "expected_phase_T": 1307716159734,
       "error_unit": "half_diamond"
     },
     {
@@ -38,9 +38,9 @@
       "scope_set": "step4",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 2027025000,
+      "sites": 2027520000,
       "expected_atlas_id": "standalone",
-      "expected_phase_T": 2310828770250,
+      "expected_phase_T": 2311393075200,
       "error_unit": "half_diamond"
     },
     {
@@ -48,9 +48,9 @@
       "scope_set": "data+work",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 2164305780,
+      "sites": 2164834304,
       "expected_atlas_id": "standalone",
-      "expected_phase_T": 2467330232258,
+      "expected_phase_T": 2467932754904,
       "error_unit": "half_diamond"
     },
     {
@@ -58,9 +58,9 @@
       "scope_set": "step1+step2+step4+step5",
       "readout": "semiclassical",
       "atlas_request": "auto",
-      "sites": 3547293750,
+      "sites": 3548160000,
       "expected_atlas_id": "2^-40",
-      "expected_phase_T": 4260335266688,
+      "expected_phase_T": 4261375641600,
       "error_unit": "half_diamond"
     },
     {
@@ -68,9 +68,9 @@
       "scope_set": "whole_run",
       "readout": "coherent",
       "atlas_request": "auto",
-      "sites": 12158719300,
+      "sites": 12161688394,
       "expected_atlas_id": "2^-41",
-      "expected_phase_T": 16827789098393,
+      "expected_phase_T": 16831898354180,
       "error_unit": "half_diamond"
     },
     {
@@ -78,9 +78,9 @@
       "scope_set": "whole_run",
       "readout": "coherent",
       "atlas_request": "2^-45",
-      "sites": 12158719300,
+      "sites": 12161688394,
       "expected_atlas_id": "2^-45",
-      "expected_phase_T": 18250359256493,
+      "expected_phase_T": 18254815896278,
       "error_unit": "half_diamond"
     }
   ],
@@ -90,7 +90,7 @@
       "scope_set": "whole_run",
       "readout": "coherent",
       "atlas_request": "2^-40",
-      "sites": 12158719300,
+      "sites": 12161688394,
       "expected_reason": "kick_b3_atlas"
     },
     {
@@ -98,7 +98,7 @@
       "scope_set": "whole_run",
       "readout": "coherent",
       "atlas_request": "standalone",
-      "sites": 12158719300,
+      "sites": 12161688394,
       "expected_reason": "kick_b3_atlas"
     },
     {

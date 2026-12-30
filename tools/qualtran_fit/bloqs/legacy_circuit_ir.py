@@ -82,9 +82,9 @@ class CuccaroPieceAdderBloq(Bloq):
         if self.is_symbolic():
             raise DecomposeTypeError(f"{self} is symbolic")
         w = int(self.width)
-        if w > 32:
+        if w > 128:
             raise DecomposeTypeError(
-                f"{self} width={w} exceeds flat decomposition cap 32; use call_graph"
+                f"{self} width={w} exceeds flat decomposition cap 128; use call_graph"
             )
         # bb.split returns MSB-first; reverse so index 0 is LSB (bit 0).
         a_msb = list(bb.split(a))
@@ -174,9 +174,9 @@ class GidneyPieceAdderBloq(Bloq):
         if self.is_symbolic():
             raise DecomposeTypeError(f"{self} is symbolic")
         w = int(self.width)
-        if w > 32:
+        if w > 128:
             raise DecomposeTypeError(
-                f"{self} width={w} exceeds flat decomposition cap 32; use call_graph"
+                f"{self} width={w} exceeds flat decomposition cap 128; use call_graph"
             )
         a_lsb = list(reversed(list(bb.split(a))))
         b_lsb = list(reversed(list(bb.split(b))))
@@ -379,10 +379,165 @@ def ordered_soquet_trace_and_digests(bloq: Bloq) -> Dict[str, Any]:
     }
 
 
+@attrs.frozen
+class RotationLayerBloq(Bloq):
+    """Hierarchical rotation layer over a `width`-bit register (`rotations` Z-rotations)."""
+
+    width: int
+    rotations: int
+
+    def __attrs_post_init__(self) -> None:
+        if self.width < 1 or self.rotations < 0:
+            raise ValueError(f"invalid RotationLayerBloq(width={self.width}, rotations={self.rotations})")
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([Register("q", QUInt(self.width))])
+
+    def build_composite_bloq(self, bb: BloqBuilder, q: SoquetT) -> Dict[str, SoquetT]:
+        if self.width > 128:
+            raise DecomposeTypeError(f"{self} width={self.width} > 128; use call_graph")
+        from qualtran.bloqs.basic_gates import Rz
+        import sympy
+
+        bits = list(bb.split(q))
+        if self.rotations > 0:
+            bits[0] = bb.add(Rz(sympy.pi / 8), q=bits[0])
+        return {"q": bb.join(np.array(bits, dtype=object), dtype=QUInt(self.width))}
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        from qualtran.bloqs.basic_gates import Rz
+        import sympy
+
+        if self.rotations == 0:
+            return {}
+        return {Rz(sympy.pi / 8): self.rotations}
+
+
+@attrs.frozen
+class WidthParameterizedPhaseProductBloq(Bloq):
+    """Hierarchical phase-product Bloq parameterized by width `n` (`n in [128, 16384]`).
+
+    Uses hierarchical call-graph decomposition (`CuccaroPieceAdderBloq`, `AsymmetricTwoCtrlModStepBloq`,
+    and `RotationLayerBloq`) above `n = 128`, and supports finite `decompose_bloq()` at `n <= 128`.
+    """
+
+    n: int
+    toffoli_units: int
+    rotations: int
+    t_per_rot: int
+    toffoli_to_t: int = 4
+
+    def __attrs_post_init__(self) -> None:
+        if not (128 <= self.n <= 16384):
+            raise ValueError(f"n={self.n} outside supported width range [128, 16384]")
+        if self.t_per_rot == 11:
+            raise ValueError("heuristic 11 T/rot is forbidden; use Clifford+T cost model")
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([Register("x", QUInt(self.n)), Register("z", QUInt(self.n))])
+
+    def build_composite_bloq(
+        self, bb: BloqBuilder, x: SoquetT, z: SoquetT
+    ) -> Dict[str, SoquetT]:
+        if self.n > 128:
+            raise DecomposeTypeError(f"{self} n={self.n} > 128; use hierarchical call_graph")
+        x, z = bb.add(CuccaroPieceAdderBloq(self.n), a=x, b=z)
+        z = bb.add(RotationLayerBloq(self.n, self.rotations), q=z)
+        return {"x": x, "z": z}
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        adder = CuccaroPieceAdderBloq(self.n)
+        piece_toff = 2 * (self.n - 1)
+        pieces, rem_toff = divmod(self.toffoli_units, piece_toff)
+        out: Dict[Bloq, int] = {}
+        if pieces > 0:
+            out[adder] = pieces
+        if rem_toff > 0:
+            out[Toffoli()] = rem_toff
+        if self.rotations > 0:
+            out[RotationLayerBloq(self.n, 1)] = self.rotations
+        return out
+
+    def clifford_t_ceiling(self, gc: GateCounts) -> int:
+        return self.toffoli_to_t * int(toffoli_and_units(gc)) + int(gc.rotation) * self.t_per_rot
+
+
+@attrs.frozen
+class WidthParameterizedOrderFindingBloq(Bloq):
+    """Hierarchical ancilla-free order-finding Bloq parameterized by width `n` (`n in [128, 16384]`).
+
+    Models `2 * n` semiclassical rounds over `data` (`n` bits), `work` (`n + 299` bits), and
+    `scratch` (`2 * n + 302` bits) without flat expansion above `n = 128`.
+    """
+
+    n: int
+    work_bits: int
+    rounds: int
+    toffoli_units: int
+    rotations: int
+    t_per_rot: int
+    toffoli_to_t: int = 4
+
+    def __attrs_post_init__(self) -> None:
+        if not (128 <= self.n <= 16384):
+            raise ValueError(f"n={self.n} outside supported width range [128, 16384]")
+        if self.work_bits != self.n + 299 or self.rounds != 2 * self.n:
+            raise ValueError(
+                f"order-finding geometry mismatch at n={self.n}: work={self.work_bits}, rounds={self.rounds}"
+            )
+        if self.t_per_rot == 11:
+            raise ValueError("heuristic 11 T/rot is forbidden; use Clifford+T cost model")
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([
+            Register("ctrl", QBit()),
+            Register("data", QUInt(self.n)),
+            Register("work", QUInt(self.work_bits)),
+        ])
+
+    def build_composite_bloq(
+        self, bb: BloqBuilder, ctrl: SoquetT, data: SoquetT, work: SoquetT
+    ) -> Dict[str, SoquetT]:
+        if self.n > 128:
+            raise DecomposeTypeError(f"{self} n={self.n} > 128; use hierarchical call_graph")
+        c1 = bb.allocate(1)
+        ctrl, c1, data = bb.add(
+            AsymmetricTwoCtrlModStepBloq(bitsize=self.n, family_tag=f"af_n{self.n}"),
+            c0=ctrl,
+            c1=c1,
+            target=data,
+        )
+        bb.free(c1)
+        data = bb.add(RotationLayerBloq(self.n, 1), q=data)
+        return {"ctrl": ctrl, "data": data, "work": work}
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        step = AsymmetricTwoCtrlModStepBloq(bitsize=self.n, family_tag=f"af_n{self.n}")
+        pairs, rem = divmod(self.toffoli_units, 2)
+        out: Dict[Bloq, int] = {}
+        if pairs > 0:
+            out[step] = pairs
+        if rem > 0:
+            out[And()] = rem
+            out[And().adjoint()] = rem
+        if self.rotations > 0:
+            out[RotationLayerBloq(self.n, 1)] = self.rotations
+        return out
+
+    def clifford_t_ceiling(self, gc: GateCounts) -> int:
+        return self.toffoli_to_t * int(toffoli_and_units(gc)) + int(gc.rotation) * self.t_per_rot
+
+
 __all__ = [
     "AsymmetricTwoCtrlModStepBloq",
     "CuccaroPieceAdderBloq",
     "GidneyPieceAdderBloq",
+    "RotationLayerBloq",
+    "WidthParameterizedOrderFindingBloq",
+    "WidthParameterizedPhaseProductBloq",
     "ordered_soquet_trace_and_digests",
     "toffoli_and_units",
 ]

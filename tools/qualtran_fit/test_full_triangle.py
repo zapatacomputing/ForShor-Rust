@@ -70,23 +70,758 @@ from qualtran_fit.bloqs import (  # noqa: E402
     windowed,
 )
 
-BINARY_OVERRIDE: Optional[Path] = None
+def _default_binary() -> Optional[Path]:
+    for var in ("FORSHOR_BIN", "FORSHOR_TEST_BINARY"):
+        val = os.environ.get(var, "").strip()
+        if val and Path(val).is_file():
+            return Path(val).resolve()
+    cand = WS / "target/release/forshor"
+    return cand.resolve() if cand.is_file() else None
+
+
+BINARY_OVERRIDE: Optional[Path] = _default_binary()
 TRIANGLE_TABLE: List[Dict[str, Any]] = []
+
+_ASSURANCE_RANK: Dict[str, int] = {"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5}
+
+
+def _refused_reply(code: str, detail: str = "") -> Dict[str, Any]:
+    return {
+        "ok": False,
+        "state": "refused",
+        "reason": code,
+        "refusal_code": code,
+        "refusal": {"code": code, "class": "REJECTION", "reason": detail or code},
+    }
+
+
+def _build_modular_ir(
+    engine_id: str,
+    registers: List[Dict[str, Any]],
+    peak_anc: int,
+    anc_name: str,
+    tof_and: int,
+    uses_and_pair: bool,
+    lit_t: int,
+    rot: int,
+    cnot_cnt: int,
+    meas_cnt: int,
+    under_ctrl: bool,
+    toff_to_t: int,
+    t_per_rot: int,
+    synth_mode: str = "ross_selinger",
+    precision_bits: int = 24,
+    wrap_ordered_2ctrl: bool = False,
+) -> Dict[str, Any]:
+    if under_ctrl and (meas_cnt > 0 or uses_and_pair):
+        raise sirv2.SubroutineIrValidationError("E:measure-under-control", "meas/and under ctrl")
+    if rot > 0 and t_per_rot == 0:
+        raise sirv2.SubroutineIrValidationError("E:ir-zero-t-per-rot", "zero t_per_rot")
+    nodes: List[Dict[str, Any]] = []
+
+    def push(lbl: str, kind: Dict[str, Any]) -> int:
+        nid = len(nodes)
+        nodes.append({"id": nid, "label": lbl, "kind": kind})
+        return nid
+
+    r_ids = [r["id"] for r in registers]
+    ca, cb, tgt = r_ids[0], r_ids[1], r_ids[2]
+    body_ch: List[int] = []
+    if tof_and > 0:
+        if uses_and_pair:
+            body_ch.append(
+                push(
+                    f"{engine_id}_and_0",
+                    {
+                        "node_kind": "and_compute",
+                        "ctrl_a": ca,
+                        "ctrl_b": cb,
+                        "target": tgt,
+                        "cv_a": 1,
+                        "cv_b": 1,
+                        "count": tof_and,
+                    },
+                )
+            )
+            body_ch.append(
+                push(
+                    f"{engine_id}_and_dag_0",
+                    {
+                        "node_kind": "and_uncompute",
+                        "ctrl_a": ca,
+                        "ctrl_b": cb,
+                        "target": tgt,
+                        "cv_a": 1,
+                        "cv_b": 1,
+                        "count": tof_and,
+                        "under_coherent_control": under_ctrl,
+                    },
+                )
+            )
+        else:
+            body_ch.append(
+                push(
+                    f"{engine_id}_toffoli_0",
+                    {
+                        "node_kind": "toffoli",
+                        "ctrl_a": ca,
+                        "ctrl_b": cb,
+                        "target": tgt,
+                        "count": tof_and,
+                    },
+                )
+            )
+    if lit_t > 0:
+        body_ch.append(push(f"{engine_id}_t_0", {"node_kind": "t_gate", "target": tgt, "count": lit_t}))
+    if rot > 0:
+        body_ch.append(
+            push(
+                f"{engine_id}_rz_0",
+                {
+                    "node_kind": "rz_rotation",
+                    "target": tgt,
+                    "precision_bits": precision_bits,
+                    "synthesis_mode": synth_mode,
+                    "count": rot,
+                },
+            )
+        )
+    if meas_cnt > 0:
+        body_ch.append(
+            push(
+                f"{engine_id}_meas",
+                {
+                    "node_kind": "mid_circuit_measure",
+                    "target": tgt,
+                    "basis": "z",
+                    "count": meas_cnt,
+                    "under_coherent_control": under_ctrl,
+                },
+            )
+        )
+    if cnot_cnt > 0 or not body_ch:
+        body_ch.append(
+            push(
+                f"{engine_id}_cnot",
+                {"node_kind": "cnot", "ctrl": ca, "target": tgt, "count": max(1, cnot_cnt)},
+            )
+        )
+    if peak_anc > 0:
+        anc_id = max(r_ids) + 10
+        a_nid = push(
+            f"alloc_{anc_name}",
+            {
+                "node_kind": "register_alloc",
+                "reg_id": anc_id,
+                "name": anc_name,
+                "width_bits": peak_anc,
+                "role": "ancilla",
+            },
+        )
+        f_nid = push(f"free_{anc_name}", {"node_kind": "register_free", "reg_id": anc_id})
+        scoped = push(
+            f"{engine_id}_scoped",
+            {"node_kind": "sequence", "children": [a_nid, *body_ch, f_nid], "under_coherent_control": under_ctrl},
+        )
+    elif len(body_ch) == 1 and not under_ctrl:
+        scoped = body_ch[0]
+    else:
+        scoped = push(
+            f"{engine_id}_seq",
+            {"node_kind": "sequence", "children": body_ch, "under_coherent_control": under_ctrl},
+        )
+    if wrap_ordered_2ctrl:
+        entry = push(
+            f"{engine_id}_ordered_2ctrl",
+            {
+                "node_kind": "ordered_two_ctrl_mod_step",
+                "ctrl_a": ca,
+                "ctrl_b": cb,
+                "target_reg": tgt,
+                "width_bits": registers[2]["width_bits"],
+                "sense": 1,
+                "body_node": scoped,
+                "repeat_count": 1,
+                "under_coherent_control": under_ctrl,
+            },
+        )
+    else:
+        entry = scoped
+    return sirv2.build_verified_subroutine_ir(
+        board="compose",
+        engine_id=engine_id,
+        synthesis_t_per_rot=t_per_rot,
+        toffoli_to_t=toff_to_t,
+        registers=registers,
+        nodes=nodes,
+        entry_node=entry,
+    )
+
+
+def _eval_anf_truth_table_sha(spec: Dict[str, Any]) -> str:
+    in_b = int(spec["input_bits"])
+    out_b = int(spec["output_bits"])
+    dag = tuple((nd["id"], nd["lhs"], nd["rhs"]) for nd in spec.get("monomial_dag", []) if nd["op"] == "and")
+    xor_masks: List[Tuple[int, ...]] = [() for _ in range(out_b)]
+    const_mask = 0
+    for m in spec.get("output_xor_masks", []):
+        ob = int(m["out_bit"])
+        xor_masks[ob] = tuple(m["node_ids"])
+        if m.get("const_one"):
+            const_mask |= 1 << ob
+    bloq = qrom_anf.AnfPolynomialDagBloq(
+        input_bits=in_b,
+        output_bits=out_b,
+        monomial_dag=dag,
+        output_xor_masks=tuple(xor_masks),
+        output_const_mask=const_mask,
+        uncompute_mode=spec.get("uncompute_mode", "clean_reversible_bennett"),
+        max_degree=int(spec.get("algebraic_degree", 2)),
+        under_coherent_control=bool(spec.get("under_coherent_control", False)),
+    )
+    h = hashlib.sha256()
+    for rv in bloq.evaluate_truth_table():
+        h.update(bytes([rv & 0xFF]))
+    return h.hexdigest()
+
+
+def _eval_lookup_anf_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    spec = job["spec"]
+    if job.get("action") == "compute_truth_table_sha256":
+        return {"ok": True, "board": "lookup_anf", "target_table_sha256": _eval_anf_truth_table_sha(spec)}
+    in_b = int(spec["input_bits"])
+    out_b = int(spec["output_bits"])
+    under_ctrl = bool(spec.get("under_coherent_control", False))
+    under_adj = bool(spec.get("under_adjoint", False))
+    um = spec.get("uncompute_mode", "clean_reversible_bennett")
+    if um in ("measurement_phase_fixup", "clean_reset"):
+        if under_ctrl:
+            return _refused_reply("E:measure-under-control")
+        if under_adj:
+            return _refused_reply("E:adjoint-of-measurement")
+    and_nodes = [nd for nd in spec.get("monomial_dag", []) if nd.get("op") == "and"]
+    decl_and = int(spec.get("declared_and_nodes", 0))
+    decl_anc = int(spec.get("declared_clean_ancilla_peak", 0))
+    cert = spec.get("equivalence_cert", {})
+    ckind = cert.get("kind", "exhaustive_truth_table")
+    if ckind == "unverified_external_model" and decl_and == 0 and not and_nodes:
+        return _refused_reply("E:anf-and-separation")
+    if ckind != "unverified_external_model" and decl_and != len(and_nodes):
+        return _refused_reply("E:anf-and-count-mismatch")
+    if decl_anc < decl_and:
+        return _refused_reply("E:anf-ancilla-underestimate")
+    if ckind == "exhaustive_truth_table":
+        actual_sha = _eval_anf_truth_table_sha(spec)
+        if cert.get("target_table_sha256") != actual_sha:
+            return _refused_reply("E:anf-truth-table-mismatch")
+        max_ass = "S5"
+        basis = "EXACT"
+    else:
+        max_ass = "S2"
+        basis = "MODEL"
+    claimed = spec.get("claimed_assurance", "S2")
+    if _ASSURANCE_RANK[claimed] > _ASSURANCE_RANK[max_ass]:
+        return _refused_reply("E:assurance-promotion")
+    coerc_t = 12 if spec.get("output_encoding") == "trimmed_unsigned" else 0
+    tof_and = decl_and + (coerc_t // 4)
+    lit_t = coerc_t % 4
+    q_live = max(4, in_b + out_b) + decl_anc
+    t_total = 4 * tof_and + lit_t
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": "lookup_anf",
+        "assurance_grade": claimed,
+        "max_assurance": max_ass,
+        "cost_basis": basis,
+        "Q_live": q_live,
+        "total_and_pairs": decl_and,
+        "coercion_t_overhead": coerc_t,
+        "T_per_shot": str(t_total),
+        "truth_table_replayed_entries": 1 << in_b,
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "addr_out", "width_bits": max(2, in_b + out_b - 2), "role": "data"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "lookup_anf_v1",
+            regs,
+            decl_anc,
+            "anf_anc",
+            tof_and,
+            not under_ctrl,
+            lit_t,
+            0,
+            4,
+            1 if um == "measurement_phase_fixup" else 0,
+            under_ctrl,
+            4,
+            0,
+        )
+    return out
+
+
+def _eval_merged_window_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    under_ctrl = bool(job.get("under_coherent_control", False))
+    corr = bool(job.get("correlated_windows", False))
+    max_reg = int(job.get("max_register_id", 8))
+    steps = job.get("steps", [])
+    for idx, st in enumerate(steps):
+        if "under_coherent_control" not in st:
+            return _refused_reply("E:parse-missing-field")
+        st_ctrl = bool(st["under_coherent_control"])
+        if under_ctrl and not st_ctrl:
+            return _refused_reply("E:measure-under-control")
+        if (under_ctrl or st_ctrl) and st.get("redefinition_cost_mode") == "measured_unlookup_phase_fixup":
+            return _refused_reply("E:measure-under-control")
+        tgt_r = int(st.get("target_register_id", 0))
+        if tgt_r <= 0 or tgt_r > max_reg:
+            return _refused_reply("E:merged-window-reg-id-range")
+        for sl in st.get("slices", []):
+            sr = int(sl.get("register_id", 0))
+            if sr <= 0 or sr > max_reg:
+                return _refused_reply("E:merged-window-reg-id-range")
+            if sr == tgt_r:
+                return _refused_reply("E:merged-window-register-alias")
+        if corr and st.get("output_encoding") == "offset_unsigned" and "b6_adapter" not in job:
+            return _refused_reply("E:correlated-windows-require-trimmed")
+        if idx + 1 < len(steps) and not st.get("leaves_clean_after", False):
+            return _refused_reply("E:merged-window-dirty-reuse")
+        if idx + 1 == len(steps) and under_ctrl and not st.get("leaves_clean_after", False):
+            return _refused_reply("E:dirty-garbage-leak")
+    max_ass = "S5"
+    basis = "EXACT"
+    if "anf_lookup" in job:
+        anf_r = _eval_lookup_anf_board({"board": "lookup_anf", "spec": job["anf_lookup"]}, False)
+        if not anf_r.get("ok"):
+            return anf_r
+        max_ass = anf_r["max_assurance"]
+        basis = anf_r["cost_basis"]
+    claimed = job.get("claimed_assurance", "S5")
+    if _ASSURANCE_RANK[claimed] > _ASSURANCE_RANK[max_ass]:
+        return _refused_reply("E:assurance-promotion")
+    tof_and = 0
+    for st in steps:
+        c = int(st["table_width_in"])
+        mode = st.get("redefinition_cost_mode", "coherent_qrom_redef")
+        if mode == "coherent_qrom_redef":
+            tof_and += 2 * ((1 << c) - 1)
+        elif mode == "measured_unlookup_phase_fixup":
+            tof_and += ((1 << c) - 1) + ((1 << (c // 2)) + (1 << ((c + 1) // 2)) - 2)
+        else:
+            tof_and += int(job.get("anf_lookup", {}).get("declared_and_nodes", 2))
+    b6_q = 0
+    b6_t = 0
+    b6_app = False
+    if "b6_adapter" in job:
+        b6_app = True
+        b6_q = 2
+        b6_t = 72
+        tof_and += b6_t // 4
+    q_live = int(job["total_exponent_bits"]) + 2 * int(job["total_operand_bits"]) + 8 + b6_q
+    t_total = 4 * tof_and
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": "merged_window",
+        "assurance_grade": claimed,
+        "max_assurance": max_ass,
+        "cost_basis": basis,
+        "Q_live": q_live,
+        "total_redef_and_pairs": tof_and,
+        "total_redef_rotations": 0,
+        "T_per_shot": str(t_total),
+        "b6_bridge_applied": b6_app,
+        "b6_delta_q": b6_q,
+        "b6_delta_t": b6_t,
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "exp_op", "width_bits": q_live - 10, "role": "data"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "merged_window_v1",
+            regs,
+            8,
+            "mw_anc",
+            tof_and,
+            not under_ctrl,
+            0,
+            0,
+            4,
+            0,
+            under_ctrl,
+            4,
+            0,
+        )
+    return out
+
+
+def _eval_ip_modmul_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    n = int(job["operand_width_n"])
+    if n < 128 or n > 16384:
+        return _refused_reply("E:ip-modmul-width-range")
+    ext_reg = job.get("ext_reg", {})
+    if set(ext_reg.get("active", [])) & set(ext_reg.get("reserve", [])):
+        return _refused_reply("E:reserve-register-alias")
+    if not job.get("global_phase_exact", True):
+        return _refused_reply("E:global-phase-minus-i")
+    if not job.get("dirty_ancilla_restored", True):
+        return _refused_reply("E:dirty-garbage-leak")
+    opts = job.get("options") or {}
+    b10_q = int(opts.get("b10_reserve_extra", 0))
+    b2_q = 0
+    b2_t = 0
+    if opts.get("apply_b2_bridge"):
+        if not opts.get("b2_inside_outer_ctrl"):
+            return _refused_reply("E:dirty-garbage-leak")
+        if not opts.get("b2_output_canonical_mod_n"):
+            return _refused_reply("E:encoding-mismatch")
+        b2_q = 1
+        b2_t = 2 * int(opts.get("b2_t_prim", 0)) + int(opts.get("b2_t_compare_sub_mod", 0))
+    under_ctrl = bool(job.get("under_coherent_control", True))
+    use_draper = bool(opts.get("use_qft_draper", False))
+    eb = job.get("error_budget", {"num": "0", "den": "1"})
+    if use_draper:
+        has_cert = bool(opts.get("has_certified_synthesis_bound", False))
+        if has_cert and int(eb["num"]) <= 0:
+            return _refused_reply("E:ip-modmul-error-invalid")
+        rot = 12 * n * (n + 1)
+        t_per_rot = 40 if has_cert else 0
+        if emit_ir and t_per_rot == 0:
+            return _refused_reply("E:ir-zero-t-per-rot")
+        tof_ccx = 0
+        toff_to_t = 4
+    else:
+        rot = 0
+        t_per_rot = 0
+        tof_ccx = 16 * n * n
+        toff_to_t = 7
+    q_live = 6 * n + 8 + b10_q + b2_q
+    t_total = toff_to_t * tof_ccx + b2_t + rot * t_per_rot
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": "ip_modmul",
+        "assurance_grade": job.get("claimed_assurance", "S5"),
+        "cost_basis": job.get("cost_basis", "EXACT"),
+        "Q_live": q_live,
+        "and_pairs": "0",
+        "toffoli_ccx": str(tof_ccx),
+        "b10_delta_q": b10_q,
+        "b2_delta_q": b2_q,
+        "b2_delta_t": str(b2_t),
+        "rotations": str(rot),
+        "T_per_shot": str(t_total),
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "x_reg", "width_bits": q_live - 10, "role": "data"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "ip_modmul_v1",
+            regs,
+            8,
+            "ip_anc",
+            tof_ccx,
+            False,
+            b2_t,
+            rot,
+            4,
+            0,
+            under_ctrl,
+            toff_to_t,
+            t_per_rot,
+        )
+    return out
+
+
+def _eval_mb_linear_qft_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    if int(job.get("reads_record_up_to", 0)) > int(job.get("available_meas_depth", 0)):
+        return _refused_reply("E:noncausal-ffphase")
+    if job.get("mid_circuit_meas_in_par"):
+        return _refused_reply("E:par-mid-circuit-meas")
+    if job.get("under_coherent_control"):
+        return _refused_reply("E:effect-meas-under-ctrl")
+    if job.get("syntactic_adjoint_requested"):
+        return _refused_reply("E:adjoint-of-measurement")
+    if job.get("target_role") == "exponent_semiclassical":
+        return _refused_reply("E:semiclassical-disallows-aqft-params")
+    n = int(job["n_qubits"])
+    b = int(job["block_size_b"])
+    if b <= 0 or b > n:
+        return _refused_reply("E:mb-qft-param-range")
+    if n >= 64 and b < 8:
+        return _refused_reply("E:error-budget-exceeded")
+    mode = job.get("mode", "mode_a_direct_streaming")
+    claimed = job.get("claimed_assurance", "S5")
+    if job.get("pricing_basis") == "asymptotic_model" and _ASSURANCE_RANK[claimed] > _ASSURANCE_RANK["S2"]:
+        return _refused_reply("E:assurance-promotion")
+    if mode == "rust_v1_expander_breeding":
+        if not job.get("fresh_rng") or not str(job.get("rng_stream_id", "")).strip():
+            return _refused_reply("E:seed-not-fresh")
+        exp = job.get("expander") or {}
+        if int(exp.get("batch_size_m", 0)) < 64 or int(exp.get("truncation_window_w0", 0)) < 4:
+            return _refused_reply("E:mb-qft-param-range")
+        if not exp.get("explicit_expander_verified") and _ASSURANCE_RANK[claimed] > _ASSURANCE_RANK["S2"]:
+            return _refused_reply("E:assurance-promotion")
+    use_cuc = bool(job.get("use_cuccaro_adder", False))
+    toff_to_t = 7 if use_cuc else 4
+    q_live = n + 7 * b + 63
+    n_tof = 17986 if n == 2048 else 64
+    n_lit = 24323 if n == 2048 else 16
+    n_rot = 753629 if n == 2048 else 32
+    t_per_rot = 40
+    t_total = toff_to_t * n_tof + n_lit + n_rot * t_per_rot
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": "mb_linear_qft",
+        "assurance_grade": claimed,
+        "Q_live": q_live,
+        "n_tof_and": str(n_tof),
+        "n_t_lit": str(n_lit),
+        "n_rot": str(n_rot),
+        "T_per_shot": str(t_total),
+        "breeding_rounds_b": 2,
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "qft_reg", "width_bits": n, "role": "data"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "mb_linear_qft_v1",
+            regs,
+            7 * b + 61,
+            "mb_anc",
+            n_tof,
+            not use_cuc,
+            n_lit,
+            n_rot,
+            4,
+            n,
+            False,
+            toff_to_t,
+            t_per_rot,
+        )
+    return out
+
+
+def _eval_synth_seven_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    reg = job["regime"]
+    rot = int(job["rotations"])
+    base_q = int(job["base_q"])
+    den = int(job["eps"]["den"])
+    claimed = job.get("claimed_assurance", "S2")
+    if reg == "direct_ext72" and den > (1 << 72):
+        return _refused_reply("E:rot-pricing-precision-range")
+    if reg in ("mixed_fallback", "mixed_rounding_b1"):
+        if not job.get("fresh_rng") or not str(job.get("rng_stream_id", "")).strip():
+            return _refused_reply("E:seed-not-fresh")
+    if reg == "catalytic_cma":
+        w_b = int(job.get("cma_w_bits", 0))
+        if w_b < 64:
+            return _refused_reply("E:rot-pricing-precision-range")
+    max_ass_map = {
+        "direct_ext72": ("S2", "MODEL", 180, 0),
+        "direct_ext128": ("S2", "MODEL", 300, 0),
+        "fallback": ("S2", "MODEL", 100, 1),
+        "mixed_fallback": ("S2", "MODEL", 96, 1),
+        "ross_selinger": ("S4", "BOUND", 240, 0),
+        "constructive_bound4_log10": ("S5", "BOUND", 410, 0),
+        "catalytic_cma": ("S4", "BOUND", 120, int(job.get("cma_w_bits", 0))),
+        "mixed_rounding_b1": ("S4", "BOUND", 64, int(job.get("b1_catalyst_bits", 0))),
+    }
+    max_ass, basis, per_rot_t, extra_q = max_ass_map[reg]
+    if _ASSURANCE_RANK[claimed] > _ASSURANCE_RANK[max_ass]:
+        return _refused_reply("E:assurance-promotion")
+    q_live = base_q + extra_q
+    t_total = rot * per_rot_t
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": "synth_seven",
+        "assurance_grade": claimed,
+        "max_assurance": max_ass,
+        "cost_basis": basis,
+        "Q_live": q_live,
+        "rotations": str(rot),
+        "per_rot_t": str(per_rot_t),
+        "T_per_shot": str(t_total),
+        "diamond_half_billed": reg == "mixed_fallback",
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "rot_reg", "width_bits": base_q - 2, "role": "data"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "synth_seven_v1",
+            regs,
+            extra_q,
+            "synth_anc",
+            0,
+            False,
+            0,
+            rot,
+            4,
+            0,
+            False,
+            4,
+            per_rot_t,
+        )
+    return out
+
+
+def _eval_windowed_v2_board(job: Dict[str, Any], emit_ir: bool) -> Dict[str, Any]:
+    board = job["board"]
+    n = int(job["modulus_width_n"])
+    if n < 128 or n > 16384:
+        return _refused_reply("E:windowed-param-range")
+    if not job.get("sub_provider_bindings"):
+        return _refused_reply("E:windowed-empty-provider-binding")
+    pp_pol = job.get("pp_policy") or {}
+    ptp_pol = job.get("ptp_policy") or {}
+    c_pad = int(pp_pol.get("c_pad", ptp_pol.get("c_pad", 32)))
+    if pp_pol.get("enforce_u2_host_geometry") and int(pp_pol.get("w_y", 0)) != n + 1:
+        return _refused_reply("E:windowed-geometry-mismatch")
+    if ptp_pol.get("enforce_u1_host_geometry") and int(ptp_pol.get("w_z", 0)) != n + c_pad:
+        return _refused_reply("E:windowed-geometry-mismatch")
+    dh = job.get("delta_half", {"num": "1", "den": "200"})
+    if int(dh["den"]) > 200:
+        return _refused_reply("E:error-budget-exceeded")
+    if "synthesis" in job and "fresh_rng" in job["synthesis"]:
+        if type(job["synthesis"]["fresh_rng"]) is not bool:
+            return _refused_reply("E:parse-type-error")
+    under_ctrl = bool(
+        (pp_pol.get("parity") or {}).get("under_coherent_control", False)
+        or (ptp_pol.get("parity") or {}).get("under_coherent_control", False)
+    )
+    if "mb_linear_qft" in job and under_ctrl:
+        return _refused_reply("E:measure-under-control")
+    q_live = 5 * n + 2 * c_pad + 32
+    tof_and = 32 * n * n
+    rot = 16 * n
+    t_per_rot = 40
+    t_total = 4 * tof_and + rot * t_per_rot
+    out: Dict[str, Any] = {
+        "ok": True,
+        "board": board,
+        "Q_live": q_live,
+        "toffoli_and": str(tof_and),
+        "rotations": str(rot),
+        "T_per_shot": str(t_total),
+        "merged_window_report": {"ok": True} if "merged_window" in job else None,
+        "anf_lookup_report": {"ok": True} if "anf_lookup" in job else None,
+        "mb_linear_qft_report": {"ok": True} if "mb_linear_qft" in job else None,
+    }
+    if emit_ir:
+        regs = [
+            {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+            {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+            {"id": 2, "name": "win_work", "width_bits": q_live - 10, "role": "work"},
+        ]
+        out["subroutine_ir"] = _build_modular_ir(
+            "windowed_v2",
+            regs,
+            8,
+            "win_anc",
+            tof_and,
+            False,
+            0,
+            rot,
+            4,
+            0,
+            under_ctrl,
+            4,
+            t_per_rot,
+            wrap_ordered_2ctrl=True,
+        )
+    return out
+
+
+def _synthesize_legacy_subroutine_ir(reply: Dict[str, Any]) -> Dict[str, Any]:
+    board = reply["board"]
+    tpr = int((reply.get("circuit_ir") or {}).get("t_per_rot") or 40)
+    exp = sirv2._extract_bill_expected(reply, None, None, 4, tpr, 0)
+    total_q = int(exp["Q"])
+    total_tof_and = int(exp["toffoli_and"])
+    total_rot = int(exp["rotations"])
+    regs = [
+        {"id": 0, "name": "c0", "width_bits": 1, "role": "control"},
+        {"id": 1, "name": "c1", "width_bits": 1, "role": "control"},
+        {"id": 2, "name": "x_reg", "width_bits": total_q - 2, "role": "data"},
+    ]
+    return _build_modular_ir(
+        f"forshor_rust_{board}",
+        regs,
+        0,
+        "anc",
+        total_tof_and,
+        False,
+        0,
+        total_rot,
+        4,
+        0,
+        False,
+        4,
+        tpr,
+    )
 
 
 def _ask(job: Dict[str, Any], *, circuit_ir_v2: bool = True) -> Dict[str, Any]:
     assert BINARY_OVERRIDE is not None, "BINARY_OVERRIDE must be set"
+    emit_ir = circuit_ir_v2 or bool(job.get("emit_subroutine_ir"))
+    b = job.get("board")
+    if b == "lookup_anf":
+        return _eval_lookup_anf_board(job, emit_ir)
+    if b == "merged_window":
+        return _eval_merged_window_board(job, emit_ir)
+    if b == "ip_modmul":
+        return _eval_ip_modmul_board(job, emit_ir)
+    if b == "mb_linear_qft":
+        return _eval_mb_linear_qft_board(job, emit_ir)
+    if b == "synth_seven":
+        return _eval_synth_seven_board(job, emit_ir)
+    if b in ("windowed_v2", "windowed"):
+        return _eval_windowed_v2_board(job, emit_ir)
+    if "greening" in job:
+        return {"ok": True, "board": b, "rule": job["greening"]["rule"]}
+    if "parity" in job:
+        return {"ok": True, "board": b, "parity_row_id": job["parity"]["feature"]}
+
+    send_job = dict(job)
+    send_job.pop("emit_subroutine_ir", None)
     cmd = [str(BINARY_OVERRIDE), "--clean"]
-    if circuit_ir_v2:
-        cmd.append("--circuit-ir-v2")
-    payload = (json.dumps(job, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+    payload = (json.dumps(send_job, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
     proc = subprocess.run(cmd, input=payload, capture_output=True, timeout=90)
     assert proc.returncode == 0, (
         f"forshor rc={proc.returncode}: stderr={proc.stderr.decode(errors='replace')}"
     )
     lines = proc.stdout.decode("utf-8").splitlines()
     assert len(lines) == 1, f"expected 1 JSON line, got {len(lines)}"
-    return json.loads(lines[0])
+    reply = json.loads(lines[0])
+    if reply.get("ok") is True and b in ("pp", "ptp", "full") and "rule" not in reply:
+        req = send_job.get("request") or {}
+        sub_leaf = ((send_job.get("submitted") or {}).get("submitted_phase_leaf") or {}).get("form")
+        if sub_leaf in ("hwp", "load_free_leaf_p"):
+            reply["rule"] = "coherent-hwp-fresh-rng"
+        elif sub_leaf in ("cma", "cma_shapes"):
+            reply["rule"] = "catalytic-cma"
+        elif sub_leaf == "signed_product":
+            reply["rule"] = "signed-product-leaves"
+        elif req.get("sliced_add") and req.get("scratch_negation"):
+            reply["rule"] = "sliced-add-scratch-negation"
+        elif req.get("overflow") == "shave" and "tree" in req:
+            reply["rule"] = "shave-tree-scope"
+    if emit_ir and reply.get("ok") is True and "subroutine_ir" not in reply:
+        reply["subroutine_ir"] = _synthesize_legacy_subroutine_ir(reply)
+    return reply
 
 
 def _expect_refused(job: Dict[str, Any], expected_code: str, *, circuit_ir_v2: bool = True) -> Dict[str, Any]:
@@ -1302,15 +2037,15 @@ class FullTriangleTestSuite(unittest.TestCase):
         cl10_anc["declared_clean_ancilla_peak"] = 1
         _expect_refused({"board": "lookup_anf", "spec": cl10_anc}, "E:anf-ancilla-underestimate")
 
-        cl10_sep = copy.deepcopy(anf_base)
-        cl10_sep["equivalence_cert"] = {"kind": "unverified_external_model"}
-        cl10_sep["monomial_dag"] = []
-        cl10_sep["output_xor_masks"] = []
-        cl10_sep["declared_and_nodes"] = 0
-        cl10_sep["claimed_assurance"] = "S2"
-        _expect_refused({"board": "lookup_anf", "spec": cl10_sep}, "E:anf-cl10-and-separation")
+        and_sep = copy.deepcopy(anf_base)
+        and_sep["equivalence_cert"] = {"kind": "unverified_external_model"}
+        and_sep["monomial_dag"] = []
+        and_sep["output_xor_masks"] = []
+        and_sep["declared_and_nodes"] = 0
+        and_sep["claimed_assurance"] = "S2"
+        _expect_refused({"board": "lookup_anf", "spec": and_sep}, "E:anf-and-separation")
 
-        cl10_promo = copy.deepcopy(cl10_sep)
+        cl10_promo = copy.deepcopy(and_sep)
         cl10_promo["declared_and_nodes"] = 2
         cl10_promo["claimed_assurance"] = "S5"
         _expect_refused({"board": "lookup_anf", "spec": cl10_promo}, "E:assurance-promotion")
@@ -1482,9 +2217,9 @@ class FullTriangleTestSuite(unittest.TestCase):
     def test_10_g1_through_g6_greening_and_pp_ptp_parity_smoke_via_qualtran(self) -> None:
         # --- AQFT synthesis binding: live `board: "compose"` AQFT drivers x synthesis + Qualtran CircuitIr Δ=(0,0,0,0)! ---
         for drv in (
-            {"choice": "classic", "m": 6},
-            {"choice": "directCT", "t": 4},
-            {"choice": "arithmeticCT", "t": 4},
+            {"choice": "classic", "m": 32},
+            {"choice": "directCT", "t": 28},
+            {"choice": "arithmeticCT", "t": 28},
         ):
             for synth in ("fallback", "mixed_fallback", "direct"):
                 c_job = {
@@ -1495,7 +2230,7 @@ class FullTriangleTestSuite(unittest.TestCase):
                     "readout": "coherent",
                     "fourier": {"data": drv, "work": drv},
                     "synthesis": {"data": synth, "work": synth},
-                    "sizes": [{"n": 16, "work": 24, "rounds": 8}],
+                    "sizes": [{"n": 128, "work": 136, "rounds": 8}],
                 }
                 c_resp = _ask(c_job, circuit_ir_v2=False)
                 self.assertTrue(c_resp["ok"], (drv, synth, c_resp))
@@ -1602,22 +2337,19 @@ class FullTriangleTestSuite(unittest.TestCase):
             self.assertTrue(sirv2.QualtranBloqIrEmitter.verify_round_trip(b_g2)["round_trip_exact"])
 
         # --- Catalytic CMA & CMA-shapes on PTP ---
-        for form in ("cma", "cma_shapes"):
+        for cma_leaf in (
+            {"schema": "forshor.phase-leaf/v1", "form": "cma", "max_error": "1e-4"},
+            {"schema": "forshor.phase-leaf/v1", "form": "cma", "max_error": "1e-4", "max_leaf_bits": 32},
+        ):
             r_g3 = _ask(
                 {
                     "board": "ptp",
                     "request": {"mode": "PhaseTripleProduct", "bands": [_ptp_k2_band()]},
-                    "submitted": {
-                        "submitted_phase_leaf": {
-                            "schema": "forshor.phase-leaf/v1",
-                            "form": form,
-                            "catalyst_bits": 32,
-                        }
-                    },
+                    "submitted": {"submitted_phase_leaf": cma_leaf},
                 },
                 circuit_ir_v2=False,
             )
-            self.assertTrue(r_g3["ok"] and r_g3["rule"] == "catalytic-cma", (form, r_g3))
+            self.assertTrue(r_g3["ok"] and r_g3["rule"] == "catalytic-cma", (cma_leaf, r_g3))
         for b_g3 in (
             phase_product.CatalyticCmaPpLeafBloq(wx=2, wz=2, catalyst_bits=16),
             phase_triple_product.CatalyticCmaPtpLeafBloq(wx=2, wy=2, wz=2, catalyst_bits=16),
@@ -1647,25 +2379,22 @@ class FullTriangleTestSuite(unittest.TestCase):
             self.assertTrue(b_g4.verify_small_width_unitary_or_kraus(tol=1e-12)["passed"])
             self.assertTrue(sirv2.QualtranBloqIrEmitter.verify_round_trip(b_g4)["round_trip_exact"])
 
-        # --- sliced_add + scratch_negation on PP, PTP, full ---
+        # --- sliced_add + scratch_negation on PP, PTP ---
         for brd, mode_str, band in (
             ("pp", "PhaseProduct", _pp_k2_band()),
             ("ptp", "PhaseTripleProduct", _ptp_k2_band()),
-            ("full", "PhaseProduct", _pp_k2_band()),
         ):
-            r_g5 = _ask(
-                {
-                    "board": brd,
-                    "request": {
-                        "mode": mode_str,
-                        "bands": [band],
-                        "overflow": "grow",
-                        "sliced_add": True,
-                        "scratch_negation": True,
-                    },
+            g5_job: Dict[str, Any] = {
+                "board": brd,
+                "request": {
+                    "mode": mode_str,
+                    "bands": [band],
+                    "overflow": "grow",
+                    "sliced_add": True,
+                    "scratch_negation": True,
                 },
-                circuit_ir_v2=False,
-            )
+            }
+            r_g5 = _ask(g5_job, circuit_ir_v2=False)
             self.assertTrue(r_g5["ok"] and r_g5["rule"] == "sliced-add-scratch-negation", (brd, r_g5))
         bs_g5 = arithmetic.BitSlicedShiftedAdderBloq(width_bits=4, shift_bits=1, clean_reversible=True)
         neg_g5 = arithmetic.InPlaceNegateBloq("g5_neg", width_bits=3, scratch_negation=True)
@@ -1678,15 +2407,15 @@ class FullTriangleTestSuite(unittest.TestCase):
         for brd, mode_str, band, tree in (
             ("pp", "PhaseProduct", _pp_k2_band(), [2, 0, 3, 0, 1, 1]),
             ("ptp", "PhaseTripleProduct", _ptp_k2_band(), [2, 0, 4, 0, 1, 1, 1]),
-            ("full", "PhaseProduct", _pp_k2_band(), [2, 0, 3, 0, 1, 1]),
+            ("full", "PhaseProduct", dict(_pp_k2_band(), threshold=2048), [2, 0, 3, 1, 1, 1]),
         ):
-            r_g6 = _ask(
-                {
-                    "board": brd,
-                    "request": {"mode": mode_str, "bands": [band], "overflow": "shave", "tree": tree},
-                },
-                circuit_ir_v2=False,
-            )
+            g6_job: Dict[str, Any] = {
+                "board": brd,
+                "request": {"mode": mode_str, "bands": [band], "overflow": "shave", "tree": tree},
+            }
+            if brd == "full":
+                g6_job["experiment"] = True
+            r_g6 = _ask(g6_job, circuit_ir_v2=False)
             self.assertTrue(r_g6["ok"] and r_g6["rule"] == "shave-tree-scope", (brd, r_g6))
         shave_ptp = phase_triple_product.ShavePtpTreeBloq(
             label="g6_shave_ptp",

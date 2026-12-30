@@ -39,7 +39,7 @@ static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
 const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
 const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
-    None => "1.1.1",
+    None => "1.2.0",
 };
 const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
@@ -228,6 +228,15 @@ fn product_options(submitted: &Value) -> Value {
 
 fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
     let o = input.as_object_mut().ok_or("request_object")?;
+    if o.get("adder") == Some(&Value::String("takahashi_dirty".into())) {
+        let var = o
+            .get("dirty_target_toffoli")
+            .or_else(|| o.get("variant"))
+            .and_then(Value::as_str);
+        if !matches!(var, Some("clean_helper_4t" | "ancilla_free_7t")) {
+            return Err("toffoli_variant_required");
+        }
+    }
     o.entry("exact_widths").or_insert(json!(true));
     o.entry("scratch_negation").or_insert(json!(false));
     o.entry("overflow").or_insert(json!("grow"));

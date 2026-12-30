@@ -318,6 +318,9 @@ def test_toom_reference_reprices_on_the_binary(price):
 def test_toom_pointwise_reference_reprices_on_the_binary(price):
     for row in _toom_reference()["pointwise_rows"]:
         rep = price(row["request"])
+        if row["w"] < 128:
+            assert rep.get("ok") is False and rep.get("reason") == "width_out_of_range", rep
+            continue
         assert rep.get("ok"), rep
         b, e = rep["bill"], row["expect"]
         assert (b["Q"], b["toffoli"], b["and"], b["base_T"]) == (e["Q"], e["toffoli"], e["and"], e["base_T"])
