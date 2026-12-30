@@ -3,7 +3,7 @@
 Provides genuine `qualtran.Bloq` subclasses implementing the 4-contract standard:
   - `CuccaroPieceAdderBloq` / `CuccaroAdderBloq` (Cuccaro 2004 clean reversible ripple-carry adder)
   - `TtkCleanAdderBloq` (Takahashi-Tani-Kunihiro 2009 zero-ancilla clean reversible adder)
-  - `TakahashiDirtyBennettBloq` (dirty-ancilla Takahashi wrapped with Bennett uncompute + S† phase cancel)
+  - `TakahashiDirtyBennettBloq` (dirty-ancilla Takahashi wrapped with Bennett uncompute + S = diag(1, i) phase fixup)
   - `GidneyPieceAdderBloq` / `GidneyAdderBloq` (Gidney 2018 semiclassical-only `And`/`And†` adder)
   - `BitSlicedShiftedAdderBloq` / `BitSlicedAddBloq` (shifted bit-sliced in-place adder)
   - `DraperQftAdderBloq` (Draper 2000 QFT-domain zero-ancilla in-place adder)
@@ -251,15 +251,15 @@ class TtkCleanAdderBloq(VerifiedBloqBase):
 
 
 # =============================================================================
-# 2. Takahashi Dirty-Ancilla Adder with Bennett Uncompute + S† Phase Cancellation
+# 2. Takahashi Dirty-Ancilla Adder with Bennett Uncompute + S Phase Fixup
 # =============================================================================
 
 
 @attrs.frozen
 class TakahashiDirtyBennettBloq(VerifiedBloqBase):
-    """Dirty-ancilla Takahashi adder wrapped with Bennett clean uncompute + S† kickback cancel.
+    """Dirty-ancilla Takahashi adder wrapped with Bennett clean uncompute + S = diag(1, i) kickback fixup.
 
-    Explicitly bills the bridge overhead (`2 * T_prim + copy CNOT + S†`) and refuses
+    Explicitly bills the bridge overhead (`2 * T_prim + copy CNOT + S`) and refuses
     omitting `apply_minus_i_cancel` under coherent control (`E:global-phase-minus-i`).
     """
 
@@ -275,7 +275,7 @@ class TakahashiDirtyBennettBloq(VerifiedBloqBase):
         if self.under_coherent_control and not self.apply_minus_i_cancel:
             raise SubroutineIrValidationError(
                 "E:global-phase-minus-i",
-                "dirty Takahashi adder under coherent control requires S† (-i) phase-kickback cancellation",
+                "dirty Takahashi adder under coherent control requires the S = diag(1, i) (-i) phase fixup",
             )
         if self.under_coherent_control and not self.apply_bennett_uncompute:
             raise SubroutineIrValidationError(
@@ -296,12 +296,14 @@ class TakahashiDirtyBennettBloq(VerifiedBloqBase):
         w = self.width_bits
         if w > 16:
             raise DecomposeTypeError(f"{self} uses call_graph for w > 16")
-        # Clean reversible action plus explicit S / S† phase-cancel identity pair on a clean helper
+        # Clean reversible action plus a billing-matching Clifford S placeholder on a clean
+        # helper (S|0> = |0>, so unobservable here). It is not the fixup circuit itself: the
+        # -i it cancels only arises when the adder is used under a coherent control, where
+        # the fixup is S = diag(1, i) on the control (see the call graph).
         a_out, b_out = bb.add(TtkCleanAdderBloq(w), a=a, b=b)
         if self.apply_minus_i_cancel:
             anc = bb.allocate(1)
             anc = bb.add(SGate(), q=anc)
-            anc = bb.add(SGate().adjoint(), q=anc)
             bb.free(anc)
         return {"a": a_out, "b": b_out}
 
@@ -312,7 +314,7 @@ class TakahashiDirtyBennettBloq(VerifiedBloqBase):
         counts[Toffoli()] += (2 * prim_tof) if self.apply_bennett_uncompute else prim_tof
         counts[CNOT()] += (10 * w - 12 + w) if self.apply_bennett_uncompute else (5 * w - 6)
         if self.apply_minus_i_cancel:
-            counts[SGate().adjoint()] += 1
+            counts[SGate()] += 1
         return counts
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:

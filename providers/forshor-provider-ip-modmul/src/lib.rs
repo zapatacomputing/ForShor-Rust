@@ -82,7 +82,7 @@ pub struct IpModMulOptions {
     /// Apply explicit disjoint reserve extra qubits (`+reserve_extra`, e.g. `+4`).
     #[serde(default)]
     pub b10_reserve_extra: u64,
-    /// Apply explicit 3-step dirty-adder bridge (`+1 Q`, Bennett + canonical + `S_dag` `-i` cancel).
+    /// Apply explicit 3-step dirty-adder bridge (`+1 Q`, Bennett + canonical + `S` `-i` fixup).
     #[serde(default)]
     pub apply_b2_bridge: bool,
     /// Optional bridge primitive T-cost parameters when `apply_b2_bridge == true`.

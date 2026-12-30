@@ -208,7 +208,7 @@ impl IpModMulSpec {
             return Err(Refusal::new(
                 "E:global-phase-minus-i",
                 RefusalClass::Rejection,
-                "dirty-adder bridge violation: global_phase_exact=false under coherent control requires S_dag phase cancellation",
+                "dirty-adder bridge violation: global_phase_exact=false under coherent control requires the S = diag(1, i) phase fixup",
             ));
         }
         if (self.under_coherent_control || self.under_adjoint) && !self.dirty_ancilla_restored {

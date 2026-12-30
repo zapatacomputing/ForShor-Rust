@@ -184,13 +184,13 @@ pub open spec fn b2_bridge_ok_spec(
     has_bennett_wrap: bool,
     inside_outer_ctrl: bool,
     output_canonical_mod_n: bool,
-    has_s_dag_minus_i_cancel: bool,
+    has_s_fix_minus_i_cancel: bool,
     under_coherent_control: bool,
 ) -> bool {
     has_bennett_wrap
         && (!under_coherent_control || inside_outer_ctrl)
         && output_canonical_mod_n
-        && (!under_coherent_control || has_s_dag_minus_i_cancel)
+        && (!under_coherent_control || has_s_fix_minus_i_cancel)
 }
 
 /// 1. Checked modulus width admissibility: `128..=16_384` in production mode,
@@ -788,12 +788,12 @@ pub fn disjoint_reserve_allocator_cost(
 /// 11. 3-Step Dirty-Adder Bridge:
 ///     Bennett clean uncompute (inside outer `.ctrl` when controlled)
 ///     + unsigned-to-canonical reduction mod `N`
-///     + Clifford `S^\dagger` `-i` phase-kickback cancellation when coherently controlled.
+///     + Clifford `S = diag(1, i)` phase fixup cancelling the `-i` when coherently controlled.
 pub fn b2_dirty_adder_bridge_ok(
     has_bennett_wrap: bool,
     inside_outer_ctrl: bool,
     output_canonical_mod_n: bool,
-    has_s_dag_minus_i_cancel: bool,
+    has_s_fix_minus_i_cancel: bool,
     under_coherent_control: bool,
 ) -> (code: u8)
     ensures
@@ -801,14 +801,14 @@ pub fn b2_dirty_adder_bridge_ok(
             has_bennett_wrap,
             inside_outer_ctrl,
             output_canonical_mod_n,
-            has_s_dag_minus_i_cancel,
+            has_s_fix_minus_i_cancel,
             under_coherent_control,
         ),
         (code == ERR_DIRTY_GARBAGE_LEAK) ==> (
             !has_bennett_wrap || (under_coherent_control && !inside_outer_ctrl)
         ),
         (code == ERR_NON_CANONICAL_MOD) ==> !output_canonical_mod_n,
-        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (under_coherent_control && !has_s_dag_minus_i_cancel),
+        (code == ERR_GLOBAL_PHASE_MINUS_I) ==> (under_coherent_control && !has_s_fix_minus_i_cancel),
 {
     if !has_bennett_wrap || (under_coherent_control && !inside_outer_ctrl) {
         return ERR_DIRTY_GARBAGE_LEAK;
@@ -816,7 +816,7 @@ pub fn b2_dirty_adder_bridge_ok(
     if !output_canonical_mod_n {
         return ERR_NON_CANONICAL_MOD;
     }
-    if under_coherent_control && !has_s_dag_minus_i_cancel {
+    if under_coherent_control && !has_s_fix_minus_i_cancel {
         return ERR_GLOBAL_PHASE_MINUS_I;
     }
     ERR_OK
@@ -824,7 +824,7 @@ pub fn b2_dirty_adder_bridge_ok(
 
 /// 12. Exact Dirty-Adder Bridge Cost Checker:
 ///     proves exact `Delta Q = +1` (`live_q == base_q + 1`) and
-///     exact `Delta T = 2 * t_prim + t_copy_cnot + t_compare_sub_mod` (`0` extra T for 1 Clifford `S^\dagger`).
+///     exact `Delta T = 2 * t_prim + t_copy_cnot + t_compare_sub_mod` (`0` extra T for 1 Clifford `S = diag(1, i)`).
 pub fn b2_bridge_cost_checked(
     t_prim: u128,
     t_copy_cnot: u128,

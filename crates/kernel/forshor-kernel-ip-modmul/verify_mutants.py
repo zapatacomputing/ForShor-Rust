@@ -115,10 +115,10 @@ MUTANTS: list[tuple[str, str, str]] = [
     ),
     (
         "b2-drop-minus-i-cancel",
-        "    if under_coherent_control && !has_s_dag_minus_i_cancel {\n"
+        "    if under_coherent_control && !has_s_fix_minus_i_cancel {\n"
         "        return ERR_GLOBAL_PHASE_MINUS_I;\n"
         "    }",
-        "    if false && under_coherent_control && !has_s_dag_minus_i_cancel {\n"
+        "    if false && under_coherent_control && !has_s_fix_minus_i_cancel {\n"
         "        return ERR_GLOBAL_PHASE_MINUS_I;\n"
         "    }",
     ),
