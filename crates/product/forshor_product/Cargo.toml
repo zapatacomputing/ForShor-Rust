@@ -18,6 +18,8 @@ product_kernel = { path = "../../kernel/product_kernel" }
 dispatch = { path = "../../kernel/dispatch" }
 forshor-kernel-toomcook-fast = { path = "../../kernel/forshor-kernel-toomcook-fast" }
 tariffs = { path = "../../kernel/tariffs" }
+b3_atlas = { path = "../../kernel/b3_atlas" }
+forshor-schema = { path = "../../forshor-schema" }
 column_check = { path = "../../kernel/column_check" }
 num-bigint = "0.4"
 num-traits = "0.2"

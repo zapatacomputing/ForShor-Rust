@@ -16,3 +16,5 @@ sha2 = "0.10"
 method_rules = { path = "../../kernel/method_rules" }
 exact_budget = { path = "../../kernel/exact_budget" }
 legacy_shared = { path = "../legacy_shared" }
+forshor-schema = { path = "../../forshor-schema" }
+b3_atlas = { path = "../../kernel/b3_atlas" }

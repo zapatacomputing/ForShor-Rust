@@ -76,7 +76,7 @@ def _bill(reply):
 
 
 def _max_sites(delta):
-    return math.floor(B3_ALLOWANCE * Fraction(delta) / 2)
+    return math.ceil(B3_ALLOWANCE * Fraction(delta)) - 1
 
 
 # ----------------------------------------------------------------- the uniform leaf off the pinned deltas
@@ -154,7 +154,10 @@ def test_sliced_b3_is_priced_where_its_atlas_fits():
     assert sliced["attribution"]["B3"]["sites"] == plain["attribution"]["B3"]["sites"]
     assert sliced["attribution"]["B3"]["phase_T"] == plain["attribution"]["B3"]["phase_T"]
     assert sliced["Q"] == plain["Q"] and sliced["T"] < plain["T"]
-    refused = _run(_req("full", _module("grow", sliced_add=True), _prim("adaptive-b3"), "1e-2"))
+    refused = _run(_req("full", _module("grow", sliced_add=True),
+                        {"submitted_primitive": {"schema": "forshor.primitive-selection/v1",
+                                                 "scope": "pp", "backend": "adaptive-b3",
+                                                 "atlas": "standalone"}}, "1e-2"))
     assert refused["ok"] is False and refused["reason"] == "kick_b3_atlas"
     assert int(refused["kick_sites"]) == plain["attribution"]["B3"]["sites"]
     assert int(refused["atlas_max_sites"]) == _max_sites("1e-2")
@@ -172,11 +175,12 @@ def test_full_shave_b3_refusal_names_the_runs_sites(delta):
     assert sites > pp_sites                       # the run holds many products
     assert int(full["atlas_max_sites"]) == _max_sites(delta)
     assert int(full["required_ppb"]) == -(-sites // 225)
-    # The primitive is not the kick form there: it kicks no full-board scope.
-    prim = _bill(_run(_req("full", _module("shave"), _prim("adaptive-b3"), delta)))
-    assert prim["primitive"]["kick_sites"] == 0
+    # With auto atlas at 1e-2, the primitive kicks the full run's sites on 2^-45.
+    if delta == "1e-2":
+        prim = _bill(_run(_req("full", _module("shave"), _prim("adaptive-b3"), delta)))
+        assert prim["primitive"]["kick_sites"] == sites
     # the same run's sites at every delta
-    other = _run(_req("full", _module("shave", kick_form="b3"), delta="9e-1"))
+    other = _run(_req("full", _module("shave", kick_form="b3"), delta="7e-1"))
     assert int(other["kick_sites"]) == int(full["kick_sites"])
 
 

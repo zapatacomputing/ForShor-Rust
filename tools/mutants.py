@@ -1,4 +1,4 @@
-"""Adversarial Verus proof-mutation battery across ALL 22 ForShor-Rust Verus kernels (257 mutants total)."""
+"""Adversarial Verus proof-mutation battery across ALL 29 ForShor-Rust Verus kernels (293 mutants total)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -112,6 +112,13 @@ NATIVE_GUARDS_MUTANTS = [
 BUDGET_MUTANTS = [
     ("budget-pool-zero", "if !nonzero { return false; }", "if false && !nonzero { return false; }"),
     ("budget-pool-invalid-guard", "if !check_pool(pool_digits) { return None; }", "if false && !check_pool(pool_digits) { return None; }"),
+]
+
+B3_ATLAS_MUTANTS = [
+    ("b3-ceil-to-floor", "    q + 1\n}", "    q\n}"),
+    ("b3-expected-t-swap", '        t_num: 120_101,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::Pow2Neg41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 138_401,', '        t_num: 138_401,\n        t_den: 100,\n    },\n    Atlas {\n        id: AtlasId::Pow2Neg41,\n        rule: "full-run-b3-certified-digits/v1",\n        sha256: "a58a5ebf24fd8a6bb2054ee50452cc6755454667e28ff5223895b5430937f93d",\n        allowance_den: 2_199_023_255_552,\n        t_num: 120_101,'),
+    ("b3-drop-ceiling-offset", "let mut v: u128 = den - 1;", "let mut v: u128 = 0;"),
+    ("b3-allowance-shrink", "allowance_den: 35_184_372_088_832,", "allowance_den: 17_592_186_044_416,"),
 ]
 
 GADGET_DAG_MUTANTS = [
@@ -468,6 +475,15 @@ MB_LINEAR_QFT_MUTANTS = [
     ('mbqft-decay-allow-zero-modeb',
      'if mode == MODE_BREEDING_FACTORY && decay_num == 0u128 {\n        return None;\n    }',
      'if false && mode == MODE_BREEDING_FACTORY && decay_num == 0u128 {\n        return None;\n    }'),
+    ('mbqft-drop-decoder-item',
+     '    let sum1: u128 = match checked_add_u128(trunc_scaled, fact_scaled) {',
+     '    let sum1: u128 = match checked_add_u128(trunc_scaled, 0u128) {'),
+    ('mbqft-alpha-le-tau',
+     '    if lhs < rhs {',
+     '    if lhs <= rhs {'),
+    ('mbqft-per-site-ceil-expected-t',
+     '    let t_ceil: u128 = ceil_div_u128(total_num, t_den);',
+     '    let t_ceil: u128 = ceil_div_u128(site_t_num, t_den) * (n_sites as u128);'),
 ]
 IP_MODMUL_MUTANTS = [
     ('ipmul-width-bounds-drop-max',
@@ -577,12 +593,132 @@ SYNTH_SEVEN_MUTANTS = [
 ]
 
 
+EXACT_LEDGER_MUTANTS = [
+    ("ledger-compare-not-strict",
+     "        if x < y {\n            lt = true;\n        } else if x > y {\n            lt = false;\n        }",
+     "        if x <= y {\n            lt = true;\n        } else {\n            lt = false;\n        }"),
+    ("ledger-half-weight-dropped",
+     "        let term = if weighs_half(unit, p) {\n            half_ceil60(&units)\n        } else {",
+     "        let term = if false {\n            half_ceil60(&units)\n        } else {"),
+    ("ledger-half-rounds-down",
+     "    let (out, bit) = halve::<60>(d);\n    if bit == 0 {",
+     "    let (out, bit) = halve::<60>(d);\n    if bit <= 1 {"),
+    ("ledger-item-omitted",
+     "            Some(next) => acc = next,",
+     "            Some(next) => acc = acc,"),
+    ("ledger-pool-swapped",
+     "        Pool::HalfDelta => {\n            d[2] = 5;",
+     "        Pool::HalfDelta => {\n            d[1] = 1;"),
+    ("ledger-dyadic-truncates",
+     "        if bit == 1 {\n            inexact = true;\n        }",
+     "        if bit == 1 {\n            inexact = false;\n        }"),
+    ("ledger-dyadic-digit-rounds-up",
+     "        let digit = cur / 2;",
+     "        let digit = (cur + 1) / 2;"),
+]
+
+
+ADDER_SPLIT_MUTANTS = [
+    ("adder-split-units-minus-4",
+     "        let units: u128 = 2u128 * w - 3u128;",
+     "        let units: u128 = 2u128 * w - 4u128;"),
+    ("adder-split-t-factor-2",
+     "        let t: u128 = 4u128 * units;\n        (t, 1u64)",
+     "        let t: u128 = 2u128 * units;\n        (t, 1u64)"),
+    ("adder-split-pair-drop-t2",
+     "    (t1 + t2, q)",
+     "    (t1, q)"),
+    ("adder-circuit-gidney-anc-1",
+     "    } else if gidney {\n        (e - 1u64, e - 1u64)",
+     "    } else if gidney {\n        (e - 1u64, 1u64)"),
+    ("adder-sliced-saving-drop-new",
+     "    (old_t - new_t, old_cl - new_cl, old_cn - new_cn)",
+     "    (old_t, old_cl - new_cl, old_cn - new_cn)"),
+]
+
+
+B2U_KICK_MUTANTS = [
+    ("b2u-unkicked-nonzero-carry",
+     "    if !kicked || bits < 3u32 {\n        (0u128, 0u64)",
+     "    if !kicked || bits < 3u32 {\n        (0u128, 1u64)"),
+    ("b2u-slots-minus-2",
+     "        let slots: u64 = (bits - 3u32) as u64;\n        let per_site: u128 = 4u128 * (slots as u128) + 1u128;",
+     "        let slots: u64 = (bits - 2u32) as u64;\n        let per_site: u128 = 4u128 * (slots as u128) + 1u128;"),
+    ("b2u-drop-plus-1-t",
+     "        let per_site: u128 = 4u128 * (slots as u128) + 1u128;",
+     "        let per_site: u128 = 4u128 * (slots as u128);"),
+    ("b2u-resident-drop-carry",
+     "        let s: u32 = bits - 3u32;\n        (s, s)",
+     "        let s: u32 = bits - 3u32;\n        (s, 0u32)"),
+    ("b2u-cma-step-ands-minus-1",
+     "    if m <= 2u32 {\n        0u64\n    } else {\n        (m - 2u32) as u64\n    }",
+     "    if m <= 2u32 {\n        0u64\n    } else {\n        (m - 1u32) as u64\n    }"),
+]
+
+
+HRS_SIGNED_LEAF_MUTANTS = [
+    ("hrs-leaf-t-8x-instead-16x",
+     "        let t: u128 = 16u128 * sq;",
+     "        let t: u128 = 8u128 * sq;"),
+    ("hrs-leaf-q-drop-plus-1",
+     "        let q: u64 = 4u64 * w64 + 1u64;",
+     "        let q: u64 = 4u64 * w64;"),
+    ("hrs-rect-max-instead-min",
+     "        let min_ab: u64 = if a < b { a } else { b };",
+     "        let min_ab: u64 = if a > b { a } else { b };"),
+    ("hrs-rect-saving-drop-ded",
+     "        let saving_t: u64 = if gross > ded { gross - ded } else { 0u64 };",
+     "        let saving_t: u64 = gross;"),
+    ("hrs-cma-rows-drop-term2",
+     "        term1 + term2",
+     "        term1"),
+]
+
+
+DESIGN_DECODE_MUTANTS = [
+    ("decode-allow-uncoherent-under-ctrl",
+     "        if in_ctrl && !nf.coherent {\n            return None;\n        }",
+     "        if false && in_ctrl && !nf.coherent {\n            return None;\n        }"),
+    ("decode-allow-nonadj-under-adj",
+     "        if in_adj && !(nf.coherent && nf.adjointable) {\n            return None;\n        }",
+     "        if false && in_adj && !(nf.coherent && nf.adjointable) {\n            return None;\n        }"),
+    ("decode-allow-measured-overlay-under-ctrl",
+     "        if (in_ctrl || in_adj) && is_measured_overlay_form(form) {\n            return None;\n        }",
+     "        if false && (in_ctrl || in_adj) && is_measured_overlay_form(form) {\n            return None;\n        }"),
+    ("decode-allow-treenode-arity-1",
+     "        if avail < 4usize || p1 < 2u32 {\n            return None;\n        }",
+     "        if avail < 4usize || p1 < 1u32 {\n            return None;\n        }"),
+    ("decode-drop-ctrl-propagation",
+     "        if p1 >= 1u32 {\n            Some((2usize, 1u64, true, in_adj))",
+     "        if p1 >= 1u32 {\n            Some((2usize, 1u64, in_ctrl, in_adj))"),
+]
+
+
+EXPANDER_CHECK_MUTANTS = [
+    ("expander-strict-gt-instead-ge",
+     "    lhs >= rhs",
+     "    lhs > rhs"),
+    ("expander-drop-gamma-num",
+     "    let diff: u128 = (gamma_den - gamma_num) as u128;",
+     "    let diff: u128 = gamma_den as u128;"),
+    ("expander-skip-cert-subset",
+     "        if k > s_max {\n            if !last_ok || comb[0usize] != m - s_max {\n                return (EXPANDER_CHECK_INVALID, steps);\n            }\n            return (EXPANDER_CHECK_OK, steps);\n        }",
+     "        if k >= s_max {\n            return (EXPANDER_CHECK_OK, steps);\n        }"),
+    ("expander-drop-step-limit",
+     "    if step_limit > MAX_ENUM_STEPS {\n        return (EXPANDER_CHECK_LIMIT, 0u64);\n    }",
+     "    if false && step_limit > MAX_ENUM_STEPS {\n        return (EXPANDER_CHECK_LIMIT, 0u64);\n    }"),
+    ("expander-allow-odd-m",
+     "        || m % 4usize != 0usize",
+     "        || false"),
+]
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, str]) -> tuple[list[dict], dict[str, int]]:
-    """Run Verus proof mutants across ALL 22 Verus crates and assert 100% rejection by `verus --no-cheating`."""
+    """Run Verus proof mutants across ALL 29 Verus crates and assert 100% rejection by `verus --no-cheating`."""
     def cmd(crate: str, imports: list[str] | None = None) -> list[str]:
         extra: list[str] = []
         for dep in (imports or []):
@@ -610,7 +746,14 @@ def run_mutants(stage: Path, verus_dir: Path, flags: list[str], env: dict[str, s
          cmd("forshor_kernel_op_ir"), OP_IR_MUTANTS),
         ("forshor-kernel-toomcook-fast", "kernel/forshor-kernel-toomcook-fast/src/lib.rs",
          cmd("forshor_kernel_toomcook_fast"), TOOMCOOK_FAST_MUTANTS),
+        ("b3_atlas", "kernel/b3_atlas/src/lib.rs", cmd("b3_atlas"), B3_ATLAS_MUTANTS),
         ("design_fold", "kernel/design_fold/src/lib.rs", cmd("design_fold"), DESIGN_FOLD_MUTANTS),
+        ("design_decode", "kernel/design_decode/src/lib.rs", cmd("design_decode"), DESIGN_DECODE_MUTANTS),
+        ("exact_ledger", "kernel/exact_ledger/src/lib.rs", cmd("exact_ledger"), EXACT_LEDGER_MUTANTS),
+        ("adder_split", "kernel/adder_split/src/lib.rs", cmd("adder_split"), ADDER_SPLIT_MUTANTS),
+        ("b2u_kick", "kernel/b2u_kick/src/lib.rs", cmd("b2u_kick"), B2U_KICK_MUTANTS),
+        ("hrs_signed_leaf", "kernel/hrs_signed_leaf/src/lib.rs", cmd("hrs_signed_leaf"), HRS_SIGNED_LEAF_MUTANTS),
+        ("expander_check", "kernel/expander_check/src/lib.rs", cmd("expander_check"), EXPANDER_CHECK_MUTANTS),
         ("forshor-kernel-merged-window", "kernel/forshor-kernel-merged-window/src/lib.rs",
          cmd("forshor_kernel_merged_window"), MERGED_WINDOW_MUTANTS),
         ("forshor-kernel-anf-window", "kernel/forshor-kernel-anf-window/src/lib.rs",

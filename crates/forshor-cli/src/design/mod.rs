@@ -169,6 +169,17 @@ fn route_doc(req: &Value) -> (Value, bool) {
 /// Renders a decoded tree as the selected output. Both outputs carry the same `tokens_sha256`.
 pub fn render(out: Output, tree: &DesignTree) -> Result<Value, Refusal> {
     let (tokens, nodes) = tree.to_tokens()?;
+    let flags: Vec<design_decode::NodeFlags> = nodes
+        .iter()
+        .map(|n| design_decode::NodeFlags { coherent: n.coherent, adjointable: n.adjointable })
+        .collect();
+    if !design_decode::well_formed_slice(&tokens, tokens.len(), &flags) {
+        return Err(Refusal::new(
+            "E:lowering-unvalidated",
+            RefusalClass::Rejection,
+            "verified design_decode token recognizer refused the decoded design tree",
+        ));
+    }
     let sha = tokens_sha256(&tokens);
     Ok(match out {
         Output::Json | Output::Route => {

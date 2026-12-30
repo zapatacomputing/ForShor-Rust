@@ -460,7 +460,7 @@ pub fn price_at(
         reserved += (num * &scale.unit + (&den - 1u32)) / den;
     }
     settle(
-        reference, &scale, base, rotations, workspace, catalyst, reserved, changes,
+        reference, &scale, base, rotations, workspace, catalyst, reserved, changes, delta,
     )
 }
 
@@ -562,12 +562,18 @@ fn settle(
     catalyst: usize,
     reserved: BigUint,
     changes: Value,
+    delta: Option<(u128, u128)>,
 ) -> Result<Value> {
     let number = |v: &Value| v.as_u64().ok_or("component_missing");
     if changes == json!({}) {
         return Err("no_transform");
     }
-    let pool = &scale.unit / 200u32;
+    let pool = match delta {
+        Some((dn, dd)) if (dn, dd) != (1, 100) => {
+            &scale.unit * BigUint::from(dn) / (BigUint::from(dd) * 2u32)
+        }
+        _ => &scale.unit / 200u32,
+    };
     // A kicked walk has no rotations left to synthesise: its whole pool may
     // be reserved. With rotations remaining, some pool must survive for them.
     if reserved > pool || (rotations > 0 && reserved == pool) {

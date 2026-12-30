@@ -66,9 +66,11 @@ def _ptp(overflow):
             "overflow": overflow, "scratch_negation": False, "sliced_add": False}
 
 
-def _prim(backend, scope):
-    return {"submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": scope,
-                                    "backend": backend}}
+def _prim(backend, scope, atlas=None):
+    prim = {"schema": "forshor.primitive-selection/v1", "scope": scope, "backend": backend}
+    if atlas is not None:
+        prim["atlas"] = atlas
+    return {"submitted_primitive": prim}
 
 
 def _req(board, request, submitted=None, delta=None):
@@ -99,7 +101,9 @@ def _b3_t(sites):
 
 
 def _max_sites(delta):
-    return math.floor(B3_ALLOWANCE * Fraction(delta) / 2)
+    # Each site's loss is a half-diamond distance, counted at half weight against
+    # delta/2: the sites must stay strictly below delta / (1 / B3_ALLOWANCE).
+    return math.ceil(B3_ALLOWANCE * Fraction(delta)) - 1
 
 
 def _b2_width(sites, delta):
@@ -117,7 +121,7 @@ def test_grow_b3_probes_every_leaf_rotation(board, request_fn, scope, delta):
     request = request_fn()
     plain = _bill(_run(_req(board, request, delta=delta)))
     b2 = _bill(_run(_req(board, request, _prim("catalytic-b2", scope), delta)))["attribution"]
-    reply = _run(_req(board, request, _prim("adaptive-b3", scope), delta))
+    reply = _run(_req(board, request, _prim("adaptive-b3", scope, atlas="standalone"), delta))
     if b2["sites"] > _max_sites(delta or "1e-2"):
         assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
         assert int(reply["kick_sites"]) == b2["sites"]
@@ -134,7 +138,7 @@ def test_grow_b3_probes_every_leaf_rotation(board, request_fn, scope, delta):
     # The probe is measured and reset: no resident catalyst, no extra peak
     # beside the product leaf.
     assert b3["Q"] == plain["Q"]
-    assert _fraction(b3["error_budget"]["reserved_before_rotations"]) >= Fraction(attr["sites"], B3_ALLOWANCE)
+    assert _fraction(b3["error_budget"]["reserved_before_rotations"]) >= Fraction(attr["sites"], 2 * B3_ALLOWANCE)
 
 
 def _fraction(text):
@@ -149,7 +153,8 @@ def test_grow_b3_reserves_its_certified_loss():
     b3 = _bill(_run(_req("pp", _module("grow"), _prim("adaptive-b3", "pp"))))
     sites = b3["attribution"]["sites"]
     reserved = _fraction(b3["error_budget"]["reserved_before_rotations"])
-    exact = Fraction(sites, B3_ALLOWANCE)
+    # Half-diamond items count half in the pool.
+    exact = Fraction(sites, 2 * B3_ALLOWANCE)
     assert exact <= reserved < exact + Fraction(1, 10 ** 61)
 
 
@@ -158,7 +163,7 @@ def test_full_grow_b3_is_bounded_by_its_certified_sites():
     b2 = _bill(_run(_req("full", request, _prim("catalytic-b2", "pp"))))["attribution"]["B2"]
     sites = b2["sites"]
     assert sites > _max_sites("1e-2")
-    reply = _run(_req("full", request, _prim("adaptive-b3", "pp")))
+    reply = _run(_req("full", request, _prim("adaptive-b3", "pp", atlas="standalone")))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
     assert int(reply["kick_sites"]) == sites
     assert int(reply["required_ppb"]) == -(-sites // 225)
@@ -185,7 +190,7 @@ def test_shave_b3_expected_t_is_exact():
     kick = _bill(_run(_req("pp", dict(_module("shave"), kick_form="b3"))))
     sites = kick["kick"]["sites"]
     assert kick["T"] == int(kick["base"]) + _b3_t(sites)
-    assert kick["kick"]["atlas_max_sites"] == _max_sites("1e-2") == 1_125_000_000
+    assert kick["kick"]["atlas_max_sites"] == _max_sites("1e-2") == 2_249_999_999
 
 
 @pytest.mark.parametrize("delta", ["3e-4", "1e-6"])
@@ -241,16 +246,16 @@ def test_full_shave_kick_catalyst_is_sized_at_the_runs_delta():
 
 
 def test_full_shave_b3_exceeds_its_certified_sites_at_every_delta():
-    reply = _run(_req("full", dict(_module("shave"), kick_form="b3"), delta="9e-1"))
+    reply = _run(_req("full", dict(_module("shave"), kick_form="b3"), delta="7e-1"))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas"
-    assert int(reply["kick_sites"]) > _max_sites("9e-1") == int(reply["atlas_max_sites"])
+    assert int(reply["kick_sites"]) > _max_sites("7e-1") == int(reply["atlas_max_sites"])
 
 
 def test_the_atlas_refusal_states_its_figures_in_its_own_sentence():
     """The envelope keeps only the refusal's sentence, so the sentence states this design's
     sites, the atlas's bound and the budget the design would need, machine-readably and
     agreeing with the bare reply's fields."""
-    req = _req("full", dict(_module("shave"), kick_form="b3"), delta="9e-1")
+    req = _req("full", dict(_module("shave"), kick_form="b3"), delta="7e-1")
     reply = _run(req)
     env = _envelope(req)
     detail = reply["detail"]
@@ -259,7 +264,7 @@ def test_the_atlas_refusal_states_its_figures_in_its_own_sentence():
     assert len(stated) == 1
     sites, bound, required = (int(x) for x in stated[0])
     assert (sites, bound) == (int(reply["kick_sites"]), int(reply["atlas_max_sites"]))
-    assert bound == _max_sites("9e-1") < sites
+    assert bound == _max_sites("7e-1") < sites
     # The budget it would need: the certified loss over those sites, in parts per billion.
     assert required == int(reply["required_ppb"]) == math.ceil(Fraction(sites, B3_ALLOWANCE) * 10 ** 9)
 
@@ -344,20 +349,20 @@ def test_every_kick_form_on_the_triple_product_holds_its_transient(form):
 
 # ----------------------------------------------------------------- the grow HRS-PP-hybrid
 
-def _hybrid_grow(primitive=None, delta=None):
+def _hybrid_grow(primitive=None, delta=None, atlas=None):
     sub = {"submitted_comparator": "HRS-PP-hybrid"}
     if primitive:
-        sub.update(_prim(primitive, "pp"))
+        sub.update(_prim(primitive, "pp", atlas=atlas))
     return _run(_req("full", _module("grow"), sub, delta))
 
 
 def test_hybrid_grow_b3_probes_the_sites_b2_kicks():
     """On the grow hybrid the probe replaces each rotation catalytic B2 kicks;
-    at the board's delta those sites exceed what the atlas certifies, and a
-    budget that holds their union bound prices the same circuit."""
+    at the board's delta those sites exceed what the standalone atlas certifies,
+    and a budget that holds their union bound prices the same circuit."""
     b2 = _bill(_hybrid_grow("catalytic-b2"))
     sites = b2["leaf_overlay"]["sites"]
-    refused = _hybrid_grow("adaptive-b3")
+    refused = _hybrid_grow("adaptive-b3", atlas="standalone")
     assert refused["ok"] is False and refused["reason"] == "kick_b3_atlas"
     assert int(refused["kick_sites"]) == sites
     assert int(refused["atlas_max_sites"]) == _max_sites("1e-2")
@@ -376,5 +381,152 @@ def test_hybrid_grow_b3_probes_the_sites_b2_kicks():
                                                         "synthesis_units"))
     assert total == Fraction(1, 10)
     allowance = Fraction(*map(int, budget["b3_allowance"].split("/")))
-    assert Fraction(sites, B3_ALLOWANCE) <= allowance < Fraction(sites, B3_ALLOWANCE) + Fraction(1, 10 ** 60)
+    assert Fraction(sites, 2 * B3_ALLOWANCE) <= allowance < Fraction(sites, 2 * B3_ALLOWANCE) + Fraction(1, 10 ** 60)
     assert Fraction(int(budget["phase_units"]), den) == allowance
+
+
+# ----------------------------------------------------------------- b3 beside its partners
+
+def _design_of(steps=None, synthesis=None):
+    design = {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": steps or {}}
+    if synthesis:
+        design["synthesis"] = {"global": synthesis}
+    return {"submitted_readout": "semiclassical",
+            "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": design}}
+
+
+PARTNERS = {
+    "catalytic_step1": _design_of({"step1": {"backend": "catalytic", "max_error": "1e-4"}}),
+    "aqft_driver": {"submitted_aqft_driver": {"schema": "forshor.aqft-driver/v1",
+                                              "work": {"choice": "arithmeticCT", "t": 40}}},
+    "hrs_pp_hybrid": {"submitted_comparator": "HRS-PP-hybrid"},
+    "global_fallback": _design_of(synthesis="fallback"),
+}
+
+# Pinned values (checked against each partner's own catalytic-B2 bill in the test below; every
+# partner accepts catalytic B2 beside it, so none relies on the pin alone).
+# Predicted from the current rule: on a grow tree adaptive B3 probes the sites catalytic B2
+# kicks; those sites exceed ceil(225e9 * (1e-2)) - 1 = 2_249_999_999, so the atlas check
+# refuses at the board's delta with the design's exact site count.  The sites are the grow
+# run's own (the plain walk's) leaf rotations, so each partner's count is the one its own
+# catalytic-B2 bill reports; the figures below are those counts.
+GROW_SITES_AT_BOARD_DELTA = {
+    "catalytic_step1": 11_651_650_920,
+    "aqft_driver": 11_307_123_100,
+    "hrs_pp_hybrid": 13_102_010_740,
+    "global_fallback": 12_158_407_170,
+}
+
+
+_B2_CACHE = {}
+
+
+def _b2_sites(partner):
+    """The sites catalytic B2 kicks in the same grow design (they do not depend on delta)."""
+    if partner not in _B2_CACHE:
+        bill = _bill(_run(_req("full", _module("grow"), dict(PARTNERS[partner], **_prim("catalytic-b2", "pp")))))
+        _B2_CACHE[partner] = (bill["leaf_overlay"]["sites"] if "leaf_overlay" in bill
+                              else bill["attribution"]["B2"]["sites"])
+    return _B2_CACHE[partner]
+
+
+def _limits(reply):
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "admission_limits":
+                    found.extend(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(reply)
+    return found
+
+
+@pytest.mark.parametrize("partner", list(PARTNERS))
+@pytest.mark.parametrize("overflow", ["grow", "shave"])
+@pytest.mark.parametrize("delta", [None, "2e-1"])
+def test_b3_beside_partners_priced(partner, overflow, delta):
+    submitted = dict(PARTNERS[partner])
+    request = _module(overflow)
+    reply_auto = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp")), delta))
+    # Never the standalone-board refusal, never the legacy driver/primitive limits.
+    assert "R:exclusive" not in json.dumps(reply_auto)
+    assert not [l for l in _limits(reply_auto) if l.startswith("legacy:driver_primitive")]
+    assert reply_auto["ok"] is True, (partner, overflow, delta, reply_auto.get("reason"), reply_auto.get("detail"))
+    if overflow == "shave":
+        assert reply_auto["bill"]["primitive"]["backend"] == "adaptive-b3"
+        return
+    if delta is None:
+        reply_sa = _run(_req("full", request, dict(submitted, **_prim("adaptive-b3", "pp", atlas="standalone")), delta))
+        assert reply_sa["ok"] is False and reply_sa["reason"] == "kick_b3_atlas", reply_sa.get("reason")
+        assert int(reply_sa["atlas_max_sites"]) <= _max_sites("1e-2")
+        assert int(reply_sa["kick_sites"]) == _b2_sites(partner) == GROW_SITES_AT_BOARD_DELTA[partner]
+        assert int(reply_sa["kick_sites"]) > _max_sites("1e-2")
+    else:
+        bill = _bill(reply_auto)
+        assert bill["T_kind"] == "expected"
+        sites = _b2_sites(partner)
+        over = bill["leaf_overlay"] if "leaf_overlay" in bill else bill["attribution"]["B3"]
+        assert over["sites"] == sites and over["phase_T"] == _b3_t(sites)
+
+
+def test_b3_negative_controls_stay_refused():
+    # On the triple-product board a primitive and a declared kick form still name two circuits.
+    ptp = _run(_req("ptp", dict(_ptp("shave"), kick_form="b3"), _prim("adaptive-b3", "ptp")))
+    assert ptp["ok"] is False and ptp["reason"] == "phase_leaf_beside_kick_form"
+    assert ptp["detail"] == ("The selected phase leaf and the request's kick_form each choose how the "
+                             "ancilla-free walk's tap rotations are made, so together they name two "
+                             "different circuits; keep one of them.")
+    # Full-run partners are not offered on the product boards.
+    ptp = _run(_req("ptp", _ptp("shave"), dict(_prim("adaptive-b3", "ptp"), **PARTNERS["hrs_pp_hybrid"])))
+    assert ptp["ok"] is False and ptp["reason"] == "full_only_fields"
+
+
+def test_all_catalytic_design_is_not_expressible_beside_b3():
+    """Four catalytic steps beside four catalytic QFT families is refused before pricing (the
+    scratch and comparator families exist only on the hybrid, whose steps cannot be catalytic),
+    so `R:leaf-no-site` is not reachable by that shape; with the families that do exist the
+    scratch, comparator and arithmetic sites stay leaf-owned and the design is priced."""
+    steps = {s: {"backend": "catalytic", "max_error": "1e-4"} for s in ("step1", "step2", "step4", "step5")}
+    fams = {f: {"backend": "catalytic", "max_error": "2e-7", "target": "approximate"}
+            for f in ("data", "work", "scratch", "comparator")}
+    design = _design_of(steps)
+    design["submitted_full_run"]["design"]["qft"] = fams
+    reply = _run(_req("full", _module("grow"), dict(design, **_prim("adaptive-b3", "pp")), "2e-1"))
+    assert reply["ok"] is False and reply["reason"] == "inactive_or_conflicting_family"
+
+
+# ----------------------------------------------------------------- half-diamond items at half weight
+
+def test_b3_bill_states_its_error_unit():
+    b3 = _bill(_run(_req("pp", _module("grow"), _prim("adaptive-b3", "pp"))))
+    assert b3["attribution"]["error_unit"] == "half_diamond"
+
+
+def test_b3_sites_at_the_exact_pool_boundary_refuse_and_one_less_prices():
+    """The weighted union bound must be strictly below delta/2: sites / 225e9 at half weight is
+    below delta/2 exactly when sites < 225e9 * delta.  Choose delta so the walk's own site count is
+    on the boundary, then one over it."""
+    request = dict(_module("shave"), kick_form="b3")
+    sites = _bill(_run(_req("pp", request)))["kick"]["sites"]
+    at = _run(_req("pp", request, delta=[sites, B3_ALLOWANCE]))
+    assert at["ok"] is False and at["reason"] == "kick_b3_atlas", at.get("reason")
+    assert int(at["atlas_max_sites"]) == sites - 1
+    assert "1/100" in at["detail"]
+    over = _run(_req("pp", request, delta=[sites + 1, B3_ALLOWANCE]))
+    assert _bill(over)["kick"]["atlas_max_sites"] == sites
+
+
+def test_pp_b3_row_is_not_dearer_than_before():
+    """At half weight a b3 row takes less of the pool, so its rotation pool is no smaller and its
+    T no larger than the same row priced with full weight (its sites' own T is unchanged)."""
+    b3 = _bill(_run(_req("pp", _module("grow"), _prim("adaptive-b3", "pp"))))
+    sites = b3["attribution"]["sites"]
+    assert b3["attribution"]["phase_T"] == _b3_t(sites)
+    reserved = _fraction(b3["error_budget"]["reserved_before_rotations"])
+    assert reserved < Fraction(sites, B3_ALLOWANCE)

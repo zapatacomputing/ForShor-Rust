@@ -42,11 +42,7 @@ fn node_sizes(n: u64) -> Vec<(u64, u64)> {
 
 /// One in-register constant addition of width `l`: (Toffoli-class count).
 fn adder(l: u64, gidney: bool) -> u64 {
-    match (l, gidney) {
-        (0 | 1, _) => 0,
-        (l, true) => l - 1,
-        (l, false) => 2 * l - 3,
-    }
+    adder_split::adder_circuit(l, gidney).0
 }
 
 /// Fixed member cost of one call at width `n`: `(toffoli_class, workspace)`;

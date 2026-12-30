@@ -3,10 +3,31 @@
 version = 4
 
 [[package]]
+name = "adder_split"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "b2u_kick"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "b3_atlas"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "block-buffer"
@@ -71,6 +92,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design_decode"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "design_fold"
 version = "0.1.0"
 dependencies = [
@@ -100,6 +128,20 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "exact_budget"
 version = "0.1.0"
+
+[[package]]
+name = "exact_ledger"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "expander_check"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "f2_phase_verus"
@@ -136,7 +178,9 @@ version = "0.1.0"
 name = "forshor-cli"
 version = "1.1.0"
 dependencies = [
+ "b3_atlas",
  "borrow_primitive",
+ "design_decode",
  "exact_budget",
  "f2_phase_verus",
  "forshor-components",
@@ -144,6 +188,7 @@ dependencies = [
  "forshor-consumer-qft-readout",
  "forshor-cost",
  "forshor-provider-f2-phase-trace",
+ "forshor-provider-mb-linear-qft",
  "forshor-provider-phase-baseline",
  "forshor-provider-phase-ext",
  "forshor-receipt",
@@ -223,6 +268,7 @@ name = "forshor-cost"
 version = "0.1.0"
 dependencies = [
  "design_fold",
+ "exact_ledger",
  "forshor-components",
  "forshor-kernel-op-ir",
  "forshor-schema",
@@ -328,6 +374,8 @@ dependencies = [
 name = "forshor-provider-mb-linear-qft"
 version = "0.1.0"
 dependencies = [
+ "exact_ledger",
+ "expander_check",
  "forshor-components",
  "forshor-kernel-mb-linear-qft",
  "forshor-schema",
@@ -400,10 +448,12 @@ dependencies = [
 name = "forshor_product"
 version = "0.1.0"
 dependencies = [
+ "b3_atlas",
  "borrow_cost",
  "column_check",
  "dispatch",
  "forshor-kernel-toomcook-fast",
+ "forshor-schema",
  "guard",
  "num-bigint",
  "num-traits",
@@ -446,6 +496,13 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+
+[[package]]
+name = "hrs_signed_leaf"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "indexmap"
@@ -513,7 +570,9 @@ dependencies = [
 name = "legacy_shared"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "borrow_primitive",
+ "hrs_signed_leaf",
  "method_rules",
  "num-bigint",
  "num-traits",
@@ -558,8 +617,11 @@ dependencies = [
 name = "native_borrow"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
+ "b3_atlas",
  "borrow_primitive",
  "forshor_product",
+ "hrs_signed_leaf",
  "legacy_shared",
  "native_synthesis",
  "num-bigint",
@@ -700,6 +762,9 @@ version = "0.1.0"
 name = "native_hrs"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
+ "forshor-schema",
+ "hrs_signed_leaf",
  "legacy_shared",
  "method_rules",
  "native_catalytic",
@@ -718,6 +783,8 @@ dependencies = [
 name = "native_j5hybrid"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -765,6 +832,7 @@ dependencies = [
 name = "native_kicks"
 version = "0.1.0"
 dependencies = [
+ "b2u_kick",
  "legacy_shared",
  "method_rules",
  "native_borrow",
@@ -835,6 +903,7 @@ dependencies = [
 name = "native_sliced"
 version = "0.1.0"
 dependencies = [
+ "adder_split",
  "forshor_product",
  "native_census",
  "native_grow",
@@ -850,7 +919,9 @@ dependencies = [
 name = "native_synthesis"
 version = "0.1.0"
 dependencies = [
+ "b3_atlas",
  "exact_budget",
+ "forshor-schema",
  "legacy_shared",
  "method_rules",
  "num-bigint",

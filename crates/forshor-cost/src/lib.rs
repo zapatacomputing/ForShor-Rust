@@ -8,6 +8,7 @@ pub mod comp_plan;
 pub mod cost;
 pub mod decode_comp_plan;
 pub mod design;
+pub mod exact_ledger;
 pub mod legacy_fit;
 
 pub use circuit_ir::{

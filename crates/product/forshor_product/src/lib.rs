@@ -601,11 +601,11 @@ mod tests {
     }
 
     #[test]
-    fn b3_site_bound_is_half_delta_over_the_site_allowance() {
+    fn b3_site_bound_is_strictly_below_delta_over_the_site_allowance() {
         let m = |n: u32, d: u32| b3_max_sites(&BigUint::from(n), &BigUint::from(d));
-        assert_eq!(m(1, 100), BigUint::from(1_125_000_000u64));
-        assert_eq!(m(1, 1_000_000), BigUint::from(112_500u64));
-        assert_eq!(m(3, 10_000), BigUint::from(33_750_000u64));
+        assert_eq!(m(1, 100), BigUint::from(2_249_999_999u64));
+        assert_eq!(m(1, 1_000_000), BigUint::from(224_999u64));
+        assert_eq!(m(3, 10_000), BigUint::from(67_499_999u64));
     }
 
     fn pp_k2_band() -> Value {

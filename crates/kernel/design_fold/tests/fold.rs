@@ -98,3 +98,14 @@ fn occurrences_scale_with_enclosing_repeats() {
     occurrences(&tokens, 5, &mut occ).unwrap();
     assert_eq!(occ, [18, 0, 0, 0, 0]);
 }
+
+#[test]
+fn fold_rounds_expected_t_once_at_root() {
+    // Two adaptive-b3 subtrees with t_exact = 5/2 and 7/2 (common denominator t_den = 2):
+    // root T must round once as ceil((5 + 7) / 2) = 6, NOT ceil(5/2) + ceil(7/2) = 3 + 4 = 7.
+    let tokens = [1u32, 2, 0, 0, 0, 1];
+    let b3_costs = [nc(5, 0, 5, 5), nc(7, 0, 5, 5)];
+    let o = fold(&tokens, &b3_costs, 2).unwrap();
+    assert_eq!(o.t_num, 12);
+    assert_eq!(o.t_ceil, 6);
+}

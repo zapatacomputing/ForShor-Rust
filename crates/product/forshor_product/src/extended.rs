@@ -8,6 +8,7 @@
 use crate::table::{Budget, Table};
 use crate::wire::{AfNodeCfg, KickForm, Mode, NamedForest, Overflow, OverflowSpec, Request, SlicePolicy, TreeInput};
 use crate::{digest, Error, Outcome};
+use forshor_schema::budget::{BudgetRule, ErrorUnit};
 use guard::Node;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, ToPrimitive, Zero};
@@ -1376,10 +1377,8 @@ impl<'a> PpShaveMemo<'a> {
 
 /// Each adaptive-B3 kick site is certified to 1/B3_SITE_ALLOWANCE_DEN, and a
 /// run's sites share delta/2 (the union bound is the only certified bound).
-pub const B3_SITE_ALLOWANCE_DEN: u64 = 225_000_000_000;
-/// Expected T of one adaptive-B3 kick site: 114001/100.
-const B3_SITE_T_NUM: u64 = 114_001;
-const B3_SITE_T_DEN: u64 = 100;
+/// The figure is the standalone atlas descriptor's (`b3_atlas::ATLASES[0]`).
+pub const B3_SITE_ALLOWANCE_DEN: u64 = b3_atlas::ATLASES[0].allowance_den as u64;
 
 thread_local! {
     static REFUSAL_FACTS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
@@ -1396,10 +1395,18 @@ fn delta_of(cfg: AfNodeCfg) -> (BigUint, BigUint) {
     (BigUint::from(n), BigUint::from(d))
 }
 
-/// The most adaptive-B3 sites whose certified losses fit delta/2:
-/// floor(B3_SITE_ALLOWANCE_DEN * delta / 2) (1_125_000_000 at delta = 1e-2).
+/// The most adaptive-B3 sites whose certified losses, weighted by the active
+/// budget rule, stay strictly below delta/2: `sites / B3_SITE_ALLOWANCE_DEN`
+/// times the half-diamond weight is below delta/2 (2_249_999_999 at
+/// delta = 1e-2, where the weight is one half).
 pub fn b3_max_sites(delta_num: &BigUint, delta_den: &BigUint) -> BigUint {
-    BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num / (delta_den * 2u32)
+    let w = BudgetRule::ACTIVE.weight(ErrorUnit::HalfDiamond);
+    let num = BigUint::from(B3_SITE_ALLOWANCE_DEN) * delta_num * w.den;
+    let den = delta_den * 2u32 * w.num;
+    if num.is_zero() {
+        return BigUint::zero();
+    }
+    (&num + &den - 1u32) / &den - 1u32
 }
 
 fn kick_b2_width(sites: &BigUint, cfg: AfNodeCfg) -> Outcome<u64> {
@@ -1646,12 +1653,14 @@ fn finalize_shave_receipt(
                 )
             }
             KickForm::B3 => {
-                // Each site's certified loss is 1/225_000_000_000; the sites'
+                // Each site's certified loss is the atlas descriptor's; the sites'
                 // union bound must fit delta/2.
                 let (dn, dd) = delta_of(cfg);
                 let max_sites = b3_max_sites(&dn, &dd);
                 if total_sites > max_sites {
-                    let required_ppb = (&total_sites + 224u32) / 225u32;
+                    let required_ppb = (&total_sites * 1_000_000_000u64
+                        + (b3_atlas::ATLASES[0].allowance_den - 1))
+                        / b3_atlas::ATLASES[0].allowance_den;
                     REFUSAL_FACTS.with(|cell| {
                         *cell.borrow_mut() = Some(json!({
                             "kick_sites": big_to_json(&total_sites),
@@ -1661,8 +1670,9 @@ fn finalize_shave_receipt(
                     });
                     return Err(Error::Refused("kick_b3_atlas"));
                 }
-                // Expected T = base_T + SITE * 114001/100, rounded up once.
-                let phase_t = (&total_sites * B3_SITE_T_NUM + (B3_SITE_T_DEN - 1)) / B3_SITE_T_DEN;
+                // Expected T = base_T + SITE * (the atlas's per-site T), rounded up once.
+                let atlas = &b3_atlas::ATLASES[0];
+                let phase_t = (&total_sites * atlas.t_num + (atlas.t_den - 1)) / atlas.t_den;
                 let t = (&base_t + &phase_t).to_f64().unwrap_or(f64::INFINITY);
                 let q = base_q + dirty_q + ctrl_q + transient_q + 1;
                 (
@@ -1672,9 +1682,11 @@ fn finalize_shave_receipt(
                     json!({
                         "form": "b3", "sites": big_to_json(&total_sites),
                         "kick_ands": big_to_json(&kick_ands), "transient": transient_q,
-                        "per_site_expected_T": 1140.01, "per_site_expected_T_exact": "114001/100", "phase_T": big_to_json(&phase_t),
+                        "per_site_expected_T": atlas.t_num as f64 / atlas.t_den as f64,
+                        "per_site_expected_T_exact": format!("{}/{}", atlas.t_num, atlas.t_den), "phase_T": big_to_json(&phase_t),
                         "probe_qubits": 1, "atlas_max_sites": big_to_json(&max_sites),
-                        "site_allowance": "1/225000000000"
+                        "error_unit": "half_diamond",
+                        "site_allowance": format!("1/{}", atlas.allowance_den)
                     }),
                 )
             }

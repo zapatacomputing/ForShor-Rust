@@ -136,6 +136,10 @@ trait ReplaceEdition {
 impl ReplaceEdition for Vec<u8> {
     fn replace_edition(self, edition: &str) -> Vec<u8> {
         let text = String::from_utf8(self).expect("utf8 reply");
+        let text = text
+            .replace(",\"budget_rule\":\"pool-half-delta-hd-half/v1\"", "")
+            .replace("\"budget_rule\":\"pool-half-delta-hd-half/v1\",", "")
+            .replace(",\"unit\":\"operator_norm\"", "");
         strip_refusal_object(&text.replace(edition, "<EDITION>")).into_bytes()
     }
 }

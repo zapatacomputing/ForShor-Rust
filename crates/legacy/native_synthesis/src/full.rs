@@ -161,7 +161,15 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
     let iqft = nat(&row["iqft"])?;
     let mut seen = BTreeSet::new();
     let mut sites = Vec::new();
+    let kicked_row = row.get("kick").is_some_and(V::is_object);
+    let mut extra_own_base = 0u64;
     for (i, p) in parts.iter().enumerate() {
+        if kicked_row && p["site"].as_str() == Some("kick_prep") {
+            extra_own_base = extra_own_base
+                .checked_add(nat(&p["base"])?)
+                .ok_or("component range")?;
+            continue;
+        }
         let (name, count) = match (p["site"].as_str(), p["xw"].as_u64(), p["zw"].as_u64()) {
             (Some("balanced_cphase_product"), Some(2049), Some(2348)) => ("step1", 4095),
             (Some("balanced_cphase_product"), Some(2050), Some(2348)) => ("step5", 4095),
@@ -182,17 +190,17 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg) -> Result<Vec<Site>> {
         }
         let mut site = Site {
             name,
-            base: nat(&p["base"])?,
+            base: nat(&p["base"])? + if name == "own" { extra_own_base } else { 0 },
             rotations: nat(&p["rotations"])?,
             count,
             width: p["xw"].as_u64().unwrap_or(0),
-            native: name != "own",
+            native: name != "own" && (!kicked_row || nat(&p["rotations"])? > 0),
             gradient: 0,
             workspace: 0,
         };
         if site.base > 1 << 53
             || site.rotations > 1 << 53
-            || (site.rotations == 0) != (name == "own")
+            || (!kicked_row && (site.rotations == 0) != (name == "own"))
         {
             return Err("component range".into());
         }
@@ -320,6 +328,126 @@ fn accurate_sum(terms: impl Iterator<Item = f64>) -> f64 {
     sum
 }
 
+fn record_full_b3_refusal(
+    sites: &[Site],
+    plan: &Design,
+    leaf: Option<&str>,
+    req: &V,
+    refusal: &AtlasRefusal,
+) {
+    let mut b3_scopes: Vec<(u64, &'static str, &'static str)> = sites
+        .iter()
+        .filter(|s| s.rotations > 0 && owner(s, plan, leaf).0 == "leaf")
+        .map(|s| {
+            let removable_by = if STEPS.contains(&s.name) {
+                if plan.step_cutoffs.contains_key(s.name) || req["overflow"] == "shave" {
+                    "step_method"
+                } else {
+                    "catalytic_step"
+                }
+            } else if s.name == "exponent" {
+                "semiclassical_readout"
+            } else {
+                "qft_family_backend"
+            };
+            (s.rotations, s.name, removable_by)
+        })
+        .collect();
+    b3_scopes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    let scopes_json: Vec<V> = b3_scopes
+        .into_iter()
+        .map(|(cnt, name, rem)| json!({"scope": name, "sites": cnt, "removable_by": rem}))
+        .collect();
+    let max_sites_u64 = u64::try_from(&refusal.max_sites).unwrap_or(u64::MAX);
+    record_b3_refusal_facts(json!({
+        "kick_sites": refusal.sites,
+        "atlas_max_sites": max_sites_u64,
+        "required_ppb": refusal.required_ppb,
+        "scopes": scopes_json,
+        "fits_with_atlas": refusal.fits_with_atlas,
+    }));
+}
+
+pub(super) fn precheck(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg) -> Result<()> {
+    let Ok(plan) = Design::parse(sub, cfg) else {
+        return Ok(());
+    };
+    if !plan.step_cutoffs.is_empty() {
+        return Ok(());
+    }
+    let mut row_patched = row.clone();
+    if let Some(parts) = row["parts"].as_array() {
+        let mut phase_changes = serde_json::Map::new();
+        for p in parts {
+            let name = match (p["site"].as_str(), p["xw"].as_u64(), p["zw"].as_u64()) {
+                (Some("balanced_cphase_product"), Some(2049), Some(2348)) => "step1",
+                (Some("balanced_cphase_product"), Some(2050), Some(2348)) => "step5",
+                (Some("balanced_phase_product"), Some(2348), Some(2050)) => "step2",
+                (Some("balanced_phase_product"), Some(2348), Some(4399)) => "step4",
+                _ => continue,
+            };
+            if plan.replacements.contains_key(name) {
+                let allow_val = &sub["submitted_full_run"]["design"]["phase_product"][name]["max_error"];
+                phase_changes.insert(
+                    name.to_owned(),
+                    json!({
+                        "old_base": p["base"],
+                        "new_base": p["base"],
+                        "rotations_removed": p["rotations"],
+                        "allowance": allow_val,
+                        "W": 4,
+                        "workspace": 0
+                    }),
+                );
+            }
+        }
+        row_patched["phase_changes"] = V::Object(phase_changes);
+    }
+    let Ok(mut sites) = census(&row_patched, &plan, cfg) else {
+        return Ok(());
+    };
+    let driver_claim = if let Some(driver) = sub.get("submitted_aqft_driver") {
+        let Ok(dc) = apply_driver(driver, &plan, &mut sites, &row_patched, cfg) else {
+            return Ok(());
+        };
+        dc
+    } else {
+        N::zero()
+    };
+    let mut leaf_count = 0u64;
+    for site in &sites {
+        if owner(site, &plan, leaf).0 == "leaf" {
+            leaf_count += site.rotations;
+        }
+    }
+    if leaf.is_some() && leaf != Some(SIGNED) && leaf_count == 0 {
+        return Err("R:leaf-no-site".into());
+    }
+    if leaf == Some(B3) {
+        let claimed: N = plan
+            .replacements
+            .values()
+            .map(|(_, claim)| claim)
+            .sum::<N>()
+            + &driver_claim;
+        if claimed >= cfg.pool {
+            return Err("error_pool_exhausted".into());
+        }
+        let requested_atlas = AtlasRequest::parse_opt(sub["submitted_primitive"].get("atlas"))?;
+        if let Err(refusal) = b3_allowance_select(
+            cfg,
+            leaf_count,
+            &(&cfg.pool - &claimed),
+            &BudgetRule::ACTIVE,
+            requested_atlas,
+        ) {
+            record_full_b3_refusal(&sites, &plan, leaf, req, &refusal);
+            return Err(refusal.refusal_text());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg) -> Result<V> {
     let plan = Design::parse(sub, cfg)?;
     if plan.expected()
@@ -376,6 +504,51 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
     }
     if leaf.is_some() && leaf != Some(SIGNED) && leaf_count == 0 {
         return Err("R:leaf-no-site".into());
+    }
+    let mut claimed: N = plan
+        .replacements
+        .values()
+        .map(|(_, claim)| claim)
+        .sum::<N>()
+        + &driver_claim
+        + &cma_claim;
+    if claimed >= cfg.pool {
+        return Err("error_pool_exhausted".into());
+    }
+    // Adaptive B3: one probe at every leaf-owned rotation, each certified by
+    // the selected atlas; their union bound is reserved before the remaining
+    // rotations and checked from the census before walking the layout.
+    let b3 = leaf == Some(B3);
+    let mut b3_block = V::Null;
+    if b3 {
+        let requested_atlas = AtlasRequest::parse_opt(sub["submitted_primitive"].get("atlas"))?;
+        let (atlas, allowance) = match b3_allowance_select(
+            cfg,
+            leaf_count,
+            &(&cfg.pool - &claimed),
+            &BudgetRule::ACTIVE,
+            requested_atlas,
+        ) {
+            Ok(v) => v,
+            Err(refusal) => {
+                record_full_b3_refusal(&sites, &plan, leaf, req, &refusal);
+                return Err(refusal.refusal_text());
+            }
+        };
+        let phase = b3_phase_t(leaf_count, atlas)?;
+        claimed += &allowance;
+        if claimed >= cfg.pool {
+            return Err("error_pool_exhausted".into());
+        }
+        rotations -= leaf_count;
+        base = base.checked_add(phase).ok_or("B3 range")?;
+        b3_block = json!({
+            "atlas": atlas_descriptor_json(atlas),
+            "sites": leaf_count, "phase_T": phase, "per_site_expected_T": b3_per_site_t(atlas),
+            "probe_qubits": 1, "site_allowance": b3_site_allowance(atlas),
+            "allowance": cfg.amount(&allowance), "error_unit": "half_diamond",
+            "budget_rule": forshor_schema::BudgetRule::ACTIVE.id(), "t_kind": "expected_adaptive"
+        });
     }
     let mut shell_saving = 0u64;
     let mut static_q = None;
@@ -534,35 +707,6 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         }
     }
 
-    let mut claimed: N = plan
-        .replacements
-        .values()
-        .map(|(_, claim)| claim)
-        .sum::<N>()
-        + &driver_claim
-        + &cma_claim;
-    if claimed >= cfg.pool {
-        return Err("error_pool_exhausted".into());
-    }
-    // Adaptive B3: one probe at every leaf-owned rotation, each certified to
-    // 1/225e9; their union bound is reserved before the remaining rotations.
-    let b3 = leaf == Some(B3);
-    let mut b3_block = V::Null;
-    if b3 {
-        let allowance = b3_allowance(cfg, leaf_count, &(&cfg.pool - &claimed))?;
-        let phase = b3_phase_t(leaf_count)?;
-        claimed += &allowance;
-        if claimed >= cfg.pool {
-            return Err("error_pool_exhausted".into());
-        }
-        rotations -= leaf_count;
-        base = base.checked_add(phase).ok_or("B3 range")?;
-        b3_block = json!({
-            "sites": leaf_count, "phase_T": phase, "per_site_expected_T": "114001/100",
-            "probe_qubits": 1, "site_allowance": "1/225000000000",
-            "allowance": cfg.amount(&allowance), "t_kind": "expected_adaptive"
-        });
-    }
     let mut share = &cfg.pool - &claimed;
     let b2 = leaf == Some(B2);
     let prep = if gradient > 0 || b2 {
@@ -810,7 +954,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
                 json!({"Q":historic_q,"T":historic_t,"basis":"D1 coherent rotations-leaf view"});
         }
     }
-    let expected = priced || b3;
+    let expected = priced || b3 || row["kick"]["form"] == "b3";
     let mut attr_doc = json!({
         "sites": attribution, "base_T": base, "rotations": rotations, "RS_rate": rs_rate,
         "delta_terms": terms, "claimed": cfg.amount(&claimed), "driver_claim": cfg.amount(&driver_claim),
@@ -833,6 +977,17 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         attr_doc["CMA"] = cma_block;
     }
     let mut result = answer_in(cfg, q, total, expected, attr_doc, &share, rotations)?;
+    if b3 {
+        result["primitive"] = json!({
+            "backend": B3,
+            "scope": "pp",
+            "atlas": result["attribution"]["B3"]["atlas"],
+            "sites": result["attribution"]["B3"]["sites"],
+            "phase_T": result["attribution"]["B3"]["phase_T"],
+            "error_unit": "half_diamond",
+            "budget_rule": forshor_schema::BudgetRule::ACTIVE.id()
+        });
+    }
     if !old_projection.is_null() {
         result["legacy_projection"] = old_projection;
     }

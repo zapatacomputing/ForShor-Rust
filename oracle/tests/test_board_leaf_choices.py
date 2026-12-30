@@ -156,7 +156,7 @@ def test_full_shave_b3_states_its_sites_against_the_atlas():
     reply = _full(dict(_module(), kick_form="b3"))
     assert reply["ok"] is False and reply["reason"] == "kick_b3_atlas", reply.get("reason")
     sites = int(reply["kick_sites"])
-    assert sites > reply["atlas_max_sites"] == 1_125_000_000
+    assert sites > reply["atlas_max_sites"] == 2_249_999_999
     assert int(reply["required_ppb"]) == -(-sites // 225)
 
 

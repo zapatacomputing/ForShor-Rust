@@ -150,9 +150,9 @@ pub fn last_b3_refusal() -> Option<String> {
 /// Settle `submitted_primitive = adaptive-b3` on a grow HRS-PP-hybrid run.
 ///
 /// The probe replaces every rotation catalytic B2 would kick (the same
-/// sites, `settle_b2`'s rule): expected T 114001/100 per site, rounded up once
+/// sites, `settle_b2`'s rule): the atlas's expected T per site, rounded up once
 /// over the census; one probe qubit measured and reset, live only while its
-/// site runs; and the atlas's certified loss, 1/225000000000 per site, claimed
+/// site runs; and the atlas's certified loss per site, claimed
 /// from the pool after the declared losses. No gradient of its own: a scaled
 /// route's catalyst is prepared from the pool as without the primitive.
 ///
@@ -163,6 +163,7 @@ pub(crate) fn settle_b3<'a>(
     options: &'a Selection<'a>,
     scale: &Scale,
     delta: Option<(u128, u128)>,
+    requested_atlas: native_synthesis::AtlasRequest,
 ) -> Result<LeafSettlement<'a>> {
     let family_units: BigUint = options.families.values().map(|f| &f.allowance).sum();
     let step_units: BigUint = options.phases.values().map(|p| &p.allowance).sum();
@@ -198,19 +199,17 @@ pub(crate) fn settle_b3<'a>(
         return Err("hybrid B3 has no active product site");
     }
     let rs_rotations = run.cost.rot.checked_sub(sites).ok_or("hybrid count overflow")?;
-    let den = BigUint::from(225_000_000_000u64);
-    let allowance = (&scale.unit * sites + (&den - 1u32)) / &den;
+    let rule = forshor_schema::budget::BudgetRule::ACTIVE;
     let left = &pool - &claimed;
-    if allowance >= left {
-        let max_sites = &left * &den / &scale.unit;
-        let text = format!(
-            "kick_b3_atlas: {sites} kick sites; the B3 atlas certifies at most {max_sites} per run \
-             (1/225000000000 each, total within delta/2); required_ppb={}",
-            sites.div_ceil(225)
-        );
-        LAST_B3.with(|c| *c.borrow_mut() = Some(text));
-        return Err("kick_b3_atlas");
-    }
+    let atlas = match native_synthesis::select_atlas_in(sites, &left, &scale.unit, &rule, requested_atlas) {
+        Ok(a) => a,
+        Err(refusal) => {
+            let text = refusal.refusal_text();
+            LAST_B3.with(|c| *c.borrow_mut() = Some(text));
+            return Err("kick_b3_atlas");
+        }
+    };
+    let allowance = native_synthesis::b3_charge(&scale.unit, sites, atlas, &rule);
     let avail = &left - &allowance;
     let b_res = run.catalyst;
     let global = options.global.unwrap_or("ross_selinger");
@@ -225,8 +224,7 @@ pub(crate) fn settle_b3<'a>(
     if rs_rotations > 0 && synth_units.is_zero() {
         return Err("hybrid synthesis pool exhausted");
     }
-    let phase_t = u64::try_from((u128::from(sites) * 114_001).div_ceil(100))
-        .map_err(|_| "hybrid count overflow")?;
+    let phase_t = native_synthesis::b3_phase_t(sites, atlas).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run.cost.base.checked_add(phase_t).ok_or("hybrid count overflow")?;
     run.cost.rot = rs_rotations;
 
@@ -301,6 +299,7 @@ pub(crate) fn settle_b3<'a>(
         "phase_units": (&step_units + &allowance).to_string(),
         "catalytic_step_units": step_units.to_string(),
         "b3_allowance": format!("{allowance}/{}", scale.unit),
+        "b3_error_unit": "half_diamond",
         "prep_units": prep.to_string(),
         "synthesis_units": synth_units.to_string(),
         "per_use_down": eps_down,
@@ -308,11 +307,13 @@ pub(crate) fn settle_b3<'a>(
     });
     let detail = json!({
         "method": "adaptive-b3",
+        "atlas": native_synthesis::atlas_descriptor_json(atlas),
         "sites": sites,
-        "per_site_expected_T": "114001/100",
+        "per_site_expected_T": native_synthesis::b3_per_site_t(atlas),
         "phase_T": phase_t,
         "probe_qubits": 1,
-        "site_allowance": "1/225000000000",
+        "site_allowance": native_synthesis::b3_site_allowance(atlas),
+        "error_unit": "half_diamond",
         "resident": b_res,
         "t_kind": "expected_adaptive"
     });
@@ -404,11 +405,9 @@ pub(crate) fn settle_b2<'a>(
     let b2 = (4u64..=256)
         .find(|b| need <= (&b2_share << (*b as usize)))
         .ok_or("hybrid synthesis pool exhausted")?;
-    let carries = b2 - 3;
-    let per_site_t = 4 * carries + 1;
-    let b2_phase_t = b2_sites
-        .checked_mul(per_site_t)
-        .ok_or("hybrid count overflow")?;
+    let (b2_phase_t_128, carries) = b2u_kick::b2u_kick(b2_sites, b2 as u32, true);
+    let per_site_t = b2u_kick::b2r_site_t(b2 as u32);
+    let b2_phase_t = u64::try_from(b2_phase_t_128).map_err(|_| "hybrid count overflow")?;
     run.cost.base = run
         .cost
         .base
@@ -737,9 +736,7 @@ impl ShapeWalker {
 }
 
 fn cma_rows(w: u64, g: u64) -> u64 {
-    let tail = w - 4 + g % 2;
-    let len = (tail + 1) / 2;
-    (g / 2 + 1) * (w - 2) + len * (tail + 1 - len)
+    hrs_signed_leaf::cma_rows(w as u32, g as u32)
 }
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
@@ -1037,7 +1034,10 @@ pub(crate) fn settle_cma<'a>(
         let shell_saving: u64 = g
             .cat
             .iter()
-            .map(|(&(lx, lz), &m)| 8 * (2 * (lx + lz) - 2 - lx.max(lz)) * m * g.calls)
+            .map(|(&(lx, lz), &m)| {
+                let (_, _, sav) = hrs_signed_leaf::hrs_signed_leaf_rect(lx as u32, lz as u32);
+                sav * m * g.calls
+            })
             .sum();
         let row_t = plan.ands.checked_mul(4).ok_or("hybrid count overflow")?;
         let removed: u64 = g
@@ -1049,9 +1049,7 @@ pub(crate) fn settle_cma<'a>(
             .cat
             .keys()
             .map(|&(lx, lz)| {
-                let n = lx + lz;
-                let q = if g.controlled { n } else { 0 };
-                n + (2 * lz + 1).max(q + plan.width - 2)
+                hrs_signed_leaf::cma_leaf_qubits(lx as u32, lz as u32, plan.width as u32, g.controlled)
             })
             .max()
             .unwrap_or(0);

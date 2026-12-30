@@ -132,8 +132,14 @@ fn rankable_iff_lean_and_build_sha() {
     assert!(rules_table_invariants_of(&half).is_ok(), "lean without a build log is allowed, not rankable");
     let good = [Rule { rankable: true, lean: Some("ForShor.X.y"), s4_build_sha256: Some("0000"), ..bad[0] }];
     assert!(rules_table_invariants_of(&good).is_ok());
-    // This release ships every option row unranked.
-    assert!(RULES.iter().all(|r| !r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none()));
+    // Every option row is unranked unless its Lean theorem and kernel build digest are recorded.
+    assert!(RULES.iter().all(|r| {
+        if matches!(r.id, "V120PoolDelta" | "pool-delta-factor-one/v1") {
+            r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
+        } else {
+            !r.rankable && r.lean.is_none() && r.s4_build_sha256.is_none()
+        }
+    }));
 }
 
 #[test]

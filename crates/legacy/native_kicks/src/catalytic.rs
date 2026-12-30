@@ -107,7 +107,7 @@ impl Grid {
         let mut ands = 0;
         let mut nu = 0;
         for (p, &count) in col.iter().enumerate() {
-            ands += count * p.min(w as usize).saturating_sub(2) as u128;
+            ands += count * u128::from(b2u_kick::cma_step_ands(p as u32, w as u32));
             if p > w as usize {
                 nu += count;
             }

@@ -10,6 +10,7 @@ use forshor_components::{
 };
 use forshor_consumer_qft_readout::{verify_single_phase_block, UnifiedQftReadoutProvider};
 use forshor_provider_f2_phase_trace::StandardF2PhaseTraceVerifier;
+use forshor_provider_mb_linear_qft::{MbLinearQftModeAProvider, MbLinearQftModeBProvider};
 use forshor_schema::{
     strict_opt_bool_or, strict_opt_str, strict_opt_u64, strict_opt_u64_or,
     strict_parse_assurance, strict_reject_unknown_keys, AssuranceGrade, BoardMetadata, CompPlanIR,
@@ -47,12 +48,21 @@ pub fn evaluate_host_qft_readout(
     eps_den: String,
     claimed: AssuranceGrade,
 ) -> Result<Value, Refusal> {
-    if !matches!(rp, "ext_phase_arith" | "baseline_phase_arith" | "qft_readout") {
+    if !matches!(
+        rp,
+        "ext_phase_arith"
+            | "baseline_phase_arith"
+            | "qft_readout"
+            | "mb_linear_a"
+            | "mb_linear_b"
+            | "mb_linear_qft_a"
+            | "mb_linear_qft_b"
+    ) {
         return Err(Refusal::new(
             "E:invalid-readout-provider",
             RefusalClass::Rejection,
             format!(
-                "unknown readout_provider `{rp}` (supported: default, ext_phase_arith, baseline_phase_arith, qft_readout)"
+                "unknown readout_provider `{rp}` (supported: default, ext_phase_arith, baseline_phase_arith, qft_readout, mb_linear_a, mb_linear_b)"
             ),
         ));
     }
@@ -83,7 +93,15 @@ pub fn evaluate_host_qft_readout(
         eps_den,
         claimed_assurance: claimed,
     };
-    let rep = UnifiedQftReadoutProvider.evaluate_qft_readout(&qft_req)?;
+    let rep = match rp {
+        "mb_linear_a" | "mb_linear_qft_a" => {
+            MbLinearQftModeAProvider.evaluate_qft_readout(&qft_req)?
+        }
+        "mb_linear_b" | "mb_linear_qft_b" => {
+            MbLinearQftModeBProvider::without_cert().evaluate_qft_readout(&qft_req)?
+        }
+        _ => UnifiedQftReadoutProvider.evaluate_qft_readout(&qft_req)?,
+    };
     let mut sub_meta = Value::Null;
     if matches!(rp, "ext_phase_arith" | "baseline_phase_arith") {
         let reg = crate::subroutine_cli::build_registry(&[]);
@@ -683,7 +701,7 @@ pub fn capabilities_v2_inventory() -> Value {
         "repo": "https://github.com/zapatacomputing/ForShor-Rust",
         "profile": PROFILE_V2,
         "envelope_schema": ENVELOPE_V2_SCHEMA,
-        "verus_crates": 22,
+        "verus_crates": 29,
         "s5_kernels": 6,
         "compat_modes": ["default (compat-v1 JSONL)", "--envelope-v2 (forshor.envelope/v2)", "--legacy-compat"],
         "cache_modes": ["--clean", "--cache (in-memory DAG)", "--cache-dir <dir> (persistent atomic FS5 across all 15 boards)"],
@@ -705,7 +723,7 @@ mod tests {
         let inv = capabilities_v2_inventory();
         assert_eq!(inv["ok"], true);
         assert_eq!(inv["boards_count"], 15);
-        assert_eq!(inv["verus_crates"], 22);
+        assert_eq!(inv["verus_crates"], 29);
         assert_eq!(inv["s5_kernels"], 6);
         assert_eq!(inv["repo"], "https://github.com/zapatacomputing/ForShor-Rust");
     }
