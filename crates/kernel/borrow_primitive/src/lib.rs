@@ -114,14 +114,14 @@ pub fn compensation(width: u32, signed: bool) -> (r: (u64, u64))
 // CNOT-conjugated equal-width PTP leaf: (CP, CNOT).
 pub fn triple_grid(width: u32) -> (r: (u64, u64))
     ensures
-        width <= 2048 ==> r.0 == width*width*width + 2*width*width && r.1 == 2*width*width,
-        width > 2048 ==> r == (0u64, 0u64),
+        width <= 65536 ==> r.0 == width*width*width + 2*width*width && r.1 == 2*width*width,
+        65536 < width ==> r == (0u64, 0u64),
 {
-    if width > 2048 { return (0, 0); }
+    if width > 65536 { return (0, 0); }
     let w = width as u64;
-    assert(w*w <= 4194304) by(nonlinear_arith) requires w <= 2048;
+    assert(w*w <= 4294967296) by(nonlinear_arith) requires w <= 65536;
     let sq = w*w;
-    assert(sq*w <= 8589934592) by(nonlinear_arith) requires sq <= 4194304, w <= 2048;
+    assert(sq*w <= 281474976710656) by(nonlinear_arith) requires sq <= 4294967296, w <= 65536;
     assert(2*sq == 2*w*w) by(nonlinear_arith) requires sq == w*w;
     (sq*w + 2*sq, 2*sq)
 }

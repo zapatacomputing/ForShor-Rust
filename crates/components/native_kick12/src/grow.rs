@@ -104,13 +104,15 @@ struct Walk {
     tables: Vec<Table>,
     levels: HashMap<(usize, u64, u64), Rc<Level>>,
     bytes: u64,
+    // 256 MiB up to n = 8192, in proportion to n beyond (317 MB of leaves at n = 16384).
+    cap: u64,
     rows: Vec<(u64, Leaf)>,
 }
 
 impl Walk {
     fn charge(&mut self, bits: u64) -> Result<()> {
         self.bytes += 160 + bits.div_ceil(8);
-        if self.bytes > 256 * 1024 * 1024 {
+        if self.bytes > self.cap {
             return Err("grow census representation limit".into());
         }
         Ok(())
@@ -226,6 +228,7 @@ pub fn enumerate(request: &Value, call: Call, modulus: &BigUint, mut budget: Bud
         tables,
         levels: HashMap::new(),
         bytes: 0,
+        cap: (256u64 << 20) * modulus.bits().div_ceil(8192).max(1),
         rows: Vec::new(),
     };
     let root_weight = Weight {

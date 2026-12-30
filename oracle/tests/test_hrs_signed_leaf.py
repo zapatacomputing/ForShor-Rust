@@ -1,7 +1,7 @@
 """An HRS design with a top-level signed_product leaf.
 
 Three properties, each checked against the binary on a small HRS design
-(n = 64, fixture ``hrs_n64.json``) with and without catalytic Fourier:
+(n = 128, fixture ``hrs_n128.json``) with and without catalytic Fourier:
 
 1. leaf_method: the top-level leaf prices exactly as every module choosing
    ``leaf_method: signed`` (the HRS fold carries the choice and the
@@ -25,7 +25,7 @@ import subprocess
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(os.path.dirname(HERE), "fixtures", "hrs_n64.json")
+FIXTURE = os.path.join(os.path.dirname(HERE), "fixtures", "hrs_n128.json")
 LEAF = {"form": "signed_product", "schema": "forshor.phase-leaf/v1"}
 
 

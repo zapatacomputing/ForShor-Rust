@@ -4,7 +4,8 @@ import pytest
 
 from sim import quotient as Q
 
-SIZES = [(8, 9, 15), (16, 17, 31)]
+# (n, work, rounds) = (n, n + 299, 2n - 1): the order-finding sizes of an n-bit run
+SIZES = [(128, 427, 255), (256, 555, 511)]
 
 
 def _request(n, work, rounds, multiplier=None, leaf=None):
@@ -37,7 +38,7 @@ def test_quotient_stream_own_row_covers_the_verified_construction(price, n, work
     """The scratch-free Steps 3/4 are priced at their verified lowering.
 
     ``Shor.AF.Quotient`` (re-verified in sim/quotient.py on every basis state at small
-    widths) costs 4*(step3 + step4) T per round with 2 + indexWidth(work) clean qubits.
+    widths; the closed form is evaluated here at the priced sizes) costs 4*(step3 + step4) T per round with 2 + indexWidth(work) clean qubits.
     """
     led, rows = _ledger(price, n=n, work=work, rounds=rounds, multiplier="quotient_stream")
     own = rows["own"]

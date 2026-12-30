@@ -8,7 +8,9 @@ mod leaf;
 mod parse;
 mod phase;
 
+use forshor_schema::geometry::OrderFindingGeometry;
 use forshor_schema::PricedAdder;
+use legacy_shared::dims::Dims;
 use legacy_shared::precision::{self, Scale};
 use legacy_shared::selection::{self, Cut, Selection};
 use legacy_shared::HybridCost as Cost;
@@ -19,9 +21,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 type Result<T, E = &'static str> = std::result::Result<T, E>;
-const ROUNDS: u64 = 4096;
-const WORK: usize = 2347;
-const DATA: usize = 2048;
 
 fn int(v: &Value) -> Result<u64> {
     v.as_u64().ok_or("missing component")
@@ -32,31 +31,31 @@ fn digest(v: &Value) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(data)))
 }
 
-fn check_components(request: &Value, ledger: &Value) -> Result<()> {
+fn check_components(request: &Value, ledger: &Value, d: &Dims) -> Result<()> {
     if ledger.get("request").is_some_and(|r| r != request)
         || ledger["iqft"] != 6
-        || ledger["widths"]["xW"] != ROUNDS
-        || ledger["widths"]["workW"] != WORK
-        || ledger["widths"]["yW"] != DATA
-        || ledger["widths"]["scratchW"] != 4398
+        || ledger["widths"]["xW"] != d.x
+        || ledger["widths"]["workW"] != d.work
+        || ledger["widths"]["yW"] != d.data
+        || ledger["widths"]["scratchW"] != d.scratch
     {
         return Err("coherent reference mismatch");
     }
     let p = &ledger["parts"];
     if p.as_array().map(Vec::len) != Some(9)
-        || p[0]["zw"] != WORK + 1
-        || p[1]["zw"] != WORK + 1
-        || p[2]["zw"] != DATA + 2
+        || p[0]["zw"] != d.work + 1
+        || p[1]["zw"] != d.work + 1
+        || p[2]["zw"] != d.data + 2
         || [4, 5, 6, 7].iter().any(|&i| p[i]["zw"] != 0)
         || p[8]["site"] != "own"
     {
         return Err("coherent reference site widths");
     }
     for (i, width, count) in [
-        (4, DATA + 1, 2 * ROUNDS),
-        (5, WORK, 2 * ROUNDS),
-        (6, ROUNDS as usize, 1),
-        (7, 4398, 4 * ROUNDS),
+        (4, d.data + 1, 2 * d.x),
+        (5, d.work, 2 * d.x),
+        (6, d.x, 1),
+        (7, d.scratch, 4 * d.x),
     ] {
         if p[i]["site"] != "qft" || p[i]["xw"] != width || p[i]["count"] != count {
             return Err("reference QFT site mismatch");
@@ -116,7 +115,14 @@ impl Run {
         );
     }
 
-    fn scaled(&mut self, options: &Selection, sites: &Value, parts: &Value, adder: PricedAdder) -> Result<()> {
+    fn scaled(
+        &mut self,
+        d: &Dims,
+        options: &Selection,
+        sites: &Value,
+        parts: &Value,
+        adder: PricedAdder,
+    ) -> Result<()> {
         let native = int(&sites["peak"]["cmpLowM"])?;
         if options.route == "A"
             && !options
@@ -126,24 +132,24 @@ impl Run {
         {
             self.charge(
                 "cmpLowM",
-                2 * ROUNDS,
+                2 * d.x,
                 per_call(&parts[5])?,
                 native,
                 json!("scaled_qft"),
             );
         } else {
             // scaled_route_cost(2347) at the declared adder, independent of the PP.
-            let (ands, workspace) = legacy_shared::scaled_member::cost(options.route, WORK as u64, adder)
+            let (ands, workspace) = legacy_shared::scaled_member::cost(options.route, d.work, adder)
                 .ok_or("unknown scaled member")?;
             let cost = Cost {
                 base: 4 * ands,
                 rot: 0,
             };
-            self.catalyst = self.catalyst.max(WORK);
+            self.catalyst = self.catalyst.max(d.work as usize);
             self.peak = self.peak.max(native);
             self.charge(
                 "cmpLowM",
-                2 * ROUNDS,
+                2 * d.x,
                 cost,
                 workspace,
                 json!({"scaled":options.route, "adder": adder.id()}),
@@ -273,23 +279,30 @@ fn substitute_shells(run: &mut Run, sites: &Value) -> Result<u64> {
     Ok(before - run.cost.base)
 }
 
-fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u128)>) -> Result<Value> {
+fn compose(
+    binding: &Value,
+    geo: &OrderFindingGeometry,
+    ledger: &Value,
+    plan: &Value,
+    delta: Option<(u128, u128)>,
+) -> Result<Value> {
+    let d = &Dims::new(geo);
     if binding["board"] != "full" {
         return Err("full board required");
     }
     let request = &binding["request"];
     let key = digest(request)?;
-    check_components(request, ledger)?;
+    check_components(request, ledger, d)?;
     let submitted = &binding["submitted"];
-    let scale = Scale::for_design(&submitted["submitted_full_run"]["design"]);
+    let scale = Scale::for_design(&submitted["submitted_full_run"]["design"], geo);
     let hybrid_opts = parse::parse_hybrid(submitted, &scale)?;
     let options = &hybrid_opts.sel;
     options.check_plan(plan)?;
-    let mut computed = native_census::hybrid(request).map_err(|_| "hybrid census")?;
+    let mut computed = native_census::hybrid(request, geo).map_err(|_| "hybrid census")?;
     if options.signed && !options.measured && !options.families.contains_key("exponent") {
         // A full-width CT is the uncut IQFT; the hybrid census omits its shell profile.
         let full =
-            native_census::arithmetic_ct(request, ROUNDS, ROUNDS).map_err(|_| "IQFT shell")?;
+            native_census::arithmetic_ct(request, geo, d.x, d.x).map_err(|_| "IQFT shell")?;
         let iqft = per_call(&ledger["parts"][6])?;
         if (full.0, full.1) != (iqft.base, iqft.rot) || computed["peak"]["exponent"] != full.2 {
             return Err("IQFT shell census mismatch");
@@ -300,11 +313,11 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     for (slot, cut) in &options.cuts {
         if let Cut::Arithmetic(t) = cut {
             let width = match *slot {
-                "wide" => DATA + 2,
-                "t2" | "carry" | "accum" => DATA + 1,
-                _ => WORK,
+                "wide" => d.data + 2,
+                "t2" | "carry" | "accum" => d.data + 1,
+                _ => d.work,
             };
-            let charge = native_census::arithmetic_ct(request, width as u64, *t as u64)
+            let charge = native_census::arithmetic_ct(request, geo, width as u64, *t as u64)
                 .map_err(|_| "truncated census")?;
             computed["cuts"][t.to_string()][width.to_string()] = json!(charge);
             let member = match *slot {
@@ -323,10 +336,10 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     let sites = &computed;
     let parts = &ledger["parts"];
     let mut run = Run::default();
-    let (changes, wide_signed_saving) = phase::products(&mut run, options, request, parts, sites)?;
+    let (changes, wide_signed_saving) = phase::products(&mut run, geo, options, request, parts, sites)?;
     run.charge(
         "site3",
-        ROUNDS,
+        d.x,
         split(&sites["extra"]["site3"])?,
         int(&sites["peak"]["site3"])?,
         json!("PP(2,2050)"),
@@ -334,23 +347,23 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     let gradients = if options.flag { 1 } else { 2 };
     run.charge(
         "toffoli",
-        2 * ROUNDS,
+        2 * d.x,
         Cost { base: 4, rot: 0 },
         0,
         json!("skeleton"),
     );
     run.charge(
         "gradient",
-        gradients * ROUNDS,
+        gradients * d.x,
         Cost {
             base: 1,
-            rot: DATA as u64 - 1,
+            rot: d.data - 1,
         },
         0,
         json!("odd modulus"),
     );
     let adder = legacy_shared::scaled_member::declared_adder(request)?;
-    run.scaled(options, sites, parts, adder)?;
+    run.scaled(d, options, sites, parts, adder)?;
 
     // #397 hybrid_census.expected_sites, grouped. The coherent exponent IQFT
     // occurs once, while measured feedback has one rotation per later round.
@@ -359,34 +372,34 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     let wide = split(&sites["extra"]["cmpWide"])?;
     let mut transforms = Vec::new();
     for (slot, family, cut_slot, width, repeats, native) in [
-        ("qft1", "work", "t1", WORK, 1, work),
-        ("qft2", "data", "t2", DATA + 1, 2, data),
+        ("qft1", "work", "t1", d.work, 1, work),
+        ("qft2", "data", "t2", d.data + 1, 2, data),
         (
             "cmpWide",
             "comparator",
             "wide",
-            DATA + 2,
+            d.data + 2,
             gradients * 2,
             wide,
         ),
-        ("cmpCarry", "comparator", "carry", DATA + 1, 2, data),
-        ("cmpAccum", "comparator", "accum", DATA + 1, 4, data),
-        ("cmpLow", "comparator", "low", WORK, 2, work),
-        ("qft5", "work", "t5", WORK, 1, work),
+        ("cmpCarry", "comparator", "carry", d.data + 1, 2, data),
+        ("cmpAccum", "comparator", "accum", d.data + 1, 4, data),
+        ("cmpLow", "comparator", "low", d.work, 2, work),
+        ("qft5", "work", "t5", d.work, 1, work),
     ] {
         transforms.push(Transform {
             slot,
             family,
             cut_slot,
-            width,
-            calls: repeats * ROUNDS,
+            width: width as usize,
+            calls: repeats * d.x,
             native,
         });
     }
     if options.measured {
         run.charge(
             "feedback",
-            ROUNDS - 1,
+            d.x - 1,
             Cost { base: 0, rot: 1 },
             0,
             json!("semiclassical"),
@@ -396,7 +409,7 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
             slot: "exponent",
             family: "exponent",
             cut_slot: "",
-            width: ROUNDS as usize,
+            width: d.x as usize,
             calls: 1,
             native: per_call(&parts[6])?,
         });
@@ -421,7 +434,7 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
         } else if hybrid_opts.b3 {
             leaf::settle_b3(&mut run, options, &scale, delta, hybrid_opts.b3_atlas)?
         } else {
-            leaf::settle_cma(request, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale, delta)?
+            leaf::settle_cma(request, geo, &mut run, options, hybrid_opts.cma.as_ref().unwrap(), &scale, delta)?
         };
         let measured_ancilla = u64::from(settled.channel);
         let kind = if settled.channel || settled.direct || hybrid_opts.b3 {
@@ -429,24 +442,24 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
         } else {
             "deterministic"
         };
-        let registers = (DATA + WORK + 3) as u64 + if options.measured { 1 } else { ROUNDS };
+        let registers = (d.data + d.work + 3) as u64 + if options.measured { 1 } else { d.x };
         let q = registers + run.peak + settled.resident as u64 + measured_ancilla;
         let mut assumptions = vec![
-            "#397 exact grow PP, odd 2048-bit modulus, delta 1e-2, one-qubit negation",
-            "recomputed HRS components, fixed 2347-wire scaled primitive; shared catalyst prepared once",
-            "Logical T fit for one order-finding run; synthesis certificates assumed",
+            format!("#397 exact grow PP, odd {}-bit modulus, delta 1e-2, one-qubit negation", d.data),
+            format!("recomputed HRS components, fixed {}-wire scaled primitive; shared catalyst prepared once", d.work),
+            "Logical T fit for one order-finding run; synthesis certificates assumed".to_string(),
         ];
         if settled.channel {
             assumptions
-                .push("Expected channel T, one clean measured ancilla, protocol-local feed-forward");
+                .push("Expected channel T, one clean measured ancilla, protocol-local feed-forward".to_string());
         }
         if settled.mixed {
             assumptions
-                .push("Independent classical random mixture choice for each rotation and shot");
+                .push("Independent classical random mixture choice for each rotation and shot".to_string());
         }
         if settled.direct {
             assumptions
-                .push("Direct upper 95% next finer grid at twice the allocated rational tolerance");
+                .push("Direct upper 95% next finer grid at twice the allocated rational tolerance".to_string());
         }
         let mut result = json!({
             "Q": q,
@@ -458,7 +471,7 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
             "eps": settled.eps_down,
             "RS_model_epsilon": settled.rs_input,
             "prep_T": settled.prep_t,
-            "rounds": ROUNDS,
+            "rounds": d.x,
             "registers": registers,
             "peak_extra": run.peak,
             "catalyst": settled.resident,
@@ -518,25 +531,25 @@ fn compose(binding: &Value, ledger: &Value, plan: &Value, delta: Option<(u128, u
     } else {
         Some(bill.rate(synthesis)?.0)
     };
-    let registers = (DATA + WORK + 3) as u64 + if options.measured { 1 } else { ROUNDS };
+    let registers = (d.data + d.work + 3) as u64 + if options.measured { 1 } else { d.x };
     let q = registers + run.peak + run.catalyst as u64 + measured_ancilla;
-    let mut assumptions = vec!["#397 exact grow PP, odd 2048-bit modulus, delta 1e-2, one-qubit negation",
-        "recomputed HRS components, fixed 2347-wire scaled primitive; shared catalyst prepared once",
-        "Logical T fit for one order-finding run; synthesis certificates assumed"];
+    let mut assumptions = vec![format!("#397 exact grow PP, odd {}-bit modulus, delta 1e-2, one-qubit negation", d.data),
+        format!("recomputed HRS components, fixed {}-wire scaled primitive; shared catalyst prepared once", d.work),
+        "Logical T fit for one order-finding run; synthesis certificates assumed".to_string()];
     if channel {
         assumptions
-            .push("Expected channel T, one clean measured ancilla, protocol-local feed-forward");
+            .push("Expected channel T, one clean measured ancilla, protocol-local feed-forward".to_string());
     }
     if mixed {
-        assumptions.push("Independent classical random mixture choice for each rotation and shot");
+        assumptions.push("Independent classical random mixture choice for each rotation and shot".to_string());
     }
     if direct {
         assumptions
-            .push("Direct upper 95% next finer grid at twice the allocated rational tolerance");
+            .push("Direct upper 95% next finer grid at twice the allocated rational tolerance".to_string());
     }
     let mut result = json!({"Q":q,"T":total,"T_kind":kind,"base_T":run.cost.base,
         "rotations":run.cost.rot,"rate":rate,"eps":bill.budget["per_use_down"],
-        "RS_model_epsilon":bill.eps,"prep_T":bill.prep_t,"rounds":ROUNDS,
+        "RS_model_epsilon":bill.eps,"prep_T":bill.prep_t,"rounds":d.x,
         "registers":registers,"peak_extra":run.peak,"catalyst":run.catalyst,"budget":bill.budget,
         "synthesis":synthesis,"method_counts":counts,"measured_ancilla":measured_ancilla,
         "leaf":submitted["submitted_phase_leaf"],"signed_shell_saving":saving,
@@ -625,8 +638,13 @@ fn attribute<'a>(
 
 pub use leaf::last_b3_refusal;
 
-pub fn derive(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value, String> {
-    compose(binding, ledger, plan, None).map_err(str::to_owned)
+pub fn derive(
+    binding: &Value,
+    geo: &OrderFindingGeometry,
+    ledger: &Value,
+    plan: &Value,
+) -> Result<Value, String> {
+    compose(binding, geo, ledger, plan, None).map_err(str::to_owned)
 }
 
 /// `derive` at the run's failure budget (`None`: 1e-2). Only a settlement
@@ -634,16 +652,21 @@ pub fn derive(binding: &Value, ledger: &Value, plan: &Value) -> Result<Value, St
 /// reads it; every other settlement is the 1e-2 one, rescaled by the caller.
 pub fn derive_at(
     binding: &Value,
+    geo: &OrderFindingGeometry,
     ledger: &Value,
     plan: &Value,
     delta: Option<(u128, u128)>,
 ) -> Result<Value, String> {
-    compose(binding, ledger, plan, delta).map_err(str::to_owned)
+    compose(binding, geo, ledger, plan, delta).map_err(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn geo2048() -> OrderFindingGeometry {
+        OrderFindingGeometry::for_n(2048).unwrap()
+    }
     use num_bigint::BigUint;
 
     fn k14_grow_request() -> Value {
@@ -720,7 +743,7 @@ mod tests {
     #[test]
     fn hybrid_catalytic_step_coherent_readout() {
         let req = k14_grow_request();
-        let ledger = native_census::derive(&req).unwrap();
+        let ledger = native_census::derive(&req, &geo2048()).unwrap();
         let plan = hybrid_plan("coherent", "flag_carry", "B-Y", "catalytic", "step", "ross_selinger", json!({}));
         let binding = json!({
             "board": "full",
@@ -740,16 +763,53 @@ mod tests {
                 }
             }
         });
-        let bill = derive(&binding, &ledger, &plan).expect("coherent catalytic step");
+        let bill = derive(&binding, &geo2048(), &ledger, &plan).expect("coherent catalytic step");
         assert_hrs_budget_and_q(&bill);
         assert_eq!(bill["registers"], 8494);
         assert!(bill["changes"].get("step2").is_some());
     }
 
     #[test]
+    fn legacy_hrs_catalytic_step_prices_at_other_widths() {
+        let req = k14_grow_request();
+        let mut registers = Vec::new();
+        for n in [128u32, 2048, 4096] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let ledger = native_census::derive(&req, &geo).unwrap();
+            let plan = hybrid_plan("coherent", "flag_carry", "B-Y", "catalytic", "step", "ross_selinger", json!({}));
+            let binding = json!({
+                "board": "full",
+                "request": req,
+                "submitted": {
+                    "submitted_readout": "coherent",
+                    "submitted_comparator": "HRS-PP-hybrid",
+                    "submitted_hybrid_step3": "flag_carry",
+                    "submitted_scaled_catalytic_route": "B-Y",
+                    "submitted_full_run": {
+                        "schema": "forshor.full-run-selection/v1",
+                        "design": {
+                            "schema": "forshor.design-local/v1",
+                            "qft": {},
+                            "phase_product": {"step2": {"backend": "catalytic", "max_error": "25e-5"}}
+                        }
+                    }
+                }
+            });
+            let bill = derive(&binding, &geo, &ledger, &plan).unwrap_or_else(|e| panic!("n = {n}: {e}"));
+            assert_hrs_budget_and_q(&bill);
+            assert!(bill["changes"].get("step2").is_some());
+            if n == 2048 {
+                assert_eq!(bill["registers"], 8494);
+            }
+            registers.push(bill["registers"].as_u64().unwrap());
+        }
+        assert!(registers.windows(2).all(|w| w[0] < w[1]), "{registers:?}");
+    }
+
+    #[test]
     fn hybrid_catalytic_step_with_rotations_and_signed_leaf() {
         let req = k14_grow_request();
-        let ledger = native_census::derive(&req).unwrap();
+        let ledger = native_census::derive(&req, &geo2048()).unwrap();
 
         // 1. rotations.fallback + step2=catalytic
         let plan_fb = hybrid_plan("semiclassical", "borrowed_helper", "A", "catalytic", "step", "fallback", json!({}));
@@ -770,7 +830,7 @@ mod tests {
                 }
             }
         });
-        let bill_fb = derive(&b_fb, &ledger, &plan_fb).expect("rotations.fallback");
+        let bill_fb = derive(&b_fb, &geo2048(), &ledger, &plan_fb).expect("rotations.fallback");
         assert_hrs_budget_and_q(&bill_fb);
         assert_eq!(bill_fb["T_kind"], "expected");
         assert_eq!(bill_fb["measured_ancilla"], 1);
@@ -794,7 +854,7 @@ mod tests {
                 }
             }
         });
-        let bill_sg = derive(&b_sg, &ledger, &plan_sg).expect("signed_product");
+        let bill_sg = derive(&b_sg, &geo2048(), &ledger, &plan_sg).expect("signed_product");
         assert_hrs_budget_and_q(&bill_sg);
         assert!(bill_sg["signed_shell_saving"].as_u64().unwrap() > 0);
     }
@@ -802,7 +862,7 @@ mod tests {
     #[test]
     fn hybrid_b2_and_cma_with_catalytic_step_and_driver() {
         let req = k14_grow_request();
-        let ledger = native_census::derive(&req).unwrap();
+        let ledger = native_census::derive(&req, &geo2048()).unwrap();
 
         // 1. Hybrid + catalyticB2 + step2=catalytic
         let plan_b2 = hybrid_plan("semiclassical", "borrowed_helper", "A", "catalytic", "step", "catalytic-b2", json!({}));
@@ -823,7 +883,7 @@ mod tests {
                 }
             }
         });
-        let bill_b2 = derive(&b_b2, &ledger, &plan_b2).expect("B2 + step2=catalytic");
+        let bill_b2 = derive(&b_b2, &geo2048(), &ledger, &plan_b2).expect("B2 + step2=catalytic");
         assert_hrs_budget_and_q(&bill_b2);
         assert!(bill_b2["leaf_overlay"]["sites"].as_u64().unwrap() > 0);
 
@@ -847,7 +907,7 @@ mod tests {
                 "submitted_aqft_driver": {"schema": "forshor.aqft-driver/v1", "work": {"choice": "arithmeticCT", "t": 85}}
             }
         });
-        let bill_b2_drv = derive(&b_b2_drv, &ledger, &plan_b2_drv).expect("B2 + arithmeticCT");
+        let bill_b2_drv = derive(&b_b2_drv, &geo2048(), &ledger, &plan_b2_drv).expect("B2 + arithmeticCT");
         assert_hrs_budget_and_q(&bill_b2_drv);
 
         // 3. Hybrid + CMA leaf (plain & with max_leaf_bits + step2=catalytic)
@@ -869,7 +929,7 @@ mod tests {
                 }
             }
         });
-        let bill_cma = derive(&b_cma, &ledger, &plan_cma).expect("CMA + step2=catalytic");
+        let bill_cma = derive(&b_cma, &geo2048(), &ledger, &plan_cma).expect("CMA + step2=catalytic");
         assert_hrs_budget_and_q(&bill_cma);
         assert!(bill_cma["leaf_overlay"]["rotations_removed"].as_u64().unwrap() > 0);
     }

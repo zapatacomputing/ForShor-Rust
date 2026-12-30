@@ -30,7 +30,7 @@ fn integer(v: &Value) -> Result<BigUint, String> {
     } else {
         v.as_str().ok_or("instance integer")?.to_owned()
     };
-    if text.len() > 617 || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.len() > 4933 || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
         return Err("invalid positive instance integer".into());
     }
     text.parse().map_err(|_| "instance integer".into())
@@ -45,7 +45,7 @@ pub fn bind(ledger: &Value, bits: u64, controlled: bool) -> Result<(BigUint, Opt
         (Some(n), b) => (integer(n)?, b.map(integer).transpose()?),
         _ => return Err("need an explicit modulus outside the #397 instance".into()),
     };
-    if n.bits() != bits || bits > 2048 || !n.bit(0) {
+    if n.bits() != bits || bits > u64::from(forshor_schema::geometry::MAX_N) || !n.bit(0) {
         return Err("expected odd n-bit modulus, n <= 2048".into());
     }
     if let Some(a) = &base {

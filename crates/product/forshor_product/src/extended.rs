@@ -786,34 +786,8 @@ fn build_grow_extended(
         .map(|((w, band, common), count)| (w, band, common, big_to_json(&count)))
         .collect();
 
-    // Independent guard::reconciles + guard::check_peak check when equal-width!
-    if equal_root && root_widths[0] <= 2048 {
-        let g_nodes: Vec<Node> = graph
-            .iter()
-            .map(|n| Node {
-                width: n.widths[0],
-                signed: true,
-                offset: n.offset,
-                band: n.band,
-                common: n.common[0],
-                children: n.children.iter().copied().map(Some).collect(),
-                proposal: n.band.map(|b| (b, n.common[0])),
-                targets: n.children.iter().map(|&c| (graph[c].widths[0], true)).collect(),
-            })
-            .collect();
-        let units = vec![1u64; g_nodes.len()];
-        let mut sub_vals = vec![BigUint::zero(); g_nodes.len()];
-        for &i in order.iter().rev() {
-            let mut s = BigUint::one();
-            for &j in &graph[i].children {
-                s += &sub_vals[j];
-            }
-            sub_vals[i] = s;
-        }
-        let digits: Vec<Vec<u32>> = sub_vals.iter().map(BigUint::to_u32_digits).collect();
-        if !guard::reconciles(&g_nodes, &units, &digits) {
-            return Err(Error::Disagreement);
-        }
+    if equal_root && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH {
+        reconcile_equal_root_dag(req, &graph, &order, &node_scratch, &peak)?;
     }
 
     let mut resources = json!({
@@ -844,6 +818,58 @@ fn build_grow_extended(
         "calls": calls.to_string(),
         "resources": resources
     }))
+}
+
+fn reconcile_equal_root_dag(
+    req: &Request,
+    graph: &[ExtNode],
+    order: &[usize],
+    node_scratch: &[u64],
+    peak: &[u64],
+) -> Outcome<()> {
+    for &i in order.iter().rev() {
+        if let Some(band) = graph[i].band {
+            let k = u64::from(req.bands[band].k);
+            let growth: u64 = graph[i]
+                .common
+                .iter()
+                .zip(&graph[i].widths)
+                .map(|(&c, &w)| (k * u64::from(c)).saturating_sub(u64::from(w)))
+                .sum();
+            let child_peaks: Vec<u64> = graph[i].children.iter().map(|&j| peak[j]).collect();
+            let own = node_scratch[i];
+            if !guard::check_peak(growth, own, &child_peaks, peak[i]) {
+                return Err(Error::Disagreement);
+            }
+        }
+    }
+    let g_nodes: Vec<Node> = graph
+        .iter()
+        .map(|n| Node {
+            width: n.widths[0],
+            signed: true,
+            offset: n.offset,
+            band: n.band,
+            common: n.common[0],
+            children: n.children.iter().copied().map(Some).collect(),
+            proposal: n.band.map(|b| (b, n.common[0])),
+            targets: n.children.iter().map(|&c| (graph[c].widths[0], true)).collect(),
+        })
+        .collect();
+    let units = vec![1u64; g_nodes.len()];
+    let mut sub_vals = vec![BigUint::zero(); g_nodes.len()];
+    for &i in order.iter().rev() {
+        let mut s = BigUint::one();
+        for &j in &graph[i].children {
+            s += &sub_vals[j];
+        }
+        sub_vals[i] = s;
+    }
+    let digits: Vec<Vec<u32>> = sub_vals.iter().map(BigUint::to_u32_digits).collect();
+    if !guard::reconciles(&g_nodes, &units, &digits) {
+        return Err(Error::Disagreement);
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -2919,7 +2945,7 @@ fn extract_forest(req: &Request) -> Outcome<Option<Vec<(String, Vec<u32>)>>> {
     Ok(None)
 }
 
-fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
+fn validate_slice_policy(sp: &SlicePolicy, root: u64) -> Outcome<(Vec<ShaveBand>, Vec<u32>, String, String)> {
     if sp.mode.is_some_and(|m| m != Mode::PhaseProduct) {
         return Err(Error::Refused("slice_policy_mode"));
     }
@@ -2946,12 +2972,8 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
         if !(2..=max_k).contains(&band.k) {
             return Err(Error::Refused("radix"));
         }
-        let n = guard::threshold(raw.as_bytes()).ok_or(Error::Refused("threshold"))?;
-        keys.push(if n > 2048 {
-            2048 + (sp.bands.len() - i) as u64
-        } else {
-            n
-        });
+        let n = guard::threshold(raw.as_bytes(), root).ok_or(Error::Refused("threshold"))?;
+        keys.push(crate::band_key(n, root, (sp.bands.len() - i) as u64));
         radices.push(band.k);
     }
     if !dispatch::descending(&keys) {
@@ -2991,9 +3013,9 @@ fn validate_slice_policy(sp: &SlicePolicy) -> Outcome<(Vec<ShaveBand>, Vec<u32>,
 pub(crate) fn resolve_widths(req: &Request) -> Outcome<Vec<u32>> {
     let expected_len = if req.triple() { 3 } else { 2 };
     match &req.widths {
-        None => Ok(vec![2048; expected_len]),
+        None => Ok(vec![forshor_schema::geometry::PRIMARY_N; expected_len]),
         Some(ws) => {
-            if ws.len() != expected_len || ws.iter().any(|&w| w == 0 || w > 65_536) {
+            if ws.len() != expected_len || ws.iter().any(|&w| w == 0 || u64::from(w) > forshor_schema::geometry::MAX_ROOT_WIDTH) {
                 return Err(Error::Refused("widths"));
             }
             Ok(ws.clone())
@@ -3210,7 +3232,10 @@ pub fn evaluate_parts(
     let control_wires = req.control_wires().map_err(Error::Refused)?;
     let root_widths = resolve_widths(req)?;
     let slice_owned = match &req.slice_policy {
-        Some(sp) => Some(validate_slice_policy(sp)?),
+        Some(sp) => Some(validate_slice_policy(
+            sp,
+            root_widths.iter().copied().max().map_or(0, u64::from),
+        )?),
         None => None,
     };
     let slice_ref = slice_owned
@@ -3344,7 +3369,11 @@ pub fn evaluate_parts(
             build_grow_extended(req, tables, thresholds, single_tree, &root_widths, control_wires, false)?
         };
         if req.pp_modmul_score {
-            let n_bits = root_widths.iter().copied().max().unwrap_or(2048);
+            let n_bits = root_widths
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(forshor_schema::geometry::PRIMARY_N);
             let mm = compute_pp_modmul_score(req, tables, thresholds, single_tree, n_bits, cfg)?;
             single_doc["resources"]["pp_modmul_score"] = mm;
         }
@@ -3367,7 +3396,7 @@ pub fn evaluate_parts(
     } else {
         "product_structure"
     };
-    let reply = json!({
+    let mut reply = json!({
         "ok": true,
         "state": "structural",
         "mode": req.mode,
@@ -3378,7 +3407,11 @@ pub fn evaluate_parts(
         "width_rule": if req.exact_widths { "exact" } else { "scan" },
         "scratch_negation": req.scratch_negation,
         "sliced_add": req.sliced_add,
-        "width": root_widths.iter().copied().max().unwrap_or(2048),
+        "width": root_widths
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(forshor_schema::geometry::PRIMARY_N),
         "widths": root_widths,
         "tables": table_ids,
         "general_points": general,
@@ -3393,6 +3426,11 @@ pub fn evaluate_parts(
             "bigint_cells": total.wide
         }
     });
+    if root_widths.windows(2).all(|w| w[0] == w[1])
+        && u64::from(root_widths[0]) <= forshor_schema::geometry::MAX_ROOT_WIDTH
+    {
+        reply["guard_reconciled"] = json!(true);
+    }
     let inv_cert_proofs = req
         .has_any_inv_cert()
         .then(|| json!(tables.iter().map(|t| t.inv_cert_verified).collect::<Vec<_>>()));
@@ -3414,7 +3452,7 @@ mod joint_workspace_tests {
         for (w, want) in SEQUENTIAL {
             let (_, carries) = tariffs::add_circuit(w, 1, true, true);
             assert_eq!(tariffs::sliced_scratch_peak(w, carries, false), want, "kernel w={w}");
-            let (_, _, extra) = side_ops_cost(&ops, w, true, true, true);
+            let (_, _, extra) = side_ops_cost(&ops, w, true, true, PricedAdder::Gidney);
             assert_eq!(extra, want, "side_ops_cost w={w}");
         }
         for (w, want) in LIVE_TOGETHER {
@@ -3434,5 +3472,82 @@ mod joint_workspace_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+
+    fn sample_pp_band() -> Value {
+        json!({
+            "threshold": 14,
+            "k": 2,
+            "points": [[false, 0], [false, -1], [false, 1]],
+            "ops": [
+                [4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0],
+                [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0],
+                [3, 0, 1, 1, 0]
+            ]
+        })
+    }
+
+    #[test]
+    fn guard_reconcile_runs_above_2048() {
+        let mut s = Session::default();
+        let req = json!({
+            "mode": "PhaseProduct",
+            "bands": [sample_pp_band()],
+            "widths": [4096, 4096]
+        });
+        let r = s.check(&serde_json::to_vec(&req).unwrap());
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["guard_reconciled"], true, "{r}");
+    }
+
+    #[test]
+    fn guard_reconcile_detects_peak_mismatch_at_8192() {
+        let req_val = json!({
+            "mode": "PhaseProduct",
+            "bands": [sample_pp_band()],
+            "widths": [8192, 8192]
+        });
+        let req_bytes = serde_json::to_vec(&req_val).unwrap();
+        let req: Request = serde_json::from_slice(&req_bytes).unwrap();
+        let nodes = vec![
+            ExtNode {
+                widths: vec![8192, 8192],
+                offset: None,
+                band: Some(0),
+                common: vec![4096, 4096],
+                children: vec![1, 1, 1],
+            },
+            ExtNode {
+                widths: vec![4096, 4096],
+                offset: None,
+                band: None,
+                common: vec![0, 0],
+                children: vec![],
+            },
+        ];
+        let order = vec![0, 1];
+        let node_scratch = vec![2, 0];
+        let valid_peak = vec![4096, 4096];
+        assert!(reconcile_equal_root_dag(&req, &nodes, &order, &node_scratch, &valid_peak).is_ok());
+        let mut corrupted_peak = valid_peak;
+        corrupted_peak[0] += 1;
+        assert!(matches!(
+            reconcile_equal_root_dag(&req, &nodes, &order, &node_scratch, &corrupted_peak),
+            Err(Error::Disagreement)
+        ));
+    }
+
+    #[test]
+    fn plan_board_q_scales_with_n() {
+        assert_eq!(crate::plan::board_q(false, 4096), 8192);
+        assert_eq!(crate::plan::board_q(true, 4096), 12288);
+        assert_eq!(crate::plan::board_q(false, 2048), 4096);
+        assert_eq!(crate::plan::board_q(true, 2048), 6144);
     }
 }

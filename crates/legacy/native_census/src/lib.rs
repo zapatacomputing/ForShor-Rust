@@ -1,9 +1,11 @@
-//! Integer component census for the #397 reference order-finding template at 2048.
+//! Integer component census for the #397 reference order-finding template at width `n`.
 #![forbid(unsafe_code)]
 
 use forshor_schema::PricedAdder;
+use legacy_shared::dims::Dims;
 use legacy_shared::census_product::{add_circuit, negate, Cost, Engine, Route};
 use legacy_shared::census_table as table;
+use forshor_schema::geometry::OrderFindingGeometry;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -35,13 +37,6 @@ fn exact_default() -> bool {
 fn overflow_default() -> String {
     "grow".into()
 }
-
-// fullalg.core(2048), exact_balanced IR, m = 2^150 - 3.
-const X: u64 = 4096;
-const DATA: u64 = 2048;
-const WORK: u64 = 2347;
-const SCRATCH: u64 = 4398;
-const SIDE: u64 = WORK + 1;
 
 /// The adder circuit the request names (default Cuccaro).
 pub fn adder(request: &Value) -> Result<PricedAdder> {
@@ -80,8 +75,13 @@ fn policy(request: &Value) -> Result<(Vec<table::Table>, Route)> {
 
 /// #397 hybrid_census._twiddles: at every split take the high t bits
 /// of each child, then add its sign bit. The original recursion stays intact.
-pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u64, u64, u64)> {
-    if !(2..=SCRATCH).contains(&width) || t == 0 {
+pub fn arithmetic_ct(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    width: u64,
+    t: u64,
+) -> Result<(u64, u64, u64, u64, u64)> {
+    if !(2..=geo.scratch_w).contains(&width) || t == 0 {
         return Err("CT dimensions".into());
     }
     let (tables, root) = policy(request)?;
@@ -123,18 +123,19 @@ pub fn arithmetic_ct(request: &Value, width: u64, t: u64) -> Result<(u64, u64, u
 /// Rebuild the odd-modulus HRS template from the selected arithmetic. Its
 /// two operand pools are distinct from the scratch model's register pools.
 /// The exact core sets their capacities even when some QFTs are later cut.
-pub fn hybrid(request: &Value) -> Result<Value> {
+pub fn hybrid(request: &Value, geo: &OrderFindingGeometry) -> Result<Value> {
+    let d = Dims::new(geo);
     let (tables, root) = policy(request)?;
     let mut engine = Engine::with_adder(adder(request)?);
-    let data = engine.qft(&tables, &root, DATA + 1)?;
-    let wide = engine.qft(&tables, &root, DATA + 2)?;
-    let work = engine.qft(&tables, &root, WORK)?;
-    let exponent = engine.qft(&tables, &root, X)?;
-    let square = engine.product(&tables, &root, SIDE, SIDE)?;
-    let load = engine.product(&tables, &root, DATA + 1, SIDE)?;
-    let unload = engine.product(&tables, &root, DATA + 2, SIDE)?;
-    let subtract = engine.product(&tables, &root, SIDE, DATA + 2)?;
-    let site3 = engine.product(&tables, &root, 2, DATA + 2)?;
+    let data = engine.qft(&tables, &root, d.data + 1)?;
+    let wide = engine.qft(&tables, &root, d.data + 2)?;
+    let work = engine.qft(&tables, &root, d.work)?;
+    let exponent = engine.qft(&tables, &root, d.x)?;
+    let square = engine.product(&tables, &root, d.side, d.side)?;
+    let load = engine.product(&tables, &root, d.data + 1, d.side)?;
+    let unload = engine.product(&tables, &root, d.data + 2, d.side)?;
+    let subtract = engine.product(&tables, &root, d.side, d.data + 2)?;
+    let site3 = engine.product(&tables, &root, 2, d.data + 2)?;
     let mut x_cap = 0;
     let mut z_cap = 0;
     for summary in [data, wide, work] {
@@ -164,12 +165,12 @@ pub fn hybrid(request: &Value) -> Result<Value> {
         "qft1":work.peak,"qft5":work.peak,"qft2":data.peak,"cmpLow":work.peak,
         "cmpLowM":work.peak,"cmpAccum":data.peak,"cmpCarry":data.peak,"site4High":0});
     for (name, x, z, plain, controlled) in [
-        ("load", DATA + 1, SIDE, load, true),
-        ("unload", DATA + 2, SIDE, unload, true),
-        ("subtract", SIDE, DATA + 2, subtract, false),
-        ("site4Low", SIDE, DATA + 2, subtract, false),
+        ("load", d.data + 1, d.side, load, true),
+        ("unload", d.data + 2, d.side, unload, true),
+        ("subtract", d.side, d.data + 2, subtract, false),
+        ("site4Low", d.side, d.data + 2, subtract, false),
     ] {
-        let (dx, dz) = (SIDE - x, SIDE - z);
+        let (dx, dz) = (d.side - x, d.side - z);
         let fits = dx <= x_cap && square.rx <= x_cap - dx && dz <= z_cap && square.rz <= z_cap - dz;
         let member = if fits { square } else { plain };
         signed[name] = json!([member.signed_saving, member.signed_workspace]);
@@ -193,24 +194,25 @@ pub fn hybrid(request: &Value) -> Result<Value> {
 /// The template's own adders per round, one (DATA+1)-bit and four
 /// SCRATCH-bit adds, by the adder law (`census_product::add_circuit`).
 /// Returns (Toffoli-class units, ancillas of the widest add).
-fn template_adders(adder: PricedAdder) -> (u64, u64) {
-    let (data, data_anc) = add_circuit(DATA + 1, adder);
-    let (scratch, scratch_anc) = add_circuit(SCRATCH, adder);
+fn template_adders(adder: PricedAdder, d: &Dims) -> (u64, u64) {
+    let (data, data_anc) = add_circuit(d.data + 1, adder);
+    let (scratch, scratch_anc) = add_circuit(d.scratch, adder);
     (data + 4 * scratch, data_anc.max(scratch_anc))
 }
 
-pub fn derive(request: &Value) -> std::result::Result<Value, String> {
+pub fn derive(request: &Value, geo: &OrderFindingGeometry) -> std::result::Result<Value, String> {
+    let d = Dims::new(geo);
     let (tables, root) = policy(request)?;
     let mut engine = Engine::with_adder(adder(request)?);
-    let data = engine.qft(&tables, &root, DATA + 1)?;
-    let work = engine.qft(&tables, &root, WORK)?;
-    let iqft = engine.qft(&tables, &root, X)?;
-    let scratch = engine.qft(&tables, &root, SCRATCH)?;
-    let square = engine.product(&tables, &root, SIDE, SIDE)?;
-    let step1 = engine.product(&tables, &root, DATA + 1, SIDE)?;
-    let step5 = engine.product(&tables, &root, DATA + 2, SIDE)?;
-    let step2 = engine.product(&tables, &root, SIDE, DATA + 2)?;
-    let step4 = engine.product(&tables, &root, SIDE, SCRATCH + 1)?;
+    let data = engine.qft(&tables, &root, d.data + 1)?;
+    let work = engine.qft(&tables, &root, d.work)?;
+    let iqft = engine.qft(&tables, &root, d.x)?;
+    let scratch = engine.qft(&tables, &root, d.scratch)?;
+    let square = engine.product(&tables, &root, d.side, d.side)?;
+    let step1 = engine.product(&tables, &root, d.data + 1, d.side)?;
+    let step5 = engine.product(&tables, &root, d.data + 2, d.side)?;
+    let step2 = engine.product(&tables, &root, d.side, d.data + 2)?;
+    let step4 = engine.product(&tables, &root, d.side, d.scratch + 1)?;
 
     // policy_shor_ir.workspace_need, less the two data and one work/scratch
     // bits already allocated by raw_sites. Reserve fit guards affect cost only.
@@ -227,8 +229,8 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     let calls = [
         (
             "Step 1: controlled phase product (data+1 x work+1), balanced",
-            DATA + 1,
-            SIDE,
+            d.data + 1,
+            d.side,
             step1,
             y_cap,
             w_cap,
@@ -236,8 +238,8 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         ),
         (
             "Step 5: controlled phase product (data+2 x work+1), balanced",
-            DATA + 2,
-            SIDE,
+            d.data + 2,
+            d.side,
             step5,
             y_cap,
             w_cap,
@@ -245,8 +247,8 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         ),
         (
             "Step 2: phase product (work+1 x data+2), balanced",
-            SIDE,
-            DATA + 2,
+            d.side,
+            d.data + 2,
             step2,
             w_cap,
             y_cap,
@@ -254,8 +256,8 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         ),
         (
             "Step 4 cmpLtNW: phase product (work+1 x scratch+1), balanced",
-            SIDE,
-            SCRATCH + 1,
+            d.side,
+            d.scratch + 1,
             step4,
             w_cap,
             s_cap,
@@ -266,7 +268,7 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     // Check the aggregate fits too, even though this interface emits only parts.
     let mut total = Cost::default();
     // The template step holds its widest adder's ancillas (Gidney: e - 1).
-    let (template_units, template_anc) = template_adders(engine.adder);
+    let (template_units, template_anc) = template_adders(engine.adder, &d);
     let mut measured_extra = 3u64
         .max(template_anc)
         .max(data.peak)
@@ -276,20 +278,20 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         // Specialize Balanced.defaultPlan to these four calls. The first three
         // pad one side. Step 4 splits off 2347 bits; the 2052-bit top block
         // needs more padding than the low block. Both calls use 2348².
-        let split = z == SCRATCH + 1;
-        let count = if split { 2 * X } else { X };
-        let pad_x = SIDE - x;
+        let split = z == d.scratch + 1;
+        let count = if split { 2 * d.x } else { d.x };
+        let pad_x = d.side - x;
         let pad_z = if split {
-            SIDE - (z - (SIDE - 1))
+            d.side - (z - (d.side - 1))
         } else {
-            SIDE - z
+            d.side - z
         };
         let fits = square.rx <= xc
             && pad_x <= xc - square.rx
             && square.rz <= zc
             && pad_z <= zc - square.rz;
         let (a, b, copies, mut cost) = if fits {
-            (SIDE, SIDE, if split { 2 } else { 1 }, square.cost)
+            (d.side, d.side, if split { 2 } else { 1 }, square.cost)
         } else {
             (x, z, 1, plain.cost)
         };
@@ -319,10 +321,10 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
         );
     }
     for (description, width, count, summary) in [
-        ("QFT on data+1", DATA + 1, 2 * X, data),
-        ("QFT on work", WORK, 2 * X, work),
-        ("final QFT on the exponent register", X, 1, iqft),
-        ("Step 4 cmpLtNW: QFT on scratch", SCRATCH, 4 * X, scratch),
+        ("QFT on data+1", d.data + 1, 2 * d.x, data),
+        ("QFT on work", d.work, 2 * d.x, work),
+        ("final QFT on the exponent register", d.x, 1, iqft),
+        ("Step 4 cmpLtNW: QFT on scratch", d.scratch, 4 * d.x, scratch),
     ] {
         let mut part = Cost::default();
         part.add(summary.cost, count)?;
@@ -334,7 +336,7 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     }
     // core.add_scaled = [(2049,X),(4398,4X)]; core.negate = [(4398,6X)].
     // Each add is priced by the request's adder law, like every other add.
-    let own = 4 * X * (template_units + 6 * negate(SCRATCH));
+    let own = 4 * d.x * (template_units + 6 * negate(d.scratch));
     total.add(
         Cost {
             base: own,
@@ -345,8 +347,49 @@ pub fn derive(request: &Value) -> std::result::Result<Value, String> {
     parts.push(json!({"site":"own", "description":"the template's own arithmetic (Step 3 and Step 4 adders, negates; Clifford gates)",
         "xw":null, "zw":null, "count":1, "base":own, "rotations":0, "expansion":null}));
     Ok(
-        json!({"parts":parts, "iqft":6, "widths":{"xW":X, "yW":DATA, "workW":WORK, "scratchW":SCRATCH},
-        "base_registers": X + DATA + 1 + WORK + SCRATCH + 1,
+        json!({"parts":parts, "iqft":6, "widths":{"xW":d.x, "yW":d.data, "workW":d.work, "scratchW":d.scratch},
+        "base_registers": d.x + d.data + 1 + d.work + d.scratch + 1,
         "coherent_extra":measured_extra.max(iqft.peak), "measured_extra":measured_extra,"iqft_extra":iqft.peak}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> Value {
+        json!({
+            "mode": "PhaseProduct",
+            "overflow": "grow",
+            "exact_widths": true,
+            "scratch_negation": false,
+            "bands": [{
+                "k": 2,
+                "threshold": 14,
+                "points": [[false, 0], [false, -1], [false, 1]],
+                "ops": [[4,0],[2,1],[3,0,1,0,0],[4,0],[2,1],[3,0,1,0,0],[3,0,1,0,0],[4,0],[3,0,1,1,0]]
+            }]
+        })
+    }
+
+    #[test]
+    fn legacy_census_2048_identical() {
+        let row = derive(&request(), &OrderFindingGeometry::for_n(2048).unwrap()).unwrap();
+        assert_eq!(row["widths"], json!({"xW": 4096, "yW": 2048, "workW": 2347, "scratchW": 4398}));
+        assert_eq!(row["base_registers"], 12891);
+    }
+
+    #[test]
+    fn legacy_census_follows_the_geometry() {
+        let mut last = 0;
+        for n in [128u32, 2048, 4096, 16384] {
+            let geo = OrderFindingGeometry::for_n(n).unwrap();
+            let row = derive(&request(), &geo).unwrap();
+            assert_eq!(row["widths"]["yW"], n);
+            assert_eq!(row["widths"]["xW"], geo.x_w);
+            let registers = row["base_registers"].as_u64().unwrap();
+            assert!(registers > last);
+            last = registers;
+        }
+    }
 }

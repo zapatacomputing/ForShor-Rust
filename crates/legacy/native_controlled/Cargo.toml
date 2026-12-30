@@ -17,3 +17,4 @@ method_rules = { path = "../../kernel/method_rules" }
 native_grow = { path = "../native_grow" }
 native_rounds = { path = "../native_rounds" }
 native_synthesis = { path = "../native_synthesis" }
+forshor-schema = { path = "../../forshor-schema" }

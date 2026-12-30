@@ -422,8 +422,9 @@ pub struct GeneratorSchedule {
 impl GeneratorSchedule {
     pub fn new(modulus: BigUint, terms: Vec<GeneratorTerm>) -> Result<Self, String> {
         let bits = modulus.bits();
-        if !(2..=8192).contains(&bits) || !modulus.bit(0) {
-            return Err("modulus must be odd, greater than 2, and at most 8192 bits".into());
+        let max_bits = crate::geometry::limits::MAX_MODULUS_BITS;
+        if !(2..=max_bits).contains(&bits) || !modulus.bit(0) {
+            return Err(format!("modulus must be odd, greater than 2, and at most {max_bits} bits"));
         }
         if terms.is_empty() || terms.len() > MAX_REGISTERS {
             return Err("invalid_bases".into());

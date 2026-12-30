@@ -1059,16 +1059,21 @@ pub fn derive_with_delta(
     };
     // The product boards score 2048-bit operands; a smaller `widths` request
     // (checked by the product validator) is priced by the same leaf census, so
-    // leaf options can be checked at small sizes. Order finding stays at 2048.
+    // leaf options can be checked at small sizes. The full board scores the
+    // run's own operand width, the reference ledger's `yW` (2048 without one).
+    let run_n = ledger
+        .and_then(|l| l["widths"]["yW"].as_u64())
+        .unwrap_or(u64::from(forshor_schema::geometry::PRIMARY_N));
     let declared = req
         .get("widths")
         .or_else(|| req.get("operand_widths"))
         .and_then(|w| w.get(0))
-        .map_or(Some(2048), V::as_u64);
+        .map_or(Some(if binding["board"] == "full" { run_n } else { 2048 }), V::as_u64);
     let width_ok = product["width"].as_u64().is_some_and(|w| {
-        (1..=2048).contains(&w)
+        (1..=u64::from(forshor_schema::geometry::MAX_N)).contains(&w)
             && Some(w) == declared
-            && (binding["board"] != "full" || w == 2048)
+            && (binding["board"] != "full" || w == run_n)
+            && (binding["board"] == "full" || w <= 2048)
     });
     if product["ok"] != true
         || !width_ok

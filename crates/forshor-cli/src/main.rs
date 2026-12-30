@@ -11,6 +11,7 @@ mod component;
 mod compose;
 mod design;
 mod envelope_v2;
+mod geometry_cli;
 mod hosted_rules;
 mod json;
 mod methods;
@@ -487,13 +488,12 @@ fn arithmetic_ct_cost(width: u64, t: u64) -> Result<(u64, u64, u64)> {
 fn qft_ct_cost_and_tail(
     width: u64,
     p: u64,
-) -> (u64, u64, num_bigint::BigUint, num_bigint::BigUint, u128) {
+) -> (u64, u64, num_bigint::BigUint, num_bigint::BigUint) {
     use num_bigint::BigUint;
     use num_traits::{One, Zero};
     let mut nodes = std::collections::BTreeMap::from([(width, 1u64)]);
     let (mut base, mut rots) = (0u64, 0u64);
     let mut tail_num = BigUint::zero();
-    let mut trunc_sides = 0u128;
     let max_w = width as usize;
     while let Some((n, copies)) = nodes.pop_last() {
         if n < 2 {
@@ -511,77 +511,27 @@ fn qft_ct_cost_and_tail(
         rots = rots.saturating_add(
             copies.saturating_mul(pairs.saturating_sub(1).saturating_sub(second)),
         );
-        let side_trunc = u128::from(left > p) + u128::from(right > p);
-        if side_trunc > 0 {
-            trunc_sides = trunc_sides.saturating_add((copies as u128).saturating_mul(side_trunc));
-        }
-        if max_w <= 4096 {
-            let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
-            let omitted = ones(left as usize) * ones(right as usize)
-                - ((ones(u as usize) * ones(v as usize)) << ((n - u - v) as usize));
-            tail_num += (omitted << (max_w - n as usize)) * copies;
-        }
+        let ones = |bits: usize| (BigUint::one() << bits) - 1u32;
+        let omitted = ones(left as usize) * ones(right as usize)
+            - ((ones(u as usize) * ones(v as usize)) << ((n - u - v) as usize));
+        tail_num += (omitted << (max_w - n as usize)) * copies;
     }
-    let tail_den = if max_w <= 4096 {
-        BigUint::from(7u32) << max_w
-    } else {
-        BigUint::one()
-    };
-    (base, rots, tail_num * 44u32, tail_den, trunc_sides)
+    let tail_den = BigUint::from(7u32) << max_w;
+    (base, rots, tail_num * 44u32, tail_den)
 }
 
-/// Add a sound exact rational upper bound on the omitted AQFT band tail
-/// `44 * calls * ((dropped - 1) * 2^dropped + 1) / (7 * 2^w)` for `w > 4096`
-/// without materializing `2^w`.
-/// Since `dropped = w - depth >= 1`, `2 <= 2^dropped`, so
-/// `((dropped - 1) * 2^dropped + 1) / 2^w <= (2 * dropped - 1) / 2^(depth + 1)`.
-fn add_large_width_band_tail_upper(
-    acc_n: &mut num_bigint::BigUint,
-    acc_d: &mut num_bigint::BigUint,
-    calls: u64,
+/// The exact omitted AQFT band tail
+/// `44 * calls * ((dropped - 1) * 2^dropped + 1) / (7 * 2^w)`, unreduced, as
+/// `(numerator, denominator)`. One branch for every width.
+fn aqft_tail_exact(
+    calls: &num_bigint::BigUint,
     dropped: u64,
-    depth: u64,
-) {
+    w: u64,
+) -> (num_bigint::BigUint, num_bigint::BigUint) {
     use num_bigint::BigUint;
-    use num_traits::One;
-    if depth <= 4144 {
-        let coeff = (2u128)
-            .saturating_mul(dropped as u128)
-            .saturating_sub(1);
-        let num = BigUint::from(coeff) * BigUint::from(44u32) * BigUint::from(calls);
-        let den = BigUint::from(7u32) << ((depth + 1) as usize);
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    } else {
-        // calls <= 10^6 < 2^20, 2*dropped - 1 < 2^21, 44 < 2^6 => num < 2^47,
-        // so num / (7 * 2^(depth + 1)) < 2^47 / (7 * 2^4146) < 1 / 2^4096.
-        let num = BigUint::one();
-        let den = BigUint::one() << 4096;
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    }
-}
-
-/// Add a sound exact rational upper bound on the omitted Cooley-Tukey tail for `w > 4096`.
-fn add_large_width_ct_tail_upper(
-    acc_n: &mut num_bigint::BigUint,
-    acc_d: &mut num_bigint::BigUint,
-    calls: u64,
-    trunc_sides: u128,
-    p: u64,
-) {
-    use num_bigint::BigUint;
-    use num_traits::One;
-    if trunc_sides == 0 {
-        return;
-    }
-    if p <= 4144 {
-        let num = BigUint::from(trunc_sides) * BigUint::from(44u32) * BigUint::from(calls);
-        let den = BigUint::from(7u32) << (p as usize);
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    } else {
-        let num = BigUint::one();
-        let den = BigUint::one() << 4096;
-        add_frac_acc(acc_n, acc_d, &num, &den);
-    }
+    let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32) * calls;
+    let den = BigUint::from(7u32) << (w as usize);
+    (num, den)
 }
 
 fn gcd_big_cli(mut a: num_bigint::BigUint, mut b: num_bigint::BigUint) -> num_bigint::BigUint {
@@ -781,7 +731,6 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
     let mut tail_den_acc = BigUint::one();
     let mut tail_upper_num = BigUint::zero();
     let mut tail_upper_den = BigUint::one();
-    let mut symbolic_tails: Vec<String> = Vec::new();
     let mut truncated = false;
 
     for &w in &widths {
@@ -811,22 +760,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if depth < w {
                     truncated = true;
                     let dropped = w - depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 let (b, r) = qft_band_cost(w, depth.saturating_sub(1));
                 total_base += BigUint::from(b) * calls;
@@ -849,22 +785,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if m_depth < w {
                     truncated = true;
                     let dropped = w - m_depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            m_depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 let (b, r) = qft_band_cost(w, m_depth.saturating_sub(1));
                 total_base += BigUint::from(b) * calls;
@@ -876,23 +799,12 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if t_param == 0 || t_param > w {
                     return Err("driver_parameter");
                 }
-                let (b, r, tn, td, trunc_sides) = qft_ct_cost_and_tail(w, t_param);
+                let (b, r, tn, td) = qft_ct_cost_and_tail(w, t_param);
                 if t_param < w.div_ceil(2) {
                     truncated = true;
-                    if w <= 4096 {
-                        let scaled_tn = tn * calls;
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &scaled_tn, &td);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &scaled_tn, &td);
-                    } else {
-                        symbolic_tails.push(format!("ct_tail(w={w},t={t_param})*{calls}"));
-                        add_large_width_ct_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            trunc_sides,
-                            t_param,
-                        );
-                    }
+                    let scaled_tn = tn * calls;
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &scaled_tn, &td);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &scaled_tn, &td);
                 }
                 let (b, r, ws) = if driver == "arithmeticCT" {
                     arithmetic_ct_cost(w, t_param)?
@@ -921,22 +833,9 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
                 if m_depth < w {
                     truncated = true;
                     let dropped = w - m_depth;
-                    if w <= 4096 {
-                        let num = (((BigUint::from(dropped - 1) << dropped) + 1u32) * 44u32)
-                            * calls;
-                        let den = BigUint::from(7u32) << (w as usize);
-                        add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
-                        add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
-                    } else {
-                        symbolic_tails.push(format!("2*pi*{calls}*({dropped}-1)*2^(-{m_depth})"));
-                        add_large_width_band_tail_upper(
-                            &mut tail_upper_num,
-                            &mut tail_upper_den,
-                            calls,
-                            dropped,
-                            m_depth,
-                        );
-                    }
+                    let (num, den) = aqft_tail_exact(&BigUint::from(calls), dropped, w);
+                    add_frac_acc(&mut tail_num_acc, &mut tail_den_acc, &num, &den);
+                    add_frac_acc(&mut tail_upper_num, &mut tail_upper_den, &num, &den);
                 }
                 total_base += BigUint::from(b) * calls;
                 max_catalyst = max_catalyst.max(m_depth);
@@ -956,22 +855,16 @@ fn evaluate_qft_board(data: &Value) -> Result<Value> {
     if target_opt == Some("exact") && truncated {
         return Err("qft_target_conflict");
     }
-    // Always enforce max_error across all widths (including width > 4096).
+    // max_error is enforced against the exact tail at every width.
     if let Some(ref me) = max_error_opt {
         if &tail_upper_num * &me.den > &me.num * &tail_upper_den {
             return Err("transform_ceiling");
         }
     }
-    let tail_err_str = if symbolic_tails.is_empty() {
-        if tail_num_acc.is_zero() {
-            "0".to_string()
-        } else {
-            format!("{tail_num_acc}/{tail_den_acc}")
-        }
-    } else if tail_num_acc.is_zero() {
-        format!("<= {}", symbolic_tails.join(" + "))
+    let tail_err_str = if tail_num_acc.is_zero() {
+        "0".to_string()
     } else {
-        format!("<= {tail_num_acc}/{tail_den_acc} + {}", symbolic_tails.join(" + "))
+        format!("{tail_num_acc}/{tail_den_acc}")
     };
 
     let synth_ancilla = u64::from(matches!(synth, "fallback" | "mixed_fallback") && !total_rots.is_zero());
@@ -1608,7 +1501,7 @@ fn build_bill_circuit_ir(
                 .and_then(|w| w.get("xW").or_else(|| w.get("n")))
                 .and_then(parse_u64_field)
         })
-        .unwrap_or(2048);
+        .unwrap_or(u64::from(forshor_schema::geometry::PRIMARY_N));
     let (rate_num, rate_den) = bill_rate_pair(bill, base_t, rotations)
         .unwrap_or_else(|| integer_rate_pair_for_circuit_ir(bill, rotations));
     let ir_base = ir_base_t(bill, base_t, rotations);
@@ -2116,6 +2009,7 @@ impl Session {
         if requests_a2z_squarer(data) {
             return Err(forshor_product::A2Z_REFUSAL);
         }
+        geometry_cli::check_range(data)?;
         if data["board"] == "capabilities_v2" {
             object(data, &["board"])?;
             return Ok(modular_boards::capabilities_v2_inventory());
@@ -2135,6 +2029,7 @@ impl Session {
             }
             Some("word") => return compose::fourier::word(data),
             Some("reference") => return reference::evaluate(data),
+            Some("geometry") => return geometry_cli::evaluate_request(data),
             Some("iqft") => return compose::fourier::standalone(data),
             Some("compose") if data.get("contract_version").is_none() => {
                 let mut reply = compose::evaluate(data, &mut self.product)?;
@@ -2159,19 +2054,22 @@ impl Session {
         if !matches!(data["board"].as_str(), Some("pp" | "ptp" | "full")) {
             return Err("board");
         }
-        let msg = object(
-            data,
-            &[
-                "board",
-                "head",
-                "request",
-                "submitted",
-                "phaseProductEntry",
-                "experiment",
-                "power_order",
-                "delta",
-            ],
-        )?;
+        // The run's size is priced on the full board only; the product boards score the 2048-bit
+        // operands of their own requests, so a `sizes` there is an unknown field.
+        let mut accepted = vec![
+            "board",
+            "head",
+            "request",
+            "submitted",
+            "phaseProductEntry",
+            "experiment",
+            "power_order",
+            "delta",
+        ];
+        if data["board"] == "full" {
+            accepted.push("sizes");
+        }
+        let msg = object(data, &accepted)?;
         let board = tag(msg, "board", "")?;
         let kind = match board {
             "pp" => 0,
@@ -2360,6 +2258,23 @@ impl Session {
             }
         }
         let request_data = bytes(&request);
+        let full_sized_n = if kind == 2 {
+            accounting::sizes_geometry(msg.get("sizes"))
+                .ok()
+                .map(|g| g.n)
+                .filter(|&n| n != forshor_schema::geometry::PRIMARY_N)
+        } else {
+            None
+        };
+        let product_data = if let Some(n) = full_sized_n.filter(|_| {
+            request.get("widths").is_none() && request.get("operand_widths").is_none()
+        }) {
+            let mut sized_req = request.clone();
+            sized_req["widths"] = json!([n, n]);
+            bytes(&sized_req)
+        } else {
+            request_data.clone()
+        };
         // Kick forms size their catalyst and B3 sites against the run's delta.
         let mut product = if kind == 0 || kind == 1 {
             // The PhaseProduct and PhaseTripleProduct boards price through the one design pricer.
@@ -2374,9 +2289,9 @@ impl Session {
             )?;
             reply
         } else if delta.is_default_one_percent() {
-            self.product.check(&request_data)
+            self.product.check(&product_data)
         } else {
-            self.product.check_at(&request_data, &delta.num, &delta.den)
+            self.product.check_at(&product_data, &delta.num, &delta.den)
         };
         if product["reason"] == "kick_b3_atlas" {
             if let Some(facts) = forshor_product::take_refusal_facts() {
@@ -2393,7 +2308,7 @@ impl Session {
         if kind == 2 && product["reason"] == "kick_b3_atlas" && request.get("kick_form").is_some() {
             let facts = json::take_refusal_facts("kick_b3_atlas");
             let one = num_bigint::BigUint::from(1u8);
-            let part = self.product.check_at(&request_data, &one, &one);
+            let part = self.product.check_at(&product_data, &one, &one);
             forshor_product::take_refusal_facts();
             if part["ok"] == true || part["reason"] == "uncovered_shave" {
                 product_b3_refusal = Some((product, facts));
@@ -2415,6 +2330,11 @@ impl Session {
         if structural_only {
             let mut projection = request.clone();
             projection["overflow"] = json!("grow");
+            if let Some(n) = full_sized_n.filter(|_| {
+                projection.get("widths").is_none() && projection.get("operand_widths").is_none()
+            }) {
+                projection["widths"] = json!([n, n]);
+            }
             product = self.product.check(&bytes(&projection));
         }
         if product["ok"] != true {
@@ -2442,7 +2362,7 @@ impl Session {
         if kind == 2 {
             let readout = choices["submitted_readout"].as_str().unwrap_or("coherent");
             let order = schedule_order(msg, readout)?;
-            plan["order_finding"]["schedule"] = schedule(4096, readout, order)?;
+            plan["order_finding"]["schedule"] = schedule(accounting::sizes_geometry(msg.get("sizes"))?.x_w as u32, readout, order)?;
             if readout == "coherent" && order == "descending" {
                 plan["admission_limits"]
                     .as_array_mut()
@@ -2460,7 +2380,7 @@ impl Session {
                 .push(json!("B1.5:uncovered_shave_at_2048"));
         }
         if kind == 2 && !historical {
-            transforms::check_driver(&choices, &plan)?;
+            transforms::check_driver(&choices, &plan, &accounting::sizes_geometry(msg.get("sizes"))?)?;
         }
         let full_selected = kind == 2
             && (choices["submitted_readout"] == "semiclassical"
@@ -2473,6 +2393,9 @@ impl Session {
         }
 
         let mut binding = json!({"board":board,"request":request,"submitted":choices,"phaseProductEntry":parent_id,"experiment":experiment});
+        if let Some(sizes) = msg.get("sizes") {
+            binding["sizes"] = sizes.clone();
+        }
         let product_evidence = json!({"design":product["design_sha256"],"plan":product["plan_sha256"],
             "validation":if structural_only {"tables_only_grow_projection"}else{"bound_request"},
             "validated_sha256":product["raw_sha256"],"requested_sha256":digest(&request_data),
@@ -2524,6 +2447,7 @@ impl Session {
                 Err(reason @ ("component_timeout" | "census_budget_exceeded" | "component_worker_error")) => {
                     return Err(reason)
                 }
+                Err(reason @ ("width_pending" | "width_compute_pending")) => return Err(reason),
                 Err(cause) if std::env::var_os("FORSHOR_TRACE_REFUSAL").is_some() && {
                     eprintln!("forshor: pricing refused: {cause}");
                     false
@@ -2665,6 +2589,19 @@ impl Session {
                     a.len() == if board == "ptp" { 3 } else { 2 } && a.iter().all(|v| v == 2048)
                 })
             }));
+            out["geometry_instance"] = json!(geometry_cli::widths_are_instance(widths));
+            if product["guard_reconciled"] == true || widths.is_none() {
+                out["guard_reconciled"] = json!(true);
+            }
+        }
+        if board == "full" {
+            if let Some(sizes) = msg.get("sizes") {
+                out["order_finding_board"] = json!(sizes
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .is_some_and(|s| s["n"] == 2048));
+                out["geometry_instance"] = json!(true);
+            }
         }
         if let Some(r) = record {
             out["archive"] = json!({"id":r["id"],"route":r["route"],"digest":r["digest"],
@@ -3519,7 +3456,7 @@ mod review_regressions {
 
         // Compose emits Verus-checked circuit_ir!
         let comp_resp = sess.check(
-            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":16,"work":17,"rounds":31}]}"#,
+            br#"{"board":"compose","contract_version":1,"modules":{"base":"leaf"},"use":{"default":"base"},"readout":"semiclassical","power_order":"descending","sizes":[{"n":128,"work":129,"rounds":31}]}"#,
         );
         assert_eq!(comp_resp["ok"], true, "{comp_resp}");
         assert_eq!(comp_resp["circuit_ir"]["schema_version"], "forshor.circuit_ir/v1");
@@ -4477,6 +4414,19 @@ mod review_regressions {
     }
 
     #[test]
+    fn aqft_tail_exact_matches_closed_form_at_every_width() {
+        use num_bigint::BigUint;
+        // dropped = 1: 44 * calls / (7 * 2^w); dropped = 3: 44 * calls * 17 / (7 * 2^w).
+        for w in [8u64, 4096, 4097, 16384] {
+            let (n, d) = aqft_tail_exact(&BigUint::from(3u32), 1, w);
+            assert_eq!(n, BigUint::from(132u32));
+            assert_eq!(d, BigUint::from(7u32) << (w as usize));
+            let (n, _) = aqft_tail_exact(&BigUint::from(2u32), 3, w);
+            assert_eq!(n, BigUint::from(44u32 * 2 * 17));
+        }
+    }
+
+    #[test]
     fn max_bands_lifted_to_4096_accepts_300_refuses_4097() {
         let mut sess = Session::new_with_cache(false, None, BTreeMap::new(), None);
         // Valid k = 2 Karatsuba band template replicated across 300 strictly descending thresholds!
@@ -4651,7 +4601,7 @@ mod review_regressions {
             "modules": {"m": "leaf"},
             "use": {"default": "m"},
             "readout": "semiclassical",
-            "sizes": [{"n": 16, "work": 24, "rounds": 8}]
+            "sizes": [{"n": 128, "work": 152, "rounds": 8}]
         });
         let r_cma = sess.check(&bytes(&cma_w_gt_64));
         assert_eq!(r_cma["ok"], true, "CMA W > 64 failed: {r_cma}");
@@ -4720,7 +4670,7 @@ mod scoring_rules {
 
     fn compose(module: Value, contract: bool) -> Value {
         let mut c = json!({"board": "compose", "modules": {"m": module}, "use": {"default": "m"},
-                           "readout": "coherent", "sizes": [{"n": 16, "work": 24, "rounds": 8}]});
+                           "readout": "coherent", "sizes": [{"n": 128, "work": 152, "rounds": 8}]});
         if contract {
             c["contract_version"] = json!(1);
         }

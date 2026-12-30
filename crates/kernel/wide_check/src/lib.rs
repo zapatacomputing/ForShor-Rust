@@ -8,6 +8,10 @@ type Row = Vec<Number>;
 
 verus! {
 
+// Largest shift a table instruction may carry; the same bound as
+// `product_kernel::ARITH_SHIFT_BOUND`, restated because kernels have no deps.
+pub const ARITH_SHIFT_BOUND: u64 = 32768;
+
 pub open spec fn two(n: nat) -> int
     decreases n,
 {
@@ -231,7 +235,7 @@ proof fn assoc(a: int, b: int, c: int)
 }
 
 fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)
-    requires bits <= 4096,
+    requires bits <= ARITH_SHIFT_BOUND,
     ensures out.is_some() ==> value(out.unwrap()@) == value(a@)*two(bits as nat),
 {
     let bytes = (bits/8) as usize;
@@ -276,7 +280,7 @@ fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)
 // First align the division to a byte boundary by multiplying by 2^(8-r).
 // Exactness then amounts to checking every discarded digit, even for negatives.
 fn right(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)
-    requires bits <= 4096,
+    requires bits <= ARITH_SHIFT_BOUND,
     ensures out.is_some() ==> value(out.unwrap()@)*two(bits as nat) == value(a@),
 {
     let bytes = (bits/8 + 1) as usize;
@@ -459,9 +463,9 @@ fn checkpoint(r: &Row, p: &Point) -> (out: Option<()>)
 pub open spec fn well_formed(op: Seq<u32>, k: int) -> bool {
     &&& op.len() >= 2 && op[1] < k
     &&& match op[0] {
-        0 | 1 => op.len() == 3 && op[2] <= 4096,
+        0 | 1 => op.len() == 3 && op[2] <= ARITH_SHIFT_BOUND,
         2 | 4 => op.len() == 2,
-        3 => op.len() == 5 && op[2] < k && op[2] != op[1] && op[3] <= 1 && op[4] <= 4096,
+        3 => op.len() == 5 && op[2] < k && op[2] != op[1] && op[3] <= 1 && op[4] <= ARITH_SHIFT_BOUND,
         _ => false,
     }
 }
@@ -471,9 +475,9 @@ fn valid(op: &[u32], k: usize) -> (ok: bool)
 {
     if op.len() < 2 || op[1] as usize >= k { return false; }
     match op[0] {
-        0 | 1 => op.len() == 3 && op[2] <= 4096,
+        0 | 1 => op.len() == 3 && op[2] as u64 <= ARITH_SHIFT_BOUND,
         2 | 4 => op.len() == 2,
-        3 => op.len() == 5 && (op[2] as usize) < k && op[2] != op[1] && op[3] <= 1 && op[4] <= 4096,
+        3 => op.len() == 5 && (op[2] as usize) < k && op[2] != op[1] && op[3] <= 1 && op[4] as u64 <= ARITH_SHIFT_BOUND,
         _ => false,
     }
 }

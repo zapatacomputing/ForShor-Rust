@@ -967,6 +967,7 @@ pub fn evaluate(data: &Value, validator: &mut forshor_product::Session) -> Resul
                 value["order_finding_board"] = json!(input["n"] == 2048
                     && input["work"] == 2347
                     && input["rounds"] == 4096);
+                value["geometry_instance"] = json!(crate::geometry_cli::size_is_instance(input));
                 attach_ws2_compose_metadata(&mut value, &program, msg, sign_all)?;
                 results.push(value)
             }

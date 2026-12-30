@@ -276,7 +276,34 @@ fn signed_points(band: &wire::Band) -> Outcome<Vec<(bool, bool, Vec<u8>)>> {
         .collect()
 }
 
+/// Dispatch key of a band: its threshold when a call can reach it, otherwise a
+/// distinct rank above the run's root width (`rank_from_end` counts from the
+/// last band). Keyed by the root, so bands above 2048 stay distinguishable at
+/// wider roots.
+pub(crate) fn band_key(threshold: u64, root: u64, rank_from_end: u64) -> u64 {
+    if threshold <= root {
+        threshold
+    } else {
+        root + rank_from_end
+    }
+}
+
+/// The run's root width: the widest root operand, `PRIMARY_N` when unspecified.
+pub(crate) fn root_width(req: &Request) -> Outcome<u64> {
+    match &req.widths {
+        None => Ok(u64::from(forshor_schema::geometry::PRIMARY_N)),
+        Some(ws) => {
+            let root = ws.iter().copied().max().map_or(0, u64::from);
+            if root > forshor_schema::geometry::MAX_ROOT_WIDTH {
+                return Err(Error::Refused("widths"));
+            }
+            Ok(root)
+        }
+    }
+}
+
 fn thresholds(req: &Request) -> Outcome<Vec<u64>> {
+    let root = root_width(req)?;
     let mut previous = None;
     let mut keys = Vec::with_capacity(req.bands.len());
     for (i, band) in req.bands.iter().enumerate() {
@@ -291,13 +318,9 @@ fn thresholds(req: &Request) -> Outcome<Vec<u64>> {
             return Err(Error::Refused("order"));
         }
         previous = Some(key);
-        // No call in this edition exceeds 2048. Keep distinct ranks above it.
-        let n = guard::threshold(raw.as_bytes()).ok_or(Error::Refused("threshold"))?;
-        keys.push(if n > 2048 {
-            2048 + (req.bands.len() - i) as u64
-        } else {
-            n
-        });
+        // No call exceeds the root width. Keep distinct ranks above it.
+        let n = guard::threshold(raw.as_bytes(), root).ok_or(Error::Refused("threshold"))?;
+        keys.push(band_key(n, root, (req.bands.len() - i) as u64));
     }
     if !dispatch::descending(&keys) {
         return Err(Error::Refused("order"));
@@ -620,7 +643,8 @@ impl Session {
                 })
             })
             .collect::<Outcome<Vec<_>>>()?;
-        let plan = plan::build(&req, &tables, &thresholds, &evidence, census)?;
+        let root = root_width(&req)? as u32;
+        let plan = plan::plan_for(&req, &tables, &thresholds, &evidence, root, census)?;
         let normalized = serde_json::to_vec(&req).map_err(|_| Error::Limit("request_encoding"))?;
         let table_ids: Vec<_> = tables.iter().map(|t| &t.tag).collect();
         let general: Vec<_> = tables.iter().map(|t| t.general).collect();
@@ -629,7 +653,7 @@ impl Session {
             "ok":true, "state":"structural", "mode":req.mode, "overflow":req.overflow,
             "route_scope":if req.shave() && req.single_tree().is_some() { "internal_tree_shave_only" } else { "product_structure" },
             "tree":req.single_tree().is_some(), "scratch_negation":req.scratch_negation, "sliced_add":req.sliced_add,
-            "width":2048, "tables":table_ids, "general_points":general,
+            "width":root, "tables":table_ids, "general_points":general,
             "column_proofs":certificates,
             "table_evidence":if certificates.iter().all(|v| *v) { "verified_matrix_and_columns" } else { "verified_matrix" },
             "matrix_proofs":tables.len(),
@@ -724,6 +748,55 @@ mod tests {
         assert_eq!(m(1, 100), BigUint::from(2_249_999_999u64));
         assert_eq!(m(1, 1_000_000), BigUint::from(224_999u64));
         assert_eq!(m(3, 10_000), BigUint::from(67_499_999u64));
+    }
+
+    fn keys_for(thresholds: &[u64], root: u64) -> Vec<u64> {
+        let len = thresholds.len();
+        thresholds
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| band_key(t, root, (len - i) as u64))
+            .collect()
+    }
+
+    #[test]
+    fn band_keys_unchanged_at_2048() {
+        assert_eq!(keys_for(&[5000, 3000, 1024], 2048), vec![2048 + 3, 2048 + 2, 1024]);
+    }
+
+    #[test]
+    fn band_keys_follow_the_root_width() {
+        // Thresholds up to the root keep their value; only those above it are ranked.
+        assert_eq!(keys_for(&[5000, 3000], 4096), vec![4096 + 2, 3000]);
+        assert_eq!(keys_for(&[5000, 3000], 8192), vec![5000, 3000]);
+    }
+
+    /// The band the root call dispatches to, read from the reply's call graph.
+    fn root_band(thresholds: &[u64], root: u64) -> Value {
+        let bands: Vec<Value> = thresholds
+            .iter()
+            .map(|&t| {
+                let mut b = pp_k2_band();
+                b["threshold"] = json!(t);
+                b
+            })
+            .collect();
+        let req = json!({
+            "mode": "PhaseProduct",
+            "bands": bands,
+            "exact_widths": true,
+            "widths": [root, root]
+        });
+        let r = Session::default().check(&serde_json::to_vec(&req).unwrap());
+        assert_eq!(r["ok"], true, "refused: {r}");
+        r["graph"][0]["band"].clone()
+    }
+
+    #[test]
+    fn band_select_above_2048_matches_lean() {
+        // Lean `chooseIdxFrom` over thresholds [5000, 3000]: 4096 -> index 1, 8192 -> index 0.
+        assert_eq!(root_band(&[5000, 3000], 4096), json!(1));
+        assert_eq!(root_band(&[5000, 3000], 8192), json!(0));
     }
 
     fn pp_k2_band() -> Value {

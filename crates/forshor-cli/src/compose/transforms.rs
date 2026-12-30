@@ -42,7 +42,7 @@ fn positive(v: &Value) -> Result<Nat> {
         _ => return Err("instance_integer"),
     };
     if text.is_empty()
-        || text.len() > 1234
+        || text.len() > forshor_schema::geometry::limits::decimal_digits as usize
         || text.starts_with('0')
         || !text.bytes().all(|b| b.is_ascii_digit())
     {
@@ -304,12 +304,10 @@ impl Selection {
             )),
             None => None,
         };
-        let max = if fields.contains_key("selective_kick") {
-            2048
-        } else {
-            4096
-        };
-        if !n.bit(0) || n.bits() < 2 || n.bits() > max {
+        if !n.bit(0)
+            || n.bits() < 2
+            || n.bits() > forshor_schema::geometry::limits::MAX_MODULUS_BITS
+        {
             return Err("transform_modulus");
         }
         let mut controlled = false;

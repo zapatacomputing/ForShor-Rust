@@ -115,7 +115,7 @@ impl Word {
         let (num, d, x, z, copies) = leaf;
         let bits = x
             .checked_add(z)
-            .filter(|v| *v <= 16384)
+            .filter(|v| *v <= forshor_schema::geometry::limits::MAX_LEAF_WIDTH)
             .ok_or("leaf width")?;
         if d.is_zero() || x == 0 || z == 0 || copies == 0 {
             return Err("invalid leaf");

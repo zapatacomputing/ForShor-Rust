@@ -1,11 +1,10 @@
 {
  "board": "compose",
- "contract_version": 1,
- "readout": "semiclassical",
- "power_order": "descending",
- "synthesis": {
-  "default": "mixed_fallback"
+ "comparator": {
+  "kind": "hrs",
+  "step3": "flag_carry"
  },
+ "contract_version": 1,
  "fourier": {
   "data": {
    "backend": "catalytic",
@@ -18,34 +17,11 @@
    "target": "approximate"
   }
  },
- "comparator": {
-  "kind": "hrs",
-  "step3": "flag_carry"
- },
  "modules": {
   "d": {
-   "mode": "PhaseProduct",
-   "exact_widths": true,
-   "scratch_negation": false,
-   "overflow": "grow",
    "bands": [
     {
-     "threshold": 14,
      "k": 2,
-     "points": [
-      [
-       false,
-       0
-      ],
-      [
-       false,
-       -1
-      ],
-      [
-       false,
-       1
-      ]
-     ],
      "ops": [
       [
        4,
@@ -95,19 +71,43 @@
        1,
        0
       ]
-     ]
+     ],
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ]
+     ],
+     "threshold": 14
     }
-   ]
+   ],
+   "exact_widths": true,
+   "mode": "PhaseProduct",
+   "overflow": "grow",
+   "scratch_negation": false
   }
+ },
+ "power_order": "descending",
+ "readout": "semiclassical",
+ "sizes": [
+  {
+   "n": 2048,
+   "rounds": 4096,
+   "work": 2347
+  }
+ ],
+ "synthesis": {
+  "default": "mixed_fallback"
  },
  "use": {
   "default": "d"
- },
- "sizes": [
-  {
-   "n": 64,
-   "work": 74,
-   "rounds": 127
-  }
- ]
+ }
 }

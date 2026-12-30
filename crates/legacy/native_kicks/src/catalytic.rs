@@ -3,6 +3,7 @@
 //! `legacy_shared` so `native_kicks` supports companion constructions
 //! and grow hybrid selective kicks without modifying `Cargo.toml`.
 
+use forshor_schema::geometry::OrderFindingGeometry;
 use legacy_shared::census_product::{Cost as CensusCost, Engine, Route};
 use legacy_shared::census_table as table;
 use num_bigint::{BigInt, BigUint, Sign};
@@ -12,17 +13,35 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 type Leaf = (BigInt, BigUint, u64, u64, u64);
-const SCALE_BITS: u64 = 4398;
 const MAX_MERGE: usize = 65_536;
 const MAX_ROUNDS: usize = 65_536;
-const DATA: u64 = 2048;
-const WORK: u64 = 2347;
-const X: u64 = 4096;
-const SIDE: u64 = WORK + 1;
+
+/// The template's register widths at modulus width `n`, and the fixed-point scale of its phase grid.
+#[derive(Clone, Copy)]
+pub(crate) struct Shape {
+    data: u64,
+    work: u64,
+    x: u64,
+    side: u64,
+    scale: u64,
+}
+
+impl Shape {
+    pub(crate) fn new(geo: &OrderFindingGeometry) -> Self {
+        Self {
+            data: u64::from(geo.n),
+            work: geo.work_w,
+            x: geo.x_w,
+            side: geo.work_w + 1,
+            scale: geo.scratch_w,
+        }
+    }
+}
 
 type Columns = [u128; 66];
 
-fn reserve(text: &str) -> std::result::Result<BigUint, &'static str> {
+fn reserve(geo: &OrderFindingGeometry,text: &str) -> std::result::Result<BigUint, &'static str> {
+    let d = &Shape::new(geo);
     let (digits, exponent) = text.split_once("e-").ok_or("phase_budget")?;
     if !digits
         .bytes()
@@ -37,7 +56,7 @@ fn reserve(text: &str) -> std::result::Result<BigUint, &'static str> {
     if scale > 60 || amount.is_zero() || amount >= ten.pow(scale) {
         return Err("phase_budget");
     }
-    Ok((amount * ten.pow(60 - scale) * 7u32) << SCALE_BITS)
+    Ok((amount * ten.pow(60 - scale) * 7u32) << d.scale)
 }
 
 fn residue(num: &BigInt, den: &BigUint) -> BigUint {
@@ -125,15 +144,15 @@ struct State {
     nu: u128,
 }
 
-fn optimize(
+fn optimize(geo: &OrderFindingGeometry,
     grids: &[Grid],
     max_n: u64,
-    reserved: &BigUint,
-) -> std::result::Result<(u64, State, BigUint), &'static str> {
+    reserved: &BigUint) -> std::result::Result<(u64, State, BigUint), &'static str> {
+    let d = &Shape::new(geo);
     let pi_twice = (BigUint::from(628318530717958647692528676656u128)
         * 7u32
         * BigUint::from(10u32).pow(31))
-        << SCALE_BITS;
+        << d.scale;
     let mut best: Option<(u64, State)> = None;
     for w in 32..=64 {
         let cap = (reserved << (w + max_n + 2)) / &pi_twice;
@@ -265,9 +284,11 @@ struct Rounds<'a> {
 
 impl<'a> Rounds<'a> {
     fn new(
+        geo: &OrderFindingGeometry,
         leaves: &[Leaf],
         multipliers: &'a [(BigInt, BigUint)],
     ) -> std::result::Result<Self, &'static str> {
+        let cap = legacy_shared::dims::rational_bits_cap(geo);
         if multipliers.is_empty() || multipliers.iter().any(|(_, den)| den.is_zero()) {
             return Err("phase_grid_limit");
         }
@@ -275,10 +296,10 @@ impl<'a> Rounds<'a> {
             || multipliers.len() > MAX_ROUNDS
             || leaves
                 .iter()
-                .any(|(a, b, ..)| a.bits().max(b.bits()) > 32_768)
+                .any(|(a, b, ..)| a.bits().max(b.bits()) > cap)
             || multipliers
                 .iter()
-                .any(|(a, b)| a.bits().max(b.bits()) > 32_768)
+                .any(|(a, b)| a.bits().max(b.bits()) > cap)
         {
             return Err("phase_grid_limit");
         }
@@ -416,21 +437,21 @@ fn accumulate_chunk(
     batch.flush(grid);
 }
 
-fn choose_impl(
+fn choose_impl(geo: &OrderFindingGeometry,
     leaves: &[Leaf],
     calls: u64,
     allowance: &str,
     cutoff: Option<u64>,
-    mut rounds: Option<Rounds<'_>>,
-) -> std::result::Result<Value, &'static str> {
-    let reserved = reserve(allowance)?;
+    mut rounds: Option<Rounds<'_>>) -> std::result::Result<Value, &'static str> {
+    let d = &Shape::new(geo);
+    let reserved = reserve(geo, allowance)?;
     let controlled = rounds.is_some();
     let mut shapes = BTreeMap::new();
     let mut removed = 0u64;
     let mut delta = 0i128;
     for leaf @ (_, den, x, z, mult) in leaves {
         let n = x.checked_add(*z).ok_or("phase_grid_limit")?;
-        if *x == 0 || *z == 0 || n > 2 * SCALE_BITS || den.is_zero() || *mult == 0 || calls == 0 {
+        if *x == 0 || *z == 0 || n > 2 * d.scale || den.is_zero() || *mult == 0 || calls == 0 {
             return Err("phase_grid_limit");
         }
         if cutoff.is_some_and(|limit| n > limit) {
@@ -466,7 +487,7 @@ fn choose_impl(
             }
         }
     }
-    let (w, state, bound) = optimize(&grids, max_n, &reserved)?;
+    let (w, state, bound) = optimize(geo, &grids, max_n, &reserved)?;
     let leaf_qubits = shapes
         .keys()
         .map(|&(n, _, z)| {
@@ -493,29 +514,26 @@ fn choose_impl(
     Ok(change)
 }
 
-pub fn choose(
+pub fn choose(geo: &OrderFindingGeometry,
     leaves: &[Leaf],
     calls: u64,
     allowance: &str,
-    cutoff: Option<u64>,
-) -> std::result::Result<Value, &'static str> {
-    choose_impl(leaves, calls, allowance, cutoff, None)
+    cutoff: Option<u64>) -> std::result::Result<Value, &'static str> {
+    choose_impl(geo, leaves, calls, allowance, cutoff, None)
 }
 
-pub fn controlled(
+pub fn controlled(geo: &OrderFindingGeometry,
     leaves: &[Leaf],
     multipliers: &[(BigInt, BigUint)],
     allowance: &str,
-    cutoff: Option<u64>,
-) -> std::result::Result<Value, &'static str> {
-    let rounds = Rounds::new(leaves, multipliers)?;
-    choose_impl(
+    cutoff: Option<u64>) -> std::result::Result<Value, &'static str> {
+    let rounds = Rounds::new(geo, leaves, multipliers)?;
+    choose_impl(geo,
         leaves,
         multipliers.len() as u64,
         allowance,
         cutoff,
-        Some(rounds),
-    )
+        Some(rounds))
 }
 
 #[derive(Deserialize)]
@@ -574,10 +592,11 @@ fn parse_grow_policy(request: &Value) -> std::result::Result<(Vec<table::Table>,
 /// Exact parity with `native_census::arithmetic_ct` for grow requests.
 pub fn arithmetic_ct_grow(
     request: &Value,
+    geo: &OrderFindingGeometry,
     width: u64,
     t: u64,
 ) -> std::result::Result<(u64, u64, u64, u64, u64), &'static str> {
-    if !(2..=4398).contains(&width) || t == 0 {
+    if !(2..=geo.scratch_w).contains(&width) || t == 0 {
         return Err("kick_accounting");
     }
     let (tables, root) = parse_grow_policy(request)?;
@@ -626,46 +645,48 @@ pub fn arithmetic_ct_grow(
 /// `kick_form`) and its `adder` are priced here exactly as there.
 pub fn arithmetic_ct_shave(
     request: &Value,
+    geo: &OrderFindingGeometry,
     width: u64,
     t: u64,
 ) -> std::result::Result<(u64, u64, u64), &'static str> {
-    if request["overflow"] != "shave" || !(2..=4398).contains(&width) || t == 0 {
+    if request["overflow"] != "shave" || !(2..=geo.scratch_w).contains(&width) || t == 0 {
         return Err("kick_accounting");
     }
-    native_borrow::arithmetic_ct(request, width, t).map_err(|_| "kick_accounting")
+    native_borrow::arithmetic_ct(request, geo, width, t).map_err(|_| "kick_accounting")
 }
 
 /// Exact parity with `native_census::hybrid`, plus per-slot placement flags
 /// `(fits_square, nominal_extra, selected_extra)` for grow hybrid kicks.
-pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'static str> {
+pub fn hybrid_grow_census(request: &Value, geo: &OrderFindingGeometry) -> std::result::Result<Value, &'static str> {
+    let d = &Shape::new(geo);
     let (tables, root) = parse_grow_policy(request)?;
     let mut engine = Engine::for_request(request).map_err(|_| "kick_accounting")?;
     let data = engine
-        .qft(&tables, &root, DATA + 1)
+        .qft(&tables, &root, d.data + 1)
         .map_err(|_| "kick_accounting")?;
     let wide = engine
-        .qft(&tables, &root, DATA + 2)
+        .qft(&tables, &root, d.data + 2)
         .map_err(|_| "kick_accounting")?;
     let work = engine
-        .qft(&tables, &root, WORK)
+        .qft(&tables, &root, d.work)
         .map_err(|_| "kick_accounting")?;
     let exponent = engine
-        .qft(&tables, &root, X)
+        .qft(&tables, &root, d.x)
         .map_err(|_| "kick_accounting")?;
     let square = engine
-        .product(&tables, &root, SIDE, SIDE)
+        .product(&tables, &root, d.side, d.side)
         .map_err(|_| "kick_accounting")?;
     let load = engine
-        .product(&tables, &root, DATA + 1, SIDE)
+        .product(&tables, &root, d.data + 1, d.side)
         .map_err(|_| "kick_accounting")?;
     let unload = engine
-        .product(&tables, &root, DATA + 2, SIDE)
+        .product(&tables, &root, d.data + 2, d.side)
         .map_err(|_| "kick_accounting")?;
     let subtract = engine
-        .product(&tables, &root, SIDE, DATA + 2)
+        .product(&tables, &root, d.side, d.data + 2)
         .map_err(|_| "kick_accounting")?;
     let site3 = engine
-        .product(&tables, &root, 2, DATA + 2)
+        .product(&tables, &root, 2, d.data + 2)
         .map_err(|_| "kick_accounting")?;
     let mut x_cap = 0;
     let mut z_cap = 0;
@@ -707,12 +728,12 @@ pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'stati
         "site4High": 0
     });
     for (name, x, z, plain, controlled) in [
-        ("load", DATA + 1, SIDE, load, true),
-        ("unload", DATA + 2, SIDE, unload, true),
-        ("subtract", SIDE, DATA + 2, subtract, false),
-        ("site4Low", SIDE, DATA + 2, subtract, false),
+        ("load", d.data + 1, d.side, load, true),
+        ("unload", d.data + 2, d.side, unload, true),
+        ("subtract", d.side, d.data + 2, subtract, false),
+        ("site4Low", d.side, d.data + 2, subtract, false),
     ] {
-        let (dx, dz) = (SIDE - x, SIDE - z);
+        let (dx, dz) = (d.side - x, d.side - z);
         let fits = dx <= x_cap && square.rx <= x_cap - dx && dz <= z_cap && square.rz <= z_cap - dz;
         let member = if fits { square } else { plain };
         signed[name] = json!([member.signed_saving, member.signed_workspace]);
@@ -724,7 +745,7 @@ pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'stati
         let nominal = 2 + dx + dz + square.peak;
         let active = if fits { nominal } else { 2 + plain.peak };
         peak[name] = json!(nominal.max(active));
-        let (ex_x, ex_z) = if fits { (SIDE, SIDE) } else { (x, z) };
+        let (ex_x, ex_z) = if fits { (d.side, d.side) } else { (x, z) };
         placements[name] = json!({
             "fits": fits,
             "xw": x,
@@ -757,7 +778,12 @@ pub fn hybrid_grow_census(request: &Value) -> std::result::Result<Value, &'stati
 #[cfg(test)]
 mod shave_ct_tests {
     use super::arithmetic_ct_shave;
+    use forshor_schema::geometry::OrderFindingGeometry;
     use serde_json::json;
+
+    fn geo2048() -> OrderFindingGeometry {
+        OrderFindingGeometry::for_n(2048).unwrap()
+    }
 
     fn shave_k2() -> serde_json::Value {
         json!({
@@ -777,7 +803,7 @@ mod shave_ct_tests {
 
     #[test]
     fn shave_ct_prices_the_requested_node_options() {
-        let plain = arithmetic_ct_shave(&shave_k2(), 2347, 40).unwrap();
+        let plain = arithmetic_ct_shave(&shave_k2(), &geo2048(), 2347, 40).unwrap();
         // cnot_taps leaves this CT's census unchanged; the others change it.
         for (key, value, changes) in [
             ("cnot_taps", json!(true), false),
@@ -788,8 +814,8 @@ mod shave_ct_tests {
         ] {
             let mut request = shave_k2();
             request[key] = value;
-            let got = arithmetic_ct_shave(&request, 2347, 40).unwrap();
-            assert_eq!(Ok(got), native_borrow::arithmetic_ct(&request, 2347, 40), "{key}");
+            let got = arithmetic_ct_shave(&request, &geo2048(), 2347, 40).unwrap();
+            assert_eq!(Ok(got), native_borrow::arithmetic_ct(&request, &geo2048(), 2347, 40), "{key}");
             assert_eq!(got != plain, changes, "{key}");
         }
     }

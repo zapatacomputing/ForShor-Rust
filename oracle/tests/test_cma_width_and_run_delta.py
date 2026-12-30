@@ -83,7 +83,7 @@ def _fraction(text):
 
 # ----------------------------------------------------------------- width
 
-@pytest.mark.parametrize("width", [64, 256])
+@pytest.mark.parametrize("width", [128, 256])
 def test_shave_cma_is_the_b2r_walk_at_the_products_width(width):
     request = _module("shave", width)
     cma = _bill(_run(_req("pp", request, _cma("1e-3"))))["attribution"]
@@ -93,7 +93,7 @@ def test_shave_cma_is_the_b2r_walk_at_the_products_width(width):
     assert int(cma["sites"]) < int(full_width["sites"])
 
 
-@pytest.mark.parametrize("width", [64, 256])
+@pytest.mark.parametrize("width", [128, 256])
 def test_shave_cma_qubits_are_the_products_registers(width):
     bill = _bill(_run(_req("pp", _module("shave", width), _cma("1e-3"))))
     a = bill["attribution"]

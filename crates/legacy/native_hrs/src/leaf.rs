@@ -2,7 +2,8 @@
 //! including joint composition with catalytic steps and arithmeticCT drivers.
 
 use crate::parse::CmaSpec;
-use crate::{int, is_product, Result, Run, DATA, ROUNDS, WORK};
+use crate::{int, is_product, Result, Run};
+use legacy_shared::dims::Dims;
 use legacy_shared::census_product::{Engine, Route};
 use legacy_shared::census_table as table;
 use legacy_shared::precision::Scale;
@@ -13,7 +14,6 @@ use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-const SIDE: u64 = WORK as u64 + 1;
 
 fn binary64(a: &BigUint, b: &BigUint, nearest: bool) -> Result<f64> {
     if a.is_zero() || a >= b {
@@ -545,6 +545,7 @@ pub(crate) fn settle_b2<'a>(
 type Shapes = BTreeMap<(u64, u64), u64>;
 
 struct ShapeWalker {
+    d: Dims,
     tables: Vec<table::Table>,
     root: Route,
     cache: HashMap<(u64, u64), Shapes>,
@@ -555,7 +556,7 @@ struct ShapeWalker {
 }
 
 impl ShapeWalker {
-    fn new(request: &Value) -> Result<Self> {
+    fn new(request: &Value, d: &Dims) -> Result<Self> {
         let bands: Vec<table::Band> =
             serde_json::from_value(request["bands"].clone()).map_err(|_| "cma bands")?;
         let tables = table::compile(bands).map_err(|_| "cma bands")?;
@@ -572,28 +573,28 @@ impl ShapeWalker {
         };
         let mut engine = Engine::for_request(request).map_err(|_| "cma census")?;
         let data = engine
-            .qft(&tables, &root, DATA as u64 + 1)
+            .qft(&tables, &root, d.data + 1)
             .map_err(|_| "cma census")?;
         let wide = engine
-            .qft(&tables, &root, DATA as u64 + 2)
+            .qft(&tables, &root, d.data + 2)
             .map_err(|_| "cma census")?;
         let work = engine
-            .qft(&tables, &root, WORK as u64)
+            .qft(&tables, &root, d.work)
             .map_err(|_| "cma census")?;
         let square = engine
-            .product(&tables, &root, SIDE, SIDE)
+            .product(&tables, &root, d.side, d.side)
             .map_err(|_| "cma census")?;
         let load = engine
-            .product(&tables, &root, DATA as u64 + 1, SIDE)
+            .product(&tables, &root, d.data + 1, d.side)
             .map_err(|_| "cma census")?;
         let unload = engine
-            .product(&tables, &root, DATA as u64 + 2, SIDE)
+            .product(&tables, &root, d.data + 2, d.side)
             .map_err(|_| "cma census")?;
         let sub = engine
-            .product(&tables, &root, SIDE, DATA as u64 + 2)
+            .product(&tables, &root, d.side, d.data + 2)
             .map_err(|_| "cma census")?;
         let site3 = engine
-            .product(&tables, &root, 2, DATA as u64 + 2)
+            .product(&tables, &root, 2, d.data + 2)
             .map_err(|_| "cma census")?;
         let mut x_cap = 0u64;
         let mut z_cap = 0u64;
@@ -606,17 +607,18 @@ impl ShapeWalker {
             z_cap = z_cap.max(s.rz);
         }
         let check_fit = |x: u64, z: u64| {
-            let (dx, dz) = (SIDE - x, SIDE - z);
+            let (dx, dz) = (d.side - x, d.side - z);
             dx <= x_cap && square.rx <= x_cap - dx && dz <= z_cap && square.rz <= z_cap - dz
         };
         Ok(Self {
+            d: *d,
             tables,
             root,
             cache: HashMap::new(),
             widths: HashMap::new(),
-            fits_load: check_fit(DATA as u64 + 1, SIDE),
-            fits_unload: check_fit(DATA as u64 + 2, SIDE),
-            fits_sub: check_fit(SIDE, DATA as u64 + 2),
+            fits_load: check_fit(d.data + 1, d.side),
+            fits_unload: check_fit(d.data + 2, d.side),
+            fits_sub: check_fit(d.side, d.data + 2),
         })
     }
 
@@ -691,10 +693,10 @@ impl ShapeWalker {
     fn slot_shapes(&mut self, slot: &str, source: &Value) -> Result<(Shapes, bool)> {
         if let Some(t) = source.get("arithmeticCT").and_then(Value::as_u64) {
             let width = match slot {
-                "cmpWide" => DATA as u64 + 2,
-                "qft2" | "cmpCarry" | "cmpAccum" => DATA as u64 + 1,
-                "exponent" => ROUNDS,
-                _ => WORK as u64,
+                "cmpWide" => self.d.data + 2,
+                "qft2" | "cmpCarry" | "cmpAccum" => self.d.data + 1,
+                "exponent" => self.d.x,
+                _ => self.d.work,
             };
             return Ok((self.qft(width, t)?, false));
         }
@@ -702,34 +704,34 @@ impl ShapeWalker {
             return Ok((self.qft(w, w)?, false));
         }
         if source == "scaled_qft" {
-            return Ok((self.qft(WORK as u64, WORK as u64)?, false));
+            return Ok((self.qft(self.d.work, self.d.work)?, false));
         }
         match slot {
             "load" => {
                 let (x, z) = if self.fits_load {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (DATA as u64 + 1, SIDE)
+                    (self.d.data + 1, self.d.side)
                 };
                 Ok((self.product(x, z)?, true))
             }
             "unload" => {
                 let (x, z) = if self.fits_unload {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (DATA as u64 + 2, SIDE)
+                    (self.d.data + 2, self.d.side)
                 };
                 Ok((self.product(x, z)?, true))
             }
             "subtract" | "site4Low" => {
                 let (x, z) = if self.fits_sub {
-                    (SIDE, SIDE)
+                    (self.d.side, self.d.side)
                 } else {
-                    (SIDE, DATA as u64 + 2)
+                    (self.d.side, self.d.data + 2)
                 };
                 Ok((self.product(x, z)?, false))
             }
-            "site3" => Ok((self.product(2, DATA as u64 + 2)?, false)),
+            "site3" => Ok((self.product(2, self.d.data + 2)?, false)),
             _ => Err("unknown CMA slot"),
         }
     }
@@ -957,6 +959,7 @@ fn choose_cma(
 /// (`delta`; `None`: 1e-2), not from 1e-2's and rescaled.
 pub(crate) fn settle_cma<'a>(
     request: &Value,
+    geo: &forshor_schema::geometry::OrderFindingGeometry,
     run: &mut Run,
     options: &'a Selection<'a>,
     cma: &CmaSpec<'a>,
@@ -971,7 +974,7 @@ pub(crate) fn settle_cma<'a>(
         return Err("hybrid synthesis pool exhausted");
     }
 
-    let mut walker = ShapeWalker::new(request)?;
+    let mut walker = ShapeWalker::new(request, &Dims::new(geo))?;
     struct GroupInfo {
         idx: usize,
         slot: &'static str,

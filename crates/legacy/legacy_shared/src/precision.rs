@@ -2,6 +2,7 @@
 use crate::selection::Selection;
 use crate::synthesis_data as data;
 use crate::{HybridCost as Cost, HybridResult as Result};
+use forshor_schema::geometry::OrderFindingGeometry;
 use num_bigint::BigUint;
 use num_traits::{One, ToPrimitive, Zero};
 use serde_json::{json, Value};
@@ -51,20 +52,20 @@ impl Settlement {
 }
 
 impl Scale {
-    pub fn new() -> Self {
-        Self::with_bits(4096)
+    pub fn new(geo: &OrderFindingGeometry) -> Self {
+        Self::with_bits(geo.x_w as usize)
     }
 
     // Use native_catalytic's denominator for the entire joint ledger, including
     // the CT and family claims. Other designs retain the original F1 units.
-    pub fn for_design(design: &Value) -> Self {
+    pub fn for_design(design: &Value, geo: &OrderFindingGeometry) -> Self {
         if design["phase_product"]
             .as_object()
             .is_some_and(|steps| steps.values().any(|step| step["backend"] == "catalytic"))
         {
-            Self::with_bits(4398)
+            Self::with_bits(geo.scratch_w as usize)
         } else {
-            Self::new()
+            Self::new(geo)
         }
     }
 

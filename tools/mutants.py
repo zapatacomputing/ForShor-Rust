@@ -78,6 +78,9 @@ PRODUCT_KERNEL_MUTANTS = [
     ("pk-checkpoints-triple", "if triple { 3 * k as usize - 2 } else { 2 * k as usize - 1 }",
      "if triple { 3 * k as usize - 1 } else { 2 * k as usize - 1 }"),
     ("pk-plan-step-swap", "if tree { 0 } else { 2 }", "if tree { 1 } else { 2 }"),
+    # A table instruction's shift is admitted up to the shift bound, no further.
+    ("pk-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("pk-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
 ]
 
 TARIFFS_MUTANTS = [
@@ -95,6 +98,8 @@ TARIFFS_MUTANTS = [
     ("tariffs-triple-signed-branch-swap", "xy + (if a < b { a + 1 } else { b + 1 })",
      "xy + xy + z + 2*(if xy > z { xy } else { z })"),
     ("tariffs-triple-xy-max", "let xy = x + y;", "let xy = if x > y { x } else { y };"),
+    # The leaf is priced for every width up to the bound and refused above it.
+    ("tariffs-width-cap-off-by-one", "width as u64 > ARITH_WIDTH_BOUND", "width as u64 > ARITH_WIDTH_BOUND + 1"),
 ]
 
 # The row law: each mutant is an off-by-one in one of its four places.
@@ -140,6 +145,11 @@ SLICED_SCRATCH_MUTANTS = [
 WIDE_CHECK_MUTANTS = [
     ("wide-certify-count", "let count = if triple { 3*size-2 } else { 2*size-1 };",
      "let count = if triple { 3*size-1 } else { 2*size-1 };"),
+    ("wide-shift-cap", "op[2] as u64 <= ARITH_SHIFT_BOUND,", "op[2] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    ("wide-add-shift-cap", "op[4] as u64 <= ARITH_SHIFT_BOUND,", "op[4] as u64 <= ARITH_SHIFT_BOUND + 1,"),
+    # The shift helpers must accept every admitted shift.
+    ("wide-bits-requires", "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits <= ARITH_SHIFT_BOUND,",
+     "fn left(a: &[i8], bits: u32) -> (out: Option<Vec<i8>>)\n    requires bits < ARITH_SHIFT_BOUND,"),
 ]
 
 COLUMN_CHECK_MUTANTS = [
@@ -159,6 +169,10 @@ GUARD_MUTANTS = [
     ("guard-identical-drop-len", "if left.len() != right.len() { return false; }", "if false && left.len() != right.len() { return false; }"),
     ("guard-reserve-active-only", "            if active[a] == reserve[b] {\n                return false;\n            }", "            if false && active[a] == reserve[b] {\n                return false;\n            }"),
     ("guard-reserve-dup-ignored", "            if reserve[m] == reserve[r] {\n                return false;\n            }", "            if false && reserve[m] == reserve[r] {\n                return false;\n            }"),
+    # The root width is the request's, never a fixed literal.
+    ("guard-root-pin-2048", "g[0].width as u64 != root", "g[0].width as u64 != 2048", "graph.rs"),
+    ("guard-decimal-saturation", "{ root + 1 }", "{ root }", "decimal.rs"),
+    ("guard-units-cap", "q <= root + 1", "q <= root + 2", "units.rs"),
 ]
 
 DIRTY_ADDER_MUTANTS = [
@@ -180,6 +194,7 @@ BORROW_PRIMITIVE_MUTANTS = [
     ("borrow-gidney-peak", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, 2*(a as u64) - 1, a - 1) }"),
     ("borrow-gidney-return", "else if gidney { (0, 2*(a as u64) - 1, a) }", "else if gidney { (0, a as u64, a) }"),
     ("borrow-cuccaro-adders", "else { (4*(a as u64) - 2, 0, 1) }", "else { (4*(a as u64) - 4, 0, 0) }"),
+    ("borrow-cap", "if width > 65536 { return (0, 0); }", "if width >= 65536 { return (0, 0); }"),
 ]
 
 NATIVE_GUARDS_MUTANTS = [

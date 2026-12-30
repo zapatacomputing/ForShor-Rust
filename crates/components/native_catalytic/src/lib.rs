@@ -46,6 +46,11 @@ pub fn parameter_ranges() -> Value {
 }
 
 pub fn reserve(text: &str) -> Result<BigUint, String> {
+    reserve_at(text, SCALE_BITS)
+}
+
+/// `reserve` on the grid of `2^-scale_bits` units (the run's scratch-register width).
+pub fn reserve_at(text: &str, scale_bits: u64) -> Result<BigUint, String> {
     let (digits, exponent) = text.split_once("e-").ok_or("phase_budget")?;
     if !digits.bytes().chain(exponent.bytes()).all(|b| b.is_ascii_digit()) {
         return Err("phase_budget".into());
@@ -56,7 +61,7 @@ pub fn reserve(text: &str) -> Result<BigUint, String> {
     if scale > 60 || amount.is_zero() || amount >= ten.pow(scale) {
         return Err("phase_budget".into());
     }
-    Ok((amount * ten.pow(60 - scale) * 7u32) << SCALE_BITS)
+    Ok((amount * ten.pow(60 - scale) * 7u32) << scale_bits)
 }
 
 // Index p = F-j counts positions from the high end. The carry j=F is
@@ -167,11 +172,11 @@ struct State {
     nu: u128,
 }
 
-fn pi_twice_scaled() -> BigUint {
+fn pi_twice_scaled(scale_bits: u64) -> BigUint {
     (BigUint::from(628318530717958647692528676656u128)
         * 7u32
         * BigUint::from(10u32).pow(31))
-        << SCALE_BITS
+        << scale_bits
 }
 
 // Shared W. Uncut uses one grid across all shapes. Otherwise merge shapes
@@ -185,8 +190,9 @@ fn optimize(
     w_max: u64,
     g_extra: u64,
     stock_mode: bool,
+    scale_bits: u64,
 ) -> Result<(u64, State, BigUint), String> {
-    let pi_twice = pi_twice_scaled();
+    let pi_twice = pi_twice_scaled(scale_bits);
     let max_g = max_n + g_extra;
     let mut best: Option<(u64, State)> = None;
     for w in w_min..=w_max {
@@ -246,7 +252,7 @@ fn optimize(
     }
     let shift = w + max_g + 2;
     let scaled = &state.units * pi_twice;
-    let bound = if shift <= SCALE_BITS {
+    let bound = if shift <= scale_bits {
         let b = &scaled >> shift;
         if (&b << shift) != scaled {
             return Err("phase_bound_scale".into());
@@ -269,7 +275,18 @@ pub fn choose(
     allowance: &str,
     cutoff: Option<u64>,
 ) -> Result<Value, String> {
-    choose_impl(leaves, calls, allowance, cutoff, None)
+    choose_at(leaves, calls, allowance, cutoff, SCALE_BITS)
+}
+
+/// `choose` with the error grid at `2^-scale_bits` (the run's scratch-register width).
+pub fn choose_at(
+    leaves: &[(BigInt, BigUint, u64, u64, u64)],
+    calls: u64,
+    allowance: &str,
+    cutoff: Option<u64>,
+    scale_bits: u64,
+) -> Result<Value, String> {
+    choose_impl(leaves, calls, allowance, cutoff, None, scale_bits)
 }
 
 /// Controlled steps 1 and 5: each raw path weight is multiplied by each
@@ -280,8 +297,19 @@ pub fn controlled(
     allowance: &str,
     cutoff: Option<u64>,
 ) -> Result<Value, String> {
-    let rounds = Rounds::new(leaves, multipliers)?;
-    choose_impl(leaves, multipliers.len() as u64, allowance, cutoff, Some(rounds))
+    controlled_at(leaves, multipliers, allowance, cutoff, SCALE_BITS)
+}
+
+/// `controlled` with the error grid at `2^-scale_bits`.
+pub fn controlled_at(
+    leaves: &[(BigInt, BigUint, u64, u64, u64)],
+    multipliers: &[(BigInt, BigUint)],
+    allowance: &str,
+    cutoff: Option<u64>,
+    scale_bits: u64,
+) -> Result<Value, String> {
+    let rounds = Rounds::new(leaves, multipliers, scale_bits)?;
+    choose_impl(leaves, multipliers.len() as u64, allowance, cutoff, Some(rounds), scale_bits)
 }
 
 fn solve_window(
@@ -295,6 +323,7 @@ fn solve_window(
     w_max: u64,
     g_extra: u64,
     stock_mode: bool,
+    scale_bits: u64,
 ) -> Result<(u64, State, BigUint), String> {
     let mut grids = Vec::new();
     if cutoff.is_none() {
@@ -316,7 +345,7 @@ fn solve_window(
             }
         }
     }
-    optimize(&grids, max_n, reserved, w_min, w_max, g_extra, stock_mode)
+    optimize(&grids, max_n, reserved, w_min, w_max, g_extra, stock_mode, scale_bits)
 }
 
 fn choose_impl(
@@ -325,11 +354,12 @@ fn choose_impl(
     allowance: &str,
     cutoff: Option<u64>,
     mut rounds: Option<Rounds<'_>>,
+    scale_bits: u64,
 ) -> Result<Value, String> {
     if cutoff == Some(0) {
         return Err("invalid_phase_cutoff".into());
     }
-    let reserved = reserve(allowance)?;
+    let reserved = reserve_at(allowance, scale_bits)?;
     let controlled = rounds.is_some();
     if leaves.is_empty() {
         return Err("no_catalytic_shape".into());
@@ -340,7 +370,7 @@ fn choose_impl(
     let mut min_leaf_bits = u64::MAX;
     for leaf @ (_, den, x, z, mult) in leaves {
         let n = x.checked_add(*z).ok_or("phase_leaf_width")?;
-        if *x == 0 || *z == 0 || n > 2 * SCALE_BITS || den.is_zero() || *mult == 0 || calls == 0 {
+        if *x == 0 || *z == 0 || n > 2 * scale_bits || den.is_zero() || *mult == 0 || calls == 0 {
             return Err("invalid_phase_leaf".into());
         }
         min_leaf_bits = min_leaf_bits.min(n);
@@ -392,6 +422,7 @@ fn choose_impl(
         STOCK_W_MAX,
         0,
         true,
+        scale_bits,
     );
     let ((w, state, bound), extended_range) = match stock_result {
         Ok(solved) => (solved, None),
@@ -401,7 +432,7 @@ fn choose_impl(
                 .iter()
                 .map(|(_, rows)| rows.iter().map(|r| BigUint::from(r.4 * calls)).sum::<BigUint>())
                 .sum();
-            let pi_twice = pi_twice_scaled();
+            let pi_twice = pi_twice_scaled(scale_bits);
             let est_w = (&pi_twice * (&total_occ.max(BigUint::from(1u32))))
                 .bits()
                 .saturating_sub(reserved.bits());
@@ -435,6 +466,7 @@ fn choose_impl(
                     w_hi,
                     g_ext,
                     false,
+                    scale_bits,
                 ) {
                     Ok(solved) => {
                         found = Some((solved, Some([w_lo, w_hi])));
@@ -545,36 +577,87 @@ impl Batch {
     }
 }
 
+struct ReducedWeight {
+    w: BigUint,
+    digits: Vec<u64>,
+    mult: u64,
+}
+
+fn middle_window(a_rev: &[u64], w_digits: &[u64], guard: usize) -> Option<(u64, u64)> {
+    let mut c_gm1 = 0u128;
+    let mut c_g = 0u128;
+    let mut top128 = 0u128;
+    for (j, &wj) in w_digits.iter().enumerate() {
+        if wj == 0 {
+            continue;
+        }
+        let w = u128::from(wj);
+        let a4 = a_rev[j + 1];
+        let a3 = u128::from(a_rev[j + 2]);
+        let a2 = u128::from(a_rev[j + 3]);
+        let a1 = u128::from(a_rev[j + 4]);
+        let a0 = u128::from(a_rev[j + 5]);
+
+        let p0 = w * a0;
+        let p1 = w * a1;
+        let p2 = w * a2;
+        let p3 = w * a3;
+        let p4_lo = wj.wrapping_mul(a4);
+
+        c_gm1 += (p0 >> 64) + (p1 & 0xffff_ffff_ffff_ffff);
+        c_g += (p1 >> 64) + (p2 & 0xffff_ffff_ffff_ffff);
+        top128 = top128
+            .wrapping_add(p2 >> 64)
+            .wrapping_add(p3)
+            .wrapping_add(u128::from(p4_lo) << 64);
+    }
+    let gm1_lo = c_gm1 as u64;
+    if gm1_lo > u64::MAX.saturating_sub(2 * guard as u64) {
+        return None;
+    }
+    c_g += c_gm1 >> 64;
+    let g_lo = c_g as u64;
+    if g_lo == u64::MAX {
+        return None;
+    }
+    top128 = top128.wrapping_add(c_g >> 64);
+    Some((top128 as u64, (top128 >> 64) as u64))
+}
+
 struct Rounds<'a> {
     // Group by denominator before reduction: an integer part of a rational
     // factor cannot be discarded when the path weight is non-integral.
     factors: BTreeMap<&'a BigUint, BTreeMap<&'a BigInt, u64>>,
+    reduced_cache: BTreeMap<(usize, BigUint), Vec<ReducedWeight>>,
     initial_budget: u64,
     remaining: u64,
 }
 
 impl<'a> Rounds<'a> {
-    fn new(leaves: &[Leaf], multipliers: &'a [(BigInt, BigUint)]) -> Result<Self, String> {
+    fn new(leaves: &[Leaf], multipliers: &'a [(BigInt, BigUint)], scale_bits: u64) -> Result<Self, String> {
+        let cap = 32_768u64.max(2 * scale_bits);
         if multipliers.is_empty() || multipliers.iter().any(|(_, den)| den.is_zero()) {
             return Err("invalid_phase_round".into());
         }
         if leaves.len() > 100_000
             || multipliers.len() > forshor_schema::MAX_CATALYTIC_ROUNDS as usize
-            || leaves.iter().any(|(a, b, ..)| a.bits().max(b.bits()) > 32_768)
-            || multipliers.iter().any(|(a, b)| a.bits().max(b.bits()) > 32_768)
+            || leaves.iter().any(|(a, b, ..)| a.bits().max(b.bits()) > cap)
+            || multipliers.iter().any(|(a, b)| a.bits().max(b.bits()) > cap)
         {
             return Err("phase_round_limit".into());
         }
-        let mut factors = BTreeMap::new();
+        let mut factors: BTreeMap<&'a BigUint, BTreeMap<&'a BigInt, u64>> = BTreeMap::new();
         for (num, den) in multipliers {
             let group = factors.entry(den).or_insert_with(BTreeMap::new);
             *group.entry(num).or_insert(0) += 1;
         }
         let distinct: u64 = factors.values().map(|g| g.len() as u64).sum();
         let scale = distinct.div_ceil(4095).clamp(1, 16);
-        let budget = 64_000_000u64.saturating_mul(scale);
+        let width_scale = scale_bits.div_ceil(SCALE_BITS).max(1).pow(3);
+        let budget = 64_000_000u64.saturating_mul(scale).saturating_mul(width_scale);
         Ok(Self {
             factors,
+            reduced_cache: BTreeMap::new(),
             initial_budget: budget,
             remaining: budget,
         })
@@ -611,70 +694,158 @@ impl<'a> Rounds<'a> {
                     * grid_cost;
                 self.remaining = self.remaining.checked_sub(work).ok_or("phase_round_limit")?;
 
-                let mut reduced = BTreeMap::new();
-                for &(weight, mult) in &weights {
-                    *reduced.entry(residue(weight, &modulus)).or_insert(0u64) += mult;
-                }
-                let mut reduced: Vec<_> = reduced.into_iter().collect();
-                reduced.sort_unstable_by_key(|(_, mult)| *mult);
+                let cache_key = (rows.len(), modulus.clone());
+                let reduced = if let Some(cached) = self.reduced_cache.get(&cache_key) {
+                    cached
+                } else {
+                    let guard = modulus.bits().div_ceil(64) as usize;
+                    let pairs: Vec<(BigUint, u64)> = if weights.len() >= 1024 {
+                        let workers = 8usize.min(weights.len());
+                        std::thread::scope(|scope| -> Result<Vec<(BigUint, u64)>, String> {
+                            let mut handles = Vec::new();
+                            let mut chunks = weights.chunks(weights.len().div_ceil(workers));
+                            let first = chunks.next().unwrap_or(&[]);
+                            for chunk in chunks {
+                                let m_ref = &modulus;
+                                handles.push(
+                                    std::thread::Builder::new()
+                                        .spawn_scoped(scope, move || {
+                                            chunk
+                                                .iter()
+                                                .map(|&(w, mult)| (residue(w, m_ref), mult))
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .map_err(|_| "phase_round_worker")?,
+                                );
+                            }
+                            let mut out: Vec<(BigUint, u64)> = first
+                                .iter()
+                                .map(|&(w, mult)| (residue(w, &modulus), mult))
+                                .collect();
+                            for h in handles {
+                                out.extend(h.join().map_err(|_| "phase_round_worker")?);
+                            }
+                            Ok(out)
+                        })?
+                    } else {
+                        weights
+                            .iter()
+                            .map(|&(w, mult)| (residue(w, &modulus), mult))
+                            .collect()
+                    };
+                    let mut map = BTreeMap::new();
+                    for (rem, mult) in pairs {
+                        *map.entry(rem).or_insert(0u64) += mult;
+                    }
+                    let mut list: Vec<_> = map.into_iter().collect();
+                    list.sort_unstable_by_key(|(_, mult)| *mult);
+                    let built: Vec<ReducedWeight> = list
+                        .into_iter()
+                        .map(|(w, mult)| {
+                            let mut digits = w.to_u64_digits();
+                            digits.resize(guard, 0);
+                            ReducedWeight { w, digits, mult }
+                        })
+                        .collect();
+                    self.reduced_cache.insert(cache_key.clone(), built);
+                    self.reduced_cache.get(&cache_key).unwrap()
+                };
                 let rounds: Vec<_> = factors.iter().map(|(&num, &times)| (num, times)).collect();
-                accumulate_group(grid, &modulus, &reduced, &rounds)?;
+                accumulate_group(grid, &modulus, reduced, &rounds)?;
             }
         }
         Ok(())
     }
 }
 
-// For board-sized groups, split the rounds over at most three private grids.
+// For board-sized groups, split the work over private grids.
 // Only column sums are merged; the caller has already counted all occurrences
 // once for the rounding term, sites and shell charge.
 fn accumulate_group(
     grid: &mut Grid,
     modulus: &BigUint,
-    weights: &[(BigUint, u64)],
+    weights: &[ReducedWeight],
     rounds: &[(&BigInt, u64)],
 ) -> Result<(), String> {
-    if rounds.len() * weights.len() < 200_000 || rounds.len() < 3 {
+    if rounds.len() * weights.len() < 200_000 {
         accumulate_chunk(grid, modulus, weights, rounds);
         return Ok(());
     }
-    let mut chunks = rounds.chunks(rounds.len().div_ceil(3));
-    let first = chunks.next().ok_or("invalid_phase_round")?;
-    std::thread::scope(|scope| {
-        let mut workers = Vec::new();
-        for chunk in chunks {
-            let mut local = Grid::new(
-                grid.n,
-                grid.by_shape,
-                grid.w_min,
-                grid.w_max,
-                grid.g_extra,
-            );
-            let worker = std::thread::Builder::new()
-                .spawn_scoped(scope, move || {
-                    accumulate_chunk(&mut local, modulus, weights, chunk);
-                    local.cols
-                })
-                .map_err(|_| "phase_round_worker")?;
-            workers.push(worker);
-        }
-        accumulate_chunk(grid, modulus, weights, first);
-        for worker in workers {
-            let cols = worker.join().map_err(|_| "phase_round_worker")?;
-            for (out, add) in grid.cols.iter_mut().zip(cols) {
-                for (total, count) in out.iter_mut().zip(add) {
-                    *total += count;
+    let n_workers = 8usize;
+    if rounds.len() >= n_workers {
+        let mut chunks = rounds.chunks(rounds.len().div_ceil(n_workers));
+        let first = chunks.next().ok_or("invalid_phase_round")?;
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for chunk in chunks {
+                let mut local = Grid::new(
+                    grid.n,
+                    grid.by_shape,
+                    grid.w_min,
+                    grid.w_max,
+                    grid.g_extra,
+                );
+                let worker = std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        accumulate_chunk(&mut local, modulus, weights, chunk);
+                        local.cols
+                    })
+                    .map_err(|_| "phase_round_worker")?;
+                workers.push(worker);
+            }
+            accumulate_chunk(grid, modulus, weights, first);
+            for worker in workers {
+                let cols = worker.join().map_err(|_| "phase_round_worker")?;
+                for (out, add) in grid.cols.iter_mut().zip(cols) {
+                    for (total, count) in out.iter_mut().zip(add) {
+                        *total += count;
+                    }
                 }
             }
-        }
+            Ok(())
+        })
+    } else if weights.len() >= n_workers {
+        let mut chunks = weights.chunks(weights.len().div_ceil(n_workers));
+        let first = chunks.next().ok_or("invalid_phase_round")?;
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for chunk in chunks {
+                let mut local = Grid::new(
+                    grid.n,
+                    grid.by_shape,
+                    grid.w_min,
+                    grid.w_max,
+                    grid.g_extra,
+                );
+                let worker = std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        accumulate_chunk(&mut local, modulus, chunk, rounds);
+                        local.cols
+                    })
+                    .map_err(|_| "phase_round_worker")?;
+                workers.push(worker);
+            }
+            accumulate_chunk(grid, modulus, first, rounds);
+            for worker in workers {
+                let cols = worker.join().map_err(|_| "phase_round_worker")?;
+                for (out, add) in grid.cols.iter_mut().zip(cols) {
+                    for (total, count) in out.iter_mut().zip(add) {
+                        *total += count;
+                    }
+                }
+            }
+            Ok(())
+        })
+    } else {
+        accumulate_chunk(grid, modulus, weights, rounds);
         Ok(())
-    })
+    }
 }
 
 fn accumulate_chunk(
     grid: &mut Grid,
     modulus: &BigUint,
-    weights: &[(BigUint, u64)],
+    weights: &[ReducedWeight],
     rounds: &[(&BigInt, u64)],
 ) {
     let top = grid.first + grid.cols.len() as u64;
@@ -700,9 +871,28 @@ fn accumulate_chunk(
         // A*w <= r*w*2^P/D < A*w + w, w < 2^(shift-64).
         // Only an all-ones guard limb can carry into the window.
         let a = (&r << (shift + top as usize)) / modulus;
-        for (w, m) in weights {
+        let a_rev = if use_packed {
+            let mut rev = vec![0u64; 1];
+            let mut ad = a.to_u64_digits();
+            ad.resize(guard + 4, 0);
+            rev.extend_from_slice(&ad);
+            rev.reverse();
+            rev
+        } else {
+            Vec::new()
+        };
+        for rw in weights {
+            let w = &rw.w;
+            let mult = u128::from(times) * u128::from(rw.mult);
+            if use_packed {
+                if let Some((lo, hi)) = middle_window(&a_rev, &rw.digits, guard) {
+                    let word = (u128::from(lo) | (u128::from(hi) << 64))
+                        & (u128::MAX >> (128 - top));
+                    batch.add(grid, word, mult);
+                    continue;
+                }
+            }
             let product = &a * w;
-            let mult = u128::from(times) * u128::from(*m);
             let mut limbs = product.iter_u64_digits();
             if limbs.nth(guard) == Some(u64::MAX) {
                 let z = (((&r * w) % modulus) << top) / modulus;
@@ -732,6 +922,20 @@ mod tests {
             (BigInt::from(314159265i64), BigUint::from(1_000_000_007u64), 13, 13, 4000),
             (BigInt::from(-271828182i64), BigUint::from(1_000_000_009u64), 13, 13, 3000),
         ]
+    }
+
+    #[test]
+    fn scale_bits_at_4398_is_the_default_and_other_widths_price() {
+        let leaves = sample_leaves();
+        let want = choose(&leaves, 4095, "1e-6", None).unwrap();
+        assert_eq!(choose_at(&leaves, 4095, "1e-6", None, 4398).unwrap(), want);
+        assert_eq!(reserve_at("1e-6", 4398).unwrap(), reserve("1e-6").unwrap());
+        for bits in [302u64 + 2 * 128, 8_800, 32_800] {
+            let got = choose_at(&leaves, 4095, "1e-6", None, bits).unwrap();
+            assert_eq!(got["W"], want["W"], "bits = {bits}");
+            let reserved: BigUint = got["reserved_units"].as_str().unwrap().parse().unwrap();
+            assert_eq!(reserved, reserve_at("1e-6", bits).unwrap());
+        }
     }
 
     #[test]

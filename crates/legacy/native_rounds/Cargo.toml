@@ -18,3 +18,4 @@ forshor-schema = { path = "../../forshor-schema" }
 method_rules = { path = "../../kernel/method_rules" }
 native_grow = { path = "../native_grow" }
 native_synthesis = { path = "../native_synthesis" }
+forshor-schema = { path = "../../forshor-schema" }

@@ -220,7 +220,7 @@ impl LeafSpec {
                     None => None,
                     Some(rv) => Some(
                         rv.as_u64()
-                            .filter(|&r| (1..=4096).contains(&r))
+                            .filter(|&r| (1..=forshor_schema::geometry::limits::R_CAP).contains(&r))
                             .ok_or("leaf_selector")?,
                     ),
                 };
@@ -796,7 +796,7 @@ struct AfAngle {
 
 impl AfAngle {
     fn new(mut num: BigInt, mut den: Nat, mut shift: i32) -> Result<Self> {
-        if den.is_zero() || num.bits() + den.bits() > 16_384 {
+        if den.is_zero() || num.bits() + den.bits() > forshor_schema::geometry::limits::MAX_AF_ANGLE_BITS {
             return Err("kick_census_or_limit");
         }
         if num.is_zero() {
@@ -3749,5 +3749,17 @@ mod tests {
         assert_eq!(ev["cost_basis"], "MODEL");
         let (ev, _, _) = price_leaf(&leaf(json!({"mixed_rounding": false, "fresh_rng": true})), 2).unwrap();
         assert_eq!(ev["cost_basis"], "BOUND");
+    }
+
+    #[test]
+    fn far_threshold_16384_rounds_no_saturation() {
+        for rounds in [32_767u64, 32_768] {
+            let original_rotations = rounds * (16_384 + 16_683);
+            let eps = 0.005 / original_rotations as f64;
+            for cap in 4..=32 {
+                let far = far_threshold(eps, cap);
+                assert!(far.is_some_and(|v| v < (1u128 << 62)), "cap={cap} far={far:?}");
+            }
+        }
     }
 }

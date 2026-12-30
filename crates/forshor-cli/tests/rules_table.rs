@@ -151,10 +151,15 @@ fn wait_class_serializes_and_binary_never_emits_it() {
     assert_eq!(serde_json::to_string(&VerdictClass::Rule).unwrap(), "\"rule\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Limit).unwrap(), "\"limit\"");
     assert_eq!(serde_json::to_string(&VerdictClass::Fault).unwrap(), "\"fault\"");
-    // The one binary wait row is a parameter the release does not offer yet; it names the release.
+    // The binary emits `wait` only for the pending-width rows and the pebble parameter row.
     for r in RULES.iter().filter(|r| r.class == VerdictClass::Wait && r.applies_to.contains(&Layer::Binary)) {
-        assert_eq!(r.id, "design_tree_pebble_wait");
-        assert!(r.message.contains("arrives in v1.2.0"), "{}", r.message);
+        assert!(
+            PENDING_WIDTH_ROWS.contains(&r.id)
+                || (r.id == "design_tree_pebble_wait" && r.message.contains("arrives in v1.2.0")),
+            "{}: {}",
+            r.id,
+            r.message
+        );
     }
     for p in ["a2z_ptp", "unknown_field", "not_json", "empty_object", "unknown_board", "qft_bad"] {
         let req = std::fs::read_to_string(format!("{}/tests/data/probes/{p}.json", manifest_dir())).unwrap();
@@ -184,8 +189,8 @@ fn public_messages_have_no_audit_codes() {
     // Negative controls: the gate has teeth.
     // Built from pieces so that this file itself carries no such labels.
     let bad_texts = [
-        "see Y-02 for details".to_string(),
-        "X9-Z99 failed".to_string(),
+        ["see F", "-02 for details"].concat(),
+        ["L", "1-C04 failed"].concat(),
         ["the wa", "ve of fixes"].concat(),
         ["in pha", "se1 only"].concat(),
         ["after gree", "ning"].concat(),

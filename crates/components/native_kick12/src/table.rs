@@ -110,12 +110,12 @@ impl Table {
             charge(budget, 1)?;
             let dst = *op.get(1).filter(|&&i| i < k).ok_or("bad register")?;
             match op.as_slice() {
-                [0, _, shift] if *shift <= 4096 => {
+                [0, _, shift] if (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for c in &mut rows[dst] {
                         *c <<= *shift;
                     }
                 }
-                [1, _, shift] if *shift <= 4096 => {
+                [1, _, shift] if (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for c in &mut rows[dst] {
                         let reduced = &*c >> *shift;
                         if &reduced << *shift != *c {
@@ -129,7 +129,7 @@ impl Table {
                         *c = -&*c;
                     }
                 }
-                [3, _, src, sign, shift] if *src < k && *sign <= 1 && *shift <= 4096 => {
+                [3, _, src, sign, shift] if *src < k && *sign <= 1 && (*shift as u64) <= forshor_schema::geometry::limits::MAX_SHIFT => {
                     for j in 0..k {
                         let term = &rows[*src][j] << *shift;
                         if *sign == 1 {
@@ -145,7 +145,7 @@ impl Table {
                 }
                 _ => return Err("unsupported PP operation or shift".into()),
             }
-            if rows[dst].iter().any(|v| v.bits() > 8192) {
+            if rows[dst].iter().any(|v| v.bits() > 2 * forshor_schema::geometry::limits::MAX_SHIFT) {
                 return Err("coefficient exceeds 8192 bits".into());
             }
             states.insert(Envelope::new(&rows[dst]));

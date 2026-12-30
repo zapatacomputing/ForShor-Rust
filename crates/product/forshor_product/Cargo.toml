@@ -10,8 +10,10 @@ path = "src/lib.rs"
 [features]
 default = []
 trap-legacy-fold = []
+panic_trap = []
 
 [dependencies]
+forshor-schema = { path = "../../forshor-schema" }
 guard = { path = "../../kernel/guard" }
 borrow_cost = { path = "../borrow_cost" }
 product_kernel = { path = "../../kernel/product_kernel" }

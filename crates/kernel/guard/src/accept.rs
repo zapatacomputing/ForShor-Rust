@@ -19,15 +19,17 @@ pub open spec fn bound(b:&InputBand, k:u8, triple:bool, tree:bool) -> bool {
 
 pub fn accept(bands:&[InputBand], ks:&[u8], ts:&[u64], tree:&[u32], explicit:bool,
               exact:bool, triple:bool, scratch:bool, sliced:bool, shave:bool,
-              graph:&[Node], ends:&[usize], starts:&[Vec<usize>], parents:&[(usize,usize)]) -> (ok:bool)
+              graph:&[Node], ends:&[usize], starts:&[Vec<usize>], parents:&[(usize,usize)],
+              root:u64) -> (ok:bool)
+    requires root <= tariffs::ARITH_WIDTH_BOUND,
     ensures ok ==> ({
         &&& exact && !(triple && explicit) && !(shave && (scratch || sliced))
         &&& 1 <= bands.len() == ks.len() == ts.len() <= 4096
         &&& forall |i:int| 0 <= i < bands.len() ==> bound(&bands[i],ks[i],triple,explicit)
         &&& forall |i:int| 1 <= i < ts.len() ==> ts[i-1] > #[trigger] ts[i]
         &&& if explicit {call_ensures(dispatch::tree_valid,(ks,tree),true)} else {tree.len()==0}
-        &&& graph.len()>0 && graph[0].width==2048 && graph[0].signed
-        &&& call_ensures(crate::graph_valid,(graph,ks,ts,tree,triple,shave),true)
+        &&& graph.len()>0 && graph[0].width==root && graph[0].signed
+        &&& call_ensures(crate::graph_valid,(graph,ks,ts,tree,triple,shave,root),true)
         &&& call_ensures(crate::layout_valid,(graph,tree,ends,starts),true)
         &&& call_ensures(crate::rooted,(graph,parents),true)
     }),
@@ -51,7 +53,7 @@ pub fn accept(bands:&[InputBand], ks:&[u8], ts:&[u64], tree:&[u32], explicit:boo
         if !b.proof.authorizes(k,triple,b.points.as_slice(),b.ops,b.key.as_slice()) {return false;}
         i += 1;
     }
-    crate::graph_valid(graph,ks,ts,tree,triple,shave)
+    crate::graph_valid(graph,ks,ts,tree,triple,shave,root)
         && crate::layout_valid(graph,tree,ends,starts)
         && crate::rooted(graph,parents)
 }

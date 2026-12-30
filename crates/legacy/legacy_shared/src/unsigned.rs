@@ -2,12 +2,11 @@
 //! Eliminates `include!("../../native_j5hybrid/src/unsigned.rs")` (`S2-ADV-13`).
 pub use crate::borrow_row::Band;
 use borrow_primitive::{compensation, taps};
+use forshor_schema::geometry::OrderFindingGeometry;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub type Result<T> = std::result::Result<T, String>;
-
-pub const WORK: u32 = 2347;
 
 #[derive(Clone, Copy, Default)]
 pub struct Counts {
@@ -176,7 +175,11 @@ impl Walk {
 /// For an already verified J5 request, cost unextended, unsigned AF rectangles
 /// without the J5 strip decomposition. The third input is external control;
 /// outputs are `(base_T, rotations)`.
-pub fn unsigned(request: &Value, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64, u64)>> {
+pub fn unsigned(
+    request: &Value,
+    geo: &OrderFindingGeometry,
+    calls: &[(u32, u32, bool)],
+) -> Result<Vec<(u64, u64)>> {
     if request["mode"] != "PhaseProduct"
         || request["overflow"] != "shave"
         || request.get("tree").is_some()
@@ -194,7 +197,7 @@ pub fn unsigned(request: &Value, calls: &[(u32, u32, bool)]) -> Result<Vec<(u64,
     calls
         .iter()
         .map(|&(x, z, controlled)| {
-            if x.min(z) == 0 || x.max(z) > WORK {
+            if x.min(z) == 0 || u64::from(x.max(z)) > geo.work_w {
                 return Err("unsigned hybrid rectangle out of range".into());
             }
             let counts = walk.child(x, z, false)?;

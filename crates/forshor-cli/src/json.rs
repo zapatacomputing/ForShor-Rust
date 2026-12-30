@@ -380,7 +380,7 @@ fn parse_strict_int(text: &str, bytes: &[u8], pos: &mut usize) -> Result<Value> 
         return Err("invalid_or_duplicate_json");
     }
     let tok = &text[start..*pos];
-    if tok == "-0" || tok.len() > 4096 {
+    if tok == "-0" || tok.len() > forshor_schema::geometry::limits::MAX_INT_TOKEN_DIGITS {
         return Err("invalid_or_duplicate_json");
     }
     // Retain arbitrary-precision integer tokens (e.g. `inv_cert` `i128` / large `points`)
@@ -903,5 +903,13 @@ mod tests {
         assert!(decode(&build_nested(255)).is_ok());
         // Depth 257 (1 object + 256 arrays) MUST fail closed!
         assert_eq!(decode(&build_nested(256)), Err("invalid_or_duplicate_json"));
+    }
+
+    #[test]
+    fn int_token_16384_bit_accepted_8193_digits_refused() {
+        let m = (num_bigint::BigUint::from(1u32) << 16383u32) + 1u32;
+        assert!(decode(format!("{{\"m\":{m}}}").as_bytes()).is_ok());
+        let too_long = format!("{{\"m\":1{}}}", "0".repeat(8192));
+        assert_eq!(decode(too_long.as_bytes()), Err("invalid_or_duplicate_json"));
     }
 }

@@ -8,6 +8,7 @@ pub mod borrow_row;
 pub mod census_product;
 pub mod census_table;
 pub mod classify;
+pub mod dims;
 pub mod precision;
 pub mod scaled_member;
 pub mod selection;
