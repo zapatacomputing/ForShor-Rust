@@ -416,8 +416,8 @@ checked.  A measured site (`measured_uncompute: true`) undoes each AND by measur
 `ANDs` gates, 4 T per AND.  A coherent site cannot measure and undoes each AND with a
 Toffoli: `2·ANDs` gates, 8 T per AND at the board's 4 T per Toffoli.  The binary bills
 both exactly that (`test_circuits_hwp.py`, against the component probe), and the
-measured site's rule row `leaf.hwp.measured_uncompute` has class `wait`: priced, not
-ranked until the measured kick leaf is proved in Lean.
+measured site's rule row `leaf.hwp.measured_uncompute` is rankable under the HWP leaf
+validator recorded in the release gate manifest.
 
 ---
 
