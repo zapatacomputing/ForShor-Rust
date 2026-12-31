@@ -43,7 +43,8 @@ def _run(req):
 
 
 def design(runs, *, n=2048, pp=NATIVE_PP, ptp=NATIVE_PTP, readout="semiclassical",
-           synthesis="ross_selinger", shifted_add=False, lookup=None, sites=None, readout_eps=None):
+           synthesis="ross_selinger", shifted_add=False, lookup=None, sites=None,
+           site_eps=None, readout_eps=None):
     body = {
         "schema": "forshor.windowed/v1",
         "n": n,
@@ -58,6 +59,8 @@ def design(runs, *, n=2048, pp=NATIVE_PP, ptp=NATIVE_PTP, readout="semiclassical
         "readout": readout,
         "synthesis": synthesis,
     }
+    if site_eps is not None:
+        body["site_eps"] = site_eps
     if readout_eps is not None:
         body["readout_eps"] = readout_eps
     return body
@@ -159,21 +162,66 @@ def test_catalog_only_at_the_pinned_widths():
     assert "pp/ptp policy site" in json.dumps(reply["refusal"])
 
 
+def _pp_template():
+    p = os.path.join(ROOT, "crates/forshor-cli/tests/data/design_pp_parity/requests/template_pp.json")
+    with open(p, "r", encoding="utf-8") as f:
+        return json.load(f)["request"]
+
+
+def _ptp_template():
+    p = os.path.join(ROOT, "crates/forshor-cli/tests/data/design_pp_parity/requests/template_ptp.json")
+    with open(p, "r", encoding="utf-8") as f:
+        return json.load(f)["request"]
+
+
 def test_a_modulus_above_the_certified_precisions_waits():
     # With pinned catalog sites at n=4096 (k=3, work_pad=67), the catalog refuses on width:
     reply = _run(request([(313, 26), (2, 27)], n=4096))
     assert reply.get("ok") is False
     assert reply["reason"] == "windowed_catalog_width"
-    # With policy sites, the binary waits on the policy-site seam (provider-level test checks kMin pricing):
+    # With policy sites and site_eps, the binary prices at kMin(4096)=3 with class="wait":
     policy_sites = {
-        "u1": {"policy": {"board": "ptp", "policy": {"leaf": "signed"}}},
-        "u2": {"policy": {"board": "pp", "policy": {"leaf": "signed"}}},
-        "u5": {"policy": {"board": "ptp", "policy": {"leaf": "signed"}}},
+        "u1": {"policy": {"board": "ptp", "policy": _ptp_template()}},
+        "u2": {"policy": {"board": "pp", "policy": _pp_template()}},
+        "u5": {"policy": {"board": "ptp", "policy": _ptp_template()}},
     }
-    reply_pol = _run(request([(313, 26), (2, 27)], n=4096, sites=policy_sites))
-    assert reply_pol.get("ok") is False
-    assert reply_pol["reason"] == "windowed_policy_site_pending"
+    eps = [{"num": "1", "den": "1000000"}] * 3
+    reply_pol = _run(request([(313, 26), (2, 27)], n=4096, sites=policy_sites, site_eps=eps))
+    assert reply_pol.get("ok") is True, reply_pol
+    assert reply_pol["reason"] == "windowed_precision_schedule_pending"
     assert reply_pol["class"] == "wait"
+    assert reply_pol["receipt"]["windowed"]["precision_schedule"]["k"] == 3
+
+
+def test_user_policy_sites_and_lookups_through_binary():
+    policy_sites = {
+        "u1": {"policy": {"board": "ptp", "policy": _ptp_template()}},
+        "u2": {"policy": {"board": "pp", "policy": _pp_template()}},
+        "u5": {"policy": {"board": "ptp", "policy": _ptp_template()}},
+    }
+    # Missing site_eps -> window_site_eps_required with suggested triple:
+    missing = _run(request(NATIVE_RUNS, sites=policy_sites))
+    assert missing.get("ok") is False
+    assert missing["reason"] == "window_site_eps_required"
+
+    eps = [{"num": "1", "den": "1000000"}] * 3
+    priced = _priced(NATIVE_RUNS, sites=policy_sites, site_eps=eps)
+    sites_block = priced["receipt"]["windowed"]["sites"]
+    assert sites_block["U2"]["peak"] == 5066
+    assert sites_block["U2"]["rotations"] == 265625
+    assert sites_block["U1"]["peak"] == 8042
+    assert sites_block["U5"]["peak"] == 8053
+
+    # Merged-window lookup and N-independent ANF lookups:
+    m_reply = _priced(NATIVE_RUNS, lookup={"merged": {}})
+    assert m_reply["receipt"]["windowed"]["lookup"]["27"]["kind"] == "merged_window"
+    for fam in ("rolling_anf", "bilinear_anf", "packed_zero_tail"):
+        a_reply = _priced(NATIVE_RUNS, lookup={"anf": {"family": fam}})
+        assert a_reply["receipt"]["windowed"]["lookup"]["27"]["kind"] == "anf_monomial"
+        assert a_reply["receipt"]["windowed"]["lookup"]["27"]["family"] == fam
+    bad_anf = _run(request(NATIVE_RUNS, lookup={"anf": {"family": "selective_skip"}}))
+    assert bad_anf.get("ok") is False
+    assert bad_anf["reason"] == "anf_n_dependent"
 
 
 def test_a_historical_head_is_refused_not_replayed():

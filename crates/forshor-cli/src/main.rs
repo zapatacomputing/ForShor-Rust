@@ -26,6 +26,7 @@ mod size;
 mod subroutine_cli;
 mod transforms;
 mod windowed_board;
+mod windowed_site;
 
 use crate::json::{object, tag, Result};
 use serde_json::{json, Value};
