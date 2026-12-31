@@ -143,14 +143,24 @@ fn rankable_iff_lean_and_build_sha() {
                 | "negation_method"
                 | "pool-delta-factor-one/v1"
                 | "pp_input_policy"
+                | "qft.mb_linear_a"
+                | "qft.mb_linear_b"
                 | "readout_route"
                 | "unknown_comparator"
+                | "width.geometry"
+                | "width.measured_hybrid"
+                | "width.peak"
         ) {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
         } else {
             !r.rankable && r.s4_build_sha256.is_none()
         }
     }));
+    assert_eq!(rule("qft.mb_linear_a").lean, Some("ForShor.Lowering.Tree.Node.MbQft.node_sound_mb_qft_a"));
+    assert_eq!(rule("qft.mb_linear_b").lean, Some("ForShor.Lowering.Tree.Node.MbQft.node_sound_mb_qft_b"));
+    assert_eq!(rule("width.geometry").lean, Some("ForShor.Lowering.Tree.width_geometry_universal"));
+    assert_eq!(rule("width.peak").lean, Some("ForShor.Lowering.Tree.peak_universal"));
+    assert_eq!(rule("width.measured_hybrid").lean, Some("ForShor.Lowering.Tree.measuredHybrid_universal"));
     assert_eq!(rule("leaf.uniform").lean, Some("node_sound_ptp_leaf_uniform"));
     assert_eq!(rule("product.controlled").lean, Some("node_sound_ppLeafCtrl,node_sound_ptp_ctrl"));
     assert_eq!(rule("shave.adder.gidney").lean, Some("node_sound_shave_gidney"));

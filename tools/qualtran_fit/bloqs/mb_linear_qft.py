@@ -155,18 +155,107 @@ class BitReversalSwapBloq(Bloq):
 
 
 @attrs.frozen
+class RawTruncatedChoiPrepBloq(Bloq):
+    """Truncated Choi state preparation (`p_bits = 2*b`, window `w0`) for Mode B breeding."""
+
+    p_bits: int
+    w0: int
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([Register("raw_choi", QUInt(self.p_bits))])
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        p = self.p_bits
+        w0 = self.w0
+        n_cp = (w0 * (2 * p - w0 + 1)) // 2
+        counts: Counter = Counter()
+        counts[Hadamard()] += 2 * p
+        counts[CZPowGate(exponent=1.0)] += p
+        cnot_pairs = max(0, n_cp - p)
+        if cnot_pairs > 0:
+            counts[CNOT()] += 2 * cnot_pairs
+        t_lit = (3 * (p - 1) if w0 >= 2 else 0) + 2
+        counts[TGate()] += t_lit
+        rot_cnt = 3 * max(0, n_cp - (2 * p - 1)) + 2 * max(0, p - 2)
+        if rot_cnt > 0:
+            counts[Rz(angle=math.pi / float(1 << max(2, w0)))] += rot_cnt
+        return counts
+
+
+@attrs.frozen
+class ExpanderSyndromeRoundBloq(Bloq):
+    """One Mode B expander syndrome-extraction + dyadic phase-correction breeding round."""
+
+    p_bits: int
+    m_batch: int
+    d_exp: int
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([Register("batch", QUInt(self.p_bits * self.m_batch))])
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        p = self.p_bits
+        m = self.m_batch
+        m_half = m // 2
+        p_m3 = max(0, p - 3)
+        counts: Counter = Counter()
+        counts[RawTruncatedChoiPrepBloq(p, self._w0_tag)] += 0
+        counts[GidneyAdderStepBloq(p)] += 3 * m + 4 * m * self.d_exp
+        counts[Hadamard()] += m_half * p
+        counts[MeasureZ()] += m * p
+        counts[TGate()] += m_half + m
+        if p_m3 > 0:
+            counts[Rz(angle=math.pi / 8.0)] += (m_half + m) * p_m3
+        return counts
+
+    @property
+    def _w0_tag(self) -> int:
+        return 1
+
+
+@attrs.frozen
+class BreedingRoundBloq(Bloq):
+    """One Mode B batch breeding round (`m` raw truncated Choi states + expander syndrome round)."""
+
+    p_bits: int
+    m_batch: int
+    w0: int
+    d_exp: int
+
+    @cached_property
+    def signature(self) -> Signature:
+        return Signature([Register("factory", QUInt(self.p_bits * self.m_batch))])
+
+    def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
+        counts: Counter = Counter()
+        counts[RawTruncatedChoiPrepBloq(self.p_bits, self.w0)] += self.m_batch
+        counts[ExpanderSyndromeRoundBloq(self.p_bits, self.m_batch, self.d_exp)] += 1
+        return counts
+
+
+@attrs.frozen
 class MbLinearQftBloq(Bloq):
     """Measurement-based linear-sized QFT gadget (`arXiv:2612.35432`) built from Fig. 2a and Fig. 2b."""
 
     n: int
     b: int
     mode: str = "a"
+    m: int = 128
+    w0: int = 8
+    d_exp: int = 12
 
     def __attrs_post_init__(self) -> None:
         if self.n < 2 or self.b < 1 or self.b > self.n:
             raise ValueError(f"invalid (n={self.n}, b={self.b})")
         if self.mode not in ("a", "direct_streaming", "b", "expander_breeding"):
             raise ValueError(f"unsupported mode {self.mode!r}")
+        if self.mode in ("b", "expander_breeding"):
+            if self.m < 4 or self.m % 4 != 0 or self.w0 < 1 or self.w0 > 2 * self.b or self.d_exp < 1:
+                raise ValueError(
+                    f"invalid Mode B parameters (m={self.m}, w0={self.w0}, d_exp={self.d_exp})"
+                )
 
     @cached_property
     def signature(self) -> Signature:
@@ -181,17 +270,23 @@ class MbLinearQftBloq(Bloq):
             rem -= w
         return widths
 
+    def _breeding_rounds(self, q_cop: int) -> int:
+        return (2 * q_cop + self.m - 1) // self.m
+
     def build_call_graph(self, ssa: SympySymbolAllocator) -> BloqCountDictT:
-        if self.mode not in ("a", "direct_streaming"):
-            raise NotImplementedError("Mode B requires batch breeding factory decomposition")
         blocks = self._block_partition()
         l_blk = len(blocks)
         q_cop = 2 * l_blk - 1
         p = 2 * self.b
         counts: Counter = Counter()
-        counts[ChoiBellPrepBloq(p)] += q_cop
+        if self.mode in ("a", "direct_streaming"):
+            counts[ChoiBellPrepBloq(p)] += q_cop
+        else:
+            counts[ChoiBellPrepBloq(p)] += self.m // 2
+            b_rnd = self._breeding_rounds(q_cop)
+            counts[BreedingRoundBloq(p, self.m, self.w0, self.d_exp)] += b_rnd
         counts[Fig2aCouplingBloq(self.b)] += q_cop
-        for idx, w in enumerate(blocks):
+        for w in blocks:
             counts[Fig2bBlockQftBloq(w, has_interblock_correction=True)] += 1
         counts[BitReversalSwapBloq(self.n)] += 1
         return counts
@@ -204,16 +299,23 @@ class MbLinearQftBloq(Bloq):
         adder_and_pairs = 0
         while frontier:
             bloq, mult = frontier.pop()
+            if mult == 0:
+                continue
             if isinstance(bloq, GidneyAdderStepBloq):
                 if bloq.width > 1:
                     adder_and_pairs += mult * (bloq.width - 1)
             cg = bloq.build_call_graph(ssa)
             for child, c_mult in cg.items():
                 total_m = mult * int(c_mult)
+                if total_m == 0:
+                    continue
                 if isinstance(
                     child,
                     (
                         ChoiBellPrepBloq,
+                        RawTruncatedChoiPrepBloq,
+                        ExpanderSyndromeRoundBloq,
+                        BreedingRoundBloq,
                         Fig2aCouplingBloq,
                         Fig2bBlockQftBloq,
                         GidneyAdderStepBloq,
@@ -230,7 +332,10 @@ class MbLinearQftBloq(Bloq):
         n_clifford = leaf_counts[Hadamard] + leaf_counts[CZPowGate] + leaf_counts[CNOT]
         n_meas = leaf_counts[MeasureZ]
         p = 2 * self.b
-        q_live = self.n + 7 * self.b + (p - 1)
+        if self.mode in ("a", "direct_streaming"):
+            q_live = self.n + 7 * self.b + (p - 1)
+        else:
+            q_live = self.n + 6 * self.m * self.b + 3 * self.b + (p - 1)
         return {
             "q_live": q_live,
             "n_tof_and": adder_and_pairs,

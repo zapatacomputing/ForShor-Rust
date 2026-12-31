@@ -4,11 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 const STEPS: [&str; 4] = ["step1", "step2", "step4", "step5"];
 const FAMILIES: [&str; 4] = ["data", "work", "scratch", "exponent"];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QftKind {
+    RossSelinger,
+    Catalytic,
+    MbLinearA,
+    MbLinearB,
+}
+
 struct Design<'a> {
     measured: bool,
     global: Option<&'a str>,
     methods: BTreeMap<&'static str, &'a str>,
-    replacements: BTreeMap<&'static str, (bool, N)>,
+    replacements: BTreeMap<&'static str, (QftKind, N)>,
     step_cutoffs: BTreeMap<&'static str, u64>,
 }
 impl<'a> Design<'a> {
@@ -69,7 +77,7 @@ impl<'a> Design<'a> {
                     if entry["backend"] == "catalytic" {
                         fields(entry, &["backend", "max_error", "max_leaf_bits"])?;
                         plan.replacements
-                            .insert(step, (true, cfg.ceiling(&entry["max_error"])?));
+                            .insert(step, (QftKind::Catalytic, cfg.ceiling(&entry["max_error"])?));
                         if let Some(cutoff) = entry.get("max_leaf_bits") {
                             plan.step_cutoffs.insert(step, nat(cutoff)?);
                         }
@@ -89,7 +97,7 @@ impl<'a> Design<'a> {
         fields(qft, &FAMILIES)?;
         for family in FAMILIES {
             let Some(f) = qft.get(family) else { continue };
-            fields(f, &["backend", "target", "rotation_backend", "max_error"])?;
+            fields(f, &["backend", "target", "rotation_backend", "max_error", "expander_cert"])?;
             if family == "exponent" && measured {
                 return Err("inactive exponent IQFT".into());
             }
@@ -99,12 +107,14 @@ impl<'a> Design<'a> {
                     continue;
                 }
             }
-            let catalyst = match f["backend"].as_str() {
-                Some("catalytic") => true,
-                Some(RS) => false,
+            let kind = match f["backend"].as_str() {
+                Some("catalytic") => QftKind::Catalytic,
+                Some("mb_linear_a") => QftKind::MbLinearA,
+                Some("mb_linear_b") => QftKind::MbLinearB,
+                Some(RS) => QftKind::RossSelinger,
                 _ => return Err("unsupported QFT backend".into()),
             };
-            if catalyst && plan.methods.get(family).is_some_and(|m| *m != RS) {
+            if kind == QftKind::Catalytic && plan.methods.get(family).is_some_and(|m| *m != RS) {
                 return Err("R:fallback-catalytic".into());
             }
             let allowance = match f["target"].as_str() {
@@ -112,8 +122,8 @@ impl<'a> Design<'a> {
                 Some("exact") if f.get("max_error").is_none() => N::zero(),
                 _ => return Err("QFT target/ceiling".into()),
             };
-            if catalyst || !allowance.is_zero() {
-                plan.replacements.insert(family, (catalyst, allowance));
+            if kind != QftKind::RossSelinger || !allowance.is_zero() {
+                plan.replacements.insert(family, (kind, allowance));
             }
         }
         Ok(plan)
@@ -258,24 +268,80 @@ fn census(row: &V, plan: &Design, cfg: &PoolCfg, geom: &RowGeometry) -> Result<V
             site.native = site.rotations != 0;
             site.gradient = nat(&change["W"])?;
             site.workspace = nat(&change["workspace"])?;
-        } else if let Some((catalytic, allowance)) = plan.replacements.get(name) {
+        } else if let Some((kind, allowance)) = plan.replacements.get(name) {
             let w = site.width;
-            let d = depth(cfg, w, count, allowance);
-            if d < 4 {
-                return Err("insufficient QFT depth".into());
-            }
-            let k = d - 1;
-            let controlled = k * (2 * w - k - 1) / 2;
             site.native = false;
-            if *catalytic {
-                site.gradient = d;
-                site.workspace = 2 * k;
-                site.base = 8 * controlled * count;
-                site.rotations = 0;
-            } else {
-                site.workspace = 1;
-                site.base = (4 * controlled + w - 2) * count;
-                site.rotations = (controlled - (w - 1) - (w - 2)) * count;
+            match kind {
+                QftKind::Catalytic | QftKind::RossSelinger => {
+                    let d = depth(cfg, w, count, allowance);
+                    if d < 4 {
+                        return Err("insufficient QFT depth".into());
+                    }
+                    let k = d - 1;
+                    let controlled = k * (2 * w - k - 1) / 2;
+                    if *kind == QftKind::Catalytic {
+                        site.gradient = d;
+                        site.workspace = 2 * k;
+                        site.base = 8 * controlled * count;
+                        site.rotations = 0;
+                    } else {
+                        site.workspace = 1;
+                        site.base = (4 * controlled + w - 2) * count;
+                        site.rotations = (controlled - (w - 1) - (w - 2)) * count;
+                    }
+                }
+                QftKind::MbLinearA | QftKind::MbLinearB => {
+                    let mode_b = *kind == QftKind::MbLinearB;
+                    let exact_b = w.div_ceil(2).max(2);
+                    let mut chosen = exact_b;
+                    let factor = &cfg.pi * 2u32 * count;
+                    for cand in 2..=w.min(256).max(2) {
+                        let l_blk = w.div_ceil(cand);
+                        let lm2 = l_blk.saturating_sub(2);
+                        let trunc = (&factor * lm2) >> cand;
+                        let fact = if mode_b { N::from(1u32) } else { N::zero() };
+                        if trunc + fact <= *allowance {
+                            chosen = cand;
+                            break;
+                        }
+                    }
+                    let p = 2 * chosen;
+                    let l_blk = w.div_ceil(chosen);
+                    let q_cop = 2 * l_blk - 1;
+                    let a_last = w - (l_blk - 1) * chosen;
+                    let tele_tof = 2 * q_cop * (p - 1) + (l_blk - 1) * (chosen - 1) + a_last.saturating_sub(1);
+                    let (m, w0, d_exp) = (128u64, 8u64.min(p), 12u64);
+                    let b_rnd = if mode_b { (2 * q_cop).div_ceil(m) } else { 0 };
+                    let breed_tof = if mode_b { b_rnd * (3 * m + 4 * m * d_exp) * (p - 1) } else { 0 };
+                    let n_tof_and = tele_tof + breed_tof;
+                    let n_ideal = if mode_b { m / 2 } else { q_cop };
+                    let ideal_t = n_ideal * 3 * (p - 1);
+                    let ideal_r = n_ideal * 3 * ((p - 1) * p.saturating_sub(2) / 2);
+                    let (breed_t, breed_r) = if mode_b {
+                        let bm = b_rnd * m;
+                        let bm_half = b_rnd * (m / 2);
+                        let n_cp = w0 * (2 * p - w0 + 1) / 2;
+                        let raw_t = (if w0 >= 2 { 3 * (p - 1) } else { 0 }) + 2;
+                        let raw_r = 3 * n_cp.saturating_sub(2 * p - 1) + 2 * p.saturating_sub(2);
+                        let p_m3 = p.saturating_sub(3);
+                        (bm * raw_t + bm_half + bm, bm * raw_r + (bm_half + bm) * p_m3)
+                    } else {
+                        (0, 0)
+                    };
+                    let tele_r = 4 * (l_blk - 1) * chosen.saturating_sub(2)
+                        + 4 * a_last.saturating_sub(2)
+                        + (l_blk - 1) * chosen.saturating_sub(3)
+                        + a_last.saturating_sub(3);
+                    let tele_t = 4 * (l_blk - 1) * u64::from(chosen >= 2)
+                        + 4 * u64::from(a_last >= 2)
+                        + (l_blk - 1) * u64::from(chosen >= 3)
+                        + u64::from(a_last >= 3);
+                    let per_base = 4 * n_tof_and + ideal_t + breed_t + tele_t;
+                    let per_rot = ideal_r + breed_r + tele_r;
+                    site.workspace = if mode_b { 6 * m * chosen + 3 * chosen + (p - 1) } else { 7 * chosen + (p - 1) };
+                    site.base = per_base * count;
+                    site.rotations = per_rot * count;
+                }
             }
         }
         sites.push(site);
@@ -489,7 +555,7 @@ pub(super) fn price(req: &V, sub: &V, row: &V, leaf: Option<&str>, cfg: &PoolCfg
         && plan
             .replacements
             .get("exponent")
-            .is_some_and(|(cat, _)| *cat)
+            .is_some_and(|(kind, _)| *kind == QftKind::Catalytic)
     {
         return Err("R:fallback-catalytic: no exponent rotations".into());
     }

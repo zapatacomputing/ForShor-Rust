@@ -1960,6 +1960,9 @@ pub fn assemble_hrs_ext(
             Choice::Classic(_) | Choice::Ct { .. } => Err("duplicate_transform_owner"),
             Choice::Band {
                 allowance: Some(_), ..
+            }
+            | Choice::MbLinear {
+                allowance: Some(_), ..
             } => Err("stacked_cut"),
             _ => Ok(()),
         }
@@ -2135,7 +2138,7 @@ pub fn assemble_hrs_ext(
                 let k = kernels.get_mut(site.role).unwrap();
                 let req = &roles[site.role];
                 let eff_calls = match ch {
-                    Choice::Band { .. } => family_calls,
+                    Choice::Band { .. } | Choice::MbLinear { .. } => family_calls,
                     _ => site_calls,
                 };
                 if let Some((unit, _res, bnd, rsv, cat, param, ch_val)) =
@@ -2154,7 +2157,7 @@ pub fn assemble_hrs_ext(
                     site.fourier_tag = Some(json!({"role": f_role, "parameter": param}));
                     f_catalyst = f_catalyst.max(cat);
                     match ch {
-                        Choice::Band { .. } => {
+                        Choice::Band { .. } | Choice::MbLinear { .. } => {
                             // Scale omitted bound by site_calls / family_calls; reserve once per family
                             f_omitted += (bnd * site_calls + (family_calls - 1)) / family_calls;
                             if !role_reserved_added {

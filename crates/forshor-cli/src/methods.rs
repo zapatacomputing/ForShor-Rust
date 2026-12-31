@@ -358,18 +358,28 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
         let q = match families.get(*name) {
             None => &none,
             Some(v) => {
-                let q = object(v, &["target", "backend", "max_error", "rotation_backend"])?;
+                let q = object(v, &["target", "backend", "max_error", "rotation_backend", "expander_cert"])?;
                 if q.is_empty() || q.contains_key("backend") != q.contains_key("target") {
                     return Err("family_shape");
                 }
                 q
             }
         };
-        let cat = match tag(q, "backend", "ross_selinger")? {
-            "ross_selinger" => false,
+        let backend_name = tag(q, "backend", "ross_selinger")?;
+        let cat = match backend_name {
+            "ross_selinger" | "mb_linear_a" | "mb_linear_b" => false,
             "catalytic" => true,
             _ => return Err("qft_backend"),
         };
+        if q.contains_key("expander_cert") && backend_name != "mb_linear_b" {
+            return Err("family_shape");
+        }
+        if let Some(cert_v) = q.get("expander_cert") {
+            let cert: forshor_schema::ExpanderCert =
+                serde_json::from_value(cert_v.clone()).map_err(|_| "E:mb-qft-no-certificate")?;
+            forshor_provider_mb_linear_qft::verify_expander_cert(&cert)
+                .map_err(|_| "E:mb-qft-no-certificate")?;
+        }
         let approx = match tag(q, "target", "exact")? {
             "exact" => false,
             "approximate" => true,
@@ -394,7 +404,7 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
             }
         }
         let driver_name = if *name == "data" { "dataCarry" } else { name };
-        if drivers.contains_key(driver_name) && (approx || cat) {
+        if drivers.contains_key(driver_name) && (approx || cat || matches!(backend_name, "mb_linear_a" | "mb_linear_b")) {
             return Err("stacked_driver");
         }
         if drivers.contains_key(driver_name) && !hybrid && method > 1 {
@@ -423,7 +433,7 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
             .into_iter()
             .filter_map(|k| slots.get(k).map(|v| (k.to_owned(), v.clone())))
             .collect();
-        let native = !cat && !approx && replacement.is_none();
+        let native = !cat && !matches!(backend_name, "mb_linear_a" | "mb_linear_b") && !approx && replacement.is_none();
         let twiddle = if *name == "exponent" {
             method_rules::exponent_owner(measured, method, leaf, global)
                 .ok_or("inactive_or_conflicting_family")?
@@ -443,10 +453,11 @@ pub fn resolve(selected: &Value, board: u8, product: &Value, shave: bool) -> Res
         } else {
             "reference"
         };
-        roles.insert(name.to_string(),json!({"family_backend":if cat {"catalytic"} else {"ross_selinger"},
+        roles.insert(name.to_string(),json!({"family_backend":backend_name,
             "family_target":if approx {"approximate"} else {"exact"},
             "effective":if replacement.is_some() {"driver"} else if cut || (*name=="comparator" && scaled!="A") {"per_member"}
-                else if cat {"catalytic"} else if approx {"banded"} else {"native"},
+                else if cat {"catalytic"} else if matches!(backend_name, "mb_linear_a" | "mb_linear_b") {backend_name}
+                else if approx {"banded"} else {"native"},
             "driver":replacement,"overridden_slots":members,
             "scaled_member":if *name=="comparator" && scaled!="A" {Some(scaled)}else{None},
             "approximation_scope":if *name=="comparator" && approx {Some("unscaled_members_only")}else{None},

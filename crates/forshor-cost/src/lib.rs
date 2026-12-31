@@ -25,3 +25,29 @@ pub use cost::{Cost, ErrorItem, LeafItem};
 pub use decode_comp_plan::decode_comp_plan;
 pub use forshor_schema::rotation_pricing;
 pub use subroutine_ir::{emit_subroutine_ir_v2, DefaultSubroutineIrEmitter};
+
+// Compile-time link tying the Verus arithmetic width and shift bounds to the shared geometry limits.
+const _: () = assert!(
+    forshor_schema::geometry::limits::MAX_ROOT_WIDTH == tariffs::ARITH_WIDTH_BOUND
+        && forshor_schema::geometry::limits::MAX_SHIFT == forshor_schema::geometry::MAX_SHIFT_BITS
+        && forshor_kernel_op_ir::MAX_OP_WIDTH_BITS >= forshor_schema::geometry::limits::MAX_ROOT_WIDTH
+);
+
+#[cfg(test)]
+mod width_bound_tests {
+    #[test]
+    fn kernel_bounds_match_geometry_limits() {
+        assert_eq!(
+            forshor_schema::geometry::limits::MAX_ROOT_WIDTH,
+            tariffs::ARITH_WIDTH_BOUND
+        );
+        assert_eq!(
+            forshor_schema::geometry::limits::MAX_SHIFT,
+            forshor_schema::geometry::MAX_SHIFT_BITS
+        );
+        assert!(
+            forshor_kernel_op_ir::MAX_OP_WIDTH_BITS
+                >= forshor_schema::geometry::limits::MAX_ROOT_WIDTH
+        );
+    }
+}

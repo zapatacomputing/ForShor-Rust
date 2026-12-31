@@ -347,6 +347,35 @@ pub fn round_expected_t_sites_once(site_t: &Rational, n_sites: u64) -> Result<(R
     Ok((total_exact, t_ceil))
 }
 
+/// Validate an `ExpanderCert` through the live Verus `expander_check::verify_expander` kernel.
+pub fn verify_expander_cert(cert: &ExpanderCert) -> Result<(), Refusal> {
+    let (flat, m_usize, n_checks) = cert.to_flat_matrix()?;
+    let exp_code = verify_expander(
+        &flat,
+        m_usize,
+        n_checks,
+        cert.s_max as usize,
+        cert.d,
+        cert.gamma_num,
+        cert.gamma_den,
+    );
+    if exp_code == EXPANDER_CHECK_LIMIT {
+        return Err(Refusal::new(
+            "E:mb-qft-param-range",
+            RefusalClass::Limit,
+            "Verus expander_check subset enumeration exceeded 2^32 steps",
+        ));
+    }
+    if exp_code != EXPANDER_CHECK_OK || exp_code == EXPANDER_CHECK_INVALID {
+        return Err(Refusal::new(
+            "E:mb-qft-no-certificate",
+            RefusalClass::Rejection,
+            "Verus expander_check rejected expander_cert expansion inequality",
+        ));
+    }
+    Ok(())
+}
+
 /// Isolated Layer-2 QFT provider for `arXiv:2612.35432v2` backed live by `forshor-kernel-mb-linear-qft`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MbLinearQftProvider;
@@ -1032,9 +1061,10 @@ impl MbLinearQftProvider {
                 let _ = exact_ledger_below(&tot, &pool_d);
             }
         }
-        // Options qft.mb_linear_a / qft.mb_linear_b do not rank until Task 27 lands, and
-        // the 2609 constant-overhead compiler (AsymptoticModel) never ranks permanently.
-        let ranked = false;
+        // Per-rotation certified Mode A and verified-expander Mode B rank (`ranked = true`),
+        // while the 2609 constant-overhead compiler (`AsymptoticModel`) and unverified/formula modes never rank.
+        let ranked = compile_u8 == COMPILE_PER_ROTATION_CERTIFIED
+            && ceiling_grade == AssuranceGrade::S5;
 
         Ok(MbLinearQftEvalOutput {
             provider_id: MB_LINEAR_QFT_PROVIDER_ID.to_string(),

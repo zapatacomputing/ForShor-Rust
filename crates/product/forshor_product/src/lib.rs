@@ -28,6 +28,11 @@ pub use forshor_schema::{AdderChoice, PricedAdder};
 pub use tariffs::{signed_shell, triple_leaf_need};
 pub use wire::{AfNodeCfg, InvCert, KickForm, Overflow, OverflowSpec, SlicePolicy};
 
+const _: () = assert!(
+    forshor_schema::geometry::limits::MAX_ROOT_WIDTH == tariffs::ARITH_WIDTH_BOUND
+        && forshor_schema::geometry::limits::MAX_SHIFT == product_kernel::ARITH_SHIFT_BOUND
+);
+
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde_json::{json, Value};
