@@ -15,11 +15,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use transforms::Scale;
 
+#[derive(Clone, Debug)]
 pub enum Choice {
     Native,
     Classic(u64),
     Ct { t: u64, arithmetic: bool },
     Band { catalytic: bool, allowance: Option<(BigUint, u32)> },
+    MbLinear { mode_b: bool, allowance: Option<(BigUint, u32)> },
 }
 
 fn number(value: &Value, key: &str) -> Result<u64, String> {
@@ -55,18 +57,44 @@ pub fn parse(value: &Value) -> Result<Choice, String> {
             _ => Err("unknown driver or stacked fields".into()),
         };
     }
-    let catalytic = match value["backend"].as_str() {
-        Some("ross_selinger") => false,
-        Some("catalytic") => true,
-        _ => return Err("unsupported QFT backend".into()),
-    };
-    match (value["target"].as_str(), fields) {
-        (Some("exact"), 2) if !catalytic => Ok(Choice::Native),
-        (Some("exact"), 2) => Ok(Choice::Band { catalytic, allowance: None }),
-        (Some("approximate"), 3) => Ok(Choice::Band {
-            catalytic, allowance: Some(allowance(&value["max_error"])?),
-        }),
-        _ => Err("unknown QFT target or stacked fields".into()),
+    match value["backend"].as_str() {
+        Some("mb_linear_a" | "mb_linear_b") => {
+            let mode_b = value["backend"] == "mb_linear_b";
+            let has_cert = value.get("expander_cert").is_some();
+            if has_cert && !mode_b {
+                return Err("unknown QFT target or stacked fields".into());
+            }
+            if let Some(cert) = value.get("expander_cert") {
+                if !cert.is_object()
+                    || cert.get("m").and_then(Value::as_u64).is_none_or(|m| m < 4 || m % 4 != 0)
+                    || cert.get("d").and_then(Value::as_u64).is_none_or(|d| d == 0)
+                    || cert.get("h_rows").and_then(Value::as_array).is_none_or(Vec::is_empty)
+                {
+                    return Err("E:mb-qft-no-certificate".into());
+                }
+            }
+            let base_fields = fields - usize::from(has_cert);
+            match (value["target"].as_str(), base_fields) {
+                (Some("exact"), 2) => Ok(Choice::MbLinear { mode_b, allowance: None }),
+                (Some("approximate"), 3) => Ok(Choice::MbLinear {
+                    mode_b,
+                    allowance: Some(allowance(&value["max_error"])?),
+                }),
+                _ => Err("unknown QFT target or stacked fields".into()),
+            }
+        }
+        Some("ross_selinger" | "catalytic") => {
+            let catalytic = value["backend"] == "catalytic";
+            match (value["target"].as_str(), fields) {
+                (Some("exact"), 2) if !catalytic => Ok(Choice::Native),
+                (Some("exact"), 2) => Ok(Choice::Band { catalytic, allowance: None }),
+                (Some("approximate"), 3) => Ok(Choice::Band {
+                    catalytic, allowance: Some(allowance(&value["max_error"])?),
+                }),
+                _ => Err("unknown QFT target or stacked fields".into()),
+            }
+        }
+        _ => Err("unsupported QFT backend".into()),
     }
 }
 

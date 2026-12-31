@@ -70,6 +70,22 @@ class TestMbLinearQftBloq(unittest.TestCase):
         delta = {k: composed[k] - expected_receipt[k] for k in expected_receipt}
         self.assertEqual(delta, {k: 0 for k in expected_receipt}, f"non-zero delta: {delta}")
 
+    def test_crosscheck_mode_b_n2048_delta_zero(self) -> None:
+        """Composed counts of `MbLinearQftBloq(2048, 32, 'b', m=128, w0=8, d_exp=12)` match the Mode B receipt with delta = 0."""
+        bloq = MbLinearQftBloq(2048, 32, "b", m=128, w0=8, d_exp=12)
+        composed = bloq.composed_resource_tally()
+        # Verus kernel receipt for Mode B at (n=2048, b=32, p=64, L=64, Q=127, m=128, B=2, w0=8, d=12):
+        expected_receipt = {
+            "q_live": 26783,
+            "n_tof_and": 840514,
+            "n_t_lit": 61696,
+            "n_rot": 713856,
+            "n_clifford": 5606346,
+            "n_meas": 34688,
+        }
+        delta = {k: composed[k] - expected_receipt[k] for k in expected_receipt}
+        self.assertEqual(delta, {k: 0 for k in expected_receipt}, f"non-zero delta: {delta}")
+
 
 if __name__ == "__main__":
     unittest.main()

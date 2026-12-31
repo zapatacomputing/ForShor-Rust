@@ -124,8 +124,55 @@ impl Scale {
                 out.declaration = Some(reserve);
                 Ok(out)
             }
+            Choice::MbLinear { mode_b, allowance } => {
+                let reserve = match allowance {
+                    Some((units, scale)) => (&self.unit / BigUint::from(10u32).pow(scale)) * units,
+                    None => BigUint::zero(),
+                };
+                let tail = |b: u64| self.mb_linear_tail(w, b, calls, mode_b);
+                let exact_b = w.div_ceil(2).max(2);
+                let mut chosen = exact_b;
+                let scan_hi = w.min(256).max(2);
+                for cand in 2..=scan_hi {
+                    if tail(cand) <= reserve {
+                        chosen = cand;
+                        break;
+                    }
+                }
+                let bnd = tail(chosen);
+                if bnd > reserve {
+                    return Err("transform_ceiling".into());
+                }
+                let (base_t, rots, ws) = mb_linear_cost(w, chosen, mode_b);
+                Ok(Replacement {
+                    parameter: chosen,
+                    base: BigUint::from(base_t),
+                    rotations: BigUint::from(rots),
+                    bound: bnd,
+                    declaration: Some(reserve),
+                    catalyst: 0,
+                    workspace: ws,
+                    serial: ws,
+                    ..Replacement::default()
+                })
+            }
             Choice::Ct { t, arithmetic } => self.ct(request, w, calls, t, arithmetic, grow),
         }
+    }
+
+    pub fn mb_linear_tail(&self, w: u64, b: u64, calls: u64, mode_b: bool) -> BigUint {
+        let l_blk = w.div_ceil(b.max(1));
+        let lm2 = l_blk.saturating_sub(2);
+        let trunc = (&self.pi_twice >> b) * lm2 * calls;
+        if !mode_b {
+            return trunc;
+        }
+        let q_cop = 2 * l_blk - 1;
+        let b_rnd = (2 * q_cop).div_ceil(128);
+        let p = 2 * b;
+        // Mode B Lemma 4.6 factory decay bound at (w0=8, m=128, tau=1/16): 4*B*p*e^{-kappa*m} <= B*p*10^-24.
+        let factory = (&self.unit / BigUint::from(10u32).pow(24)) * (b_rnd * p * calls);
+        trunc + factory.max(BigUint::from(1u32))
     }
 
     // Both drivers keep the same high-bit rectangles. Group equal nodes,
@@ -225,6 +272,73 @@ fn cost(w: u64, k: u64, catalytic: bool) -> Replacement {
         serial: workspace,
         ..Replacement::default()
     }
+}
+
+/// Exact per-call `(base_T, rotations, workspace)` for `MbLinearQft(w, b, mode_b)`
+/// matching `forshor-kernel-mb-linear-qft::{mb_qft_gate_counts_checked, mb_qft_q_live_checked}`.
+pub fn mb_linear_cost(w: u64, b: u64, mode_b: bool) -> (u128, u128, u64) {
+    let b = b.clamp(1, w.max(1));
+    let p = 2 * b;
+    let l_blk = w.div_ceil(b);
+    let q_cop = 2 * l_blk - 1;
+    let a_last = w - (l_blk - 1) * b;
+    let p128 = u128::from(p);
+    let b128 = u128::from(b);
+    let l128 = u128::from(l_blk);
+    let q128 = u128::from(q_cop);
+    let al128 = u128::from(a_last);
+    let a_2b = p128.saturating_sub(1);
+    let a_b = b128.saturating_sub(1);
+    let a_al = al128.saturating_sub(1);
+    let tele_tof = 2 * q128 * a_2b + (l128 - 1) * a_b + a_al;
+    let (m128, w128, d128): (u128, u128, u128) = (128, 8.min(p128), 12);
+    let br128 = if mode_b {
+        (2 * q128).div_ceil(m128)
+    } else {
+        0
+    };
+    let breed_tof = if mode_b {
+        br128 * (3 * m128 + 4 * m128 * d128) * a_2b
+    } else {
+        0
+    };
+    let n_tof_and = tele_tof + breed_tof;
+    let n_ideal = if mode_b { m128 / 2 } else { q128 };
+    let ideal_t_lit = n_ideal * 3 * (p128 - 1);
+    let ideal_rot = n_ideal * 3 * ((p128 - 1) * p128.saturating_sub(2) / 2);
+    let (breed_t_lit, breed_rot) = if mode_b {
+        let bm = br128 * m128;
+        let bm_half = br128 * (m128 / 2);
+        let n_cp = w128 * (2 * p128 - w128 + 1) / 2;
+        let raw_t_lit_each = (if w128 >= 2 { 3 * (p128 - 1) } else { 0 }) + 2;
+        let raw_rot_each =
+            3 * n_cp.saturating_sub(2 * p128 - 1) + 2 * p128.saturating_sub(2);
+        let p_m3 = p128.saturating_sub(3);
+        (
+            bm * raw_t_lit_each + bm_half + bm,
+            bm * raw_rot_each + (bm_half + bm) * p_m3,
+        )
+    } else {
+        (0, 0)
+    };
+    let b_m2 = b128.saturating_sub(2);
+    let b_m3 = b128.saturating_sub(3);
+    let al_m2 = al128.saturating_sub(2);
+    let al_m3 = al128.saturating_sub(3);
+    let tele_rot = 4 * (l128 - 1) * b_m2 + 4 * al_m2 + (l128 - 1) * b_m3 + al_m3;
+    let tele_t_lit = 4 * (l128 - 1) * u128::from(b >= 2)
+        + 4 * u128::from(a_last >= 2)
+        + (l128 - 1) * u128::from(b >= 3)
+        + u128::from(a_last >= 3);
+    let n_t_lit = ideal_t_lit + breed_t_lit + tele_t_lit;
+    let n_rot = ideal_rot + breed_rot + tele_rot;
+    let base_t = 4 * n_tof_and + n_t_lit;
+    let ws = if mode_b {
+        6 * 128 * b + 3 * b + (p - 1)
+    } else {
+        7 * b + (p - 1)
+    };
+    (base_t, n_rot, ws)
 }
 
 impl Replacement {

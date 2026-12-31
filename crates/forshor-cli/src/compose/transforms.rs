@@ -243,6 +243,9 @@ impl Selection {
                                 }
                                 native_driver12::Choice::Band {
                                     allowance: Some(_), ..
+                                }
+                                | native_driver12::Choice::MbLinear {
+                                    allowance: Some(_), ..
                                 } => return Err("stacked_cut"),
                                 _ => {}
                             }

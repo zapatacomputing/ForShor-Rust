@@ -19,7 +19,7 @@ const ABSENT: &str = "phase_product_input_absent";
 /// Product-request keys that only a compose module's own leaf pricing reads.
 const COMPOSE_LEAF_KEYS: [&str; 4] = ["leaf_method", "max_error", "max_leaf_bits", "rest"];
 /// The keys a `pp`/`full` submission may carry (as the binary's planner accepts).
-const SUBMISSION_KEYS: [&str; 8] = [
+const SUBMISSION_KEYS: [&str; 10] = [
     "board",
     "head",
     "request",
@@ -28,6 +28,8 @@ const SUBMISSION_KEYS: [&str; 8] = [
     "experiment",
     "power_order",
     "delta",
+    "sizes",
+    "widths_n",
 ];
 
 /// A refusal in the binary's own shape: stage, state and reason.
@@ -288,6 +290,66 @@ pub fn program_digest(pp_req: &Value) -> std::result::Result<String, Refusal> {
     Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
 }
 
+fn fold_width_scope(base_digest: String, doc: &Value) -> std::result::Result<String, Refusal> {
+    let widths_n = match doc.get("widths_n") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::Array(arr)) => {
+            if arr.is_empty() || arr.len() > 16 {
+                return Err("schema".into());
+            }
+            let mut prev = 0u64;
+            let mut out = Vec::with_capacity(arr.len());
+            for v in arr {
+                let n = v.as_u64().ok_or("width_out_of_range")?;
+                if !(u64::from(forshor_schema::geometry::MIN_N)
+                    ..=u64::from(forshor_schema::geometry::MAX_N))
+                    .contains(&n)
+                {
+                    return Err("width_out_of_range".into());
+                }
+                if n == u64::from(forshor_schema::geometry::PRIMARY_N) || n <= prev {
+                    return Err("schema".into());
+                }
+                prev = n;
+                out.push(json!(n));
+            }
+            Value::Array(out)
+        }
+        Some(_) => return Err("schema".into()),
+    };
+    let sizes_n = match doc.get("sizes") {
+        Some(Value::Array(arr)) if arr.len() == 1 => {
+            if let Some(n) = arr[0].get("n").and_then(Value::as_u64) {
+                if !(u64::from(forshor_schema::geometry::MIN_N)
+                    ..=u64::from(forshor_schema::geometry::MAX_N))
+                    .contains(&n)
+                {
+                    return Err("width_out_of_range".into());
+                }
+                if n != u64::from(forshor_schema::geometry::PRIMARY_N) {
+                    json!(n)
+                } else {
+                    Value::Null
+                }
+            } else {
+                Value::Null
+            }
+        }
+        _ => Value::Null,
+    };
+    if widths_n.is_null() && sizes_n.is_null() {
+        return Ok(base_digest);
+    }
+    let scoped = json!({
+        "base_digest": base_digest,
+        "n": sizes_n,
+        "widths_n": widths_n,
+    });
+    let mut text = String::new();
+    canonical(&scoped, &mut text)?;
+    Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
+}
+
 /// Sole-argument mode: a submission or compose design on stdin, one line of
 /// canonical JSON on stdout (the digest, or a refusal in the binary's shape).
 pub fn run(raw: &[u8]) -> Value {
@@ -299,7 +361,8 @@ pub fn run(raw: &[u8]) -> Value {
             reason: v["reason"].as_str().unwrap_or("schema").to_owned(),
         })?;
         let pp_input = pp_input_of(&doc)?;
-        let digest = program_digest(&pp_input)?;
+        let base_digest = program_digest(&pp_input)?;
+        let digest = fold_width_scope(base_digest, &doc)?;
         Ok(json!({"schema": DIGEST_SCHEMA, "digest": digest, "pp_input": pp_input}))
     };
     attempt().unwrap_or_else(|r| r.to_json())

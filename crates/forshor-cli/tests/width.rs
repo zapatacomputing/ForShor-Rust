@@ -810,7 +810,7 @@ fn negative_controls() {
 
 #[test]
 fn runner_limits_16384() {
-    for b in ["pp", "ptp", "compose_af", "compose_hrs"] {
+    for b in ["pp", "ptp", "full", "compose_af", "compose_hrs"] {
         let (s, mb) = time_rss(template(b, 16384));
         assert!(s < 5.0 && mb < 512, "{b}: {s:.3}s, {mb} MB");
     }

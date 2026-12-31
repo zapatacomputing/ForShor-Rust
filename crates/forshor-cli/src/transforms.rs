@@ -87,6 +87,45 @@ fn band(s: &Scale, w: usize, count: u64, q: &Value) -> Result<Replacement> {
         Some(t) => s.allowance(t)?,
         None => BigUint::zero(),
     };
+    if matches!(q["backend"].as_str(), Some("mb_linear_a" | "mb_linear_b")) {
+        let mode_b = q["backend"] == "mb_linear_b";
+        let w64 = w as u64;
+        let tail = |b: u64| -> BigUint {
+            let l_blk = w64.div_ceil(b.max(1));
+            let lm2 = l_blk.saturating_sub(2);
+            let trunc = (&s.pi_twice >> b) * lm2 * count;
+            if !mode_b {
+                return trunc;
+            }
+            let q_cop = 2 * l_blk - 1;
+            let b_rnd = (2 * q_cop).div_ceil(128);
+            let p = 2 * b;
+            let factory = (&s.unit / BigUint::from(10u32).pow(24)) * (b_rnd * p * count);
+            trunc + factory.max(BigUint::from(1u32))
+        };
+        let exact_b = w64.div_ceil(2).max(2);
+        let mut chosen = exact_b;
+        let scan_hi = w64.min(256).max(2);
+        for cand in 2..=scan_hi {
+            if tail(cand) <= reserve {
+                chosen = cand;
+                break;
+            }
+        }
+        let bnd = tail(chosen);
+        let (base_t, rots, ws) =
+            native_driver12::transforms::mb_linear_cost(w64, chosen, mode_b);
+        return Ok(Replacement {
+            kind: if mode_b { "mb_linear_b" } else { "mb_linear_a" },
+            parameter: chosen as usize,
+            base: u64::try_from(base_t).map_err(|_| "count_range")?,
+            rotations: u64::try_from(rots).map_err(|_| "count_range")?,
+            bound: bnd,
+            reserve,
+            catalyst: 0,
+            workspace: ws as usize,
+        });
+    }
     let (mut lo, mut hi) = (1, w);
     while lo < hi {
         let mid = (lo + hi) / 2;
@@ -143,7 +182,12 @@ pub fn declared_claim(binding: &Value) -> Result<(BigUint, BigUint)> {
         let d = &selection["submitted_aqft_driver"][role];
         if d.is_object() {
             total += driver_tail(&scale, width as usize, count, d)?;
-        } else if q["target"] == "approximate" || q["backend"] == "catalytic" {
+        } else if q["target"] == "approximate"
+            || matches!(
+                q["backend"].as_str(),
+                Some("catalytic" | "mb_linear_a" | "mb_linear_b")
+            )
+        {
             if let Some(text) = q["max_error"].as_str() {
                 total += scale.allowance(text)?;
             }
@@ -384,7 +428,12 @@ pub fn price_at(
             return Err("other_rotation_method");
         }
         let d = &selection["submitted_aqft_driver"][role];
-        let replaced = d.is_object() || q["target"] == "approximate" || q["backend"] == "catalytic";
+        let replaced = d.is_object()
+            || q["target"] == "approximate"
+            || matches!(
+                q["backend"].as_str(),
+                Some("catalytic" | "mb_linear_a" | "mb_linear_b")
+            );
         if !replaced {
             continue;
         }

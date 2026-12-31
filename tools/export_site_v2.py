@@ -2815,6 +2815,32 @@ def _build_qft_design_block(
             }
             t_base += (b_base - exact_t_base) * cnt
             rots += (b_rots - exact_rots) * cnt
+        elif backend in ("mb_linear_a", "mb_linear_b"):
+            ch = (overlay_bill.get("changes") or {}).get(fam, {})
+            b_param = int(ch.get("parameter", min(w, 32)))
+            b_base = int(ch.get("per_call_base", exact_t_base))
+            b_rots = int(ch.get("per_call_rotations", exact_rots))
+            m_ws = int(ch.get("workspace", 1))
+            families_out[fam] = {
+                "width": w,
+                "count": cnt,
+                "backend": backend,
+                "target": target,
+                "construction": "banded",
+                "maxError": max_err,
+                "allowance": format_fraction(allowance),
+                "exactTBase": exact_t_base,
+                "exactRotations": exact_rots,
+                "kMax": b_param,
+                "banded": b_param < (w - 1),
+                "bandedTBase": b_base,
+                "bandedRotations": b_rots,
+                "errorBound": err_double,
+                "realization": f"measurement-based linear QFT ({backend}, b={b_param})",
+            }
+            t_base += (b_base - exact_t_base) * cnt
+            rots += (b_rots - exact_rots) * cnt
+            max_ws = max(max_ws, m_ws)
         else:
             b_val = k_max + 1
             m_ands, m_ws = merged_plan(w, k_max)
@@ -2933,7 +2959,7 @@ def _build_qft_design_block(
         raise RuntimeError(f"QFT design T mismatch: derived={total_t} vs forshor={overlay_bill['T']}")
 
     cat_q = max_b if has_cat else 0
-    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if has_cat else 0
+    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if (has_cat or max_ws > 0) else 0
     rule_sha = sha256_canonical(
         {"qft_spec": qft_spec, "steps": step_names, "mode": "readoutQft" if measured else "qft"}
     )
@@ -7247,6 +7273,71 @@ def export_publish_request(
         "submission": submission_obj,
         "priced": priced,
     }
+
+    declared_widths: list[int] = []
+    raw_widths_n = submission_doc.get("widths_n")
+    if isinstance(raw_widths_n, list):
+        for w_item in raw_widths_n:
+            if not isinstance(w_item, int) or isinstance(w_item, bool) or not (128 <= w_item <= 16384) or w_item == 2048:
+                raise ValueError(f"invalid widths_n entry: {w_item!r}")
+            declared_widths.append(w_item)
+        if declared_widths != sorted(set(declared_widths)):
+            raise ValueError("widths_n must be sorted and unique")
+    raw_sizes = submission_doc.get("sizes")
+    if isinstance(raw_sizes, list):
+        for s_item in raw_sizes:
+            if isinstance(s_item, dict) and isinstance(s_item.get("n"), int) and not isinstance(s_item.get("n"), bool):
+                sn = int(s_item["n"])
+                if not (128 <= sn <= 16384):
+                    raise ValueError(f"width_out_of_range: {sn}")
+                if sn != 2048 and sn not in declared_widths:
+                    declared_widths.append(sn)
+    if declared_widths:
+        all_widths = sorted({2048, *declared_widths})
+        for item in priced:
+            b_name = item["board"]
+            d_name = item["delta"]
+            scaling_pts: list[dict[str, Any]] = []
+            for wn in all_widths:
+                if wn == 2048:
+                    q_w = int(item["row"]["qubits"])
+                    t_w = float(item["row"]["T"])
+                    tk_w = item["row"].get("tKind", "upper_bound")
+                else:
+                    if b_name in ("pp", "ptp"):
+                        arity = 3 if b_name == "ptp" else 2
+                        w_req = {
+                            "board": b_name,
+                            "request": {**request, "widths": [wn] * arity},
+                            "submitted": _product_only_submitted(submitted),
+                            "delta": d_name,
+                        }
+                    else:
+                        w_req = {
+                            "board": "full",
+                            "request": request,
+                            "submitted": submitted,
+                            "experiment": True,
+                            "delta": d_name,
+                            "sizes": [{"n": wn, "work": wn + 299, "rounds": 2 * wn}],
+                        }
+                    _, w_res = run_forshor_clean(binary, w_req)
+                    q_w = int(w_res["bill"]["Q"])
+                    t_w = float(w_res["bill"]["T"])
+                    tk_w = (
+                        "expected"
+                        if (w_res.get("estimate_basis") or {}).get("aggregation") == "expected"
+                        else "upper_bound"
+                    )
+                scaling_pts.append({
+                    "n": wn,
+                    "Q": q_w,
+                    "T": t_w,
+                    "tKind": tk_w,
+                    "score": float(q_w) * t_w,
+                })
+            item["panel"]["scaling"] = scaling_pts
+        publish_request["scaling"] = priced[0]["panel"]["scaling"] if priced else []
 
     # Strictly enforce z.strictObject firewall before returning!
     assert_firewall_clean(publish_request)
