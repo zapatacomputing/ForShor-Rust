@@ -10,7 +10,6 @@ import pytest
 HOSTED_ONLY = {
     "split_step_compare_not_offered": {"starter", "check_build", "intake", "exporter"},
     "compose_ancilla_free_not_offered": {"starter", "check_build", "intake"},
-    "tap_merge_not_offered": {"starter", "check_build", "intake"},
     "delta_not_preset": {"starter", "intake"},
 }
 NEW_CODES = {"module_node_option_ignored": "fault", "census_budget_exceeded": "limit",
@@ -94,9 +93,10 @@ def test_hosted_rules_leaves_reference_multiplier_alone(fsbin):
     assert plain == hosted
 
 
-def test_hosted_rules_refuses_tap_merge_and_gidney_shave(fsbin):
-    req = {"board": "pp", "tap_merge": True}
-    assert json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))["reason"] == "tap_merge_not_offered"
+def test_hosted_rules_routes_tap_merge_to_shave_validation(fsbin):
+    req = {"board": "pp", "mode": "PhaseProduct", "overflow": "shave", "tap_merge": True}
+    reply = json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))
+    assert reply.get("reason") != "tap_merge_not_offered", reply
     req = {"board": "pp", "mode": "PhaseProduct", "overflow": "shave", "adder": "gidney"}
     assert json.loads(_run(fsbin, ["--clean", "--hosted-rules"], req))["reason"] == "shave_options"
 

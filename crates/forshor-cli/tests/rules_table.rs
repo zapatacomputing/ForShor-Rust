@@ -271,7 +271,7 @@ fn required_rows_are_registered() {
 #[test]
 fn option_refusal_rows_are_registered_hosted_only_and_unranked() {
     for id in [
-        "split_step_compare_not_offered", "compose_ancilla_free_not_offered", "tap_merge_not_offered",
+        "split_step_compare_not_offered", "compose_ancilla_free_not_offered",
         "delta_not_preset",
     ] {
         let r = rule(id);

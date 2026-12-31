@@ -19,9 +19,11 @@ def test_option_without_lean_lemma_prices_but_does_not_rank(fsbin):
         has_both = row.get("lean") is not None and row.get("s4_build_sha256") is not None
         assert row["rankable"] is has_both
         assert row["rankable"] is False
-    tap = rows["tap_merge"]
-    assert tap.get("lean") is not None and tap.get("s4_build_sha256") is not None
-    assert tap["rankable"] is True
+    for key in ("tap_merge", "leaf.hwp.measured_uncompute"):
+        row = rows[key]
+        assert row["rankable"] is True
+        assert row.get("lean")
+        assert row.get("s4_build_sha256")
 
 
 def test_no_rankable_option_without_lean_lemma(fsbin):

@@ -1,7 +1,7 @@
 //! `--hosted-rules`: the rows that hosted intake applies and the raw binary does not, so that a local run with
 //! the flag refuses exactly what the hosted check refuses for the same request.
 //!
-//! Applied here (decidable from the request alone): `split_step_compare_not_offered`, `tap_merge_not_offered`,
+//! Applied here (decidable from the request alone): `split_step_compare_not_offered`,
 //! `shave_options` (overflow `shave` beside adder `gidney`), `delta_not_preset` and, on board `compose`,
 //! `compose_ancilla_free_not_offered`. Each reply carries the code and
 //! the message and fix of the row of the same id in the rule table (`rules_table::RULES`).
@@ -168,9 +168,6 @@ fn walk(value: &Value) -> Option<&'static str> {
             if map.get("multiplier").is_some_and(multiplier_is_split) {
                 return Some("split_step_compare_not_offered");
             }
-            if ["tap_merge", "u4_merge"].iter().any(|k| map.get(*k) == Some(&Value::Bool(true))) {
-                return Some("tap_merge_not_offered");
-            }
             if map.get("overflow").is_some_and(has_shave) && map.get("adder").and_then(Value::as_str) == Some("gidney") {
                 return Some("shave_options");
             }
@@ -190,7 +187,6 @@ mod tests {
     fn every_code_it_returns_is_a_registered_row() {
         for code in [
             "split_step_compare_not_offered",
-            "tap_merge_not_offered",
             "shave_options",
             "delta_not_preset",
             "compose_ancilla_free_not_offered",
@@ -217,9 +213,9 @@ mod tests {
     }
 
     #[test]
-    fn tap_merge_only_when_true() {
-        assert_eq!(refusal(&json!({"tap_merge": true})), Some("tap_merge_not_offered"));
-        assert_eq!(refusal(&json!({"modules": {"m": {"u4_merge": true}}})), Some("tap_merge_not_offered"));
+    fn tap_merge_is_routed_to_the_shave_and_compose_checks() {
+        assert_eq!(refusal(&json!({"overflow": "shave", "tap_merge": true})), None);
+        assert_eq!(refusal(&json!({"modules": {"m": {"overflow": "shave", "u4_merge": true}}})), None);
         assert_eq!(refusal(&json!({"tap_merge": false, "u4_merge": false})), None);
     }
 
