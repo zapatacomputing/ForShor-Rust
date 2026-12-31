@@ -172,15 +172,33 @@ impl Design<'_> {
     /// A band site's own part: its operations at each side's working width,
     /// one at a time (`Seq`), in the order the band lists them.
     fn own(&mut self, band: usize, commons: &[u32]) -> Result<Tree, Refusal> {
-        let ops = self
+        let band_val = self
             .bands
             .get(band)
-            .and_then(|b| b.get("ops"))
-            .and_then(Value::as_array)
             .ok_or_else(|| malformed("a site names a band the request does not define"))?;
+        let triple = self.sides == 3;
+        let k = band_val.get("k").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let kx = band_val.get("kx").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let ky = band_val.get("ky").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let kz = band_val.get("kz").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let (rx, ry, rz) = forshor_schema::resolve_band_radices(triple, k, kx, ky, kz)
+            .map_err(|_| malformed("a site names a band with no valid radix"))?;
+        let asymmetric = forshor_schema::band_is_asymmetric(triple, rx, ry, rz);
+        let explicit_ops = band_val.get("ops").and_then(Value::as_array);
         let mut steps = Vec::new();
-        for &w in commons {
-            for op in ops {
+        for (side, &w) in commons.iter().enumerate() {
+            let generated;
+            let ops_slice: &[Value] = if !asymmetric {
+                explicit_ops
+                    .ok_or_else(|| malformed("a site names a band the request does not define"))?
+                    .as_slice()
+            } else {
+                let raw_ops = forshor_product::band_side_ops(band_val, triple, side)
+                    .map_err(|e| malformed(format!("band side ops ({e})")))?;
+                generated = raw_ops.into_iter().map(|op| json!(op)).collect::<Vec<Value>>();
+                generated.as_slice()
+            };
+            for op in ops_slice {
                 let op = op.as_array().ok_or_else(|| malformed("a band operation is not a list"))?;
                 match op.first().and_then(Value::as_u64) {
                     Some(2) => steps.push(self.node(
@@ -237,19 +255,24 @@ impl Design<'_> {
             return Ok(self.node(leaf_id, params));
         };
         let band = usize::try_from(band).map_err(|_| malformed("band index out of range"))?;
-        let radix = self
+        let band_val = self
             .bands
             .get(band)
-            .and_then(|b| b.get("k"))
-            .and_then(Value::as_u64)
-            .and_then(|k| u8::try_from(k).ok())
             .ok_or_else(|| malformed("a site names a band with no radix"))?;
+        let triple = self.sides == 3;
+        let k = band_val.get("k").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let kx = band_val.get("kx").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let ky = band_val.get("ky").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let kz = band_val.get("kz").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+        let (rx, ry, rz) = forshor_schema::resolve_band_radices(triple, k, kx, ky, kz)
+            .map_err(|_| malformed("a site names a band with no radix"))?;
+        let side_radices: Vec<u8> = if triple { vec![rx, ry, rz] } else { vec![rx, rz] };
         let commons = site_widths(site, self.sides, "common", "commons")?;
-        // Static allocation provisions k copies of the working width; the node
+        // Static allocation provisions ks copies of side s's working width; the node
         // holds the difference as growth bits for as long as it runs.
         let mut frame = 0u64;
-        for (c, w) in commons.iter().zip(&widths) {
-            frame += (u64::from(radix) * u64::from(*c)).saturating_sub(u64::from(*w));
+        for ((&c, &w), &ks) in commons.iter().zip(&widths).zip(&side_radices) {
+            frame += (u64::from(ks) * u64::from(c)).saturating_sub(u64::from(w));
         }
         let calls: Vec<usize> = site
             .get("children")
@@ -262,16 +285,12 @@ impl Design<'_> {
                     .ok_or_else(|| option_unavailable("this design has a checkpoint with no call"))
             })
             .collect::<Result<_, Refusal>>()?;
-        // A PhaseProduct band node of radix k carries its own part and 2k - 1
-        // checkpoint calls; a PhaseTripleProduct band node carries 3k - 2.
-        let expected_calls = if self.sides == 3 {
-            3 * usize::from(radix) - 2
-        } else {
-            2 * usize::from(radix) - 1
-        };
+        // A PhaseProduct band node of radices (kx, kz) carries its own part and
+        // kx + kz - 1 checkpoint calls; a PhaseTripleProduct band node carries kx + ky + kz - 2.
+        let expected_calls = forshor_schema::band_expected_points(triple, rx, ry, rz);
         if calls.len() != expected_calls {
             return Err(option_unavailable(format!(
-                "a band node of radix {radix} with {} checkpoints has no design tree yet",
+                "a band node of radices ({rx}, {ry}, {rz}) with {} checkpoints has no design tree yet",
                 calls.len()
             )));
         }

@@ -22,7 +22,9 @@ for _p in (str(TOOLS), str(WS)):
         sys.path.insert(0, _p)
 
 from qualtran_fit import design_tree_reader as dtr  # noqa: E402
+from qualtran_fit.bloqs.phase_product import HwpCoherentPpLeafBloq  # noqa: E402
 from qualtran_fit.bloqs.phase_triple_product import (  # noqa: E402
+    HwpCoherentPtpLeafBloq,
     PtpCmaLeafBloq,
     PtpTreeNodeBloq,
     SignedTripleShellBloq,
@@ -127,6 +129,29 @@ class PtpParityBloqTests(unittest.TestCase):
             self.assertEqual(item["shape"], [w, w, w])
             self.assertEqual(item["t_exact"], f"{bloq.shell_base_t}/1")
             self.assertEqual(item["peak"], bloq.ancilla_peak)
+
+    def test_asym_toom_and_hwp_measured_uncompute_bloqs(self) -> None:
+        """Asymmetric `PtpTreeNodeBloq(kx, ky, kz)` and `HwpCoherent{Pp,Ptp}LeafBloq(measured_uncompute)` checks."""
+        asym_node = PtpTreeNodeBloq(4, 4, 6, kx=2, ky=2, kz=3, child_width=2, adds=2, negates=1)
+        self.assertEqual(asym_node.arity, 5)
+        self.assertEqual(
+            get_cost_value(asym_node, QECGatesCost()),
+            get_cost_value(asym_node.decompose_bloq(), QECGatesCost()),
+        )
+
+        pp_coh = HwpCoherentPpLeafBloq(4, 4, r_cap=3, measured_uncompute=False)
+        pp_meas = HwpCoherentPpLeafBloq(4, 4, r_cap=3, measured_uncompute=True)
+        c_pp_coh = get_cost_value(pp_coh, QECGatesCost())
+        c_pp_meas = get_cost_value(pp_meas, QECGatesCost())
+        self.assertEqual(c_pp_coh.rotation, c_pp_meas.rotation)
+        self.assertEqual(c_pp_coh.toffoli, 2 * c_pp_meas.toffoli)
+
+        ptp_coh = HwpCoherentPtpLeafBloq(3, 3, 3, r_cap=3, measured_uncompute=False)
+        ptp_meas = HwpCoherentPtpLeafBloq(3, 3, 3, r_cap=3, measured_uncompute=True)
+        c_ptp_coh = get_cost_value(ptp_coh, QECGatesCost())
+        c_ptp_meas = get_cost_value(ptp_meas, QECGatesCost())
+        self.assertEqual(c_ptp_coh.rotation, c_ptp_meas.rotation)
+        self.assertEqual(c_ptp_coh.toffoli, 2 * c_ptp_meas.toffoli)
 
 
 if __name__ == "__main__":

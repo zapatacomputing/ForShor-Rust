@@ -240,7 +240,8 @@ mod tests {
             assert_eq!(got["and"], json!(cells), "{got}");
         }
         let row = crate::rules_table::find_rule("leaf.hwp.measured_uncompute").expect("measured hwp row");
-        assert_eq!(row.class, forshor_schema::VerdictClass::Wait);
-        assert!(!row.rankable);
+        assert_eq!(row.class, forshor_schema::VerdictClass::Rule);
+        assert!(row.rankable);
+        assert!(row.s4_build_sha256.is_some());
     }
 }

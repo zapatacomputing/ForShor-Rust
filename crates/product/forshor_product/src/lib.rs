@@ -256,7 +256,7 @@ enum Evaluated {
 struct CheckedTable {
     table: Rc<Table>,
     work: Budget,
-    evidence: guard::Certificate,
+    evidence: Option<guard::Certificate>,
 }
 
 fn signed_points(band: &wire::Band) -> Outcome<Vec<(bool, bool, Vec<u8>)>> {
@@ -345,13 +345,44 @@ pub fn check_band_inv_certs(bands: &Value) -> Result<Vec<bool>, &'static str> {
         for (reciprocal, raw) in &band.points {
             raw_points.push((*reciprocal, raw.point().ok_or("point_size")?));
         }
-        match table::check_inv_cert(cert, &raw_points) {
+        let check_res = if band.ky.is_some() {
+            let (kx, ky, kz) = band.resolve_radices(true)?;
+            if forshor_schema::band_is_asymmetric(true, kx, ky, kz) {
+                table::check_inv_cert_rect(cert, &raw_points, kx, ky, kz, true)
+            } else {
+                table::check_inv_cert(cert, &raw_points)
+            }
+        } else if band.kx.is_some() || band.kz.is_some() {
+            let (kx, ky, kz) = band.resolve_radices(false)?;
+            if forshor_schema::band_is_asymmetric(false, kx, ky, kz) {
+                table::check_inv_cert_rect(cert, &raw_points, kx, ky, kz, false)
+            } else {
+                table::check_inv_cert(cert, &raw_points)
+            }
+        } else {
+            table::check_inv_cert(cert, &raw_points)
+        };
+        match check_res {
             Ok(()) => out.push(true),
             Err(Error::Refused(reason)) => return Err(reason),
             Err(_) => return Err("inv_cert"),
         }
     }
     Ok(out)
+}
+
+/// Return the operation stream for side `side` of `band` (generating the
+/// canonical NAF side program when `band` is asymmetric and side `side` uses
+/// a radix without an explicit `ops` stream).
+pub fn band_side_ops(band_val: &Value, triple: bool, side: usize) -> Result<Vec<Vec<u32>>, &'static str> {
+    let band: wire::Band = serde_json::from_value(band_val.clone()).map_err(|_| "schema")?;
+    let mut budget = Budget::default();
+    let checked = table::validate(&band, triple, false, false, String::new(), &mut budget)
+        .map_err(|e| match e {
+            Error::Refused(r) => r,
+            _ => "table",
+        })?;
+    Ok(checked.side_ops(side, triple).to_vec())
 }
 
 /// Collapse any non-shrinking node (`common_width >= width`) in `request["tree"]`
@@ -393,9 +424,11 @@ pub fn normalize_tree_in_value(request: &mut Value) {
     if req.ptp_squarer_a2z {
         return;
     }
-    let radices: Vec<u8> = req.bands.iter().map(|b| b.k).collect();
-    if radices.iter().any(|&k| !(2..=64).contains(&k)) {
-        return;
+    let triple = req.triple();
+    for band in &mut req.bands {
+        if band.canonicalize(triple).is_err() {
+            return;
+        }
     }
     let needs_shave_rows = req.shave() || req.has_mixed_overflow();
     let mut tables = Vec::with_capacity(req.bands.len());
@@ -585,6 +618,12 @@ impl Session {
         if req.ptp_squarer_a2z {
             return Err(Error::Refused(A2Z_REFUSAL));
         }
+        let triple = req.triple();
+        let mut radices_tuples = Vec::with_capacity(req.bands.len());
+        for band in &mut req.bands {
+            let r = band.canonicalize(triple).map_err(Error::Refused)?;
+            radices_tuples.push(r);
+        }
         if !census {
             if let Some(reason) = fold_gap(&req) {
                 return Ok(Evaluated::Gap(reason));
@@ -607,12 +646,8 @@ impl Session {
             }
         }
         let thresholds = thresholds(&req)?;
-        let radices: Vec<u8> = req.bands.iter().map(|b| b.k).collect();
-        let max_k = 64;
-        if radices.iter().any(|&k| !(2..=max_k).contains(&k)) {
-            return Err(Error::Refused("radix"));
-        }
         if standard {
+            let radices: Vec<u8> = req.bands.iter().map(|b| b.k.unwrap_or(2)).collect();
             if let Some(tree) = req.single_tree() {
                 if tree.len() > 1_000_000 {
                     return Err(Error::Limit("tree_tokens"));
@@ -625,7 +660,7 @@ impl Session {
             if tree.len() > 1_000_000 {
                 return Err(Error::Limit("tree_tokens"));
             }
-            if !extended::tree_valid_for_mode(&radices, tree, req.triple()) {
+            if !extended::tree_valid_for_radices(&radices_tuples, tree, req.triple()) {
                 return Err(Error::Refused("tree"));
             }
         }
@@ -636,13 +671,26 @@ impl Session {
         let mut total = Budget::default();
         let mut built = 0;
         for band in &req.bands {
-            let mut key = serde_json::to_vec(&(
-                req.mode,
-                needs_shave_rows,
-                band.k,
-                &band.points,
-                &band.ops,
-            ))
+            let mut key = if band.is_asymmetric(triple) {
+                serde_json::to_vec(&(
+                    req.mode,
+                    needs_shave_rows,
+                    band.k,
+                    band.kx,
+                    band.ky,
+                    band.kz,
+                    &band.points,
+                    &band.ops,
+                ))
+            } else {
+                serde_json::to_vec(&(
+                    req.mode,
+                    needs_shave_rows,
+                    band.k.unwrap_or(2),
+                    &band.points,
+                    &band.ops,
+                ))
+            }
             .map_err(|_| Error::Limit("table_encoding"))?;
             // The ordinary PP mirror additionally validates a canonical NAF
             // program. Tree calls use the submitted rows, even for shave.
@@ -668,14 +716,20 @@ impl Session {
                         digest(&key),
                         &mut budget,
                     )?;
-                    let evidence = guard::Certificate::new(
-                        band.k,
-                        req.triple(),
-                        signed_points(band)?,
-                        band.ops.clone(),
-                        key.clone(),
-                    )
-                    .ok_or(Error::Disagreement)?;
+                    let evidence = if checked.asymmetric {
+                        None
+                    } else {
+                        Some(
+                            guard::Certificate::new(
+                                checked.k,
+                                req.triple(),
+                                signed_points(band)?,
+                                band.ops.clone(),
+                                key.clone(),
+                            )
+                            .ok_or(Error::Disagreement)?,
+                        )
+                    };
                     Rc::new(CheckedTable {
                         table: Rc::new(checked),
                         work: budget,
@@ -711,11 +765,11 @@ impl Session {
             .zip(keys)
             .map(|(band, key)| {
                 let entry = next_cache.get(&key).ok_or(Error::Disagreement)?;
-                if entry.table.k != band.k {
+                if Some(entry.table.k) != band.k {
                     return Err(Error::Disagreement);
                 }
                 Ok(guard::InputBand {
-                    proof: &entry.evidence,
+                    proof: entry.evidence.as_ref().ok_or(Error::Disagreement)?,
                     key,
                     points: signed_points(band)?,
                     ops: &band.ops,
@@ -773,8 +827,10 @@ pub fn tree_spells_band_walk(input: &[u8]) -> bool {
     let Some(band) = dispatch::select(&keys, u64::from(width)) else {
         return false;
     };
-    let k = u32::from(req.bands[band].k);
-    let arity = if req.triple() { 3 * k - 2 } else { 2 * k - 1 };
+    let Ok(expected) = req.bands[band].expected_points(req.triple()) else {
+        return false;
+    };
+    let arity = expected as u32;
     tree.len() == 3 + arity as usize
         && tree[..3] == [2, band as u32, arity]
         && tree[3..].iter().all(|&t| t == 1)
@@ -1975,5 +2031,147 @@ mod tests {
         let two = json!([pp_starter_band(), low]);
         assert!(tree_spells_band_walk(&req(json!([2, 0, 5, 1, 1, 1, 1, 1]), two.clone())));
         assert!(!tree_spells_band_walk(&req(json!([2, 1, 3, 1, 1, 1]), two)));
+    }
+
+    #[test]
+    fn asym_toom_equal_k_is_byte_identical() {
+        let mut s1 = Session::default();
+        let mut s2 = Session::default();
+        let base_band = pp_starter_band();
+        let mut asym_eq_band = base_band.clone();
+        asym_eq_band["kx"] = json!(3);
+        asym_eq_band["kz"] = json!(3);
+        let req_k = json!({"mode": "PhaseProduct", "bands": [base_band]});
+        let req_kx_kz = json!({"mode": "PhaseProduct", "bands": [asym_eq_band]});
+        let mut r_k = check(&mut s1, req_k);
+        let mut r_kx_kz = check(&mut s2, req_kx_kz);
+        assert_eq!(r_k["ok"], true);
+        assert_eq!(r_kx_kz["ok"], true);
+        assert_eq!(r_k["design_sha256"], r_kx_kz["design_sha256"]);
+        assert_eq!(r_k["plan_sha256"], r_kx_kz["plan_sha256"]);
+        assert_eq!(r_k["resources"], r_kx_kz["resources"]);
+        r_k["raw_sha256"] = json!("");
+        r_kx_kz["raw_sha256"] = json!("");
+        assert_eq!(serde_json::to_vec(&r_k).unwrap(), serde_json::to_vec(&r_kx_kz).unwrap());
+
+        let ptp_base = ptp_k2_band();
+        let mut ptp_eq = ptp_base.clone();
+        ptp_eq["kx"] = json!(2);
+        ptp_eq["ky"] = json!(2);
+        ptp_eq["kz"] = json!(2);
+        let mut p1 = check(&mut s1, json!({"mode": "PhaseTripleProduct", "bands": [ptp_base]}));
+        let mut p2 = check(&mut s2, json!({"mode": "PhaseTripleProduct", "bands": [ptp_eq]}));
+        assert_eq!(p1["ok"], true);
+        assert_eq!(p2["ok"], true);
+        p1["raw_sha256"] = json!("");
+        p2["raw_sha256"] = json!("");
+        assert_eq!(serde_json::to_vec(&p1).unwrap(), serde_json::to_vec(&p2).unwrap());
+    }
+
+    #[test]
+    fn asym_toom_k2_k3_prices_at_rect_widths() {
+        let mut s = Session::default();
+        let asym_pp = json!({
+            "threshold": 64,
+            "kx": 2,
+            "kz": 3,
+            "points": [[false, 0], [true, 0], [false, 1], [false, -1]]
+        });
+        for overflow in ["grow", "shave"] {
+            let r = check(&mut s, json!({
+                "mode": "PhaseProduct",
+                "bands": [asym_pp.clone()],
+                "overflow": overflow,
+                "widths": [2048, 3072]
+            }));
+            assert_eq!(r["ok"], true, "PP asym {overflow}: {r}");
+            if overflow == "grow" {
+                assert_eq!(r["graph"][0]["children"].as_array().unwrap().len(), 4);
+                assert_eq!(r["graph"][0]["widths"], json!([2048, 3072]));
+            }
+            assert!(r["resources"]["T"].as_f64().unwrap() > 0.0);
+        }
+
+        let asym_ptp = json!({
+            "threshold": 64,
+            "kx": 2,
+            "ky": 2,
+            "kz": 3,
+            "points": [[false, 0], [true, 0], [false, 1], [false, -1], [false, 2]]
+        });
+        for overflow in ["grow", "shave"] {
+            let r = check(&mut s, json!({
+                "mode": "PhaseTripleProduct",
+                "bands": [asym_ptp.clone()],
+                "overflow": overflow,
+                "widths": [2048, 2048, 3072]
+            }));
+            assert_eq!(r["ok"], true, "PTP asym {overflow}: {r}");
+            if overflow == "grow" {
+                assert_eq!(r["graph"][0]["children"].as_array().unwrap().len(), 5);
+                assert_eq!(r["graph"][0]["widths"], json!([2048, 2048, 3072]));
+            }
+            assert!(r["resources"]["T"].as_f64().unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn asym_toom_bad_points_refused() {
+        let mut s = Session::default();
+        // Wrong point count (3 instead of kx + kz - 1 = 4) -> point_count
+        let bad_count = check(&mut s, json!({
+            "mode": "PhaseProduct",
+            "bands": [{
+                "threshold": 64,
+                "kx": 2,
+                "kz": 3,
+                "points": [[false, 0], [true, 0], [false, 1]]
+            }]
+        }));
+        assert_eq!(bad_count["ok"], false);
+        assert_eq!(bad_count["reason"], "point_count");
+
+        // Duplicate evaluation point -> duplicate_point
+        let dup_pts = check(&mut s, json!({
+            "mode": "PhaseProduct",
+            "bands": [{
+                "threshold": 64,
+                "kx": 2,
+                "kz": 3,
+                "points": [[false, 0], [true, 0], [false, 1], [false, 1]]
+            }]
+        }));
+        assert_eq!(dup_pts["ok"], false);
+        assert_eq!(dup_pts["reason"], "duplicate_point");
+
+        // Singular / bad inv_cert -> inv_cert
+        let bad_cert = check(&mut s, json!({
+            "mode": "PhaseProduct",
+            "bands": [{
+                "threshold": 64,
+                "kx": 2,
+                "kz": 3,
+                "points": [[false, 0], [true, 0], [false, 1], [false, -1]],
+                "inv_cert": {
+                    "scale_d": 2,
+                    "inv_t_flat": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+                }
+            }]
+        }));
+        assert_eq!(bad_cert["ok"], false);
+        assert_eq!(bad_cert["reason"], "inv_cert");
+
+        // Out-of-bounds radix -> radix
+        let bad_radix = check(&mut s, json!({
+            "mode": "PhaseProduct",
+            "bands": [{
+                "threshold": 64,
+                "kx": 1,
+                "kz": 3,
+                "points": [[false, 0], [true, 0], [false, 1]]
+            }]
+        }));
+        assert_eq!(bad_radix["ok"], false);
+        assert_eq!(bad_radix["reason"], "radix");
     }
 }

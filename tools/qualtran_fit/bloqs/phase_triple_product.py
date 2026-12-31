@@ -374,9 +374,11 @@ class HwpCoherentPtpLeafBloq(VerifiedBloqBase):
         groups = (sites + self.r_cap - 1) // self.r_cap
         rots = groups * max(1, self.r_cap.bit_length())
         wxy = self.wx + self.wy
-        tof = 2 * ((2 * self.wx * self.wy - max(self.wx, self.wy)) + (2 * wxy * self.wz - max(wxy, self.wz)))
+        cells_plus_tree = (2 * self.wx * self.wy - max(self.wx, self.wy)) + (2 * wxy * self.wz - max(wxy, self.wz)) + sites
         angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
-        return {Toffoli(): tof + 2 * sites, Rz(angle): rots, CNOT(): 4 * sites}
+        if self.measured_uncompute:
+            return {Toffoli(): cells_plus_tree, Rz(angle): rots, CNOT(): 4 * sites}
+        return {Toffoli(): 2 * cells_plus_tree, Rz(angle): rots, CNOT(): 4 * sites}
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
         return ConcretePtpLeafBloq(
@@ -1459,6 +1461,9 @@ class PtpTreeNodeBloq(Bloq):
     wy: int
     wz: int
     k: int = 2
+    kx: Optional[int] = None
+    ky: Optional[int] = None
+    kz: Optional[int] = None
     child_width: int = 2
     adds: int = 2
     negates: int = 1
@@ -1473,12 +1478,16 @@ class PtpTreeNodeBloq(Bloq):
         check_width("wy", self.wy)
         check_width("wz", self.wz)
         check_width("child_width", self.child_width)
-        if not (2 <= self.k <= 64):
-            raise ValueError(f"k={self.k} outside 2..64")
+        for name, val in (("k", self.k), ("kx", self.kx), ("ky", self.ky), ("kz", self.kz)):
+            if val is not None and not (2 <= val <= 64):
+                raise ValueError(f"{name}={val} outside 2..64")
 
     @property
     def arity(self) -> int:
-        return 3 * self.k - 2
+        rx = self.kx if self.kx is not None else self.k
+        ry = self.ky if self.ky is not None else self.k
+        rz = self.kz if self.kz is not None else self.k
+        return rx + ry + rz - 2
 
     @cached_property
     def signature(self) -> Signature:

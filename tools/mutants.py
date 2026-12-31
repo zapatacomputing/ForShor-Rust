@@ -361,6 +361,12 @@ TOOMCOOK_FAST_MUTANTS = [
     ("tcf-shiftr-drop-eq",
      "if prod != row_before[j] {\n                    return false;\n                }",
      "if false && prod != row_before[j] {\n                    return false;\n                }"),
+    ("tcf-rect-points-pp-plus1",
+     "    let expected: usize = if triple {\n        (kx as usize) + (ky as usize) + (kz as usize) - 2usize\n    } else {\n        (kx as usize) + (kz as usize) - 1usize\n    };",
+     "    let expected: usize = if triple {\n        (kx as usize) + (ky as usize) + (kz as usize) - 2usize\n    } else {\n        (kx as usize) + (kz as usize)\n    };"),
+    ("tcf-rect-points-ptp-plus1",
+     "    let dim: usize = if triple {\n        (kx as usize) + (ky as usize) + (kz as usize) - 2usize\n    } else {\n        (kx as usize) + (kz as usize) - 1usize\n    };",
+     "    let dim: usize = if triple {\n        (kx as usize) + (ky as usize) + (kz as usize) - 1usize\n    } else {\n        (kx as usize) + (kz as usize) - 1usize\n    };"),
 ]
 
 WINDOWED_MUTANTS = [

@@ -542,3 +542,71 @@ pub use design_tree::{
     Connector, DesignTree, Node, Tree, DESIGN_TREE_SCHEMA, MAX_FOLD_DEPTH, MAX_TREE_NODES,
     MODULE_SLOTS, OVERLAY_FORMS, OVERLAY_SCOPES,
 };
+
+/// Resolve a Toom-Cook band's per-operand radices `(kx, ky, kz)` for `PhaseProduct` (`triple = false`)
+/// or `PhaseTripleProduct` (`triple = true`).
+///
+/// Accepts:
+///   - `k` alone (`kx = ky = kz = k`),
+///   - `kx` and `kz` on `PhaseProduct` (with `k` omitted or equal to `kx = kz` or `max(kx, kz)`),
+///   - `kx`, `ky`, and `kz` on `PhaseTripleProduct` (with `k` omitted or equal to `kx = ky = kz` or `max(kx, ky, kz)`).
+/// Every radix must lie in `2..=64`.
+pub fn resolve_band_radices(
+    triple: bool,
+    k: Option<u8>,
+    kx: Option<u8>,
+    ky: Option<u8>,
+    kz: Option<u8>,
+) -> Result<(u8, u8, u8), &'static str> {
+    if !triple && ky.is_some() {
+        return Err("radix");
+    }
+    let (rx, ry, rz) = match (k, kx, ky, kz) {
+        (Some(k), None, None, None) => (k, k, k),
+        (None, Some(rx), None, Some(rz)) if !triple => (rx, rx, rz),
+        (Some(k), Some(rx), None, Some(rz))
+            if !triple && ((rx == k && rz == k) || k == rx.max(rz)) =>
+        {
+            (rx, rx, rz)
+        }
+        (None, Some(rx), Some(ry), Some(rz)) if triple => (rx, ry, rz),
+        (None, Some(rx), None, Some(rz)) if triple => (rx, rx, rz),
+        (Some(k), Some(rx), Some(ry), Some(rz))
+            if triple && ((rx == k && ry == k && rz == k) || k == rx.max(ry).max(rz)) =>
+        {
+            (rx, ry, rz)
+        }
+        (Some(k), Some(rx), None, Some(rz))
+            if triple && ((rx == k && rz == k) || k == rx.max(rz)) =>
+        {
+            (rx, k, rz)
+        }
+        _ => return Err("radix"),
+    };
+    if !(2..=64).contains(&rx)
+        || !(2..=64).contains(&rz)
+        || (triple && !(2..=64).contains(&ry))
+    {
+        return Err("radix");
+    }
+    Ok((rx, ry, rz))
+}
+
+/// Number of evaluation points for a Toom-Cook band (`kx + kz - 1` on `PhaseProduct`,
+/// `kx + ky + kz - 2` on `PhaseTripleProduct`).
+pub fn band_expected_points(triple: bool, kx: u8, ky: u8, kz: u8) -> usize {
+    if triple {
+        usize::from(kx) + usize::from(ky) + usize::from(kz) - 2
+    } else {
+        usize::from(kx) + usize::from(kz) - 1
+    }
+}
+
+/// True iff the band's radices are asymmetric (`kx != kz` on `PhaseProduct`, or not all equal on `PhaseTripleProduct`).
+pub fn band_is_asymmetric(triple: bool, kx: u8, ky: u8, kz: u8) -> bool {
+    if triple {
+        !(kx == ky && ky == kz)
+    } else {
+        kx != kz
+    }
+}

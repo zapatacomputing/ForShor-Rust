@@ -196,9 +196,9 @@
       },
       "forshor-kernel-toomcook-fast": {
         "path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
-        "sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
-        "verus_checks": 39,
-        "mutants_killed": 8,
+        "sha256": "1b0f9d70f1d068b05cff2ef6d6be1d0558e658966989c0d42c238d764de630af",
+        "verus_checks": 44,
+        "mutants_killed": 10,
         "s5_aeneas_extracted": true
       },
       "forshor-kernel-windowed": {
@@ -429,7 +429,8 @@
       },
       "forshor-kernel-toomcook-fast": {
         "source_path": "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
-        "source_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
+        "source_sha256": "1b0f9d70f1d068b05cff2ef6d6be1d0558e658966989c0d42c238d764de630af",
+        "lean_proved_source_sha256": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
         "lean_bridge": "ToomCookFastCore.lean + ToomCookFastBridge.lean + ToomCookFastNonVacuity.lean",
         "sfcheck_module": "SFCheck_PubSealedIr_1c5a7e6e",
         "sfcheck_lean_sha256": "1c5a7e6e074a7dbc82eed9786d20b1eeff6732c8f02c17561305698eb23768c5",

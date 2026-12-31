@@ -73,7 +73,7 @@ S5_KERNEL_EXPECTED_SHA256: Dict[str, Tuple[str, str]] = {
     ),
     "forshor-kernel-toomcook-fast": (
         "crates/kernel/forshor-kernel-toomcook-fast/src/lib.rs",
-        "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
+        "1b0f9d70f1d068b05cff2ef6d6be1d0558e658966989c0d42c238d764de630af",
     ),
 }
 

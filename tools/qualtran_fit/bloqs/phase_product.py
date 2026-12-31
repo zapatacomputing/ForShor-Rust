@@ -355,9 +355,11 @@ class HwpCoherentPpLeafBloq(VerifiedBloqBase):
         total_sites = self.wx + self.wz
         merged_groups = (total_sites + self.r_cap - 1) // self.r_cap
         rots = merged_groups * max(1, self.r_cap.bit_length())
-        tof = 2 * (2 * self.wx * self.wz - max(self.wx, self.wz)) + 2 * total_sites
+        cells_plus_tree = (2 * self.wx * self.wz - max(self.wx, self.wz)) + total_sites
         angle = sympy.pi / (1 << max(2, min(self.precision_bits, 30)))
-        return {Toffoli(): tof, Rz(angle): rots, CNOT(): 4 * total_sites}
+        if self.measured_uncompute:
+            return {Toffoli(): cells_plus_tree, Rz(angle): rots, CNOT(): 4 * total_sites}
+        return {Toffoli(): 2 * cells_plus_tree, Rz(angle): rots, CNOT(): 4 * total_sites}
 
     def verify_small_width_unitary_or_kraus(self, tol: float = 1e-12) -> Dict[str, Any]:
         return ConcretePhaseProductLeafBloq(

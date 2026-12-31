@@ -582,5 +582,17 @@
     "oracle": null,
     "lean": null,
     "justified_asymmetry": null
+  },
+  {
+    "id": "band.asym_toom",
+    "request_delta": {"bands": "$ASYM_TOOM_BANDS"},
+    "submitted_delta": {},
+    "expect": {
+      "pp": {"verdict": "ok", "code": null},
+      "ptp": {"verdict": "ok", "code": null}
+    },
+    "oracle": "oracle/tests/test_circuits_rect_toom.py::test_asym_toom_pp_and_ptp_price_and_match_equal_k",
+    "lean": "ForShor.Lowering.Tree.node_sound_rect_band_step",
+    "justified_asymmetry": null
   }
 ]

@@ -238,6 +238,34 @@ fn normalized_request_fields_only(mut input: Value) -> Result<Value> {
             return Err("toffoli_variant_required");
         }
     }
+    let triple = o.get("mode").and_then(Value::as_str) == Some("PhaseTripleProduct");
+    if let Some(bands) = o.get_mut("bands").and_then(Value::as_array_mut) {
+        for b in bands {
+            if let Some(bo) = b.as_object_mut() {
+                let k = bo.get("k").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+                let kx = bo.get("kx").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+                let ky = bo.get("ky").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+                let kz = bo.get("kz").and_then(Value::as_u64).and_then(|v| u8::try_from(v).ok());
+                if let Ok((rx, ry, rz)) = forshor_schema::resolve_band_radices(triple, k, kx, ky, kz) {
+                    if !forshor_schema::band_is_asymmetric(triple, rx, ry, rz) {
+                        bo.insert("k".into(), json!(rx));
+                        bo.remove("kx");
+                        bo.remove("ky");
+                        bo.remove("kz");
+                    } else {
+                        bo.remove("k");
+                        bo.insert("kx".into(), json!(rx));
+                        if triple {
+                            bo.insert("ky".into(), json!(ry));
+                        } else {
+                            bo.remove("ky");
+                        }
+                        bo.insert("kz".into(), json!(rz));
+                    }
+                }
+            }
+        }
+    }
     o.entry("exact_widths").or_insert(json!(true));
     o.entry("scratch_negation").or_insert(json!(false));
     o.entry("overflow").or_insert(json!("grow"));
@@ -5182,6 +5210,21 @@ mod scoring_rules {
                     "hrs={hrs}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn rules_table_invariants_and_rankable_rows() {
+        rules_table::rules_table_invariants().unwrap();
+        for id in ["band.asym_toom", "leaf.hwp.measured_uncompute", "tap_merge"] {
+            let r = rules_table::find_rule(id).unwrap_or_else(|| panic!("missing rule {id}"));
+            assert!(r.rankable, "{id} should be rankable");
+            assert!(r.lean.is_some(), "{id} should have lean");
+            assert_eq!(
+                r.s4_build_sha256,
+                Some("457ed98ed4a4fc8ad20dd2ed4409fc210eb75492482942dd3bb24d2a808221e8"),
+                "{id}"
+            );
         }
     }
 }

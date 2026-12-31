@@ -138,6 +138,7 @@ fn rankable_iff_lean_and_build_sha() {
             r.id,
             "V120PoolDelta"
                 | "adder"
+                | "band.asym_toom"
                 | "budget_rule"
                 | "full.modexp.windowed.any_n"
                 | "full.modexp.windowed.catalog"
@@ -145,12 +146,14 @@ fn rankable_iff_lean_and_build_sha() {
                 | "full.modexp.windowed.lookup.merged"
                 | "full.modexp.windowed.user_site"
                 | "full.multiplier.ip_modmul"
+                | "leaf.hwp.measured_uncompute"
                 | "leaf_form"
                 | "negation_method"
                 | "pool-delta-factor-one/v1"
                 | "pp_input_policy"
                 | "readout_route"
                 | "synthesis.direct.ext"
+                | "tap_merge"
                 | "unknown_comparator"
         ) {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
@@ -158,6 +161,8 @@ fn rankable_iff_lean_and_build_sha() {
             !r.rankable && r.s4_build_sha256.is_none()
         }
     }));
+    assert_eq!(rule("band.asym_toom").lean, Some("ForShor.Lowering.Tree.node_sound_rect_band_step"));
+    assert_eq!(rule("leaf.hwp.measured_uncompute").lean, Some("node_sound_leafForm_hwp"));
     assert_eq!(rule("leaf.uniform").lean, Some("node_sound_ptp_leaf_uniform"));
     assert_eq!(rule("product.controlled").lean, Some("node_sound_ppLeafCtrl,node_sound_ptp_ctrl"));
     assert_eq!(rule("shave.adder.gidney").lean, Some("node_sound_shave_gidney"));

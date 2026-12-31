@@ -327,7 +327,8 @@ fn price(
     for &i in order.iter().rev() {
         let node = &graph[i];
         if let Some(band) = node.band {
-            let growth = (u32::from(req.bands[band].k) * node.common).saturating_sub(node.width);
+            let k = req.bands[band].k.unwrap_or(2);
+            let growth = (u32::from(k) * node.common).saturating_sub(node.width);
             let own = scratch[&(band, node.common)];
             let child_peaks: Vec<_> = node.children.iter().flatten().map(|&id| peak[id]).collect();
             let kids = child_peaks.iter().copied().max().unwrap_or(0);

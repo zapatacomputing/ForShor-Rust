@@ -59,7 +59,7 @@ def test_hwp_coherent_site_pays_uncompute(price, lx, lz, r_cap):
 
 @pytest.mark.parametrize("lx,lz,r_cap", SITES)
 def test_hwp_measured_site_stays_compute_only(price, fsbin, lx, lz, r_cap):
-    """A measured site stays at 4 T per AND; its rule row waits for ranking."""
+    """A measured site stays at 4 T per AND; its rule row is rankable with Lean build digest."""
     got = _site(price, lx, lz, r_cap, measured=True)
     sim = check_hwp_site(lx, lz, r_cap, coherent=False)
     assert got["T"] == sim["T"] == 4 * site_ands(lx, lz, r_cap), (got, sim)
@@ -67,6 +67,6 @@ def test_hwp_measured_site_stays_compute_only(price, fsbin, lx, lz, r_cap):
     rows = json.loads(subprocess.run([str(fsbin), "rules", "--json"], capture_output=True,
                                      check=True, timeout=60).stdout)["rules"]
     row = {r["id"]: r for r in rows}["leaf.hwp.measured_uncompute"]
-    assert row["class"] == "wait" and row["rankable"] is False, row
+    assert row["class"] == "rule" and row["rankable"] is True, row
+    assert row.get("lean") == "node_sound_leafForm_hwp" and row.get("s4_build_sha256"), row
     assert "binary" not in row["applies_to"], row
-    assert "Lean" in row["message"], row

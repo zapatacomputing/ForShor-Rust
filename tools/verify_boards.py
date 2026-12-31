@@ -30,7 +30,7 @@ S5_EXPECTED = {
     "rns_arith_s5_core": "c6c05c08fde90a099411c489e1f1539a61943b1efe9133890abf3a96013a83d4",
     "f2_phase_verus": "97f6dd1e030483ae4f358cd860f5f68648c6596967029e169164ad34f28970ee",
     "forshor-kernel-op-ir": "c5bd56cbfbe6a35bd400e65baef4ac106966d977f98a4a46b49710d3f1e58bb1",
-    "forshor-kernel-toomcook-fast": "dfb0fdf73698c233b6636c283c86703738190b3cdb7dc5504cae399b2473f38a",
+    "forshor-kernel-toomcook-fast": "1b0f9d70f1d068b05cff2ef6d6be1d0558e658966989c0d42c238d764de630af",
 }
 
 
