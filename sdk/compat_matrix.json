@@ -514,7 +514,7 @@
       "rust_error": "E:parse-unknown-field"
     }
   ],
-  "binary_sha256": "bfbf9cb23b65e3d990411a4fef005dbd4539521d1fa87756c80fc73297f85b6f",
+  "binary_sha256": "d3db05f38387b375e9924ff99ae51f9e132fe01eb76ae8d2154b5e4b938ddd88",
   "cache_rows": [
     {
       "agree": true,
@@ -943,7 +943,7 @@
     "canonical_requests_sha256": "109a2f98129da0b1452700108ac00e9fdefdbfb6617a6440a0bf5d7e91d60ad2",
     "count": 17,
     "invoke_outputs_byte_identical": true,
-    "invoke_outputs_sha256": "7f488f2f3aa1900e76117ffc530fd1bfe3d15acb222411159476113049c87007",
+    "invoke_outputs_sha256": "8e9d27bbd142eef2baf7ebf1a96ac4371872aec0518f4d2d23bd965c9faa3dc3",
     "names": [
       "full",
       "pp",

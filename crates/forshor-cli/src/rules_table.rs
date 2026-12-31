@@ -111,11 +111,11 @@ const fn rankable_rule(
         message,
         fix,
         lean,
-        "5213b7470411d3dfb3596756696c90e3348f2752617d8cb16cafa1df911cad67",
+        "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df",
     )
 }
 
-const LOWERING_TREE_BUILD_SHA256: &str = "457ed98ed4a4fc8ad20dd2ed4409fc210eb75492482942dd3bb24d2a808221e8";
+const LOWERING_TREE_BUILD_SHA256: &str = "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df";
 
 /// A `limit` row: a width-derived ceiling with its numeric bound.
 const fn limit(id: &'static str, value: &'static str, message: &'static str, fix: &'static str) -> Rule {
@@ -763,7 +763,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("Shor.probability_of_success_eval_dist_one"),
-        s4_build_sha256: Some("5213b7470411d3dfb3596756696c90e3348f2752617d8cb16cafa1df911cad67"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     rule("a2z_not_phase_triple_product", VerdictClass::Rule, &[Layer::Binary], "This design squares one register (an A^2 Z circuit) instead of multiplying three registers, so it is not a PhaseTripleProduct;", "remove \"ptp_squarer_a2z\"."),
     rule("adaptive B3 kicks need the shared B3 width", VerdictClass::Rule, &[Layer::Binary], "The borrow option is missing something it needs: adaptive B3 kicks need the shared B3 width.", "Use `kick_form` `b2r`, `b2u` or `none` here; `b3` is priced only when the whole design shares the B3 kick width."),
@@ -1185,12 +1185,12 @@ pub static RULES: &[Rule] = &[
     rule("full tree depth", VerdictClass::Rule, &[Layer::Binary], "The setting \"full tree depth\" of the synthesis methods is not accepted as written.", "Nest the `tree` at most 64 splits deep."),
     rule("full tree size", VerdictClass::Rule, &[Layer::Binary], "The field `tree` of the synthesis methods is not accepted as written: full tree size.", "Keep `tree` to at most 1,000,000 integers."),
     rule("full-run schema", VerdictClass::Rule, &[Layer::Binary], "The field `submitted_full_run` of the synthesis methods is not accepted as written: full run schema.", "Set `submitted_full_run.schema` to `forshor.full-run-selection/v1`."),
-    rankable_rule_with_sha("full.modexp.windowed.any_n", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation at a non-primary modulus width.", "Wait for the general-width windowed recovery proof to be recorded.", "node_sound_windowed_recovery_n", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
-    rankable_rule_with_sha("full.modexp.windowed.catalog", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with built-in catalog sites.", "Wait for the catalog windowed lowering proof to be recorded.", "node_sound_windowed_catalog", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
-    rankable_rule_with_sha("full.modexp.windowed.lookup.anf", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with an N-independent algebraic normal form lookup.", "Wait for the algebraic normal form lookup lowering proof to be recorded.", "node_sound_lookup_anf", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
-    rankable_rule_with_sha("full.modexp.windowed.lookup.merged", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with a merged-window table lookup.", "Wait for the merged-window lookup lowering proof to be recorded.", "node_sound_lookup_merged,node_sound_window_trim", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
-    rankable_rule_with_sha("full.modexp.windowed.user_site", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with participant phase-product or triple-product sites.", "Wait for the user-site windowed lowering proof to be recorded.", "node_sound_windowed_user", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
-    rankable_rule_with_sha("full.multiplier.ip_modmul", VerdictClass::Rule, &[Layer::Binary], "In-place modular multiplier on the full order-finding board.", "Wait for the in-place modular multiplier lowering proof to be recorded.", "node_sound_modmul_inplace", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.modexp.windowed.any_n", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation at a non-primary modulus width.", "Wait for the general-width windowed recovery proof to be recorded.", "node_sound_windowed_recovery_n", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+    rankable_rule_with_sha("full.modexp.windowed.catalog", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with built-in catalog sites.", "Wait for the catalog windowed lowering proof to be recorded.", "node_sound_windowed_catalog", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+    rankable_rule_with_sha("full.modexp.windowed.lookup.anf", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with an N-independent algebraic normal form lookup.", "Wait for the algebraic normal form lookup lowering proof to be recorded.", "node_sound_lookup_anf", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+    rankable_rule_with_sha("full.modexp.windowed.lookup.merged", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with a merged-window table lookup.", "Wait for the merged-window lookup lowering proof to be recorded.", "node_sound_lookup_merged,node_sound_window_trim", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+    rankable_rule_with_sha("full.modexp.windowed.user_site", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with participant phase-product or triple-product sites.", "Wait for the user-site windowed lowering proof to be recorded.", "node_sound_windowed_user", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+    rankable_rule_with_sha("full.multiplier.ip_modmul", VerdictClass::Rule, &[Layer::Binary], "In-place modular multiplier on the full order-finding board.", "Wait for the in-place modular multiplier lowering proof to be recorded.", "node_sound_modmul_inplace", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     rule("full_only_fields", VerdictClass::Rule, &[Layer::Binary], "The field `delta` of the request is not accepted as written: full only fields.", "Use `power_order` and every `submitted_*` key other than `submitted_readout`, `submitted_primitive` and `submitted_phase_leaf` only with `board` `full`; on the `size` board set `readout` or `power_order` only with `target` `full`."),
     rule("gate_lifetime", VerdictClass::Rule, &[Layer::Binary], "The setting \"gate lifetime\" of the certify board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("gcd(a,N) must be 1", VerdictClass::Rule, &[Layer::Binary], "Gcd(a,N) must be 1.", "Choose `base` so that it shares no factor with `modulus`."),
@@ -1799,7 +1799,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("Shor.probability_of_success_eval_dist_one"),
-        s4_build_sha256: Some("5213b7470411d3dfb3596756696c90e3348f2752617d8cb16cafa1df911cad67"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     rule("pool_range", VerdictClass::Rule, &[Layer::Binary], "A value in the compose board is outside its accepted range: pool range.", "Set `pool_ppb` between 1 and 999999999."),
     rule("power_order", VerdictClass::Rule, &[Layer::Binary], "The setting \"power order\" of the request is not accepted as written.", "Set `power_order` to `ascending` or `descending`."),
@@ -1857,7 +1857,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("ForShor.Lowering.Tree.Node.MbQft.node_sound_mb_qft_a"),
-        s4_build_sha256: Some("b34707e5826e2e3006046d23396a757796d3f1e0bffe97f203e0f82ce7ef86e1"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     Rule {
         id: "qft.mb_linear_b",
@@ -1868,7 +1868,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("ForShor.Lowering.Tree.Node.MbQft.node_sound_mb_qft_b"),
-        s4_build_sha256: Some("b34707e5826e2e3006046d23396a757796d3f1e0bffe97f203e0f82ce7ef86e1"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     rule("qft_backend", VerdictClass::Rule, &[Layer::Binary], "The setting \"qft backend\" of the method choices is not accepted as written.", "Set `backend` of each `qft` family to one of: `ross_selinger`, `catalytic`."),
     rule("qft_target", VerdictClass::Rule, &[Layer::Binary], "The setting \"qft target\" of the method choices is not accepted as written.", "Set `target` of each `qft` family to one of: `exact`, `approximate`."),
@@ -2108,7 +2108,7 @@ pub static RULES: &[Rule] = &[
     rule("synthesis shape", VerdictClass::Rule, &[Layer::Binary], "A value in the method selection is not valid: synthesis shape.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("synthesis sites", VerdictClass::Rule, &[Layer::Binary], "The setting \"synthesis sites\" of the sliced adder is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("synthesis terms", VerdictClass::Rule, &[Layer::Binary], "The setting \"synthesis terms\" of the sliced adder is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
-    rankable_rule_with_sha("synthesis.direct.ext", VerdictClass::Rule, &[Layer::Binary], "Direct rotation synthesis below the 72-bit live table.", "Wait for the extended sampled-mean panel and direct rotation lowering proof to be recorded.", "node_sound_rotation_direct", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("synthesis.direct.ext", VerdictClass::Rule, &[Layer::Binary], "Direct rotation synthesis below the 72-bit live table.", "Wait for the extended sampled-mean panel and direct rotation lowering proof to be recorded.", "node_sound_rotation_direct", "01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     rule("synthesis_error_limit", VerdictClass::Rule, &[Layer::Binary], "The synthesis errors the design needs add up to more than the error budget allows.", "Lower the allowances or the number of rotations so that they fit within the budget."),
     rule("synthesis_method", VerdictClass::Rule, &[Layer::Binary], "The field `synthesis` of the compose board is not accepted as written: synthesis method.", "Set every `synthesis` value to one of: `ross_selinger`, `fallback`, `mixed_fallback`, `direct`."),
     rule("synthesis_mismatch", VerdictClass::Fault, &[Layer::Binary], "The parts of the bill's error budget do not add up to the error share of the run.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
@@ -2283,7 +2283,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("ForShor.Lowering.Tree.width_geometry_universal"),
-        s4_build_sha256: Some("3391c3998cffb7bc8c6572a8507857fcbd564277c8eeea916410b53a14c1c13c"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     Rule {
         id: "width.measured_hybrid",
@@ -2294,7 +2294,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("ForShor.Lowering.Tree.measuredHybrid_universal"),
-        s4_build_sha256: Some("3391c3998cffb7bc8c6572a8507857fcbd564277c8eeea916410b53a14c1c13c"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     Rule {
         id: "width.peak",
@@ -2305,7 +2305,7 @@ pub static RULES: &[Rule] = &[
         value: None,
         rankable: true,
         lean: Some("ForShor.Lowering.Tree.peak_universal"),
-        s4_build_sha256: Some("3391c3998cffb7bc8c6572a8507857fcbd564277c8eeea916410b53a14c1c13c"),
+        s4_build_sha256: Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
     },
     rule("width_compute_pending", VerdictClass::Wait, &[Layer::Binary, Layer::Intake, Layer::Publisher], "The price of this step at the run's width is pending.", "This width is priced once the step's census is computed in closed form for large widths; until then run it at a smaller width."),
     rule("width_out_of_range", VerdictClass::Rule, &[Layer::Binary], "n must be between 128 and 16384 bits: 128 ≤ n ≤ 16384.", "Declare a bit size n with 128 ≤ n ≤ 16384."),

@@ -40,7 +40,7 @@ static DYNAMIC_CATALOG: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
 const FORSHOR_REPO: &str = "https://github.com/zapatacomputing/ForShor-Rust";
 const FORSHOR_VERSION: &str = match option_env!("CARGO_PKG_VERSION") {
     Some(v) => v,
-    None => "1.2.0",
+    None => "1.2.1",
 };
 const PROFILE: &str = "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2";
 const LIMIT: usize = 17 * 1024 * 1024;
@@ -5222,7 +5222,7 @@ mod scoring_rules {
             assert!(r.lean.is_some(), "{id} should have lean");
             assert_eq!(
                 r.s4_build_sha256,
-                Some("457ed98ed4a4fc8ad20dd2ed4409fc210eb75492482942dd3bb24d2a808221e8"),
+                Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
                 "{id}"
             );
         }
