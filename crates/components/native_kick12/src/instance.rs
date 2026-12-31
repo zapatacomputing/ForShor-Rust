@@ -55,7 +55,14 @@ pub fn bind(ledger: &Value, bits: u64, controlled: bool) -> Result<(BigUint, Opt
     } else if controlled {
         return Err("controlled kicks require an instance base".into());
     }
-    Ok((n, base))
+    let n_bits = u32::try_from(bits).map_err(|_| "expected odd n-bit modulus, n <= 2048".to_string())?;
+    let canon_n = forshor_schema::geometry::board_modulus_for_n(n_bits);
+    let canon_a = if controlled || base.is_some() {
+        Some(forshor_schema::geometry::board_base(n_bits))
+    } else {
+        None
+    };
+    Ok((canon_n, canon_a))
 }
 
 // #397 leaf_census.round_r. For step 5, inversion commutes with squaring

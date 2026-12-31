@@ -51,8 +51,9 @@ pub use envelope::{
     WireSpec, ENVELOPE_V2_SCHEMA, GADGET_DAG_SCHEMA, PROFILE_V2,
 };
 pub use geometry::{
-    GeometryError, OrderFindingGeometry, MAX_EXPONENT_BITS, MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_N,
-    MAX_RATIONAL_CHARS, MAX_ROOT_WIDTH, MAX_SHIFT_BITS, MIN_N, PRIMARY_N,
+    board_base, board_modulus_for_n, GeometryError, OrderFindingGeometry, MAX_EXPONENT_BITS,
+    MAX_FF_J, MAX_INT_TOKEN_DIGITS, MAX_N, MAX_RATIONAL_CHARS, MAX_ROOT_WIDTH, MAX_SHIFT_BITS,
+    MIN_N, PRIMARY_N,
 };
 pub use ingress::{
     check_schema_version_value, pre_scan_json_object,

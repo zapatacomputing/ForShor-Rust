@@ -43,6 +43,38 @@ pub fn refusal(request: &Value) -> Option<&'static str> {
     if request.get("board").and_then(Value::as_str) == Some("compose") && compose_ancilla_free_refused(request) {
         return Some("compose_ancilla_free_not_offered");
     }
+    if let Some(code) = transform_instance_refusal(request) {
+        return Some(code);
+    }
+    None
+}
+
+fn transform_instance_refusal(request: &Value) -> Option<&'static str> {
+    let req = request.as_object()?;
+    let transforms = present(req, "transforms")?.as_object()?;
+    if present(transforms, "bases").is_some() {
+        return Some("transform_instance_not_board");
+    }
+    let n_bits = req
+        .get("sizes")
+        .and_then(Value::as_array)
+        .and_then(|s| s.first())
+        .and_then(|s| s.get("n"))
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(2048);
+    if let Some(m) = present(transforms, "modulus") {
+        let parsed = forshor_schema::parse_positive_biguint(m, 4933).ok();
+        if parsed.as_ref() != Some(&forshor_schema::geometry::board_modulus_for_n(n_bits)) {
+            return Some("transform_instance_not_board");
+        }
+    }
+    if let Some(a) = present(transforms, "base") {
+        let parsed = forshor_schema::parse_positive_biguint(a, 4933).ok();
+        if parsed.as_ref() != Some(&forshor_schema::geometry::board_base(n_bits)) {
+            return Some("transform_instance_not_board");
+        }
+    }
     None
 }
 
@@ -190,6 +222,7 @@ mod tests {
             "shave_options",
             "delta_not_preset",
             "compose_ancilla_free_not_offered",
+            "transform_instance_not_board",
         ] {
             let r = crate::rules_table::find_rule(code).unwrap_or_else(|| panic!("{code} has no row"));
             assert_eq!(r.id, code);

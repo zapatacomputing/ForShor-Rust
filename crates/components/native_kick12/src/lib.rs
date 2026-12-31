@@ -228,12 +228,13 @@ pub fn apply(
     let geometry = Geometry::read(&parts)?;
     let needs_base = choices.contains_key("step1") || choices.contains_key("step5");
     let (modulus, base, multi_schedule) = if let Some(bs) = ledger.get("bases") {
-        let (m, _) = instance::bind(ledger, geometry.n, false)?;
-        let sched = forshor_schema::parse_bases(m.clone(), bs)?;
+        let (m, b) = instance::bind(ledger, geometry.n, true)?;
+        let raw_n = ledger.get("modulus").and_then(Value::as_str).and_then(|s| s.parse::<BigUint>().ok()).unwrap_or_else(|| m.clone());
+        let sched = forshor_schema::parse_bases(raw_n, bs)?;
         if sched.total_rounds() != geometry.rounds {
             return Err("kick multi-generator round mismatch".into());
         }
-        (m, None, Some(sched))
+        (m, b, None)
     } else {
         let (m, b) = instance::bind(ledger, geometry.n, needs_base)?;
         (m, b, None)

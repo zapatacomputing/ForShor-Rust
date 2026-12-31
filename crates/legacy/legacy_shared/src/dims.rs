@@ -32,44 +32,18 @@ impl Dims {
     }
 }
 
-// 11E kicks/src/census.rs; evaluation/export_v2/data/board_instance.json,
-// instance.N, forshor-submissions 2ed81b01.
-const MODULUS: &str = concat!(
-    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb",
-    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea",
-    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7",
-    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff",
-    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c",
-    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a",
-    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69",
-    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b"
-);
-
-/// Bit width of the pinned board instance above.
 /// The largest numerator or denominator, in bits, a census walk keeps: 32768 up to the 2048-bit
 /// board, otherwise twice the scratch register, which holds every turn of the run's leaves.
 pub fn rational_bits_cap(geo: &OrderFindingGeometry) -> u64 {
     32_768.max(2 * geo.scratch_w)
 }
 
-const BOARD_BITS: u64 = 2048;
+pub use forshor_schema::geometry::{board_base, board_modulus_for_n};
 
 /// The board instance's modulus at its own width; at any other width, the leading `n` bits of the
 /// instance's bit string (repeated past its length), forced odd.
 pub fn board_modulus(geo: &OrderFindingGeometry) -> BigUint {
-    let board = BigUint::parse_bytes(MODULUS.as_bytes(), 16).unwrap();
-    let n = u64::from(geo.n);
-    if n == BOARD_BITS {
-        return board;
-    }
-    let mut value = BigUint::from(0u32);
-    let mut have = 0u64;
-    while have < n {
-        let take = (n - have).min(BOARD_BITS);
-        value = (value << take) | (&board >> (BOARD_BITS - take));
-        have += take;
-    }
-    value | BigUint::from(1u32)
+    board_modulus_for_n(geo.n)
 }
 
 #[cfg(test)]

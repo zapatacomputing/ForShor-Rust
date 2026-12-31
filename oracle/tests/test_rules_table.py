@@ -11,6 +11,7 @@ HOSTED_ONLY = {
     "split_step_compare_not_offered": {"starter", "check_build", "intake", "exporter"},
     "compose_ancilla_free_not_offered": {"starter", "check_build", "intake"},
     "delta_not_preset": {"starter", "intake"},
+    "transform_instance_not_board": {"starter", "check_build", "intake", "publisher"},
 }
 NEW_CODES = {"module_node_option_ignored": "fault", "census_budget_exceeded": "limit",
              "ancilla_free_census_mismatch": "fault"}

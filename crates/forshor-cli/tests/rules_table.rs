@@ -272,7 +272,7 @@ fn required_rows_are_registered() {
 fn option_refusal_rows_are_registered_hosted_only_and_unranked() {
     for id in [
         "split_step_compare_not_offered", "compose_ancilla_free_not_offered",
-        "delta_not_preset",
+        "delta_not_preset", "transform_instance_not_board",
     ] {
         let r = rule(id);
         assert_eq!(r.class, VerdictClass::Rule, "{id}");

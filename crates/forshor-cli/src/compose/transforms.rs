@@ -313,6 +313,9 @@ impl Selection {
         {
             return Err("transform_modulus");
         }
+        let n_bits = u32::try_from(n.bits()).map_err(|_| "transform_modulus")?;
+        let canon_n = forshor_schema::geometry::board_modulus_for_n(n_bits);
+        let canon_a = forshor_schema::geometry::board_base(n_bits);
         let mut controlled = false;
         let mut selected = std::collections::BTreeSet::new();
         for method in ["selective_kick", "catalytic"] {
@@ -355,14 +358,12 @@ impl Selection {
                             return Err("catalytic_cutoff");
                         }
                     }
-                    value["N"] = json!(n.to_string());
+                    value["N"] = json!(canon_n.to_string());
                     if ctrl {
-                        if let Some((_, bs_val)) = &multi_bases {
-                            value["bases"] = bs_val.clone();
-                        } else {
-                            value["a"] =
-                                json!(a.as_ref().ok_or("transform_base_required")?.to_string());
+                        if multi_bases.is_none() && a.is_none() {
+                            return Err("transform_base_required");
                         }
+                        value["a"] = json!(canon_a.to_string());
                     }
                 }
                 parsed[site] = value;
@@ -1034,6 +1035,10 @@ impl Selection {
         }
         let mut live = integer(&baseline["live_extra"])?;
         let mut cursor = integer(&ledger["Q_disjoint"])?;
+        let n_bits = u32::try_from(modulus.bits()).map_err(|_| "transform_modulus")?;
+        let canon_n = forshor_schema::geometry::board_modulus_for_n(n_bits);
+        let canon_a = forshor_schema::geometry::board_base(n_bits);
+        let has_base = self.base.is_some() || self.bases.is_some();
         for (family, selection) in [
             ("selective_kick", &self.kicks),
             ("catalytic", &self.catalysts),
@@ -1049,11 +1054,9 @@ impl Selection {
             let result = if all_ordinary_grow {
                 if kick {
                     let mut bound = baseline.clone();
-                    bound["modulus"] = json!(modulus.to_string());
-                    if let Some((_, bs_val)) = &self.bases {
-                        bound["bases"] = bs_val.clone();
-                    } else if let Some(a) = &self.base {
-                        bound["base"] = json!(a.to_string());
+                    bound["modulus"] = json!(canon_n.to_string());
+                    if has_base {
+                        bound["base"] = json!(canon_a.to_string());
                     }
                     native_kick12::apply(roles, &bound, selection, original)
                         .map_err(|e| census_or(&e, "kick_census_or_limit"))?
@@ -1067,9 +1070,9 @@ impl Selection {
                     &baseline,
                     selection,
                     original,
-                    modulus,
-                    self.base.as_ref(),
-                    self.bases.as_ref().map(|(s, _)| s),
+                    &canon_n,
+                    has_base.then_some(&canon_a),
+                    None,
                     self.hrs(),
                 )?
             } else {
@@ -1077,9 +1080,9 @@ impl Selection {
                     roles,
                     &baseline,
                     selection,
-                    modulus,
-                    self.base.as_ref(),
-                    self.bases.as_ref().map(|(s, _)| s),
+                    &canon_n,
+                    has_base.then_some(&canon_a),
+                    None,
                     self.hrs(),
                 )?
             };

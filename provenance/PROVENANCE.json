@@ -864,30 +864,30 @@
       "aarch64-apple-darwin": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "2c34ad2411bb39c1eec29ae71436a1451f9c44d0f9ebbc8ca28df3cb1c49a552",
-        "d1_sources_sha256": "ba87791202a85112ea51077da91b6cc51ec08209454cd933a44f537f845edb94",
-        "release_binary_sha256": "d3db05f38387b375e9924ff99ae51f9e132fe01eb76ae8d2154b5e4b938ddd88",
-        "cold_binary_sha256": "d3db05f38387b375e9924ff99ae51f9e132fe01eb76ae8d2154b5e4b938ddd88",
-        "release_tarball_sha256": "272132350b6ae09463f511c78986f624ae47fb4d1e73a6e429d7317db6c795bd",
+        "edition": "f23a2e56119a5b2ffd74d33615cd5cc2e0c25adc17a2cf110bebdc3753bbab31",
+        "d1_sources_sha256": "5722c1e2952db692a221b874178a3bfba3d04d989d28de086469c826b0dcbc78",
+        "release_binary_sha256": "efca70c8effbddce2e8fd697b394430c8a4bb5edde0cb1ddb5529e05d3285505",
+        "cold_binary_sha256": "efca70c8effbddce2e8fd697b394430c8a4bb5edde0cb1ddb5529e05d3285505",
+        "release_tarball_sha256": "ee47e2c0842d238298636b1b968875fcd4bffe6a32e4608b40c1354fb0be2b4c",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 16307792,
-        "release_tarball_bytes": 5652503
+        "release_binary_bytes": 16289072,
+        "release_tarball_bytes": 5662539
       },
       "x86_64-unknown-linux-gnu": {
         "status": "verified",
         "profile": "ForShor-Rust/v1.1.0@2ed81b01:183ae1ce:1e-2",
-        "edition": "2c34ad2411bb39c1eec29ae71436a1451f9c44d0f9ebbc8ca28df3cb1c49a552",
-        "d1_sources_sha256": "ba87791202a85112ea51077da91b6cc51ec08209454cd933a44f537f845edb94",
-        "release_binary_sha256": "cc75dca306071392229a2708f11cfe1e10f67d6bf754bd9f72240e29fe2332df",
-        "cold_binary_sha256": "cc75dca306071392229a2708f11cfe1e10f67d6bf754bd9f72240e29fe2332df",
-        "release_tarball_sha256": "8e073f788ef63b5421cd7a0d1cc3dca042c0b91b332f24d2015302c7a1697a8f",
+        "edition": "f23a2e56119a5b2ffd74d33615cd5cc2e0c25adc17a2cf110bebdc3753bbab31",
+        "d1_sources_sha256": "5722c1e2952db692a221b874178a3bfba3d04d989d28de086469c826b0dcbc78",
+        "release_binary_sha256": "7acd8ffaa1b2c0672ee712f9fa04fe8b55d66da22a14153515f34ce791d268c8",
+        "cold_binary_sha256": "7acd8ffaa1b2c0672ee712f9fa04fe8b55d66da22a14153515f34ce791d268c8",
+        "release_tarball_sha256": "2cb6474db4de28bc4d88444382c1f9d2d811ce4636eb6302831f1b88c9e89616",
         "release_eq_cold_bit_identical": true,
         "compiler_warnings": 0,
         "forbid_unsafe_code": true,
-        "release_binary_bytes": 19066472,
-        "release_tarball_bytes": 6266879
+        "release_binary_bytes": 19292400,
+        "release_tarball_bytes": 6350574
       }
     }
   },
@@ -899,7 +899,7 @@
     "darwin_sandbox_zero_lean": "PASS (15/15 boards + 3/3 extra probes + batched stream byte-identical under the Darwin sandbox-exec zero-Lean profile; active probes all denied)",
     "sdk_4way_parity": "PASS (100.0%, 100/100 cases, C == Rust == Python == ref_parser.py)",
     "qualtran_ir_record_check": "PASS (qualtran_fit: 111/111 passed; pp, ptp, full, compose: delta_q = delta_toffoli_and = delta_rot = delta_t = 0)",
-    "circuit_oracle": "PASS (oracle/tests: 1171/1171 passed, 0 failed; each priced component against its own gate-level circuit)",
+    "circuit_oracle": "PASS (oracle/tests: 1173/1173 passed, 0 failed; each priced component against its own gate-level circuit)",
     "rust_hygiene": "PASS (audit_rust_hygiene: 0 violations; no Verus escapes, stubs or unsafe; float-free verified kernels)"
   },
   "previous_release": {

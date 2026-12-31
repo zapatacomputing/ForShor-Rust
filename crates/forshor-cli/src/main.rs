@@ -5222,7 +5222,7 @@ mod scoring_rules {
             assert!(r.lean.is_some(), "{id} should have lean");
             assert_eq!(
                 r.s4_build_sha256,
-                Some("01daedc37e6a588240cd65c6905c55ed9de2889df2d29acb17b8bb451cae95df"),
+                Some("b2c440563dfe9a80bb0a36b8bf55146fe8e7ea7e505487e71f9ab57a6bc45a98"),
                 "{id}"
             );
         }
