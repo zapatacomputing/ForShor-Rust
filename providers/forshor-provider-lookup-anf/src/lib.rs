@@ -36,8 +36,6 @@
 //! readout, never declared.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
-
 use forshor_components::{
     table_digest_well_formed, QromLookupProvider, QromLookupRequest, QromLookupVariant, TableFamily,
     ANF_N_DEPENDENT_CODE, ANF_N_DEPENDENT_MESSAGE, N_INDEPENDENT_FAMILY_FIX,
@@ -256,11 +254,7 @@ fn subset_monomials(
     degree: u64,
     nodes_budget: &mut usize,
 ) -> Result<Vec<u64>, Refusal> {
-    let mut by_mask: BTreeMap<u64, u64> = BTreeMap::new();
     let mut built: Vec<u64> = Vec::new();
-    for &b in bits {
-        by_mask.insert(dag.node_input_mask[b as usize], b);
-    }
     let mut level: Vec<(u64, u64)> = bits
         .iter()
         .map(|&b| (dag.node_input_mask[b as usize], b))
@@ -274,13 +268,9 @@ fn subset_monomials(
                     continue; // canonical order: extend only with a higher variable
                 }
                 let new_mask = mask | bit_mask;
-                if by_mask.contains_key(&new_mask) {
-                    continue;
-                }
                 *nodes_budget += 1;
                 too_large(*nodes_budget)?;
                 let idx = dag.and(*wire, b);
-                by_mask.insert(new_mask, idx);
                 next.push((new_mask, idx));
                 built.push(idx);
             }

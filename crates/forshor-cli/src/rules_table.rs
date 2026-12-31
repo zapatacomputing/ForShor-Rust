@@ -74,13 +74,14 @@ const fn option_rule(
     Rule { id, class, applies_to, message, fix, value: None, rankable: false, lean: Some(lean), s4_build_sha256: None }
 }
 
-const fn rankable_rule(
+const fn rankable_rule_with_sha(
     id: &'static str,
     class: VerdictClass,
     applies_to: &'static [Layer],
     message: &'static str,
     fix: &'static str,
     lean: &'static str,
+    s4_build_sha256: &'static str,
 ) -> Rule {
     Rule {
         id,
@@ -91,8 +92,27 @@ const fn rankable_rule(
         value: None,
         rankable: true,
         lean: Some(lean),
-        s4_build_sha256: Some("5213b7470411d3dfb3596756696c90e3348f2752617d8cb16cafa1df911cad67"),
+        s4_build_sha256: Some(s4_build_sha256),
     }
+}
+
+const fn rankable_rule(
+    id: &'static str,
+    class: VerdictClass,
+    applies_to: &'static [Layer],
+    message: &'static str,
+    fix: &'static str,
+    lean: &'static str,
+) -> Rule {
+    rankable_rule_with_sha(
+        id,
+        class,
+        applies_to,
+        message,
+        fix,
+        lean,
+        "5213b7470411d3dfb3596756696c90e3348f2752617d8cb16cafa1df911cad67",
+    )
 }
 
 /// A `limit` row: a width-derived ceiling with its numeric bound.
@@ -1162,12 +1182,12 @@ pub static RULES: &[Rule] = &[
     rule("full tree depth", VerdictClass::Rule, &[Layer::Binary], "The setting \"full tree depth\" of the synthesis methods is not accepted as written.", "Nest the `tree` at most 64 splits deep."),
     rule("full tree size", VerdictClass::Rule, &[Layer::Binary], "The field `tree` of the synthesis methods is not accepted as written: full tree size.", "Keep `tree` to at most 1,000,000 integers."),
     rule("full-run schema", VerdictClass::Rule, &[Layer::Binary], "The field `submitted_full_run` of the synthesis methods is not accepted as written: full run schema.", "Set `submitted_full_run.schema` to `forshor.full-run-selection/v1`."),
-    rule("full.modexp.windowed.any_n", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation at a non-primary modulus width.", "Wait for the general-width windowed recovery proof to be recorded."),
-    rule("full.modexp.windowed.catalog", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with built-in catalog sites.", "Wait for the catalog windowed lowering proof to be recorded."),
-    rule("full.modexp.windowed.lookup.anf", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with an N-independent algebraic normal form lookup.", "Wait for the algebraic normal form lookup lowering proof to be recorded."),
-    rule("full.modexp.windowed.lookup.merged", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with a merged-window table lookup.", "Wait for the merged-window lookup lowering proof to be recorded."),
-    rule("full.modexp.windowed.user_site", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with participant phase-product or triple-product sites.", "Wait for the user-site windowed lowering proof to be recorded."),
-    rule("full.multiplier.ip_modmul", VerdictClass::Rule, &[Layer::Binary], "In-place modular multiplier on the full order-finding board.", "Wait for the in-place modular multiplier lowering proof to be recorded."),
+    rankable_rule_with_sha("full.modexp.windowed.any_n", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation at a non-primary modulus width.", "Wait for the general-width windowed recovery proof to be recorded.", "node_sound_windowed_recovery_n", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.modexp.windowed.catalog", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with built-in catalog sites.", "Wait for the catalog windowed lowering proof to be recorded.", "node_sound_windowed_catalog", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.modexp.windowed.lookup.anf", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with an N-independent algebraic normal form lookup.", "Wait for the algebraic normal form lookup lowering proof to be recorded.", "node_sound_lookup_anf", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.modexp.windowed.lookup.merged", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with a merged-window table lookup.", "Wait for the merged-window lookup lowering proof to be recorded.", "node_sound_lookup_merged,node_sound_window_trim", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.modexp.windowed.user_site", VerdictClass::Rule, &[Layer::Binary], "Windowed modular exponentiation with participant phase-product or triple-product sites.", "Wait for the user-site windowed lowering proof to be recorded.", "node_sound_windowed_user", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
+    rankable_rule_with_sha("full.multiplier.ip_modmul", VerdictClass::Rule, &[Layer::Binary], "In-place modular multiplier on the full order-finding board.", "Wait for the in-place modular multiplier lowering proof to be recorded.", "node_sound_modmul_inplace", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
     rule("full_only_fields", VerdictClass::Rule, &[Layer::Binary], "The field `delta` of the request is not accepted as written: full only fields.", "Use `power_order` and every `submitted_*` key other than `submitted_readout`, `submitted_primitive` and `submitted_phase_leaf` only with `board` `full`; on the `size` board set `readout` or `power_order` only with `target` `full`."),
     rule("gate_lifetime", VerdictClass::Rule, &[Layer::Binary], "The setting \"gate lifetime\" of the certify board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("gcd(a,N) must be 1", VerdictClass::Rule, &[Layer::Binary], "Gcd(a,N) must be 1.", "Choose `base` so that it shares no factor with `modulus`."),
@@ -1452,6 +1472,7 @@ pub static RULES: &[Rule] = &[
     rule("leaf_workspace", VerdictClass::Rule, &[Layer::Binary], "The setting \"leaf workspace\" of the compose board is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("ledger_fraction", VerdictClass::Fault, &[Layer::Binary], "A consistency check of the error accounting failed: ledger fraction.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("ledger_integer", VerdictClass::Fault, &[Layer::Binary], "A consistency check of the request failed: ledger integer.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
+    rule("ledger_not_strictly_below", VerdictClass::Rule, &[Layer::Binary], "The total error of the windowed error ledger reaches or exceeds the error pool bound (1/200 at delta = 1e-2).", "Lower the declared `site_eps` or `readout_eps` rationals so the weighted error ledger stays strictly below `delta / 2`."),
     rule("ledger_parts", VerdictClass::Rule, &[Layer::Binary], "A consistency check of the compose board failed: ledger parts.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("ledger_role", VerdictClass::Rule, &[Layer::Binary], "A consistency check of the compose board failed: ledger role.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("ledger_units", VerdictClass::Fault, &[Layer::Binary], "A consistency check of the error accounting failed: ledger units.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
@@ -2064,7 +2085,7 @@ pub static RULES: &[Rule] = &[
     rule("synthesis shape", VerdictClass::Rule, &[Layer::Binary], "A value in the method selection is not valid: synthesis shape.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("synthesis sites", VerdictClass::Rule, &[Layer::Binary], "The setting \"synthesis sites\" of the sliced adder is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
     rule("synthesis terms", VerdictClass::Rule, &[Layer::Binary], "The setting \"synthesis terms\" of the sliced adder is not accepted as written.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
-    option_rule("synthesis.direct.ext", VerdictClass::Rule, &[Layer::Binary], "Direct rotation synthesis below the 72-bit live table.", "Wait for the extended sampled-mean panel and direct rotation lowering proof to be recorded.", "node_sound_rotation_direct"),
+    rankable_rule_with_sha("synthesis.direct.ext", VerdictClass::Rule, &[Layer::Binary], "Direct rotation synthesis below the 72-bit live table.", "Wait for the extended sampled-mean panel and direct rotation lowering proof to be recorded.", "node_sound_rotation_direct", "16b74f74098e6a4b46a67a307021a02853fa9c98334bffdd21028d2885d7ac37"),
     rule("synthesis_error_limit", VerdictClass::Rule, &[Layer::Binary], "The synthesis errors the design needs add up to more than the error budget allows.", "Lower the allowances or the number of rotations so that they fit within the budget."),
     rule("synthesis_method", VerdictClass::Rule, &[Layer::Binary], "The field `synthesis` of the compose board is not accepted as written: synthesis method.", "Set every `synthesis` value to one of: `ross_selinger`, `fallback`, `mixed_fallback`, `direct`."),
     rule("synthesis_mismatch", VerdictClass::Fault, &[Layer::Binary], "The parts of the bill's error budget do not add up to the error share of the run.", "This is an internal check that a valid submission cannot trigger; send the request that produced it to the maintainers."),
@@ -2237,7 +2258,7 @@ pub static RULES: &[Rule] = &[
     rule("widths", VerdictClass::Rule, &[Layer::Binary], "The setting \"widths\" of the QFT transforms is not accepted as written.", "Set `widths` to a list of exactly 2 integers (3 for a PhaseTripleProduct request), each between 1 and 65536, for example `[2048, 2048]`, or omit it to get 2048 for every entry."),
     rule("window_count_uncertified", VerdictClass::Rule, &[Layer::Binary], "The windowed schedule uses more windows than the recovery certificate covers at this width.", "Use a window schedule whose total window count is at most max_windows(n) (158 at n = 2048)."),
     rule("window_reserve_alias", VerdictClass::Rule, &[Layer::Binary], "A merged window slice aliases the target register and no disjoint reserve register can resolve it.", "Keep merged window slice registers disjoint from `target_register_id`, or provide a disjoint `reserve` register set."),
-    rule("window_site_eps_required", VerdictClass::Rule, &[Layer::Binary], "A participant policy installed as a window site must declare its exact per-site synthesis error.", "Set `site_eps` to three exact rationals for the three window sites that fit strictly inside the error pool."),
+    rule("window_site_eps_required", VerdictClass::Rule, &[Layer::Binary], "A participant policy installed as a window site must declare its exact per-site synthesis error.", "Set `site_eps` to three exact rationals for the three window sites that fit strictly inside the error pool, such as `[{\"num\":\"1\",\"den\":\"1000000\"},{\"num\":\"1\",\"den\":\"1000000\"},{\"num\":\"1\",\"den\":\"1000000\"}]`."),
     rule("window_sum_mismatch", VerdictClass::Rule, &[Layer::Binary], "The windowed schedule's expanded window widths do not sum to the exponent width 2n.", "Adjust the window run counts and widths so their sum equals 2n."),
     rule("window_width_out_of_range", VerdictClass::Rule, &[Layer::Binary], "A window width in the schedule lies outside the certified range of 9 through 27 bits.", "Use window widths between 9 and 27 bits."),
     rule("windowed_adder_unavailable", VerdictClass::Rule, &[Layer::Binary], "The windowed comparator step has a counted circuit for the cuccaro adder only.", "Select the `cuccaro` adder for a windowed modular exponentiation."),

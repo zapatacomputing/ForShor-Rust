@@ -63,7 +63,7 @@ pub fn pp_input_of(req: &Value) -> Result<Value> {
     let doc = req.as_object().ok_or(ABSENT)?;
     match doc.get("board").and_then(Value::as_str) {
         Some("compose") => compose_product_module(doc).ok_or(ABSENT),
-        Some("pp" | "full") => {
+        Some("pp" | "ptp" | "full") => {
             json::object(req, &SUBMISSION_KEYS)?;
             if doc.contains_key("head") {
                 return Err(ABSENT);

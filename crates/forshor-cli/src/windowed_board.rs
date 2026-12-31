@@ -10,6 +10,8 @@
 //! No board is added. The design arrives on the existing full board, as its submitted
 //! modular exponentiation.
 
+use forshor_components::adapters::anf_uncompute::{AnfUncompute, AnfUncomputeWrap};
+use forshor_components::adapters::window_trim::TrimAdapter;
 use forshor_components::{
     QromLookupProvider, QromLookupRequest, QromLookupVariant, TypedSubroutineProvider,
     UnlookupPhaseFixupProvider, WindowSiteRequest,
@@ -18,27 +20,31 @@ use forshor_provider_lookup_anf::AnfLookupProvider;
 use forshor_provider_merged_window::MergedWindowProvider;
 use forshor_provider_pinned_site::PinnedSiteProvider;
 use forshor_provider_windowed_modexp::{
-    is_wait, receipt_with_cost, WindowedCollaborators, WindowedModExp,
-    WINDOWED_POLICY_SITE_PENDING,
+    has_policy_site, is_wait, receipt_with_cost, WindowedCollaborators, WindowedModExp,
 };
 use forshor_schema::adder_choice::AdderChoice;
+use forshor_schema::budget::BudgetRule;
 use forshor_schema::rational::Rational;
 use forshor_schema::windowed::{SiteRef, WindowedRequest};
 use forshor_schema::{ContextAlgebra, Refusal, RefusalClass, SubroutineCert};
+use num_bigint::BigUint;
 use serde_json::{json, Value};
 
 use crate::accounting::DeltaSpec;
 use crate::design::tokens_sha256;
+use crate::windowed_site::ProductSessionSite;
 
 /// A full-board request that names a windowed design and a historical head: the windowed
 /// option has no historical form to replay.
 pub const WINDOWED_HISTORICAL_UNSUPPORTED: &str = "windowed_historical_unsupported";
+/// The windowed error ledger reaches or exceeds the error pool bound (strict `<` required).
+pub const LEDGER_NOT_STRICTLY_BELOW: &str = "ledger_not_strictly_below";
 
-/// Routes a lookup request to the option that prices that variant. The windowed
-/// provider never names either of them: it asks this one trait object.
+/// Routes a lookup request to the option that prices that variant, wrapped in its
+/// typed domain-trim (`window_trim`) or uncompute (`anf_uncompute`) adapter.
 struct LookupRouter {
-    merged: MergedWindowProvider,
-    anf: AnfLookupProvider,
+    merged: TrimAdapter<MergedWindowProvider>,
+    anf: AnfUncomputeWrap<AnfLookupProvider>,
 }
 
 impl QromLookupProvider for LookupRouter {
@@ -55,9 +61,10 @@ impl QromLookupProvider for LookupRouter {
 }
 
 /// Routes a site request to the provider that holds it: the built-in catalog for a
-/// pinned site, the board session for a participant policy.
+/// pinned site, the board session (`ProductSessionSite`) for a participant policy.
 struct SiteRouter {
     pinned: PinnedSiteProvider,
+    session: ProductSessionSite,
 }
 
 impl TypedSubroutineProvider for SiteRouter {
@@ -72,19 +79,16 @@ impl TypedSubroutineProvider for SiteRouter {
     }
 
     fn context_algebra(&self, req: &Self::Request) -> ContextAlgebra {
-        self.pinned.context_algebra(req)
+        match &req.source {
+            SiteRef::Pinned { .. } => self.pinned.context_algebra(req),
+            SiteRef::Policy { .. } => self.session.context_algebra(req),
+        }
     }
 
     fn evaluate_typed(&self, req: &Self::Request) -> Result<SubroutineCert, Refusal> {
         match &req.source {
             SiteRef::Pinned { .. } => self.pinned.evaluate_typed(req),
-            SiteRef::Policy { .. } => Err(Refusal::new(
-                WINDOWED_POLICY_SITE_PENDING,
-                RefusalClass::Unsupported,
-                "rule: a participant policy installed as a window site is priced by the board that \
-                 scores that policy, and this binary does not yet carry that seam. Fix: name a \
-                 built-in site, or submit the policy on its own board",
-            )),
+            SiteRef::Policy { .. } => self.session.evaluate_typed(req),
         }
     }
 }
@@ -142,9 +146,15 @@ pub fn evaluate(
             )
         }
     };
-    let lookup = LookupRouter { merged: MergedWindowProvider::new(), anf: AnfLookupProvider::new() };
+    let lookup = LookupRouter {
+        merged: TrimAdapter::new(MergedWindowProvider::new(), 1, 1),
+        anf: AnfUncomputeWrap::new(AnfLookupProvider::new(), AnfUncompute::Bennett),
+    };
     let erase = MergedWindowProvider::new();
-    let site = SiteRouter { pinned: PinnedSiteProvider::new() };
+    let site = SiteRouter {
+        pinned: PinnedSiteProvider::new(),
+        session: ProductSessionSite::new(),
+    };
     let collab = WindowedCollaborators {
         lookup: &lookup,
         erase: &erase as &dyn UnlookupPhaseFixupProvider,
@@ -158,6 +168,47 @@ pub fn evaluate(
         Ok(c) => c,
         Err(e) => return refusal_reply("pricing", &e),
     };
+    let rule = BudgetRule::ACTIVE;
+    let pool_rat = match rule {
+        BudgetRule::V111BLite => match Rational::new(delta.num.clone(), &delta.den * 2u32) {
+            Ok(p) => p,
+            Err(e) => {
+                return refusal_reply(
+                    "pricing",
+                    &Refusal::new(e, RefusalClass::Rejection, "pool is not an exact rational"),
+                )
+            }
+        },
+        BudgetRule::V120PoolDelta => delta_rat.clone(),
+    };
+    let one60 = forshor_cost::exact_ledger::one();
+    let pool_units = (pool_rat.num() * &one60) / pool_rat.den();
+    let ledger_items: Vec<(BigUint, forshor_schema::budget::ErrorUnit)> = cost
+        .error_items
+        .iter()
+        .map(|it| (&it.units60 * BigUint::from(it.occurrences), it.unit))
+        .collect();
+    let fits_units = forshor_cost::exact_ledger::total(&ledger_items, rule)
+        .is_some_and(|tot| forshor_cost::exact_ledger::fits(&tot, &pool_units));
+    if (has_policy_site(&req.sites) || req.site_eps.is_some())
+        && (!fits_units || cost.ledger_total() >= pool_rat)
+    {
+        return refusal_reply(
+            "pricing",
+            &Refusal::new(
+                LEDGER_NOT_STRICTLY_BELOW,
+                RefusalClass::Rejection,
+                format!(
+                    "rule: the windowed error ledger total {} is not strictly below the error pool bound {}/{}. Fix: lower site_eps or readout_eps so the total stays strictly below {}/{}",
+                    cost.ledger_total(),
+                    pool_rat.num(),
+                    pool_rat.den(),
+                    pool_rat.num(),
+                    pool_rat.den()
+                ),
+            ),
+        );
+    }
     let block = match receipt_with_cost(&design, &cost) {
         Ok(b) => b,
         Err(e) => return refusal_reply("pricing", &e),

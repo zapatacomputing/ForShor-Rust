@@ -139,11 +139,18 @@ fn rankable_iff_lean_and_build_sha() {
             "V120PoolDelta"
                 | "adder"
                 | "budget_rule"
+                | "full.modexp.windowed.any_n"
+                | "full.modexp.windowed.catalog"
+                | "full.modexp.windowed.lookup.anf"
+                | "full.modexp.windowed.lookup.merged"
+                | "full.modexp.windowed.user_site"
+                | "full.multiplier.ip_modmul"
                 | "leaf_form"
                 | "negation_method"
                 | "pool-delta-factor-one/v1"
                 | "pp_input_policy"
                 | "readout_route"
+                | "synthesis.direct.ext"
                 | "unknown_comparator"
         ) {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()

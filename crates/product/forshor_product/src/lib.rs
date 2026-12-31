@@ -440,6 +440,84 @@ pub fn normalize_tree_in_value(request: &mut Value) {
     }
 }
 
+/// A census count, written either as a JSON number or as a decimal string.
+fn census_count(value: &Value) -> Option<BigUint> {
+    match value {
+        Value::Number(n) => n.as_u64().map(BigUint::from),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn gcd_big(mut a: BigUint, mut b: BigUint) -> BigUint {
+    while !b.is_zero() {
+        let r = a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn reduce_rat_str(num: BigUint, den: BigUint) -> String {
+    if den.is_zero() {
+        return format!("{num}/1");
+    }
+    let g = gcd_big(num.clone(), den.clone());
+    if g.is_zero() {
+        format!("{num}/{den}")
+    } else {
+        format!("{}/{}", &num / &g, &den / &g)
+    }
+}
+
+/// Attaches the exact T of the census as the reduced rational `"p/q"`, beside
+/// the f64 `T` fit it rounds (which is left untouched).
+fn attach_t_exact_at(reply: &mut Value, delta_num: &BigUint, delta_den: &BigUint) {
+    if reply.get("ok") != Some(&Value::Bool(true)) {
+        return;
+    }
+    let resources = &reply["resources"];
+    if let Some(kick) = resources.get("kick") {
+        let Some(base) = census_count(&resources["base"]) else {
+            return;
+        };
+        if kick.get("form").and_then(Value::as_str) == Some("b3") {
+            let Some(sites) = census_count(&kick["sites"]) else {
+                return;
+            };
+            if let Some(per) = kick.get("per_site_expected_T_exact").and_then(Value::as_str) {
+                if let Some((n_str, d_str)) = per.split_once('/') {
+                    if let (Ok(tn), Ok(td)) = (n_str.parse::<BigUint>(), d_str.parse::<BigUint>()) {
+                        let tot_num = base * &td + sites * tn;
+                        reply["t_exact"] = Value::String(reduce_rat_str(tot_num, td));
+                        return;
+                    }
+                }
+            }
+        }
+        if let Some(phase_t) = census_count(&kick["phase_T"]) {
+            let tot = base + phase_t;
+            reply["t_exact"] = Value::String(format!("{tot}/1"));
+            return;
+        }
+    }
+    let base_opt = census_count(&resources["base_T"]).or_else(|| census_count(&resources["base"]));
+    let rot_opt = census_count(&resources["rotations"])
+        .or_else(|| census_count(&resources["counts"]["rotation"]));
+    let (Some(base), Some(rotations)) = (base_opt, rot_opt) else {
+        return;
+    };
+    if rotations.is_zero() || delta_num.is_zero() || delta_den.is_zero() {
+        reply["t_exact"] = Value::String(format!("{base}/1"));
+        return;
+    }
+    let inv_eps_num = BigUint::from(2u8) * &rotations * delta_den;
+    let inv_eps = (&inv_eps_num + delta_num - 1u8) / delta_num;
+    let (eff_num, eff_den) = extended::rs_t_per_rotation(&inv_eps);
+    let tot_num = base * &eff_den + rotations * &eff_num;
+    reply["t_exact"] = Value::String(reduce_rat_str(tot_num, eff_den));
+}
+
 impl Session {
     /// `check` at an explicit failure budget `delta = num/den`: kick forms
     /// size their catalyst and B3 site count against it. A fraction wider
@@ -447,8 +525,9 @@ impl Session {
     /// a wider catalyst: never a cheaper circuit).
     pub fn check_at(&mut self, input: &[u8], num: &BigUint, den: &BigUint) -> Value {
         self.delta = delta_u128(num, den);
-        let reply = self.check(input);
+        let mut reply = self.check(input);
         self.delta = None;
+        attach_t_exact_at(&mut reply, num, den);
         reply
     }
 

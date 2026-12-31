@@ -794,7 +794,10 @@ impl WindowedModExp {
                 // a pinned site is named by its catalog id
                 SiteRef::Pinned { id } => entry["id"] = Value::String(id.clone()),
                 // a policy site is named by the digest of the program that priced it
-                SiteRef::Policy { .. } => entry["programDigest"] = Value::String(cert.plan_sha256.clone()),
+                SiteRef::Policy { .. } => {
+                    entry["programDigest"] = Value::String(cert.plan_sha256.clone());
+                    entry["rotations"] = json!(cert.ty.cost.rotations);
+                }
             }
             site_receipts.insert(role.as_str().to_ascii_uppercase(), entry);
         }
@@ -990,11 +993,35 @@ impl WindowedModExp {
                 ))
             }
             LookupChoice::Merged {} | LookupChoice::Anf { .. } => {
-                let (variant, family) = match &req.lookup {
-                    LookupChoice::Merged {} => (QromLookupVariant::MergedWindow, TableFamily::SelectSwap),
-                    LookupChoice::Anf { family } => (
-                        QromLookupVariant::AnfMonomial { degree: c },
-                        match family {
+                let (variant, family, addr_bits, n1, skip_prefix_bits, cross_nnz, merged) = match &req.lookup {
+                    LookupChoice::Merged {} => (
+                        QromLookupVariant::MergedWindow,
+                        TableFamily::SelectSwap,
+                        u64::from(c),
+                        None,
+                        0,
+                        None,
+                        Some(forshor_components::MergedWindowPlan {
+                            max_register_id: 2,
+                            persistent_q: 2 * n + u64::from(c),
+                            steps: vec![forshor_components::MergedStep {
+                                target_register_id: 1,
+                                slices: vec![forshor_components::MergedSlice {
+                                    register_id: 2,
+                                    lo_bit: 0,
+                                    hi_bit: u64::from(c),
+                                }],
+                                table_width_out: 2 * n,
+                                requires_clean_target_before: true,
+                                leaves_clean_after: true,
+                                redefinition: forshor_components::MergedRedefinition::CoherentQrom,
+                                anf_and_nodes: 0,
+                                anf_clean_uncompute: true,
+                            }],
+                        }),
+                    ),
+                    LookupChoice::Anf { family } => {
+                        let tf = match family {
                             AnfFamily::UnaryShared => TableFamily::UnaryShared,
                             AnfFamily::SelectSwap => TableFamily::SelectSwap,
                             AnfFamily::RollingAnf => TableFamily::RollingAnf,
@@ -1002,18 +1029,57 @@ impl WindowedModExp {
                             AnfFamily::PackedZeroTail => TableFamily::PackedZeroTail,
                             AnfFamily::SelectiveSkip => TableFamily::SelectiveSkip,
                             AnfFamily::ExhaustiveTruthTable { .. } => TableFamily::ExhaustiveTruthTable,
-                        },
-                    ),
+                        };
+                        match family {
+                            AnfFamily::BilinearAnf => {
+                                let eff_a = u64::from(c.min(16));
+                                let split_n1 = eff_a / 2;
+                                let split_n2 = eff_a - split_n1;
+                                let cross = ((1u64 << split_n1) - 1) * ((1u64 << split_n2) - 1);
+                                (
+                                    QromLookupVariant::AnfMonomial { degree: c.min(16) },
+                                    tf,
+                                    eff_a,
+                                    Some(split_n1),
+                                    0,
+                                    Some(cross),
+                                    None,
+                                )
+                            }
+                            AnfFamily::PackedZeroTail => {
+                                let skip = if c > 16 { u64::from(c - 16) } else { 1 };
+                                let deg = (u64::from(c) - skip) as u8;
+                                (
+                                    QromLookupVariant::AnfMonomial { degree: deg },
+                                    tf,
+                                    u64::from(c),
+                                    None,
+                                    skip,
+                                    None,
+                                    None,
+                                )
+                            }
+                            _ => (
+                                QromLookupVariant::AnfMonomial { degree: c.min(16) },
+                                tf,
+                                u64::from(c.min(16)),
+                                None,
+                                0,
+                                None,
+                                None,
+                            ),
+                        }
+                    }
                     LookupChoice::SelectSwap { .. } => unreachable!("handled above"),
                 };
                 let shape = TableShape {
-                    addr_bits: u64::from(c),
-                    n1: None,
+                    addr_bits,
+                    n1,
                     num_lanes: 1,
                     lane_width: 2 * n,
-                    skip_prefix_bits: 0,
+                    skip_prefix_bits,
                     swap_c: None,
-                    cross_nnz: None,
+                    cross_nnz,
                     family,
                     target_table_sha256: match &req.lookup {
                         LookupChoice::Anf {
@@ -1029,7 +1095,7 @@ impl WindowedModExp {
                     require_adjoint: false,
                     claimed_assurance: AssuranceGrade::S3,
                     readout,
-                    merged: None,
+                    merged,
                 };
                 let cert = collab.lookup.evaluate_qrom_lookup(&lookup_req)?;
                 let t = cert_t(&cert)?;
@@ -1037,11 +1103,27 @@ impl WindowedModExp {
                     return Err(overflow("lookup T"));
                 }
                 let t_int = u128::try_from(t.num().clone()).map_err(|_| overflow("lookup T"))?;
+                let note = match &req.lookup {
+                    LookupChoice::Merged {} => json!({
+                        "kind": "merged_window",
+                        "provider": cert.provider_id,
+                        "variant": cert.variant,
+                        "adapter": "window_trim",
+                    }),
+                    LookupChoice::Anf { .. } => json!({
+                        "kind": "anf_monomial",
+                        "family": family.as_str(),
+                        "provider": cert.provider_id,
+                        "variant": cert.variant,
+                        "adapter": "anf_uncompute",
+                    }),
+                    LookupChoice::SelectSwap { .. } => unreachable!(),
+                };
                 Ok((
                     t_int,
                     cert.ty.cost.and_pairs,
                     cert_workspace(&cert),
-                    json!({"kind": "provider", "provider": cert.provider_id, "variant": cert.variant}),
+                    note,
                 ))
             }
         }
@@ -1195,7 +1277,19 @@ pub fn receipt_with_cost(design: &WindowedDesign, cost: &Cost) -> Result<Value, 
         .peak_qubits
         .checked_add(1)
         .ok_or_else(|| overflow("strict width"))?);
-    block["error_items"] = serde_json::to_value(&cost.error_items)
+    let mut expanded_items = Vec::new();
+    for item in &cost.error_items {
+        if item.name.starts_with("windowed.site.") && item.occurrences > 1 {
+            for _ in 0..item.occurrences {
+                let mut single = item.clone();
+                single.occurrences = 1;
+                expanded_items.push(single);
+            }
+        } else {
+            expanded_items.push(item.clone());
+        }
+    }
+    block["error_items"] = serde_json::to_value(&expanded_items)
         .map_err(|_| overflow("error ledger"))?;
     block["ledger_total"] = Value::String(cost.ledger_total().to_string());
     Ok(block)
