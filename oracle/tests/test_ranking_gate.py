@@ -14,11 +14,16 @@ def _rules(fsbin):
 
 def test_option_without_lean_lemma_prices_but_does_not_rank(fsbin):
     rows = _rules(fsbin)
-    for key in ("split_step_compare", "quotient_stream", "tap_merge"):
+    for key in ("split_step_compare", "quotient_stream"):
         row = rows[key]
         has_both = row.get("lean") is not None and row.get("s4_build_sha256") is not None
         assert row["rankable"] is has_both
         assert row["rankable"] is False
+    for key in ("tap_merge", "leaf.hwp.measured_uncompute"):
+        row = rows[key]
+        assert row["rankable"] is True
+        assert row.get("lean")
+        assert row.get("s4_build_sha256")
 
 
 def test_no_rankable_option_without_lean_lemma(fsbin):

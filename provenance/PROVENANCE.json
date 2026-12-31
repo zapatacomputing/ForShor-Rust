@@ -3,7 +3,7 @@
   "repo": "https://github.com/zapatacomputing/ForShor-Rust",
   "homepage": "https://forshor.ai",
   "license": "Apache-2.0",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "legacy_epoch_link": {
     "upstream_repo": "https://github.com/VerifiedQC/ForShor",
     "epoch_id": "ab1f8887b1b50e56",

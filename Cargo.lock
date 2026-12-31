@@ -201,7 +201,7 @@ version = "0.1.0"
 
 [[package]]
 name = "forshor-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "b3_atlas",
  "borrow_primitive",

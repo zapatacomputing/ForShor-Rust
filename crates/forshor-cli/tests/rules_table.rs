@@ -139,12 +139,14 @@ fn rankable_iff_lean_and_build_sha() {
             "V120PoolDelta"
                 | "adder"
                 | "budget_rule"
+                | "leaf.hwp.measured_uncompute"
                 | "leaf_form"
                 | "negation_method"
                 | "pool-delta-factor-one/v1"
                 | "pp_input_policy"
                 | "readout_route"
                 | "unknown_comparator"
+                | "tap_merge"
         ) {
             r.rankable && r.lean.is_some() && r.s4_build_sha256.is_some()
         } else {
@@ -249,7 +251,7 @@ fn required_rows_are_registered() {
 #[test]
 fn option_refusal_rows_are_registered_hosted_only_and_unranked() {
     for id in [
-        "split_step_compare_not_offered", "compose_ancilla_free_not_offered", "tap_merge_not_offered",
+        "split_step_compare_not_offered", "compose_ancilla_free_not_offered",
         "delta_not_preset",
     ] {
         let r = rule(id);
